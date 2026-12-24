@@ -108,6 +108,8 @@ describe('the language rule', () => {
       outcome: 'stays',
       reason: 'pictures',
     });
+    expect(d(english(), { yours: 'jpn' })).toMatchObject({ outcome: 'stays', reason: 'yours' });
+    expect(d(english(), { yours: 'eng' }).outcome).toBe('move');
     expect(d(english(), { hasTarget: false }).reason).toBe('no_library');
     expect(d(counts({}))).toMatchObject({ outcome: 'stays', reason: 'no_text' });
     expect(d(counts({ hangul: 900, latin: 100 })).reason).toBe('hangul');
@@ -730,6 +732,37 @@ describe('moving books in English to the English library', () => {
       .reviewList(st.progress.run)
       .books.find((b) => b.uuid === T.uuid)!;
     expect([t.reason, t.hold]).toEqual(['same_title', null]);
+  });
+
+  it('a book the user marks with another language after the selection is not moved', async () => {
+    const { E } = await addBooks();
+    env.service.langMove.setMode('analyse');
+    await runPass();
+    env.service.langMove.setVerdict(env.service.langMove.spotList()[0].uuid, 'right');
+    env.service.langMove.setMode('on');
+    const { run } = getLangMoveState(env.cleanupDb).progress;
+    env.cleanupDb
+      .prepare(
+        `INSERT INTO user_fields (library_id, calibre_uuid, field, source, since, value_json)
+         VALUES (?, ?, 'languages', 'edit', ?, '["jpn"]')`,
+      )
+      .run(lib(), E.uuid, Date.now());
+    const made = await env.service.batches.moves.plan(
+      lib(),
+      enId(),
+      `lang-move:${run}`,
+      () => false,
+      'language',
+    );
+    // Not a sign of a changed library either: the move is not paused.
+    expect(made).toEqual({ batch: null, reason: null });
+    expect(
+      one(
+        'SELECT state, review_reason FROM proposed_changes WHERE stage = ? AND calibre_uuid = ?',
+        MOVE_STAGE,
+        E.uuid,
+      ),
+    ).toEqual({ state: 'skipped', review_reason: 'You marked it with another language' });
   });
 
   it('a run’s books: the plan writes nothing, decides the run’s books only', async () => {

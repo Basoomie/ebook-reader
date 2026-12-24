@@ -9,7 +9,7 @@
  *   costs a stat and one read; a file that changed since gives a new list first.
  * - The pass: after each index, every book whose facts are missing (or whose file changed) is
  *   read once, newest first, one book at a time with a pause between books, and its facts kept
- *   in ttsu.db `book_page_facts` (migration 47). It reads the ZIP's directory and the spine
+ *   in ttsu.db `book_page_facts` (migration 48). It reads the ZIP's directory and the spine
  *   documents only, and stops reading a book once its text passes MAX_RULE_CHARS.
  *
  * Nothing here writes to a library folder, and nothing here touches the character counts.

@@ -33,6 +33,8 @@ function setup(over: Partial<OpenedLanguageDeps> = {}) {
     },
     bookId: async () => 'server-id',
     calibreLanguages: async () => undefined,
+    mark: async () => undefined,
+    saveMark: async () => {},
     showWith: async () => null,
     unknown: () => 'ja',
     parse: (html) => {
@@ -68,6 +70,37 @@ describe('the open book’s language', () => {
     });
   });
 
+  it('follows the user’s mark above the tag and the text', async () => {
+    const t = setup({ mark: async () => 'de', calibreLanguages: async () => ['eng'] });
+    expect(await openedLanguage(book({ elementHtml: ENGLISH }), t.deps)).toMatchObject({
+      language: 'de',
+      from: 'mark',
+      lang: 'de'
+    });
+    // Its language was taken away: as if never marked.
+    const none = setup({ mark: async () => null, calibreLanguages: async () => ['eng'] });
+    expect(await openedLanguage(book(), none.deps)).toMatchObject({ from: 'calibre' });
+  });
+
+  it('keeps a mark made before the server knew the book, and sends it once it does', async () => {
+    let bookId: string | null = null;
+    const sent: string[][] = [];
+    const t = setup({
+      bookId: async () => bookId,
+      saveMark: async (id, language) => void sent.push([id, language])
+    });
+    await t.deps.notes.note(7, { mark: 'fr' });
+    expect(await openedLanguage(book(), t.deps)).toMatchObject({ language: 'fr', from: 'mark' });
+    expect(sent).toEqual([]);
+    bookId = 'server-id';
+    expect(await openedLanguage(book(), t.deps)).toMatchObject({ language: 'fr', from: 'mark' });
+    expect(sent).toEqual([['server-id', 'fr']]);
+    // A synced mark, once there is one, is the last word.
+    t.deps.mark = async () => 'ja';
+    expect(await openedLanguage(book(), t.deps)).toMatchObject({ language: 'ja' });
+    expect(sent).toHaveLength(1);
+  });
+
   it('opens by the stored tag when everything else fails', async () => {
     const fail = async () => {
       throw new Error('no');
@@ -76,6 +109,8 @@ describe('the open book’s language', () => {
       notes: { get: fail, note: fail },
       bookId: fail,
       calibreLanguages: fail,
+      mark: fail,
+      saveMark: fail,
       showWith: fail,
       parse: () => {
         throw new Error('no');

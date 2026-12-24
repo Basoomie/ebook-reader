@@ -65,7 +65,8 @@ export interface BookMatchDeps extends SyncDeps {
   /** whispersync's persistedSubtitles with the stored paddings. */
   savedLines(saved: Subtitle[]): Map<string, Subtitle>;
   settings: MatchSettings;
-  matcher(input: MatchInput): Promise<MatchResult>;
+  /** `row`: the copy matched; its language picks the matcher. */
+  matcher(input: MatchInput, row: DataRow): Promise<MatchResult>;
   /** Resolves `promise`, or `fallback` after the library request time. */
   withinRequestTime<T>(promise: Promise<T>, fallback: T): Promise<T>;
   now(): number;
@@ -133,14 +134,17 @@ export async function runMatch(
   const row = await deps.local.getData(localId);
   if (!row) throw new Error('This book is no longer on this device.');
   const source = sourceRow(row, deps.now());
-  const result = await deps.matcher({
-    elementHtml: source.elementHtml,
-    subtitles: lines.subtitles,
-    subtitleFileName: () => lines.name,
-    settings: deps.settings,
-    signal,
-    onProgress
-  });
+  const result = await deps.matcher(
+    {
+      elementHtml: source.elementHtml,
+      subtitles: lines.subtitles,
+      subtitleFileName: () => lines.name,
+      settings: deps.settings,
+      signal,
+      onProgress
+    },
+    source
+  );
   return { result, source, subtitleName: lines.name, lineCount: lines.subtitles.length };
 }
 

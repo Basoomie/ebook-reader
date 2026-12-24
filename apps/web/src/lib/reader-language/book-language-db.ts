@@ -20,6 +20,8 @@ export interface BookLanguageNote {
   text?: 'ja' | 'en' | null;
   /** "Show with", only for a book the server doesn't know (else it is a synced record). */
   showWith?: string | null;
+  /** The language the user marked it with, until the server knows the book. */
+  mark?: string;
 }
 
 interface Schema extends DBSchema {

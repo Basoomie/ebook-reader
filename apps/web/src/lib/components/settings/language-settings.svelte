@@ -6,74 +6,54 @@
    */
 
   /**
-   * Settings › Reader › Languages (docs/design/reader-languages.md section 14): the languages
-   * with a look of their own on this device, adding one, and "Books with no known language".
+   * Settings › Reader › Languages (docs/design/reader-languages.md section 15; the user,
+   * 2026-12-23: option A): pick a language and everything that is set per language is below it,
+   * each setting once. Then what is shared by every language.
    */
   import SettingChoice from '$lib/components/settings/setting-choice.svelte';
   import SettingRow from '$lib/components/settings/setting-row.svelte';
-  import LanguageLookDialog from '$lib/components/settings/language-look-dialog.svelte';
+  import SettingsServerFontsDialog from '$lib/components/settings/settings-server-fonts-dialog.svelte';
+  import RemoveLanguageDialog from '$lib/components/settings/remove-language-dialog.svelte';
+  import LanguageLookRows from '$lib/components/settings/language-look-rows.svelte';
   import type { ToggleOption } from '$lib/components/button-toggle-group/toggle-option';
   import { dialogManager } from '$lib/data/dialog-manager';
-  import {
-    customThemes$,
-    einkMode$,
-    languageLooks$,
-    theme$,
-    unknownBookLanguage$
-  } from '$lib/data/store';
+  import { languageLooks$, unknownBookLanguage$ } from '$lib/data/store';
   import { BOOK_LOOK_KEYS, lookOf } from '$lib/reader-language/book-look';
   import {
     addableLanguages,
     changeLanguage,
+    isAdded,
     languageLabel,
-    listedLanguages,
-    lookLanguage,
-    type ListedLanguage
+    listedLanguages
   } from '$lib/reader-language/language-looks';
-  import { themeLook } from '$lib/reader-language/theme-look';
-  import { combineLatest, map } from 'rxjs';
+  import { addingLanguage$, pickedLanguage$ } from '$lib/reader-language/language-section';
 
   export let existingThemes: ToggleOption<string>[] = [];
 
-  // Japanese's values are settings of their own, so they are watched too.
-  const japanese = lookOf('ja').settings;
-  const changed$ = combineLatest([
-    languageLooks$,
-    japanese.writingMode,
-    japanese.fontFamilyGroupOne,
-    japanese.fontSize,
-    theme$,
-    customThemes$,
-    einkMode$
-  ]).pipe(map(() => ({})));
+  $: languages = listedLanguages($languageLooks$, $unknownBookLanguage$);
+  $: addable = addableLanguages($languageLooks$, $unknownBookLanguage$);
+  // A language that was just removed (here or in another tab) is not shown any more.
+  $: picked = languages.find(({ id }) => id === $pickedLanguage$) ?? languages[0];
 
-  $: languages = listedLanguages($languageLooks$);
-  $: addable = addableLanguages($languageLooks$);
-  $: summaries = summariesOf(languages, $changed$);
-  // A language set on another device may not be in this device's list.
-  $: unknownChoices = languages.some((l) => l.id === $unknownBookLanguage$)
-    ? languages
-    : [...languages, { id: $unknownBookLanguage$, label: languageLabel($unknownBookLanguage$) }];
-
-  const summariesOf = (list: ListedLanguage[], _changed: unknown) =>
-    Object.fromEntries(list.map((l) => [l.id, summary(l)]));
-
-  function summary(language: ListedLanguage) {
-    if (language.same) return `Same as ${languageLabel(language.same)}`;
-    const { writingMode, fontFamilyGroupOne, fontSize } = lookOf(language.id).settings;
-    const set = einkMode$.getValue()
-      ? {}
-      : themeLook(customThemes$.getValue()[theme$.getValue()], language.id);
+  /** Its settings in a few words, for the question before they are deleted. */
+  function summary(language: string) {
+    const { writingMode, fontFamilyGroupOne, fontSize } = lookOf(language).settings;
     return [
       writingMode.getValue() === 'vertical-rl' ? 'Vertical' : 'Horizontal',
-      set.fontFamilyGroupOne ?? fontFamilyGroupOne.getValue(),
-      `size ${set.fontSize ?? fontSize.getValue()}`
+      fontFamilyGroupOne.getValue(),
+      `size ${fontSize.getValue()}`
     ].join(', ');
   }
 
-  function edit(language: string) {
+  function pick(language: string) {
+    $pickedLanguage$ = language;
+    $addingLanguage$ = false;
+  }
+
+  /** Asks first, with what the language is used for. */
+  function remove(language: string) {
     dialogManager.dialogs$.next([
-      { component: LanguageLookDialog, props: { language, existingThemes } }
+      { component: RemoveLanguageDialog, props: { language, summary: summary(language) } }
     ]);
   }
 
@@ -92,6 +72,8 @@
 
   function add() {
     setUsed(adding, addAs);
+    $pickedLanguage$ = adding;
+    $addingLanguage$ = false;
     adding = '';
     addAs = 'en';
   }
@@ -103,90 +85,156 @@
   ];
 </script>
 
-<SettingRow id="book-languages" layout="stack" let:labelId>
-  <ul class="w-full" aria-labelledby={labelId} data-testid="language-list">
-    {#each languages as language (language.id)}
-      <li
-        class="flex flex-wrap items-center justify-between gap-2 border-t border-c-line py-2 first:border-t-0"
-        data-testid="language-{language.id}"
+<div class="lang-card" data-testid="language-list">
+  <SettingRow id="book-languages" layout="stack" let:labelId>
+    <div class="flex flex-wrap gap-2" role="group" aria-labelledby={labelId}>
+      {#each languages as language (language.id)}
+        <button
+          type="button"
+          class="c-chip"
+          aria-pressed={!$addingLanguage$ && language.id === picked.id}
+          data-testid="language-{language.id}"
+          on:click={() => pick(language.id)}>{language.label}</button
+        >
+      {/each}
+      <button
+        type="button"
+        class="c-chip"
+        aria-pressed={$addingLanguage$}
+        data-testid="add-language-open"
+        on:click={() => ($addingLanguage$ = !$addingLanguage$)}>+ Add a language</button
       >
-        <span class="min-w-0 flex-1">
-          <span class="block font-medium">{language.label}</span>
-          <span class="block break-words text-sm text-c-muted">{summaries[language.id]}</span>
-        </span>
-        {#if language.same}
-          <button
-            type="button"
-            class="c-btn c-btn-secondary c-btn-sm"
-            on:click={() => {
-              setUsed(language.id, 'own');
-              edit(language.id);
-            }}>Give it its own</button
-          >
-        {:else}
-          <button
-            type="button"
-            class="c-btn c-btn-secondary c-btn-sm"
-            aria-label="Edit {language.label}"
-            on:click={() => edit(language.id)}>Edit</button
-          >
+    </div>
+  </SettingRow>
+  {#if $addingLanguage$}
+    <SettingRow id="add-language" layout="stack" let:labelId>
+      <div class="flex w-full flex-col gap-3">
+        <select
+          class="c-input w-full max-w-xs pr-10"
+          aria-labelledby={labelId}
+          bind:value={adding}
+          data-testid="add-language"
+        >
+          <option value="">Pick a language</option>
+          {#each addable as language (language.id)}
+            <option value={language.id}>{language.label}</option>
+          {/each}
+        </select>
+        {#if adding}
+          <SettingChoice
+            options={usedChoices}
+            bind:value={addAs}
+            label="Settings of {languageLabel(adding)} books"
+            testid="add-language-as"
+          />
+          <div>
+            <button
+              type="button"
+              class="c-btn c-btn-primary"
+              data-testid="add-language-go"
+              on:click={add}>Add {languageLabel(adding)}</button
+            >
+          </div>
         {/if}
-        {#if language.id !== 'ja' && language.id !== 'en'}
-          <button
-            type="button"
-            class="c-btn c-btn-ghost c-btn-sm"
-            aria-label="Remove {language.label}"
-            on:click={() => changeLanguage(language.id, null)}>Remove</button
-          >
-        {/if}
-      </li>
-    {/each}
-  </ul>
-</SettingRow>
+      </div>
+    </SettingRow>
+  {:else}
+    <!-- At the top, in red: under all of its settings it was not found (the user, 2026-12-23). -->
+    <SettingRow
+      title={picked.label}
+      description={isAdded(picked.id)
+        ? 'You added this language.'
+        : 'Built in, so it can’t be removed.'}
+      layout="inline"
+      testid="language-picked"
+    >
+      <button
+        type="button"
+        class="c-btn c-btn-danger-line"
+        class:invisible={!isAdded(picked.id)}
+        data-testid="language-remove"
+        on:click={() => remove(picked.id)}>Remove {picked.label}…</button
+      >
+    </SettingRow>
+  {/if}
+</div>
 
-<SettingRow id="add-language" layout="stack" let:labelId>
-  <div class="flex w-full flex-col gap-3">
+{#if !$addingLanguage$}
+  <div class="lang-card" data-testid="language-look-{picked.id}">
+    {#if picked.same}
+      <SettingRow
+        title="Same as {languageLabel(picked.same)}"
+        description="{picked.label} books use the settings of {languageLabel(
+          picked.same
+        )} books. Its own start as a copy of English’s."
+        testid="language-same"
+      >
+        <button
+          type="button"
+          class="c-btn c-btn-secondary"
+          data-testid="language-own"
+          on:click={() => setUsed(picked.id, 'own')}>Give it its own</button
+        >
+      </SettingRow>
+    {:else}
+      {#key picked.id}
+        <LanguageLookRows language={picked.id} {existingThemes} />
+      {/key}
+    {/if}
+  </div>
+{/if}
+
+<div class="lang-card">
+  <h3 class="lang-head">For every language</h3>
+  <SettingRow id="unknown-language" settingKey="unknownBookLanguage" let:labelId>
     <select
       class="c-input w-full max-w-xs pr-10"
       aria-labelledby={labelId}
-      bind:value={adding}
-      data-testid="add-language"
+      bind:value={$unknownBookLanguage$}
+      data-testid="unknown-language"
     >
-      <option value="">Pick a language</option>
-      {#each addable as language (language.id)}
+      {#each languages as language (language.id)}
         <option value={language.id}>{language.label}</option>
       {/each}
     </select>
-    {#if adding}
-      <SettingChoice
-        options={usedChoices}
-        bind:value={addAs}
-        label="Settings of {languageLabel(adding)} books"
-        testid="add-language-as"
-      />
-      <div>
-        <button
-          type="button"
-          class="c-btn c-btn-primary"
-          data-testid="add-language-go"
-          on:click={add}>Add {languageLabel(adding)}</button
-        >
-      </div>
-    {/if}
-  </div>
-</SettingRow>
+  </SettingRow>
+  <SettingRow id="custom-fonts" layout="inline">
+    <button
+      type="button"
+      class="c-btn c-btn-secondary"
+      data-testid="open-server-fonts"
+      on:click={() => dialogManager.dialogs$.next([{ component: SettingsServerFontsDialog }])}
+    >
+      Manage fonts
+    </button>
+  </SettingRow>
+</div>
 
-<SettingRow id="unknown-language" settingKey="unknownBookLanguage" let:labelId>
-  <select
-    class="c-input w-full max-w-xs pr-10"
-    aria-labelledby={labelId}
-    bind:value={$unknownBookLanguage$}
-    data-testid="unknown-language"
-  >
-    {#each unknownChoices as language (language.id)}
-      <option value={language.id}>
-        {language.label}{lookLanguage(language.id, $languageLooks$) ? '' : ' (not set up here)'}
-      </option>
-    {/each}
-  </select>
-</SettingRow>
+<style>
+  .lang-card {
+    background-color: var(--c-raised);
+    border: var(--c-border-width) solid var(--c-line);
+    border-radius: 0.5rem;
+    overflow: hidden;
+  }
+
+  .lang-card + .lang-card {
+    margin-top: 1rem;
+  }
+
+  .lang-card :global(.lang-head) {
+    padding: 0.75rem 1rem;
+    background-color: var(--c-tint);
+    font-weight: 700;
+  }
+
+  .lang-card > :global(* + *) {
+    border-top: 1px solid var(--c-line);
+  }
+
+  @media (min-width: 640px) {
+    .lang-card :global(.lang-head) {
+      padding-inline: 1.25rem;
+    }
+  }
+</style>

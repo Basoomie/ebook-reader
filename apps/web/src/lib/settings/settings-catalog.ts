@@ -82,23 +82,7 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     title: 'Languages',
     description:
       'How books in each language look on this device. A book uses the settings of its own language by itself.',
-    keywords: 'english japanese horizontal vertical profile multiple languages'
-  },
-  {
-    id: 'reader-fonts',
-    tab: 'Reader',
-    jp: '書体',
-    title: 'Fonts',
-    description:
-      'For Japanese books; other languages have theirs under Languages. Type a font’s name, or pick one with the A button.'
-  },
-  {
-    id: 'reader-text',
-    tab: 'Reader',
-    jp: '組版',
-    title: 'Text layout',
-    description:
-      'How text is set on the page in Japanese books; other languages have theirs under Languages. Some of these apply only in one reading mode.'
+    keywords: 'fonts text layout english japanese horizontal vertical profile multiple languages'
   },
   {
     id: 'reader-pages',
@@ -696,7 +680,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'library-word-counts',
     title: 'Languages counted in words',
     description:
-      'Language codes, separated by commas (en, fr). A library book follows its library’s language, a book only on this device its own. Places and stored statistics stay in characters.',
+      'Language codes, separated by commas (en, fr). Each book follows its own language, whichever library it is in. Places and stored statistics stay in characters.',
     keywords: 'words word count english language codes'
   },
   {
@@ -875,21 +859,162 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
       'Asks the browser to stop the screen from dimming or locking while a book is open.',
     keywords: 'wake lock sleep'
   },
-  // Reader › Languages
+  // Reader › Languages: a language's settings (language-look-rows.svelte), then every one's
   {
     id: 'book-languages',
     section: 'reader-languages',
     title: 'Your languages',
-    description:
-      'Fonts, size, line height, margins, writing direction and the other text settings of each.',
-    keywords: 'language english japanese font size direction margin'
+    description: 'Pick one to see and change its settings, or to remove one you added.',
+    keywords: 'language english japanese remove delete'
   },
   {
     id: 'add-language',
     section: 'reader-languages',
     title: 'Add a language',
     description: 'For books in other languages that are read from left to right.',
-    keywords: 'new language german french spanish chinese korean'
+    keywords: 'new language'
+  },
+  {
+    id: 'font-main',
+    section: 'reader-languages',
+    title: 'Main font',
+    description:
+      'Used for most of the text: everywhere the book doesn’t ask for a sans-serif font.',
+    keywords: 'font family group 1 serif mincho'
+  },
+  {
+    id: 'font-sans',
+    section: 'reader-languages',
+    title: 'Second font',
+    description:
+      'Used where the book asks for a sans-serif (gothic) font, often for headings and emphasis.',
+    keywords: 'sans-serif font family group 2 gothic'
+  },
+  {
+    id: 'font-size',
+    section: 'reader-languages',
+    title: 'Font size',
+    description: 'How big the letters are.',
+    keywords: 'text size bigger smaller'
+  },
+  {
+    id: 'line-height',
+    section: 'reader-languages',
+    title: 'Line height',
+    description:
+      'The distance from one line to the next, compared with the font size: 1.5 is one and a half times.',
+    keywords: 'line spacing'
+  },
+  {
+    id: 'first-indent',
+    section: 'reader-languages',
+    title: 'First-line indent',
+    description:
+      'How far the first line of a paragraph starts in. 1 rem is about one letter wide at normal size; 0 is no indent.',
+    keywords: 'indentation paragraph'
+  },
+  {
+    id: 'paragraph-spacing',
+    section: 'reader-languages',
+    title: 'Space between paragraphs',
+    description: 'None adds no space of your own; Set adds as much as you choose.',
+    keywords: 'paragraph spacing margin mode'
+  },
+  {
+    id: 'paragraph-margins',
+    section: 'reader-languages',
+    title: 'Space around each paragraph',
+    description: 'On both sides of every paragraph, in rem.',
+    keywords: 'paragraph margins',
+    parent: 'paragraph-spacing'
+  },
+  {
+    id: 'justify',
+    section: 'reader-languages',
+    title: 'Justify text',
+    description:
+      'Every full line ends at the same edge, instead of where its last word ends. Long words may be split with a hyphen.',
+    keywords: 'justification straight right edge'
+  },
+  {
+    id: 'pretty-wrap',
+    section: 'reader-languages',
+    title: 'Balanced line breaks',
+    description: 'Avoids a very short last line in a paragraph, where the browser supports it.',
+    keywords: 'pretty text wrap'
+  },
+  {
+    id: 'prioritize-styles',
+    section: 'reader-languages',
+    title: 'Use my layout over the book’s',
+    description:
+      'Makes your first-line indent, paragraph space, justification and line breaks win when the book’s own styles set them differently.',
+    keywords: 'prioritize reader styles important'
+  },
+  {
+    id: 'writing-direction',
+    section: 'reader-languages',
+    title: 'Writing direction',
+    description:
+      'Vertical: lines run from top to bottom, the first at the right. Horizontal: lines run from left to right.',
+    keywords: 'vertical horizontal text direction'
+  },
+  {
+    id: 'page-margin',
+    section: 'reader-languages',
+    title: 'Page margin',
+    description: 'Empty space at two sides of the screen.',
+    keywords: 'margins'
+  },
+  {
+    id: 'longest-line',
+    section: 'reader-languages',
+    title: 'Longest line',
+    description: 'How long a line of text may get, for large screens. 0: no limit.',
+    keywords: 'width height limit maximum'
+  },
+  {
+    id: 'page-columns',
+    section: 'reader-languages',
+    title: 'Columns',
+    description:
+      'How many columns of text a page shows side by side. 0: chosen by the screen’s width.',
+    keywords: 'page columns'
+  },
+  {
+    id: 'font-kerning',
+    section: 'reader-languages',
+    title: 'Font kerning',
+    description:
+      'Can balance the spacing of vertical text better, if the font and browser support it.',
+    keywords: 'vertical'
+  },
+  {
+    id: 'font-vpal',
+    section: 'reader-languages',
+    title: 'Proportional spacing (VPAL)',
+    description: 'Can give vertical text more natural spacing, if the font and browser support it.',
+    keywords: 'vertical'
+  },
+  {
+    id: 'text-orientation',
+    section: 'reader-languages',
+    title: 'Latin letters and numbers',
+    keywords: 'vertical text orientation upright mixed sideways'
+  },
+  {
+    id: 'hide-furigana',
+    section: 'reader-languages',
+    title: 'Hide furigana',
+    description: 'Hides the small readings beside kanji.',
+    keywords: 'ruby readings'
+  },
+  {
+    id: 'furigana-style',
+    section: 'reader-languages',
+    title: 'How furigana is hidden',
+    keywords: 'ruby faint hover tap never',
+    parent: 'hide-furigana'
   },
   {
     id: 'unknown-language',
@@ -899,101 +1024,22 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
       'What a book is taken for when it has no language tag and its text doesn’t show one, or when its language isn’t in the list above.',
     keywords: 'unknown language missing tag default'
   },
-  // Reader › Fonts
-  {
-    id: 'font-main',
-    section: 'reader-fonts',
-    title: 'Main font',
-    description: 'Used where the book asks for a serif (mincho) font, which is most of the text.',
-    keywords: 'font family group 1 serif mincho'
-  },
-  {
-    id: 'font-sans',
-    section: 'reader-fonts',
-    title: 'Sans-serif font',
-    description: 'Used where the book asks for a sans-serif (gothic) font.',
-    keywords: 'font family group 2 gothic'
-  },
   {
     id: 'custom-fonts',
-    section: 'reader-fonts',
+    section: 'reader-languages',
     title: 'Custom fonts',
     description:
-      'Add a font file or a Google font once on the library server; every device gets it and keeps it for reading offline. Each device picks its own fonts above.',
+      'Add a font file or a Google font once on the library server; every device gets it and keeps it for reading offline. Then pick it as a language’s font above.',
     keywords: 'google fonts upload manage'
   },
-  // Reader › Text layout
-  {
-    id: 'justify',
-    section: 'reader-text',
-    title: 'Justify text',
-    description: 'Lines end flush with both edges of the text.',
-    keywords: 'justification'
-  },
-  {
-    id: 'pretty-wrap',
-    section: 'reader-text',
-    title: 'Balanced line breaks',
-    description: 'Avoids a very short last line in a paragraph, where the browser supports it.',
-    keywords: 'pretty text wrap'
-  },
-  {
-    id: 'prioritize-styles',
-    section: 'reader-text',
-    title: 'Use my layout over the book’s',
-    description:
-      'Makes your margins and justification win when the book’s own styles set them differently.',
-    keywords: 'prioritize reader styles important'
-  },
-  {
-    id: 'paragraph-spacing',
-    section: 'reader-text',
-    title: 'Paragraph spacing',
-    description: 'Auto keeps the book’s spacing; Manual adds your own around each paragraph.',
-    keywords: 'margin mode'
-  },
-  {
-    id: 'paragraph-margins',
-    section: 'reader-text',
-    title: 'Space around paragraphs',
-    description: 'In rem (the size of one character).',
-    keywords: 'paragraph margins',
-    parent: 'paragraph-spacing'
-  },
-  {
-    id: 'page-columns',
-    section: 'reader-text',
-    title: 'Columns',
-    description: 'How many columns of text a page shows.',
-    keywords: 'page columns'
-  },
+  // Reader › Turning pages
   {
     id: 'avoid-page-break',
-    section: 'reader-text',
+    section: 'reader-pages',
     title: 'Keep words and sentences on one page',
     description: 'Moves a word or sentence to the next page instead of splitting it across two.',
     keywords: 'avoid page break'
   },
-  {
-    id: 'font-kerning',
-    section: 'reader-text',
-    title: 'Font kerning',
-    description:
-      'Can balance the spacing of vertical text better, if the font and browser support it.'
-  },
-  {
-    id: 'font-vpal',
-    section: 'reader-text',
-    title: 'Proportional spacing (VPAL)',
-    description: 'Can give vertical text more natural spacing, if the font and browser support it.'
-  },
-  {
-    id: 'text-orientation',
-    section: 'reader-text',
-    title: 'Latin letters and numbers',
-    keywords: 'text orientation upright mixed sideways'
-  },
-  // Reader › Turning pages
   {
     id: 'tap-to-flip',
     section: 'reader-pages',
@@ -1334,7 +1380,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'data-device',
     title: 'Copy settings from another device',
     description:
-      'Brings over all of another device’s own settings in one step, for example when this device starts using a new address.'
+      'Pick a device, then what to copy: the settings of one language’s books, the theme, or everything.'
   },
   {
     id: 'export-data',

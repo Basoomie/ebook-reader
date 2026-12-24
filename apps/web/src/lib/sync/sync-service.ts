@@ -172,9 +172,7 @@ import { recordStatistics, STAT_DAY_KIND } from '$lib/sync/record-statistics';
 import { applyGlobalSettingValue } from '$lib/sync/settings-apply';
 import {
   allDeviceSettingKeys,
-  otherDevicesAppearance,
   otherDevicesSettings,
-  type DeviceAppearance,
   type DeviceSettings
 } from '$lib/sync/copy-device-settings';
 import type { TextAnchor } from '$lib/notes/anchor';
@@ -1306,21 +1304,7 @@ export function notesApi() {
 export type NotesApi = ReturnType<typeof notesApi>;
 
 /**
- * WP10e: other devices' appearance settings from the local mirror (works offline), for
- * "Copy from another device". Never throws: an unavailable mirror is an empty list.
- */
-export async function listOtherDevicesAppearance(): Promise<DeviceAppearance[]> {
-  try {
-    const { engine, records, names } = await otherDevicesSettingRecords();
-    return otherDevicesAppearance(records, engine.deviceId, names);
-  } catch (error) {
-    warn(`Copy settings: ${(error as Error)?.message ?? error}`);
-    return [];
-  }
-}
-
-/**
- * "Copy settings from another device" (Settings > Data): every other device's own settings
+ * "Copy from another device" (Settings › Data and the Aa panel): every other device's own settings
  * from the local mirror (works offline), newest first. `updatedAt` is turned into this
  * device's clock. Never throws: an unavailable mirror is an empty list.
  */

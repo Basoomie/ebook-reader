@@ -4,7 +4,7 @@
  * All rights reserved.
  */
 
-import { unitOfLanguage, wordRatio, type CountUnit } from './count-unit';
+import { isTextless, unitOfLanguage, wordRatio, type CountUnit } from './count-unit';
 
 /**
  * English library part G: the books this device knows count in words, by book id, with their
@@ -88,26 +88,43 @@ export function sameUnitAs(bookId: string | null | undefined): (other: string) =
 }
 
 /**
- * The reader's figures in words for the open book, or null to show characters: the catalog's
- * unit as this device last saw it, else the stored book's own language tag (Q14c). The ratio is
- * the stored book's own words ÷ characters when it has them (the same import), else the
- * catalog's. A stored book in a word language is noted, so its reading joins the word speed.
+ * The reader's figures in words for the open book, or null to show characters. The unit is that
+ * of `language`, the language the reader opened the book with, and is noted, so the book's
+ * reading joins the right speed. The ratio is the stored book's own words ÷ characters when it
+ * has them (the same import), else the catalog's as this device last saw it; without either the
+ * book shows characters until its words are counted (needsWords).
  */
 export function readerWordsOf(
-  book: { words?: number; characters?: number; language?: string } | null | undefined,
+  book: { words?: number; characters?: number } | null | undefined,
   bookId: string | null | undefined,
+  language: string | undefined,
   languages: readonly string[],
   chars: number
 ): { ratio: number; total: number } | null {
-  const own = book ? wordRatio(book.words, book.characters) : null;
-  const known = wordRatioOf(bookId);
-  if (known === null) {
-    if (!book || own === null || unitOfLanguage(book.language ?? 'ja', languages) !== 'words') {
-      return null;
-    }
-    noteBookUnit(bookId, 'words', book.words, book.characters);
+  if (!language) return null;
+  if (isTextless(book?.characters) || unitOfLanguage(language, languages) === 'chars') {
+    noteBookUnit(bookId, 'chars', null, null);
+    return null;
   }
-  const ratio = own ?? (known as number);
+  const own = book ? wordRatio(book.words, book.characters) : null;
+  if (own !== null) noteBookUnit(bookId, 'words', book?.words, book?.characters);
+  const ratio = own ?? wordRatioOf(bookId);
+  if (ratio === null) return null;
   const total = book?.words ?? Math.round(Math.max(0, chars) * ratio);
   return { ratio, total };
+}
+
+/** Whether the open book counts in words but the copy on this device has no word count yet. */
+export function needsWords(
+  book: { words?: number; characters?: number } | null | undefined,
+  language: string | undefined,
+  languages: readonly string[]
+): boolean {
+  return (
+    !!book?.characters &&
+    !isTextless(book.characters) &&
+    typeof book.words !== 'number' &&
+    !!language &&
+    unitOfLanguage(language, languages) === 'words'
+  );
 }

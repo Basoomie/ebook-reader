@@ -27,6 +27,7 @@ import {
   SRT,
 } from './helpers/worker-env';
 import type { IndexerEnv } from './helpers/indexer-env';
+import { until } from './helpers/wait';
 
 const envs: IndexerEnv[] = [];
 const services: AudioScanService[] = [];
@@ -71,6 +72,203 @@ describe('pure parts', () => {
     for (const n of subtitleNameCandidates('あ'.repeat(200), id)) {
       expect(Buffer.byteLength(n)).toBeLessThanOrEqual(250);
     }
+  });
+});
+
+describe('a book in another language (audiobook-languages.md 4g)', () => {
+  type BookText = NonNullable<ConstructorParameters<typeof SubtitleJobService>[0]['bookText']>;
+  const put: BookText['put'] = async ({ text, srt }) => ({
+    srt: srt.replace('テスト', text),
+    lines: 2,
+    inBook: 1,
+  });
+  const make = async (over: Partial<BookText>) => {
+    const t = await sharedJobEnv(
+      { envs, services },
+      {},
+      {
+        read: async () => ({ language: 'en', text: 'The book’s words.' }),
+        put,
+        importOptions: {},
+        file: (id) => `/books/${id}.epub`,
+        timeoutSeconds: 3600,
+        ...over,
+      },
+    );
+    const id = await linkedAndQueued(t);
+    return { t, id };
+  };
+  const english = async (over: Partial<BookText> = {}) => {
+    const made = await make(over);
+    const { t } = made;
+    t.e.db.prepare(`UPDATE books SET languages = '["eng"]' WHERE id = ?`).run(t.bookId(HITSUJI));
+    return made;
+  };
+  /** The first call starts reading the book; nothing is handed out until it is read. */
+  const claimed = async (t: Env) => {
+    expect(await t.claim()).toBeNull();
+    await until('the book to be read', () => t.jobs['reading'] === null);
+    return t.claim();
+  };
+  const savedText = async (t: Env) =>
+    fs.readFileSync(path.join(t.root, (await t.latest(HITSUJI)).outputRelPath), 'utf8');
+
+  it('is recognised in its language and gets the words of the book, read once', async () => {
+    let reads = 0;
+    const { t, id } = await english({
+      read: async () => {
+        reads += 1;
+        return { language: 'en', text: 'The book’s words.' };
+      },
+    });
+    expect(await claimed(t)).toMatchObject({ id, language: 'en' });
+    const res = await t.upload(id, SRT);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await t.latest(HITSUJI)).toMatchObject({ state: 'done', linked: true });
+    expect(await savedText(t)).toBe(SRT.replace('テスト', 'The book’s words.'));
+    expect(reads).toBe(1);
+  });
+
+  it('runs as every Japanese book does when the text proves the tag wrong', async () => {
+    const { t, id } = await english({ read: async () => ({ language: 'ja', text: 'x' }) });
+    expect(await claimed(t)).not.toHaveProperty('language');
+    await t.upload(id, SRT);
+    expect(await savedText(t)).toBe(SRT);
+  });
+
+  it('follows the tag when the text proves nothing (a short book)', async () => {
+    const { t } = await english({ read: async () => ({ language: null, text: 'x' }) });
+    expect(await claimed(t)).toMatchObject({ language: 'en' });
+  });
+
+  const mark = async (t: Env, language: string) => {
+    await request(t.app)
+      .post('/api/v1/devices/register')
+      .set(t.auth)
+      .send({ deviceId: '3f1c9a52-6d0e-4a7b-9b1e-2f7a5c8d9e10' });
+    const id = t.bookId(HITSUJI);
+    const res = await request(t.app)
+      .post('/api/v1/sync')
+      .set(t.auth)
+      .send({
+        changes: [
+          {
+            kind: 'book-language',
+            id,
+            bookId: id,
+            updatedAt: Date.now(),
+            deletedAt: null,
+            data: { language },
+          },
+        ],
+      });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  };
+
+  it('follows the user’s mark over the tag and the text', async () => {
+    let reads = 0;
+    const read = async () => {
+      reads += 1;
+      return { language: 'ja', text: 'x' };
+    };
+    const { t } = await make({ read });
+    await mark(t, 'en');
+    expect(await t.claim()).toMatchObject({ language: 'en' });
+    const other = await english({ read });
+    await mark(other.t, 'ja');
+    expect(await other.t.claim()).not.toHaveProperty('language');
+    expect(reads).toBe(0);
+  });
+
+  it('refuses a language that was not measured, by name, before and after queuing', async () => {
+    const { t } = await make({ read: async () => ({ language: null, text: 'x' }) });
+    t.e.db.prepare(`UPDATE books SET languages = '["fra"]'`).run();
+    expect(await claimed(t)).toBeNull();
+    expect((await t.latest(HITSUJI)).error).toContain('French');
+    const res = await t.queue(HITSUJI);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('language_not_supported');
+    expect(res.body.error.message).toContain('French');
+  });
+
+  it('is never handed to a PC program that would run it as Japanese', async () => {
+    const { t } = await english();
+    const version = (v: string) =>
+      t.e.db.prepare('UPDATE worker_status SET worker_version = ? WHERE id = 1').run(v);
+    await claimed(t); // the PC was seen
+    t.e.db.prepare(`UPDATE worker_jobs SET state = 'failed'`).run();
+    version('1.5.4');
+    const res = await t.queue(HITSUJI, { force: true });
+    expect(res.body.error.code).toBe('pc_too_old');
+    t.e.db.prepare(`UPDATE worker_jobs SET state = 'queued'`).run();
+    expect(await t.claim()).toBeNull();
+    version('1.6.0');
+    expect(await t.claim()).toMatchObject({ language: 'en' });
+  });
+
+  it('makes the subtitle folder nobody set, beside the audio folder, and scans it', async () => {
+    const { t, id } = await english();
+    updateLibrary(t.e.db, t.libId, { subtitleDir: null });
+    fs.renameSync(path.join(t.root, 'japanese-srt'), path.join(t.root, 'elsewhere'));
+    await claimed(t);
+    expect((await t.upload(id, SRT)).status).toBe(200);
+    expect((await t.latest(HITSUJI)).outputRelPath).toMatch(/^japanese-srt\/_generated\//);
+    expect(await t.latest(HITSUJI)).toMatchObject({ state: 'done', linked: true });
+  });
+
+  it('fails with the reason when the book cannot be read, and never runs as Japanese', async () => {
+    const { t } = await english({
+      read: async () => {
+        throw new Error('Reading the book took longer than 60 s');
+      },
+    });
+    expect(await claimed(t)).toBeNull();
+    expect(await t.latest(HITSUJI)).toMatchObject({
+      state: 'failed',
+      error: 'Reading the book took longer than 60 s',
+    });
+  });
+
+  it('saves the subtitles as heard when the words cannot be put in', async () => {
+    const { t, id } = await english({
+      put: async () => {
+        throw new Error('stopped');
+      },
+    });
+    await claimed(t);
+    expect((await t.upload(id, SRT)).status).toBe(200);
+    expect(await savedText(t)).toBe(SRT);
+    expect(t.logs.some((l) => l.includes('saved as heard'))).toBe(true);
+  });
+
+  it('reads one book at a time', async () => {
+    const open: (() => void)[] = [];
+    const { t } = await english({
+      read: () => new Promise((resolve) => open.push(() => resolve({ language: 'en', text: 'x' }))),
+    });
+    await t.linkAudio(SPY, 'japanese/_Unknown/スパイ教室/Vol 2 - スパイ教室02 《愛娘》のグレーテ');
+    expect((await t.queue(SPY, { force: true })).status).toBe(202);
+    t.e.db.prepare(`UPDATE books SET languages = '["eng"]'`).run();
+    await t.claim();
+    await t.claim();
+    expect(open).toHaveLength(1);
+    open[0]();
+    await until('the book to be read', () => t.jobs['reading'] === null);
+    expect(await t.claim()).toMatchObject({ language: 'en' });
+  });
+
+  it('never reads a book that is not tagged so', async () => {
+    let reads = 0;
+    const { t, id } = await make({
+      read: async () => {
+        reads += 1;
+        return { language: 'en', text: 'x' };
+      },
+    });
+    expect(await t.claim()).not.toHaveProperty('language');
+    await t.upload(id, SRT);
+    expect(await savedText(t)).toBe(SRT);
+    expect(reads).toBe(0);
   });
 });
 
@@ -133,9 +331,9 @@ describe('queuing', () => {
     res = await t.queue(SPY, { force: true });
     expect(res.body.error.code).toBe('busy');
 
-    // No subtitle folder for the library.
+    // A subtitle folder nobody set is made beside the audio folder; without either: refused.
     expect((await t.linkAudio(HITSUJI, HITSUJI_FOLDER)).status).toBe(200);
-    updateLibrary(t.e.db, t.libId, { subtitleDir: null });
+    updateLibrary(t.e.db, t.libId, { subtitleDir: null, audioDir: null });
     res = await t.queue(HITSUJI);
     expect(res.body.error.code).toBe('no_subtitle_dir');
     // Unknown book.
@@ -171,6 +369,8 @@ describe('a job from start to finish', () => {
     });
     expect(job.audioSize).toBeGreaterThan(0);
     expect(job.audioSeconds).toBe(30_000); // the indexed length (whole-job progress)
+    // A Japanese book (or one with no language) gets the command as it always was.
+    expect(job).not.toHaveProperty('language');
     expect(await t.claim()).toBeNull(); // one at a time
     const s = await t.status();
     expect(s.online).toBe(true);

@@ -33,6 +33,10 @@ export interface OpenedLanguageDeps {
   bookId(localId: number, title: string): Promise<string | null>;
   /** Calibre's languages of the book as this device last heard them; undefined when it hasn't. */
   calibreLanguages(localId: number): Promise<readonly string[] | undefined>;
+  /** The user's mark from the synced records; undefined when the book was never marked. */
+  mark(bookId: string): Promise<string | null | undefined>;
+  /** Makes a mark kept on this device a synced one. */
+  saveMark(bookId: string, language: string): Promise<void>;
   /** "Show with" from the synced records. */
   showWith(bookId: string): Promise<string | null>;
   /** The setting "Books with no known language". */
@@ -76,7 +80,15 @@ export async function openedLanguage(
     ? await or('show with', () => deps.showWith(bookId), null)
     : (note?.showWith ?? null);
 
+  let mark = bookId ? await or('the mark', () => deps.mark(bookId), undefined) : note?.mark;
+  if (bookId && mark === undefined && note?.mark) {
+    // Marked before the server knew the book.
+    const { mark: kept } = note;
+    mark = kept;
+    await or('saving the mark', () => deps.saveMark(bookId, kept), undefined);
+  }
+
   const file = book.languageMissing ? undefined : book.language;
-  const decided = decideLanguage({ calibre, file, text, unknown: deps.unknown() });
+  const decided = decideLanguage({ mark, calibre, file, text, unknown: deps.unknown() });
   return { ...decided, lang: pageLang(decided.language, file), showWith, bookId };
 }

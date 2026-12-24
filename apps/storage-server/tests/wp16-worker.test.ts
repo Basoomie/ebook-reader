@@ -31,6 +31,7 @@ import {
 } from '../../gpu-worker/src/worker';
 import type { AudioScanService } from '../src/audio/scan-service';
 import type { WorkerConfig } from '../src/config';
+import { hangLimits } from './helpers/limits';
 import type { IndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { HITSUJI, HITSUJI_FOLDER, jobEnv, type JobEnv, SPY } from './helpers/worker-env';
@@ -105,6 +106,30 @@ describe('worker settings and helpers', () => {
       '-d',
       '/sync/book',
     ]);
+  });
+
+  it('only has a book in another language written down, within its memory limit', () => {
+    const base = {
+      jobId: 12,
+      jobDir: 'C:\\ttsu-worker\\work\\job-12',
+      cacheDir: 'C:\\Data\\Japanese\\Books\\SyncCache',
+      image: PINNED_IMAGE,
+    };
+    const japanese = subplzArgs(base);
+    expect(subplzArgs({ ...base, memoryGB: 6 })).toEqual(japanese);
+    const english = subplzArgs({ ...base, language: 'en', memoryGB: 6 });
+    expect(english.slice(-6)).toEqual([
+      PINNED_IMAGE,
+      'gen',
+      '-d',
+      '/sync/book',
+      '--language',
+      'en',
+    ]);
+    expect(english.join(' ')).toContain('--memory 6g --memory-swap 6g');
+    // Anything that is not a plain language code never reaches the command line.
+    expect(subplzArgs({ ...base, language: 'en --model large' })).toEqual(japanese);
+    expect(subplzArgs({ ...base, language: '' })).toEqual(japanese);
   });
 
   it('turns SubPlz lines into one progress for the whole run', () => {
@@ -190,7 +215,7 @@ async function workerEnv(
   process.env.FAKE_DOCKER_STATE = state;
   const workDir = path.join(makeTempDir('wp16-work'), 'work');
   const s: WorkerSettings = {
-    ...DEFAULTS,
+    ...hangLimits(DEFAULTS),
     serverUrl: `http://127.0.0.1:${port}`,
     token: t.worker.Authorization.slice('Bearer '.length),
     cacheDir: path.join(makeTempDir('wp16-cache'), 'Sync Cache 同期'),

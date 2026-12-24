@@ -14,7 +14,7 @@
  *
  *   node node_modules/ts-node/dist/bin.js --transpile-only scripts/pipeline-whole.ts run \
  *     --copy <dir with cleanup.db, ttsu.db, snap/<library>.db> --library <id> \
- *     --card links|series-links|rdb-series|wrong-volume|shared-ids|bookmeter-links \
+ *     --card links|series-links|rdb-series|wrong-volume|shared-ids|bookmeter-links|bookmeter-more \
  *     --fetch-cache <CACHE_DIR/cleanup, read only> --out <results.json>
  *   node node_modules/ts-node/dist/bin.js --transpile-only scripts/pipeline-whole.ts compare \
  *     --whole <results.json> --scoped <results.json> [--books <file: one uuid per line>]
@@ -26,6 +26,10 @@
  * this PC for the answers nobody fetched (stored in the local folder, never in the NAS's cache);
  * a request to any other site is marked failed, in the whole-library run and the daily one alike
  * (as when the site is down: those ids stay undecided in both, and the tool counts them).
+ *
+ * `bookmeter-more` (More Bookmeter matches, `run` only) also asks the models: here only their
+ * stored answers count. A question never answered is counted (`notAsked`, what a real look would
+ * pay for), marked failed and never sent: no key is read and no money is spent.
  */
 import Database from 'better-sqlite3';
 import fs from 'fs';
@@ -35,12 +39,17 @@ import path from 'path';
 import { SNAPSHOT_DIRNAME } from '../src/calibre/indexer';
 import { migrateCleanup } from '../src/cleanup/cleanup-db';
 import { compareResults, type StepResults } from '../src/cleanup/pipeline/compare';
+import { AiCore } from '../src/ai/core';
+import { AiRunner, type AiStepResult } from '../src/ai/runner';
+import type { AiStageSpec } from '../src/ai/types';
+import { CLEANUP_AI_SOURCE, cleanupFeatureOf } from '../src/cleanup/ai-features';
 import { RdbSeriesPass } from '../src/cleanup/rdb-series/pass';
 import { SeriesLinksPass } from '../src/cleanup/series-links/pass';
 import { getSettings } from '../src/cleanup/settings';
 import { SharedIdsPass } from '../src/cleanup/shared-ids/pass';
 import { Stage4Analysis } from '../src/cleanup/stage4/analysis';
 import { BookmeterListings } from '../src/cleanup/stage4/bookmeter-listing';
+import { BookmeterMore } from '../src/cleanup/stage4/bookmeter-more';
 import { LinkDiscovery } from '../src/cleanup/stage4/link-discovery';
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import { WrongVolumePass } from '../src/cleanup/wrong-volume/pass';
@@ -137,7 +146,60 @@ const CARDS: Record<
           .all(lib) as ({ u: string } & Row)[]
       ).map(({ u, ...row }) => ({ u, row })),
   },
+  'bookmeter-more': {
+    state: 'bookmeter_more_state',
+    rows: (db, lib) =>
+      (
+        db
+          .prepare(
+            `SELECT b.calibre_uuid AS u, b.calibre_id AS cid, b.state, b.source, b.failed_check,
+               b.hit_json AS hit, b.stores_json AS stores,
+               (SELECT c.new_json FROM proposed_changes c WHERE c.library_id = b.library_id
+                  AND c.calibre_uuid = b.calibre_uuid AND c.field = 'identifiers' AND c.state = 'proposed'
+                  AND c.analysis_id LIKE 'bookmeter-more:%') AS proposed,
+               (SELECT c.old_json FROM proposed_changes c WHERE c.library_id = b.library_id
+                  AND c.calibre_uuid = b.calibre_uuid AND c.field = 'identifiers' AND c.state = 'proposed'
+                  AND c.analysis_id LIKE 'bookmeter-more:%') AS old
+             FROM bookmeter_more_books b WHERE b.library_id = ?`,
+          )
+          .all(lib) as ({ u: string } & Row)[]
+      ).map(({ u, ...row }) => ({ u, row })),
+  },
 };
+
+/** Questions a real look would send (and pay for), per stage and model. */
+const notAsked: Record<string, number> = {};
+/** The models' stored answers only: a question never answered is counted and marked failed. */
+class StoredAnswersRunner extends AiRunner {
+  constructor(
+    private readonly rdb: Database.Database,
+    core: AiCore,
+  ) {
+    super({
+      db: rdb,
+      core,
+      source: CLEANUP_AI_SOURCE,
+      featureOf: cleanupFeatureOf,
+      modelFor: (task) => getSettings(rdb).models[task] ?? '',
+    });
+  }
+  override async step<E>(spec: AiStageSpec<E>, runId: string): Promise<AiStepResult> {
+    for (const r of this.rdb
+      .prepare(
+        `SELECT model, COUNT(*) AS n FROM ai_requests
+         WHERE stage = ? AND run_id = ? AND state IN ('queued', 'sent') GROUP BY model`,
+      )
+      .all(spec.stage, runId) as { model: string; n: number }[])
+      notAsked[`${spec.stage} ${r.model}`] = (notAsked[`${spec.stage} ${r.model}`] ?? 0) + r.n;
+    this.rdb
+      .prepare(
+        `UPDATE ai_requests SET state = 'failed', error = 'proof run: not asked'
+         WHERE stage = ? AND run_id = ? AND state IN ('queued', 'sent')`,
+      )
+      .run(spec.stage, runId);
+    return { pending: 0, wait: null, sent: 0, answered: 0 };
+  }
+}
 
 /** Reads stored answers from the local folder first, then the NAS's cache (read only). */
 class OverlayQueue extends FetchQueue {
@@ -186,6 +248,8 @@ async function pump(db: Database.Database, queue: FetchQueue, allowed: Set<strin
       `UPDATE fetch_requests SET state = 'failed', error = 'proof run: not asked', lease_token = NULL,
          finished_at = ?, updated_at = ? WHERE id = ?`,
     ).run(Date.now(), Date.now(), r.id);
+    // As the queue does when it gives up (More Bookmeter matches waits in its own table).
+    db.prepare('UPDATE bookmeter_more_waiters SET ready = 1 WHERE request_id = ?').run(r.id);
     notFetched[r.site] = (notFetched[r.site] ?? 0) + 1;
     moved = true;
   }
@@ -308,12 +372,19 @@ async function run() {
             ? new WrongVolumePass({ ...common, main, libraryId: lib, scoped: daily })
             : which === 'shared-ids'
               ? new SharedIdsPass({ ...common, main, libraryId: lib, scoped: daily })
-              : new BookmeterListings({
-                  ...common,
-                  targetLibrary: () => lib,
-                  referenceFile: () => null,
-                  scoped: daily,
-                })) as unknown as {
+              : which === 'bookmeter-more'
+                ? new BookmeterMore({
+                    ...common,
+                    runner: new StoredAnswersRunner(db, new AiCore({ db: main, dbDir: cacheDir })),
+                    targetLibrary: () => lib,
+                    referenceFile: () => null,
+                  })
+                : new BookmeterListings({
+                    ...common,
+                    targetLibrary: () => lib,
+                    referenceFile: () => null,
+                    scoped: daily,
+                  })) as unknown as {
       again(): void;
       setMode(m: 'analyse'): void;
       step(): Promise<string>;
@@ -349,6 +420,7 @@ async function run() {
       return;
     }
     if (daily) {
+      if (which === 'bookmeter-more') throw new Error('bookmeter-more: run only');
       await dailyRuns(db, queue, allowed, pass, which, lib, out);
       return;
     }
@@ -408,11 +480,12 @@ async function run() {
         'rdb-series': 'rdb-series',
         'wrong-volume': 'wrong-volume',
         'bookmeter-links': 'bookmeter-listing',
+        'bookmeter-more': 'bookmeter-more',
       }[which];
       const count = (sql: string) => (db.prepare(sql).get(lib) as { n: number }).n;
       const open = `SELECT COUNT(*) AS n FROM proposed_changes WHERE library_id = ? AND analysis_id LIKE '${prefix}:%' AND state IN ('proposed','queued')`;
       const emptyLook = ld.emptyLook();
-      const was = { approved: ld.approvedRules(), open: count(open) };
+      const was = { approved: ld.approvedRules?.(), open: count(open) };
       let refused: string | null = null;
       try {
         ld.setMode('on');
@@ -426,7 +499,7 @@ async function run() {
         mode: ld.state().mode,
         phase: ld.state().progress.phase,
         approvedBefore: was.approved,
-        approvedAfter: ld.approvedRules(),
+        approvedAfter: ld.approvedRules?.(),
         openBefore: was.open,
         openAfter: count(open),
         batches: (db.prepare('SELECT COUNT(*) AS n FROM batches').get() as { n: number }).n,
@@ -443,6 +516,8 @@ async function run() {
         thenOn,
         fetched,
         notFetched,
+        notAsked,
+        progress: which === 'bookmeter-more' ? after : undefined,
         groups: which === 'shared-ids' ? groupsOf(db, lib) : undefined,
         results,
       }),
@@ -455,6 +530,8 @@ async function run() {
       `${which} ${lib}: run ${after.run}, phase ${after.phase}, last step '${last}', ` +
         `${Math.round((Date.now() - t0) / 1000)} s; ${Object.keys(results).length} books with rows`,
     );
+    if (which === 'bookmeter-more')
+      say(`questions no model has answered (not sent here): ${JSON.stringify(notAsked)}`);
     if (!complete)
       say(
         `NOT COMPLETE: the card stopped at '${after.phase}' waiting for an answer nobody fetched. ` +

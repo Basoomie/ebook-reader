@@ -385,7 +385,8 @@ const USAGE = `Usage:
                                              one) that still stand; --apply proposes their repair once
   cli cleanup data-repair --library <id> --key jl <list.tsv> [--run 1] [--propose]
                                              Wrong values in Calibre from a reviewed list (lib id
-                                             title key value new proof): a dry run, or --propose
+                                             title key value new proof): a dry run, or --propose;
+                                             keys sort/author_sort put back a lost sort reading
   cli cleanup resume 3                       Resume stage 3's failed analysis at the step that failed
                                              (keeps the books read and the pairs measured)
   cli cleanup audio-dryrun --stage 0|1|2 --out <folder>
@@ -1180,7 +1181,12 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         );
         let plans: import('./cleanup/data-repair').RepairPlan[];
         try {
-          const book = snap.prepare('SELECT id, uuid FROM books WHERE id = ?');
+          const book = snap.prepare(
+            'SELECT id, uuid, title, sort, author_sort FROM books WHERE id = ?',
+          );
+          const names = snap.prepare(
+            'SELECT a.name FROM books_authors_link l JOIN authors a ON a.id = l.author WHERE l.book = ? ORDER BY l.id',
+          );
           const ids = snap.prepare('SELECT type, val FROM identifiers WHERE book = ?');
           const pub = snap.prepare(
             'SELECT p.name FROM publishers p JOIN books_publishers_link l ON l.publisher = p.id WHERE l.book = ?',
@@ -1191,7 +1197,15 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
             libraryId,
             items,
             (id) => {
-              const b = book.get(id) as { id: number; uuid: string } | undefined;
+              const b = book.get(id) as
+                | {
+                    id: number;
+                    uuid: string;
+                    title: string;
+                    sort: string | null;
+                    author_sort: string | null;
+                  }
+                | undefined;
               if (!b) return null;
               const idents: Record<string, string> = {};
               for (const r of ids.all(id) as { type: string; val: string }[])
@@ -1202,6 +1216,10 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
                 identifiers: idents,
                 publisher: (pub.get(id) as { name: string } | undefined)?.name ?? null,
                 epub: epub.get(id) !== undefined,
+                title: b.title,
+                titleSort: b.sort,
+                authors: (names.all(id) as { name: string }[]).map((r) => r.name),
+                authorSort: b.author_sort,
               };
             },
             aid,

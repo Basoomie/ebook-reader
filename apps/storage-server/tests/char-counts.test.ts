@@ -269,6 +269,29 @@ describe('character counts', () => {
     expect(await apiBook(e, 'Bad')).toMatchObject({ charCount: 77, charCountStatus: 'counted' });
   });
 
+  it('keeps a count when reading the book again for its language fails', async () => {
+    const { e, lib, ids } = await indexed(
+      [{ title: 'Good', epub: Buffer.from('12') }],
+      {},
+      fakeCounter(),
+    );
+    await poll(e);
+    const id = bookId(e, 'Good');
+    // As the update leaves an English book counted before: its text not read for its language.
+    const unread = () =>
+      e.db.prepare('UPDATE char_counts SET text_language = NULL WHERE book_id = ?').run(id);
+    unread();
+    fs.writeFileSync(lib.epubFile(ids.get('Good')!), 'BAD');
+    await poll(e);
+    expect(await apiBook(e, 'Good')).toMatchObject({ charCount: 12, charCountStatus: 'counted' });
+    expect(getCountRecord(e.db, id)).toMatchObject({ status: 'ok', textLanguage: null });
+
+    // Not tried again on every poll.
+    fs.writeFileSync(lib.epubFile(ids.get('Good')!), '12');
+    await poll(e);
+    expect(getCountRecord(e.db, id)!.textLanguage).toBeNull();
+  });
+
   // 2026-11-28 live: the manga move re-binds a book's source to manga-library before that
   // library's index has its new folder, so the counter found no file at the old path; when the
   // index then gave the new path, the moved copy (made before the failure) was taken for "the
@@ -364,6 +387,49 @@ describe('character counts', () => {
       await restarted.stop();
     }
     expect(await apiBook(e, 'Stuck')).toMatchObject({ charCount: 12, charCountStatus: 'counted' });
+  });
+
+  it('counts again the picture-only books an older counter build failed, never one this build failed', async () => {
+    const { e, root } = await indexed(
+      [
+        { title: 'Old', epub: Buffer.from('12') },
+        { title: 'Now', epub: Buffer.from('123') },
+        { title: 'Other', epub: Buffer.from('1234') },
+      ],
+      {},
+      fakeCounter(),
+    );
+    await poll(e);
+    const fail = (title: string, error: string, build: string) =>
+      e.db
+        .prepare(
+          `UPDATE char_counts SET status = 'error', error_code = 'bad_epub', characters = NULL,
+             error = ?, build = ?, attempts = 1 WHERE book_id = ?`,
+        )
+        .run(error, build, bookId(e, title));
+    const spine = 'Unable to find valid body content while parsing EPUB';
+    fail('Old', spine, 'older-build');
+    fail('Now', spine, e.counts.counter.build);
+    fail('Other', 'item toc.xhtml not found', 'older-build');
+    for (const t of ['Old', 'Now', 'Other'])
+      e.db.prepare('UPDATE books SET char_count = NULL WHERE id = ?').run(bookId(e, t));
+
+    const restarted = new CharCountService({
+      db: e.db,
+      calibreDir: root.dir,
+      config: { ...e.counts['opts'].config, background: true },
+      counterFile: e.counts.counter.file,
+      log: () => {},
+    });
+    try {
+      restarted.wake();
+      await restarted.idle();
+    } finally {
+      await restarted.stop();
+    }
+    expect(await apiBook(e, 'Old')).toMatchObject({ charCount: 12, charCountStatus: 'counted' });
+    expect((await apiBook(e, 'Now')).charCountStatus).toBe('error');
+    expect((await apiBook(e, 'Other')).charCountStatus).toBe('error');
   });
 
   it('replaces a counter that hangs or crashes and carries on with the next book', async () => {

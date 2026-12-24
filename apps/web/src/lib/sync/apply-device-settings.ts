@@ -32,6 +32,22 @@ export interface RawSettingStorage {
   removeItem(key: string): void;
 }
 
+const plain = (value: unknown) => JSON.stringify(value instanceof Set ? [...value] : value);
+
+/** Whether this device reads the same from another device's stored string as it has now. */
+export function readsTheSame(
+  key: string,
+  raw: string | null,
+  storage: RawSettingStorage = localStorage
+): boolean {
+  if ((storage.getItem(key) ?? null) === raw) return true;
+  const [live] = liveStorageSettings(key);
+  return (
+    !!live &&
+    plain(live.subject.getValue()) === plain(raw ? live.mapFromString(raw) : live.defaultValue)
+  );
+}
+
 /**
  * "Copy settings from another device": applies another device's stored strings
  * (null = never set there) to this device's per-device settings, in registry order (the

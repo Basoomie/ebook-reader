@@ -2244,6 +2244,28 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
   },
   {
     version: 47,
+    name: "each book's own language (reading in several languages, step 7)",
+    // Words or characters follow the book's own language, no longer its library's
+    // (counts/book-languages.ts). char_counts.text_language: what the counted text proves ('ja',
+    // 'en', '' nothing, null not read yet). books.language: the decided language. The books that
+    // count in words now start with the language they were counted by, so none leaves words
+    // before its own text has been read; a book tagged Japanese
+    // is Japanese (66,493 of 67,000: in one go here, not a slice at a time while the
+    // server answers); every other book gets its own with the next pass.
+    sql: `
+      ALTER TABLE char_counts ADD COLUMN text_language TEXT;
+      ALTER TABLE books ADD COLUMN language TEXT;
+      UPDATE books SET language = (
+        SELECT lower(substr(l.language, 1, instr(replace(l.language, '_', '-') || '-', '-') - 1))
+          FROM libraries l WHERE l.id = books.library_id)
+       WHERE word_count IS NOT NULL;
+      UPDATE books SET language = 'ja'
+       WHERE word_count IS NULL AND json_valid(languages)
+         AND json_extract(languages, '$[0]') = 'jpn';
+    `,
+  },
+  {
+    version: 48,
     name: 'book page facts',
     // The picture reader, package 1 (2026-12-23, design picture-reader.md): what each book's EPUB
     // holds as pages, learned by a pass of its own after each index (src/pages/). Never the

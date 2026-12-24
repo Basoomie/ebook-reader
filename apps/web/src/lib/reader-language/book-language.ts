@@ -8,12 +8,12 @@ import { normalizeLangCode, shortLangCode } from '$lib/library/languages';
 
 /**
  * Which language a book is in (docs/design/reader-languages.md sections 3 and 14). The first
- * that answers wins: the tag, unless the text clearly contradicts it; the text alone; the
+ * that answers wins: the user's mark; the tag, unless the text clearly contradicts it; the text alone; the
  * setting "Books with no known language". The Calibre library a book is in is never looked at
  * (the user, 2026-12-22), and nothing is guessed.
  */
 
-export type LanguageSource = 'calibre' | 'file' | 'text' | 'setting';
+export type LanguageSource = 'mark' | 'calibre' | 'file' | 'text' | 'setting';
 
 export interface BookLanguage {
   /** Primary subtag, two letters when the language has them ('ja', 'en', 'grc'). */
@@ -24,6 +24,8 @@ export interface BookLanguage {
 }
 
 export interface LanguageFacts {
+  /** The language the user marked the book with (language-mark.ts). */
+  mark?: string | null;
   /** Calibre's languages of the book; [] when it has none, undefined when not known here. */
   calibre?: readonly string[];
   /** The EPUB's own tag; empty or undefined without one. */
@@ -52,6 +54,8 @@ function firstLanguage(tags: readonly string[]): string | null {
 }
 
 export function decideLanguage(facts: LanguageFacts): BookLanguage {
+  // Never overruled: the user said so.
+  if (facts.mark) return { language: facts.mark, from: 'mark' };
   // The file's own tag speaks only for a book whose Calibre record isn't known.
   const from = facts.calibre ? 'calibre' : 'file';
   const tag = facts.calibre ? firstLanguage(facts.calibre) : tagLanguage(facts.file);

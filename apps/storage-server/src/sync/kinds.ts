@@ -1776,6 +1776,11 @@ export const DEFAULT_KINDS: KindRegistry = {
   }),
   // Picture reader: the book's own switch, "This book opens in".
   'book-reader': perBookKind('reader', (v) => oneOf(v, BOOK_READERS, 'reader')),
+  // Reading in several languages: the language the user marked the book with, null = none.
+  'book-language': perBookKind('language', (v) => {
+    if (v === null || (typeof v === 'string' && /^[a-z]{2,3}$/.test(v))) return v;
+    throw new RecordError('invalid_data', 'language must be a language code or null');
+  }),
   'read-through': readThroughKind,
   'tag-blur': tagBlurKind,
   'blur-rule': blurRuleKind,

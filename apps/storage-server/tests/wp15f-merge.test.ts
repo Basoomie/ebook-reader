@@ -30,6 +30,7 @@ import { looksLikeCopies } from '../src/audio/match';
 import type { AudioScanService } from '../src/audio/scan-service';
 import { type AudioMergeConfig, DEFAULT_AUDIO_MERGE } from '../src/config';
 import { createToken } from '../src/db/tokens';
+import { hangLimits } from './helpers/limits';
 import { audioEnv, treeDiff, treeHashes, write } from './helpers/audio-fixtures';
 import type { IndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
@@ -583,7 +584,7 @@ async function mergeEnv({
   const workdir = new MergeWorkdir(cache, root);
   // The service reads this object's values when it uses them: a test may change one mid-merge.
   const mergeConfig: AudioMergeConfig = {
-    ...DEFAULT_AUDIO_MERGE,
+    ...hangLimits(DEFAULT_AUDIO_MERGE),
     minFreeMb: 0,
     stallMinutes: 60,
     ...(fake ? { ffmpegPath: process.execPath } : {}),
@@ -1164,7 +1165,7 @@ describe.skipIf(!HAS_FFMPEG)('a merge that goes wrong leaves nothing behind', ()
       scan: t.service,
       writer: new AudioWriter({ db: t.e.db, root: t.root, log: () => undefined }),
       workdir: t.workdir,
-      config: { ...DEFAULT_AUDIO_MERGE, minFreeMb: 0 },
+      config: { ...hangLimits(DEFAULT_AUDIO_MERGE), minFreeMb: 0 },
       log: () => undefined,
     });
     mergeServices.push(restarted);

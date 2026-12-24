@@ -130,11 +130,16 @@
     enableFontVPAL$,
     verticalTextOrientation$,
     bookLook$,
-    lookOfLanguage,
+    lookOfBook,
     useLook
   } from '$lib/reader-language/book-look';
   import { languageLabel } from '$lib/reader-language/language-looks';
-  import { openBookLanguage, saveShowWith } from '$lib/reader-language/open-book-language';
+  import { pageLang } from '$lib/reader-language/book-language';
+  import {
+    openBookLanguage,
+    saveLanguageMark,
+    saveShowWith
+  } from '$lib/reader-language/open-book-language';
   import type { OpenedLanguage } from '$lib/reader-language/opened-language';
   import BookLanguageDialog from '$lib/components/book-reader/book-language-dialog.svelte';
   import HighlightBar from '$lib/components/book-reader/highlight-bar.svelte';
@@ -298,7 +303,8 @@
   import { leavingForgetsLastBook } from '$lib/home/open-target';
   import { formatTimeLeft, secondsLeft, speedEstimate } from '$lib/stats/time-left';
   import { charsToWords, wordCountLanguages$ } from '$lib/library/count-unit';
-  import { readerWordsOf, sameUnitAs } from '$lib/library/word-books';
+  import { countWordsOf } from '$lib/library/device-word-counts';
+  import { needsWords, readerWordsOf, sameUnitAs } from '$lib/library/word-books';
   import OnTrackDot from '$lib/components/book-reader/on-track-dot.svelte';
   import {
     goalTrackLine,
@@ -486,11 +492,34 @@
   /** WP8a: the open book's catalog id (only catalog books have a status), once known. */
   let stateBookId: string | null = null;
   /**
-   * English library part G: this book's words when it counts in words (its library's unit as
-   * this device last saw it, else its own language tag), with words ÷ characters (Q14b). Places
-   * stay in characters; only the figures shown change.
+   * English library part G: this book's words when its language (as the reader opened it, or as
+   * you marked it since) counts in words, with words ÷ characters (Q14b). Places stay in
+   * characters; only the figures shown change.
    */
-  $: readerWords = readerWordsOf($rawBookData$, stateBookId, $wordCountLanguages$, bookCharCount);
+  $: readerWords = readerWordsOf(
+    countedBook,
+    bookLanguage?.bookId ?? stateBookId,
+    bookLanguage?.language,
+    $wordCountLanguages$,
+    bookCharCount
+  );
+  /** The words of a book whose copy had none, counted as it was opened or marked. */
+  let countedWords: { id: number; words: number } | undefined;
+  $: countedBook =
+    $rawBookData$ && countedWords?.id === $rawBookData$.id
+      ? { ...$rawBookData$, words: countedWords.words }
+      : $rawBookData$;
+  $: if (
+    $rawBookData$ &&
+    countedWords?.id !== $rawBookData$.id &&
+    needsWords($rawBookData$, bookLanguage?.language, $wordCountLanguages$)
+  ) {
+    void countWords($rawBookData$.id);
+  }
+  async function countWords(id: number) {
+    const words = await countWordsOf(id);
+    if (words !== undefined && $rawBookData$?.id === id) countedWords = { id, words };
+  }
   let startOverNotice = '';
   /** WP11c: one line after opening at a highlight that couldn't be placed (tap to close). */
   let openNotice = '';
@@ -630,7 +659,7 @@
 
         // The look settings of the book's language, before anything of it is shown.
         bookLanguage = await openedLanguage;
-        useLook(lookOfLanguage(bookLanguage.showWith ?? bookLanguage.language));
+        useLook(lookOfBook(bookLanguage));
         document.documentElement.lang = bookLanguage.lang;
         layOutForBook();
       } catch (error: any) {
@@ -1574,12 +1603,22 @@
         props: {
           title: book.title,
           opened: bookLanguage,
+          onMark: async (language: string) => {
+            if (!bookLanguage) throw new Error('The book was closed');
+            await saveLanguageMark({ localId: book.id, bookId: bookLanguage.bookId }, language);
+            const file = book.languageMissing ? undefined : book.language;
+            const { overruled: _, ...before } = bookLanguage;
+            bookLanguage = { ...before, language, from: 'mark', lang: pageLang(language, file) };
+            document.documentElement.lang = bookLanguage.lang;
+            useLook(lookOfBook(bookLanguage));
+            return bookLanguage;
+          },
           onShowWith: async (language: string | null) => {
             if (!bookLanguage) return;
             await saveShowWith({ localId: book.id, bookId: bookLanguage.bookId }, language);
             bookLanguage = { ...bookLanguage, showWith: language };
             // The reader reopens in place with the other settings, as when one is changed.
-            useLook(lookOfLanguage(language ?? bookLanguage.language));
+            useLook(lookOfBook(bookLanguage));
           }
         }
       }

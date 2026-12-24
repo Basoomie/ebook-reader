@@ -18,6 +18,8 @@
   /** What to name as set; none for a note beside the one setting it is about. */
   export let keys: ThemeLookKey[] = [];
   export let existingThemes: ToggleOption<string>[];
+  /** The language it is about: the theme's window opens on it. */
+  export let language = '';
 
   const NAMES: Record<ThemeLookKey, string> = {
     fontFamilyGroupOne: 'font',
@@ -30,7 +32,7 @@
       {
         component: SettingsCustomTheme,
         // Above the Appearance panel (z 55).
-        props: { selectedTheme: theme, existingThemes, zIndex: 60 }
+        props: { selectedTheme: theme, existingThemes, language, zIndex: 60 }
       }
     ]);
   }

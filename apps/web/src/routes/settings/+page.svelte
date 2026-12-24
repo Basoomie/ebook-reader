@@ -3,6 +3,7 @@
   import { tap } from 'rxjs';
   import SettingsSearch from '$lib/components/settings/settings-search.svelte';
   import { sectionDomId, settingDomId } from '$lib/settings/settings-catalog';
+  import { pickedLanguage$, showLanguageRow } from '$lib/reader-language/language-section';
   import { resultFromHash, type SettingsSearchResult } from '$lib/settings/settings-search';
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/stores';
@@ -22,28 +23,14 @@
     confirmClose$,
     customReadingPointEnabled$,
     disableWheelNavigation$,
-    enableFontVPAL$,
     enableReaderWakeLock$,
     enableTapEdgeToFlip$,
-    enableTextJustification$,
-    enableTextWrapPretty$,
-    enableVerticalFontKerning$,
-    firstDimensionMargin$,
-    fontFamilyGroupOne$,
-    fontFamilyGroupTwo$,
-    fontSize$,
-    furiganaStyle$,
-    hideFurigana$,
     hideSpoilerImage$,
     importHTMLFixMode$,
-    lineHeight$,
     manualBookmark$,
     openTrackerOnCompletion$,
-    pageColumns$,
     pauseTrackerOnCustomPointChange$,
-    prioritizeReaderStyles$,
     restrictImportFixToAnchor$,
-    secondDimensionMaxValue$,
     selectionToBookmarkEnabled$,
     showCharacterCounter$,
     showPercentage$,
@@ -58,9 +45,6 @@
     jumpHistoryLimit$,
     highlightRefindChars$,
     highlightBarAnySelection$,
-    textIndentation$,
-    textMarginMode$,
-    textMarginValue$,
     theme$,
     trackerAutoPause$,
     trackerBackwardSkipThreshold$,
@@ -70,9 +54,6 @@
     trackerLongPressTime$,
     trackerPopupDetection$,
     trackerSkipThresholdAction$,
-    verticalTextOrientation$,
-    viewMode$,
-    writingMode$,
     hideSpoilerImageMode$
   } from '$lib/data/store';
   import { mergeEntries } from '$lib/components/merged-header-icon/merged-entries';
@@ -162,6 +143,9 @@
     if (result.tab !== activeSettings) {
       jumpingToResult = true;
       activeSettings = result.tab;
+    }
+    if (result.kind === 'setting' && result.section.id === 'reader-languages') {
+      showLanguageRow(result.id, $pickedLanguage$);
     }
     await tick();
     const ids =
@@ -347,26 +331,13 @@
         {activeSettings}
         {storageQuota}
         bind:selectedTheme={$theme$}
-        bind:fontFamilyGroupOne={$fontFamilyGroupOne$}
-        bind:fontFamilyGroupTwo={$fontFamilyGroupTwo$}
-        bind:textMarginValue={$textMarginValue$}
         bind:blurImage={$hideSpoilerImage$}
         bind:blurImageMode={$hideSpoilerImageMode$}
-        bind:furiganaStyle={$furiganaStyle$}
-        bind:writingMode={$writingMode$}
-        bind:enableFontKerning={$enableVerticalFontKerning$}
-        bind:enableFontVPAL={$enableFontVPAL$}
-        bind:verticalTextOrientation={$verticalTextOrientation$}
-        bind:prioritizeReaderStyles={$prioritizeReaderStyles$}
-        bind:enableTextJustification={$enableTextJustification$}
-        bind:enableTextWrapPretty={$enableTextWrapPretty$}
-        bind:textMarginMode={$textMarginMode$}
         bind:enableReaderWakeLock={$enableReaderWakeLock$}
         bind:showCharacterCounter={$showCharacterCounter$}
         bind:showPercentage={$showPercentage$}
         bind:showFooterChapterCharacterCounter={$showFooterChapterCharacterCounter$}
         bind:showFooterChapterPercentage={$showFooterChapterPercentage$}
-        bind:viewMode={$viewMode$}
         bind:swipeThreshold={$swipeThreshold$}
         bind:mouseDragPageTurn={$mouseDragPageTurn$}
         bind:mouseDragThreshold={$mouseDragThreshold$}
@@ -380,7 +351,6 @@
         bind:customReadingPointEnabled={$customReadingPointEnabled$}
         bind:selectionToBookmarkEnabled={$selectionToBookmarkEnabled$}
         bind:enableTapEdgeToFlip={$enableTapEdgeToFlip$}
-        bind:pageColumns={$pageColumns$}
         bind:persistentStorage={$persistentStorage$}
         bind:confirmClose={$confirmClose$}
         bind:manualBookmark={$manualBookmark$}

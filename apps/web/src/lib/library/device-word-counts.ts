@@ -11,7 +11,7 @@ import { unitOfLanguage, wordCountLanguages$ } from './count-unit';
 
 /**
  * English library part G (the user's answer of 2026-12-03): books stored on this device whose
- * own language counts in words get their word count once, from the stored text, in the
+ * own language tag counts in words get their word count once, from the stored text, in the
  * background. Never while a book is open in the reader (the pass waits), one book per idle
  * moment, and a failure only leaves that book without words (it shows "Counting…").
  */
@@ -55,6 +55,34 @@ export function needsWordCount(
   );
 }
 
+/**
+ * One stored book's words, counted in an idle moment and kept with it; undefined when they can't
+ * be counted. The reader asks for the open book when its language counts in words and its copy
+ * has no word count (its own tag says another language, or it was marked). Never rejects.
+ */
+export async function countWordsOf(id: number): Promise<number | undefined> {
+  await idle();
+  try {
+    const db = await database.db;
+    const book = await db.get('data', id);
+    if (!book || typeof book.words === 'number') return book?.words;
+    // A book without text (a picture book's entry) has no words to count.
+    if (!book.elementHtml) return undefined;
+    const words = countHtmlWords(book.elementHtml, document);
+    // Read again inside the write so a change made meanwhile is kept.
+    const tx = db.transaction('data', 'readwrite');
+    const current = await tx.store.get(id);
+    if (current && typeof current.words !== 'number') {
+      await tx.store.put({ ...current, words });
+    }
+    await tx.done;
+    return words;
+  } catch (error) {
+    logger.warn(`Word counts: book ${id} not counted: ${(error as Error)?.message ?? error}`);
+    return undefined;
+  }
+}
+
 /** Counts the words of the stored books that need them. Safe to call more than once. */
 export async function fillDeviceWordCounts(): Promise<void> {
   if (running || typeof document === 'undefined') return;
@@ -74,21 +102,7 @@ export async function fillDeviceWordCounts(): Promise<void> {
     }
     for (const id of todo) {
       await outsideReader();
-      await idle();
-      try {
-        const book = await db.get('data', id);
-        if (!book || !needsWordCount(book, languages)) continue;
-        const words = countHtmlWords(book.elementHtml, document);
-        // Read again inside the write so a change made meanwhile is kept.
-        const tx = db.transaction('data', 'readwrite');
-        const current = await tx.store.get(id);
-        if (current && typeof current.words !== 'number') {
-          await tx.store.put({ ...current, words });
-        }
-        await tx.done;
-      } catch (error) {
-        logger.warn(`Word counts: book ${id} not counted: ${(error as Error)?.message ?? error}`);
-      }
+      await countWordsOf(id);
     }
   } catch (error) {
     logger.warn(`Word counts: not started: ${(error as Error)?.message ?? error}`);

@@ -119,11 +119,15 @@
     libraryRequestTimeoutSeconds$
   } from '$lib/library/settings';
   import type { CatalogBook, CatalogBookDetail, CatalogLibrary } from '$lib/library/types';
+  import { tagLanguage } from '$lib/reader-language/book-language';
+  import { setLanguageMark } from '$lib/reader-language/language-mark';
   import { STATUS_LABELS, type BookState } from '$lib/sync/book-state';
   import type { LocalRecord } from '$lib/sync/sync-db';
   import {
     bookStateApi,
     collectionsApi,
+    getSyncEngine,
+    getSyncRunner,
     libraryViewApi,
     notesApi,
     recentlyViewedApi
@@ -210,6 +214,7 @@
   /** Calibre metadata editing (tier 3 item 2): the client, the open panels, a saved edit. */
   let editApi: CalibreEditApi | undefined;
   let editing = false;
+  let audioSection: AudioLinkSection | undefined;
   let historyOpen = false;
   // Book reviews (2026-12-02, docs/design/book-reviews.md): kept on the server, read on open.
   let reviews: BookReviewsAnswer | null = null;
@@ -715,6 +720,16 @@
   /** After a save: the new values at once, then the library's state every 10 s until shown. */
   function onSaved(values: Partial<EditValues>, cover: string | null) {
     saved = { ...(saved ?? {}), ...values };
+    // The language is the user's own now: the reader follows it at once here too.
+    if (values.languages && bookId) {
+      const [first] = values.languages;
+      const language = first ? tagLanguage(first) : null;
+      getSyncEngine()
+        .then((engine) => setLanguageMark(engine, bookId as string, language))
+        .then(() => getSyncRunner()?.syncNow())
+        .then(() => audioSection?.languageChanged())
+        .catch((error) => logger.warn(`Book language: ${error?.message ?? error}`));
+    }
     if (cover) {
       if (savedCover) URL.revokeObjectURL(savedCover);
       savedCover = cover;
@@ -1178,6 +1193,9 @@
 
     {#if api}
       <AudioLinkSection
+        bind:this={audioSection}
+        canEditLanguage={!!editApi && !editOffline}
+        on:editLanguage={() => (editing = true)}
         {api}
         bookId={book.id}
         {book}

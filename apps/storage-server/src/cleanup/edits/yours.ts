@@ -76,6 +76,26 @@ export function releaseUnwritten(db: Database.Database, batchId: string): number
     .run(batchId).changes;
 }
 
+/**
+ * The language the user set for a book, as Calibre stores it ("eng"): null when they set none,
+ * undefined when its language isn't theirs.
+ */
+export function markedLanguage(
+  db: Database.Database,
+  libraryId: string,
+  uuid: string,
+): string | null | undefined {
+  const r = db
+    .prepare(
+      `SELECT value_json FROM user_fields
+       WHERE library_id = ? AND calibre_uuid = ? AND field = 'languages'`,
+    )
+    .get(libraryId, uuid) as { value_json: string | null } | undefined;
+  if (!r) return undefined;
+  const list = JSON.parse(r.value_json ?? 'null') as unknown;
+  return Array.isArray(list) && typeof list[0] === 'string' ? list[0] : null;
+}
+
 /** The user's fields of a book. */
 export function yoursOf(
   db: Database.Database,

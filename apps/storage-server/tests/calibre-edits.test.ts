@@ -6,7 +6,7 @@
  * "Changed in Calibre"; the history and its Undo; the series editor; "Tags you can pick".
  */
 import Database from 'better-sqlite3';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import fs from 'fs';
 import http from 'http';
 import type { AddressInfo } from 'net';
@@ -19,7 +19,7 @@ import type { SidecarConfig } from '../../cleanup-apply/src/config';
 import { Worker } from '../../cleanup-apply/src/worker';
 import { importCovers } from '../../cleanup-apply/src/import-covers';
 import { diffBook, metaHash, type CalibreBook } from '../src/calibre/ingest';
-import { caseOnlyRenames } from '../src/cleanup/edits/attribution';
+import { caseOnlyRenames, holdsValue } from '../src/cleanup/edits/attribution';
 import { checkNames, normalizeValue, userKeysOf } from '../src/cleanup/edits/fields';
 import { seriesPairsOf } from '../src/cleanup/edits/series';
 import { EDIT_STAGE } from '../src/cleanup/field-stages';
@@ -207,6 +207,16 @@ describe('pure parts', () => {
       { from: 'abc def', to: 'Abc Def' },
     ]);
     expect(caseOnlyRenames(['abc'], ['abd'])).toBeNull();
+  });
+
+  it('a cleanup tag write (only what it added and removed) is compared without throwing', () => {
+    const write = { added: ['画像のみ'], removed: ['マンガ'] };
+    expect(holdsValue('tags', 'tags', write, ['画像のみ', 'X'])).toBe(true);
+    expect(holdsValue('tags', 'tags', write, ['マンガ', 'X'])).toBe(false);
+    expect(holdsValue('tags', 'tags', write, ['X'])).toBe(false);
+    expect(holdsValue('tags', 'tags', ['A', 'b'], ['B', 'a'])).toBe(true);
+    expect(holdsValue('tags', 'tags', ['A'], null)).toBe(false);
+    expect(holdsValue('tags', 'tags', 'A', ['A'])).toBe(false);
   });
 });
 
@@ -485,6 +495,160 @@ describe('the user’s edits through the apply sidecar', () => {
     expect(keptAuthorSort(['John Smith'], 'Smith, John', own)).toBe('');
     expect(keptAuthorSort(['A', 'B'], 'A & B', own)).toBe('');
     expect(keptAuthorSort(['A'], '', own)).toBe('');
+  });
+
+  describe('the language the user marks a book with (reader-languages.md section 16)', () => {
+    let device: string;
+    beforeEach(async () => {
+      device = env.userToken();
+      await request(env.app)
+        .post('/api/v1/devices/register')
+        .set(auth(device))
+        .send({ deviceId: randomUUID() })
+        .expect(200);
+      calibreLanguages(ids.A, ['jpn', 'fra']);
+      await env.index();
+      await sortedOut();
+    });
+    const calibreLanguages = (id: number, languages: string[], minutesLater = 0) => {
+      const db = new Database(path.join(env.lib.dir, 'metadata.db'));
+      db.prepare('DELETE FROM books_languages_link WHERE book = ?').run(id);
+      languages.forEach((code, i) => {
+        db.prepare('INSERT OR IGNORE INTO languages (lang_code) VALUES (?)').run(code);
+        db.prepare(
+          `INSERT INTO books_languages_link (book, lang_code, item_order)
+           VALUES (?, (SELECT id FROM languages WHERE lang_code = ?), ?)`,
+        ).run(id, code, i);
+      });
+      db.prepare('UPDATE books SET last_modified = ? WHERE id = ?').run(
+        new Date(Date.now() + 1000 + minutesLater * 60_000)
+          .toISOString()
+          .replace('T', ' ')
+          .replace('Z', '+00:00'),
+        id,
+      );
+      db.close();
+    };
+    const mark = async (id: string, language: string | null, updatedAt = Date.now()) => {
+      const res = await request(env.app)
+        .post('/api/v1/sync')
+        .set(auth(device))
+        .send({ changes: [{ kind: 'book-language', id, updatedAt, data: { language } }] })
+        .expect(200);
+      expect(res.body.results[0].status).toBe('applied');
+    };
+    const kept = async (id: string) =>
+      (await request(env.app).get('/api/v1/sync').set(auth(device))).body.records.find(
+        (r: { kind: string; id: string }) => r.kind === 'book-language' && r.id === id,
+      )?.data.language;
+    const standing = async (id: string) =>
+      (await request(env.app).get(`/api/v1/books/${id}/language-mark`).set(auth(device))).body;
+    const round = async () => {
+      await env.service.sortChanges();
+      await env.service.tick();
+      await new Promise((r) => setImmediate(r));
+    };
+
+    it('is written to Calibre by itself, only the first language; History undoes it in both', async () => {
+      const id = book(ids.A);
+      const before = calibreRecord(env.lib, ids.A);
+      await mark(id, 'en');
+      expect((await standing(id)).state).toBe('waiting');
+      await runAll(worker());
+      expect(calibreRecord(env.lib, ids.A)).toEqual({
+        ...before,
+        languages: ['eng', 'fra'],
+        lastModified: expect.any(String),
+      });
+      expect(await standing(id)).toEqual({ language: 'en', state: 'in_calibre', reason: null });
+      await env.index();
+      await round();
+      expect(await kept(id)).toBe('en');
+      const edits = () =>
+        env.cleanupDb
+          .prepare(
+            `SELECT COUNT(*) AS n FROM proposed_changes WHERE stage = ? AND field = 'languages'`,
+          )
+          .get(EDIT_STAGE);
+      expect(edits()).toEqual({ n: 1 });
+      const h = await request(env.app).get(`/api/v1/books/${id}/history`).set(auth(user));
+      await request(env.app)
+        .post(`/api/v1/books/${id}/history/${h.body.entries[0].id}/undo`)
+        .set(auth(user))
+        .expect(200);
+      await runAll(worker());
+      await env.index();
+      await round();
+      expect(calibreRecord(env.lib, ids.A)!.languages).toEqual(['jpn', 'fra']);
+      expect(await kept(id)).toBe('ja');
+      expect(edits()).toEqual({ n: 2 });
+    });
+
+    it('a mark that agrees with Calibre writes nothing and becomes the user’s', async () => {
+      const id = book(ids.A);
+      await mark(id, 'ja');
+      expect(env.service.batches.open()).toBeNull();
+      expect(
+        env.cleanupDb.prepare(`SELECT value_json FROM user_fields WHERE field = 'languages'`).all(),
+      ).toEqual([{ value_json: '["jpn","fra"]' }]);
+      expect((await standing(id)).state).toBe('in_calibre');
+    });
+
+    it('a language set in Edit details or in Calibre itself becomes the mark; the newest wins', async () => {
+      const id = book(ids.A);
+      // The device's clock runs ahead: a later change elsewhere still wins.
+      await mark(id, 'en', Date.now() + 60_000);
+      await runAll(worker());
+      await env.index();
+      await new Promise((r) => setTimeout(r, 5));
+      await request(env.app)
+        .post(`/api/v1/books/${id}/calibre-edit`)
+        .set(auth(user))
+        .send({ values: { languages: ['deu'] } })
+        .expect(200);
+      await round();
+      expect(await kept(id)).toBe('de');
+      await runAll(worker());
+      await env.index();
+      await round();
+      calibreLanguages(ids.A, ['spa'], 24 * 60);
+      await env.index();
+      await round();
+      expect(await kept(id)).toBe('es');
+      await round();
+      expect(env.service.batches.open()).toBeNull();
+      expect(calibreRecord(env.lib, ids.A)!.languages).toEqual(['spa']);
+    });
+
+    it('a write Calibre refuses keeps the mark, says why, and is tried again an hour later', async () => {
+      const id = book(ids.A);
+      await mark(id, 'en');
+      env.cleanupDb
+        .prepare(
+          `UPDATE proposed_changes SET state = 'skipped', review_reason = 'test' WHERE stage = ?`,
+        )
+        .run(EDIT_STAGE);
+      env.cleanupDb.prepare(`UPDATE batches SET state = 'applied' WHERE stage = ?`).run(EDIT_STAGE);
+      env.cleanupDb.prepare(`DELETE FROM user_fields WHERE field = 'languages'`).run();
+      await round();
+      expect(await standing(id)).toEqual({
+        language: 'en',
+        state: 'not_written',
+        reason: 'test',
+        again: true,
+      });
+      expect(await kept(id)).toBe('en');
+      const real = Date.now;
+      Date.now = () => real() + 61 * 60_000;
+      try {
+        await round();
+      } finally {
+        Date.now = real;
+      }
+      expect((await standing(id)).state).toBe('waiting');
+      await runAll(worker());
+      expect(calibreRecord(env.lib, ids.A)!.languages).toEqual(['eng', 'fra']);
+    });
   });
 
   it('a second save before the library shows the first starts from what the user saved', async () => {
@@ -1140,5 +1304,15 @@ describe('the user’s edits through the apply sidecar', () => {
         'u',
       ),
     ).toMatch(/calibre_seen_changes_book/);
+    // Asked on every round: the marked languages (reader-language/book-marks.ts).
+    const marks = env.db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT COUNT(*), MAX(rev) FROM sync_records
+         WHERE user_id IN (SELECT id FROM users) AND kind = 'book-language'`,
+      )
+      .all() as { detail: string }[];
+    expect(marks.map((r) => r.detail).join(' | ')).toMatch(
+      /SEARCH sync_records USING .*\(user_id=\? AND kind=\?\)/,
+    );
   });
 });

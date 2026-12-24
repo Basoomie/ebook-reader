@@ -28,7 +28,7 @@ import type {
   GroupTile
 } from '$lib/library/types';
 import type { BookState } from '$lib/sync/book-state';
-import { unitOfLanguage, type CountUnit } from '$lib/library/count-unit';
+import { isTextless, unitOfLanguage, type CountUnit } from '$lib/library/count-unit';
 import type { LocalRecord } from '$lib/sync/sync-db';
 import { summaryOf } from './copies';
 import { fieldNames, groupNameMatches, matchesQuery, type MatchContext } from './match';
@@ -111,6 +111,8 @@ export interface OfflineData {
   hardcoverLists?: ReadonlyMap<string, ReadonlySet<string>>;
   /** English library part G: the wordCountLanguages setting (absent = the default, English). */
   wordLanguages?: readonly string[];
+  /** The setting "Books with no known language" (absent = the default, Japanese). */
+  unknownLanguage?: string;
 }
 
 /**
@@ -139,11 +141,16 @@ export function groupLengths(
   return words ? { chars, words } : { chars };
 }
 
-/** The unit each stored book counts in (its library's language and the setting). */
+/** The unit each stored book counts in, as the server's: its own language and the settings. */
 export function offlineUnitOf(data: OfflineData): (book: CatalogBook) => CountUnit {
-  const languages = new Map(data.libraries.map((l) => [l.id, l.language]));
   const words = data.wordLanguages ?? ['en'];
-  return (book) => unitOfLanguage(languages.get(book.libraryId) ?? null, words);
+  return (book) => {
+    // A picture book has no words: its length was read off its pages, or it has next to none.
+    if (book.charCountEstimated || isTextless(book.charCount)) return 'chars';
+    // A copy stored before the server sent languages keeps the unit it was stored with.
+    if (book.language === undefined) return book.countUnit ?? 'chars';
+    return unitOfLanguage(book.language ?? data.unknownLanguage ?? 'ja', words);
+  };
 }
 
 /** Next in your series of one read of the device's data (computed once per read). */

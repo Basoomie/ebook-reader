@@ -1,13 +1,12 @@
 <script lang="ts">
   /**
-   * New or edit a custom reader theme: sections Start from, Colours, Font, Name, and
-   * "Save theme" in the footer. ✕, Esc or a click outside cancel, asking first when
-   * something was changed (modal.svelte).
+   * New or edit a custom reader theme: sections Start from, Colours, Font and size, Name, and
+   * "Save theme" in the footer, with whether it is saved beside it. ✕, Esc or a click outside
+   * close it, asking first when something isn't saved (modal.svelte).
    */
   import type { ToggleOption } from '$lib/components/button-toggle-group/toggle-option';
   import Modal from '$lib/components/modal/modal.svelte';
   import ModalSection from '$lib/components/modal/modal-section.svelte';
-  import SettingSwitch from '$lib/components/settings/setting-switch.svelte';
   import SettingsCustomThemeInput from '$lib/components/settings/settings-custom-theme-input.svelte';
   import { customThemes$, darkTheme$, lightTheme$, theme$ } from '$lib/data/store';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
@@ -20,15 +19,18 @@
     type ThemeTypography
   } from '$lib/data/theme-option';
   import { lookOf } from '$lib/reader-language/book-look';
-  import { listedLanguages } from '$lib/reader-language/language-looks';
+  import { languageLabel, listedLanguages } from '$lib/reader-language/language-looks';
   import { lookFonts, withCurrent } from '$lib/reader-language/look-fonts';
   import { themeLook, withThemeLook } from '$lib/reader-language/theme-look';
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { createEventDispatcher, onMount, tick } from 'svelte';
 
   export let selectedTheme: string;
   export let existingThemes: ToggleOption<string>[] = [];
   /** Above the reader's Appearance panel, when opened from it. */
   export let zIndex: number | undefined = undefined;
+
+  /** The language whose font and size are shown first; else the first one the theme changes. */
+  export let language = '';
 
   const dispatch = createEventDispatcher<{
     close: void;
@@ -68,39 +70,72 @@
     }
   };
 
-  const id = `custom-theme-${Math.random().toString(36).slice(2, 10)}`;
-  const editing = !!selectedTheme && !!$customThemes$[selectedTheme];
+  const MIN_SIZE = 8;
+  const MAX_SIZE = 80;
+  $: editing = !!selectedTheme && !!$customThemes$[selectedTheme];
 
   let themeToCopy = existingThemes[0].id;
   let themeName = '';
   let themeNameElm: HTMLInputElement;
 
-  // The font and size the theme sets for each language, used while it is the active theme.
-  // What isn't set starts from this device's own values.
+  // The font and size the theme sets for a language, used while it is the active theme. Empty
+  // is not set: the device's own is used. Every language has its button and the same three
+  // fields in the same place (the user, 2026-12-23: rows that opened and went jumped around).
   interface LookForm {
-    includeFont: boolean;
     fontOne: string;
     fontTwo: string;
-    includeSize: boolean;
-    size: number;
+    /** As typed, so a wrong one stays to be corrected. */
+    size: string;
   }
-  // The languages with settings of their own here; what a theme sets for others is kept.
-  const languages = listedLanguages().filter((l) => !l.same);
-  const own = (language: string) => lookOf(language).settings;
-  const lookForm = (language: string, set: ThemeTypography): LookForm => ({
-    includeFont: !!(set.fontFamilyGroupOne || set.fontFamilyGroupTwo),
-    fontOne: set.fontFamilyGroupOne ?? own(language).fontFamilyGroupOne.getValue(),
-    fontTwo: set.fontFamilyGroupTwo ?? own(language).fontFamilyGroupTwo.getValue(),
-    includeSize: set.fontSize !== undefined,
-    size: set.fontSize ?? own(language).fontSize.getValue()
+  const own = (id: string) => lookOf(id).settings;
+  const lookForm = (set: ThemeTypography): LookForm => ({
+    fontOne: set.fontFamilyGroupOne ?? '',
+    fontTwo: set.fontFamilyGroupTwo ?? '',
+    size: String(set.fontSize ?? '')
   });
+  const setsSomething = (form: LookForm) => !!(form.fontOne || form.fontTwo || form.size);
+  const sizeOk = ({ size }: LookForm) => !size || (+size >= MIN_SIZE && +size <= MAX_SIZE);
+
+  const listed = listedLanguages();
+  /** Languages this device doesn't have too: a theme is shared with every device. */
+  const languageIds = (theme?: CustomTheme) => [
+    ...new Set([
+      ...listed.filter((l) => !l.same).map((l) => l.id),
+      ...Object.keys(theme?.languages ?? {})
+    ])
+  ];
   const lookForms = (theme?: CustomTheme): Record<string, LookForm> =>
-    Object.fromEntries(languages.map(({ id }) => [id, lookForm(id, themeLook(theme, id))]));
+    Object.fromEntries(languageIds(theme).map((id) => [id, lookForm(themeLook(theme, id))]));
 
   let looks = lookForms();
+  let picked = 'ja';
+  /** The language whose size can't be used, once it was left or saved. */
+  let wrongSize = '';
 
+  $: form = looks[picked];
   // Custom fonts: the server-synced ones (WP13).
-  $: fonts = Object.fromEntries(languages.map(({ id }) => [id, lookFonts(id, $customFontNames$)]));
+  $: fonts = lookFonts(picked, $customFontNames$);
+  $: label = languageLabel(picked);
+  $: alsoFor = listed.filter((l) => l.same === picked).map((l) => l.label);
+
+  const change = (set: Partial<LookForm>) =>
+    (looks = { ...looks, [picked]: { ...looks[picked], ...set } });
+
+  function typeSize(size: string) {
+    change({ size });
+    if (sizeOk(looks[picked])) wrongSize = '';
+  }
+
+  function leaveSize(input: HTMLInputElement) {
+    // Letters: the browser gives no value, so nothing that can't be saved stays on show.
+    if (input.validity.badInput) input.value = '';
+    wrongSize = sizeOk(looks[picked]) ? '' : picked;
+  }
+
+  function useOwn() {
+    change(lookForm({}));
+    wrongSize = '';
+  }
 
   /** What the form holds, to tell whether anything was changed since it opened. */
   function snapshot() {
@@ -109,7 +144,7 @@
 
   let initial = '';
   let saved = false;
-  $: dirty = !saved && !!initial && initial !== JSON.stringify([customTheme, themeName, looks]);
+  $: dirty = !!initial && initial !== JSON.stringify([customTheme, themeName, looks]);
 
   $: themeStyle = `color: ${customTheme.fontColor.rgbaExpression}; background-color: ${customTheme.backgroundColor.rgbaExpression}`;
 
@@ -125,6 +160,9 @@
     themeName = selectedTheme;
 
     looks = lookForms(existingThemeObject);
+    picked = looks[language]
+      ? language
+      : (Object.keys(looks).find((id) => setsSomething(looks[id])) ?? 'ja');
     initial = snapshot();
   });
 
@@ -206,6 +244,21 @@
       return;
     }
 
+    // Another theme of your own would be lost under the same name.
+    if (themeName !== selectedTheme && $customThemes$[themeName]) {
+      themeNameElm.setCustomValidity('You already have a theme with this name.');
+      themeNameElm.reportValidity();
+      return;
+    }
+
+    const wrong = Object.keys(looks).find((id) => !sizeOk(looks[id]));
+    if (wrong) {
+      picked = wrong;
+      wrongSize = wrong;
+      tick().then(() => document.getElementById('theme-size')?.focus());
+      return;
+    }
+
     const colors: any = {};
     const entries = [...Object.entries(customTheme)];
 
@@ -215,17 +268,13 @@
       colors[key] = value.rgbaExpression;
     }
 
-    const kept = $customThemes$[selectedTheme]?.languages;
-    let newTheme: CustomTheme = kept ? { ...colors, languages: kept } : colors;
+    let newTheme: CustomTheme = colors;
 
-    for (const { id: language } of languages) {
-      const form = looks[language];
-
-      newTheme = withThemeLook(newTheme, language, {
-        ...(form.includeFont
-          ? { fontFamilyGroupOne: form.fontOne, fontFamilyGroupTwo: form.fontTwo }
-          : {}),
-        ...(form.includeSize && Number(form.size) > 0 ? { fontSize: Number(form.size) } : {})
+    for (const [id, set] of Object.entries(looks)) {
+      newTheme = withThemeLook(newTheme, id, {
+        ...(set.fontOne ? { fontFamilyGroupOne: set.fontOne } : {}),
+        ...(set.fontTwo ? { fontFamilyGroupTwo: set.fontTwo } : {}),
+        ...(set.size ? { fontSize: +set.size } : {})
       });
     }
 
@@ -242,8 +291,11 @@
       $customThemes$ = others;
     }
 
+    // The window stays open and says so: closing without a word left it unclear whether the
+    // theme was saved (the user, 2026-12-23).
+    selectedTheme = themeName;
+    initial = snapshot();
     saved = true;
-    dispatch('close');
   }
 
   function copyTheme(theme: Record<keyof ThemeOption, string> | undefined) {
@@ -275,7 +327,7 @@
 
 <Modal
   title={editing ? 'Edit theme' : 'New theme'}
-  subtitle={editing ? selectedTheme : ''}
+  subtitle={editing ? selectedTheme : 'Its name is at the bottom'}
   size="md"
   {dirty}
   {zIndex}
@@ -345,74 +397,105 @@
   </ModalSection>
 
   <ModalSection
-    title="Font"
-    hint="Used while this theme is on. Your own font and size come back with another theme."
+    title="Font and size"
+    hint="Used while this theme is on. Leave a field on “Your own” and the theme doesn’t change it. A dot marks a language it changes."
   >
-    <div>
-      {#each languages as language (language.id)}
-        <div class="pt-3 font-medium">{language.label} books</div>
-        <div class="c-modal-row">
-          <div class="c-modal-row-main c-modal-row-title" id="{id}-font-{language.id}">
-            Include a font
-          </div>
-          <SettingSwitch
-            bind:checked={looks[language.id].includeFont}
-            labelledby="{id}-font-{language.id}"
-            testid="theme-include-font-{language.id}"
-          />
-        </div>
-        {#if looks[language.id].includeFont}
-          <div class="grid gap-2 pb-3 sm:grid-cols-2">
-            <label class="c-modal-field">
-              <span class="c-modal-label">Font (Group 1)</span>
-              <select
-                class="c-input w-full pr-10"
-                bind:value={looks[language.id].fontOne}
-                data-testid="theme-font-one-{language.id}"
-              >
-                {#each withCurrent(fonts[language.id].one, looks[language.id].fontOne) as font (font)}
-                  <option value={font}>{font}</option>
-                {/each}
-              </select>
-            </label>
-            <label class="c-modal-field">
-              <span class="c-modal-label">Font (Group 2)</span>
-              <select
-                class="c-input w-full pr-10"
-                bind:value={looks[language.id].fontTwo}
-                data-testid="theme-font-two-{language.id}"
-              >
-                {#each withCurrent(fonts[language.id].two, looks[language.id].fontTwo) as font (font)}
-                  <option value={font}>{font}</option>
-                {/each}
-              </select>
-            </label>
-          </div>
-        {/if}
-        <div class="c-modal-row">
-          <div class="c-modal-row-main c-modal-row-title" id="{id}-size-{language.id}">
-            Include a font size
-          </div>
-          <SettingSwitch
-            bind:checked={looks[language.id].includeSize}
-            labelledby="{id}-size-{language.id}"
-            testid="theme-include-size-{language.id}"
-          />
-        </div>
-        {#if looks[language.id].includeSize}
-          <label class="c-modal-field pb-1">
-            <span class="c-modal-label">Font size</span>
-            <input
-              class="c-input w-32"
-              type="number"
-              min="1"
-              step="1"
-              bind:value={looks[language.id].size}
-              data-testid="theme-font-size-{language.id}"
-            />
-          </label>
-        {/if}
+    <div
+      class="flex flex-wrap gap-2"
+      role="group"
+      aria-label="Language"
+      data-testid="theme-languages"
+    >
+      {#each Object.entries(looks) as [id, set] (id)}
+        <button
+          type="button"
+          class="c-chip relative"
+          aria-pressed={id === picked}
+          data-testid="theme-language-{id}"
+          on:click={() => (picked = id)}
+          >{languageLabel(id)}{#if setsSomething(set)}<span
+              class="theme-dot"
+              aria-hidden="true"
+            /><span class="sr-only">, changed by this theme</span>{/if}</button
+        >
       {/each}
+    </div>
+    {#key picked}
+      <div class="mt-3 grid gap-3 sm:grid-cols-2">
+        <label class="c-modal-field">
+          <span class="c-modal-label">Main font (most of the text)</span>
+          <select
+            class="c-input w-full pr-10"
+            value={form.fontOne}
+            on:change={(e) => change({ fontOne: e.currentTarget.value })}
+            data-testid="theme-font-one"
+          >
+            <option value="">Your own ({own(picked).fontFamilyGroupOne.getValue()})</option>
+            {#each form.fontOne ? withCurrent(fonts.one, form.fontOne) : fonts.one as font (font)}
+              <option value={font}>{font}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="c-modal-field">
+          <span class="c-modal-label">Second font (headings, emphasis)</span>
+          <select
+            class="c-input w-full pr-10"
+            value={form.fontTwo}
+            on:change={(e) => change({ fontTwo: e.currentTarget.value })}
+            data-testid="theme-font-two"
+          >
+            <option value="">Your own ({own(picked).fontFamilyGroupTwo.getValue()})</option>
+            {#each form.fontTwo ? withCurrent(fonts.two, form.fontTwo) : fonts.two as font (font)}
+              <option value={font}>{font}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="c-modal-field">
+          <span class="c-modal-label">Size in px, {MIN_SIZE} to {MAX_SIZE}</span>
+          <input
+            id="theme-size"
+            class="c-input w-full"
+            type="number"
+            min={MIN_SIZE}
+            max={MAX_SIZE}
+            step="1"
+            placeholder="Your own ({own(picked).fontSize.getValue()})"
+            aria-invalid={wrongSize === picked}
+            aria-describedby="theme-look-state"
+            value={form.size}
+            on:input={(e) => typeSize(e.currentTarget.value)}
+            on:change={(e) => leaveSize(e.currentTarget)}
+            data-testid="theme-font-size"
+          />
+        </label>
+      </div>
+    {/key}
+    <div class="theme-state mt-3 flex items-center justify-between gap-3">
+      <p
+        id="theme-look-state"
+        class="min-w-0 text-sm text-c-muted"
+        class:theme-wrong={wrongSize === picked}
+        aria-live="polite"
+        data-testid="theme-look-state"
+      >
+        {#if wrongSize === picked}
+          Pick a size from {MIN_SIZE} to {MAX_SIZE}.
+        {:else}
+          {setsSomething(form)
+            ? `This theme changes ${label} books.`
+            : `This theme changes nothing for ${label} books.`}
+          {#if alsoFor.length}
+            {alsoFor.join(', ')} books use {label}’s.
+          {/if}
+        {/if}
+      </p>
+      <button
+        type="button"
+        class="c-btn c-btn-secondary c-btn-sm flex-none"
+        class:invisible={!setsSomething(form)}
+        data-testid="theme-use-own"
+        on:click={useOwn}>Back to your own</button
+      >
     </div>
   </ModalSection>
 
@@ -437,7 +520,41 @@
     </div>
   </ModalSection>
 
+  <svelte:fragment slot="status">
+    <span role="status" class:theme-told={dirty || saved} data-testid="theme-save-state"
+      >{dirty ? 'Not saved yet' : saved ? '✓ Theme saved' : 'No changes yet'}</span
+    >
+  </svelte:fragment>
   <svelte:fragment slot="footer">
     <button type="button" class="c-btn c-btn-primary" on:click={handleSave}>Save theme</button>
   </svelte:fragment>
 </Modal>
+
+<style>
+  /* Two lines' room, so the fields and the buttons below never move. */
+  .theme-state {
+    min-height: 3.75rem;
+  }
+
+  /* Beside the name, in the button's own padding: the button stays as wide as it was. */
+  .theme-dot {
+    position: absolute;
+    top: 50%;
+    right: 0.35rem;
+    width: 0.375rem;
+    height: 0.375rem;
+    margin-top: -0.1875rem;
+    border-radius: 50%;
+    background-color: currentColor;
+  }
+
+  .theme-told {
+    color: var(--c-ink);
+    font-weight: 600;
+  }
+
+  .theme-wrong {
+    color: var(--c-danger);
+    font-weight: 600;
+  }
+</style>

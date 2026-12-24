@@ -160,6 +160,8 @@ export interface BookVoiceChoices {
   global: VoiceChoice | null;
   /** The one used for this book (the book's, else the global one); null = off. */
   effective: (VoiceChoice & { from: 'book' | 'global' }) | null;
+  /** The book's language, and why the PC can't do these for it (null: it can). Absent: an older server. */
+  language?: { name: string; noSubtitles: string | null; noTts: string | null };
 }
 
 /** Season 2 Phase 12: a sentence clip the PC reads for Enrich. */

@@ -11,7 +11,6 @@
   import ThemeSetNote from '$lib/components/settings/theme-set-note.svelte';
   import ButtonToggleGroup from '$lib/components/button-toggle-group/button-toggle-group.svelte';
   import { optionsForToggle } from '$lib/components/button-toggle-group/toggle-option';
-  import { availableFontNames } from '$lib/data/fonts';
   import { FuriganaStyle } from '$lib/data/furigana-style';
   import {
     customThemes$,
@@ -39,18 +38,16 @@
     textMarginValue$,
     writingMode$
   } from '$lib/reader-language/book-look';
-  import { languageLabel, startingLook } from '$lib/reader-language/language-looks';
+  import { languageLabel, startingLook, usableShowWith } from '$lib/reader-language/language-looks';
   import { languageFrom } from '$lib/reader-language/language-words';
   import { lookFonts, withCurrent } from '$lib/reader-language/look-fonts';
   import type { OpenedLanguage } from '$lib/reader-language/opened-language';
   import { customFontNames$ } from '$lib/fonts/server-fonts-browser';
   import { availableThemes } from '$lib/data/theme-option';
   import { ViewMode } from '$lib/data/view-mode';
-  import { applyAppearanceValues } from './appearance-settings';
-  import { planAppearanceCopy, type DeviceAppearance } from '$lib/sync/copy-device-settings';
+  import CopyGroups from '$lib/components/settings/copy-groups.svelte';
+  import type { DeviceSettings } from '$lib/sync/copy-device-settings';
   import { formatAge } from '$lib/sync/position-prompt';
-  import InlineConfirm from '$lib/components/confirm/inline-confirm.svelte';
-  import { copyLookCopy } from '$lib/confirm/confirm-copy';
 
   /** The open book's language and how it was decided; none while that isn't known. */
   export let opened: OpenedLanguage | undefined = undefined;
@@ -110,7 +107,6 @@
 
   // Custom fonts: server-synced ones (WP13) and this browser's own.
   $: fonts = lookFonts($bookLook$.language, $customFontNames$);
-  $: allFonts = availableFontNames($customFontNames$);
 
   $: fontChoicesOne = withCurrent(fonts.one, $fontFamilyGroupOne$);
   $: fontChoicesTwo = withCurrent(fonts.two, $fontFamilyGroupTwo$);
@@ -153,17 +149,15 @@
   }
 
   // ---- Copy from another device
-  let devices: DeviceAppearance[] | undefined;
+  let devices: DeviceSettings[] | undefined;
   let loadingDevices = false;
-  let confirming: DeviceAppearance | undefined;
-  let copyMessage = '';
+  let from: DeviceSettings | undefined;
 
   async function loadDevices() {
     loadingDevices = true;
-    copyMessage = '';
     try {
-      const { listOtherDevicesAppearance } = await import('$lib/sync/sync-service');
-      devices = await listOtherDevicesAppearance();
+      const { listOtherDevicesSettings } = await import('$lib/sync/sync-service');
+      devices = await listOtherDevicesSettings();
     } catch {
       devices = [];
     } finally {
@@ -171,24 +165,8 @@
     }
   }
 
-  function deviceLabel(device: DeviceAppearance) {
+  function deviceLabel(device: DeviceSettings) {
     return device.name ?? 'Another device';
-  }
-
-  function copyFrom(device: DeviceAppearance) {
-    confirming = undefined;
-    try {
-      const plan = planAppearanceCopy(device.values, allFonts);
-      const changed = applyAppearanceValues(plan.apply);
-      copyMessage = changed.length
-        ? `Copied from ${deviceLabel(device)}.`
-        : `${deviceLabel(device)} already looks the same.`;
-      if (plan.missingFonts.length) {
-        copyMessage += ` Kept your font: ${plan.missingFonts.join(', ')} is not on this device.`;
-      }
-    } catch (error) {
-      copyMessage = `Could not copy: ${(error as Error)?.message ?? error}`;
-    }
   }
 </script>
 
@@ -219,8 +197,8 @@
       <span class="min-w-0">
         <span class="block font-medium">This book: {languageLabel(opened.language)}</span>
         <span class="block text-sm">
-          {opened.showWith
-            ? `shown with ${languageLabel(opened.showWith)} settings`
+          {usableShowWith(opened.showWith)
+            ? `shown with ${languageLabel(opened.showWith ?? '')} settings`
             : languageFrom(opened)}
         </span>
       </span>
@@ -234,7 +212,12 @@
   <h3 class="mt-2 mb-1 font-medium">Text</h3>
   {#if $setByTheme$}
     <div class="mb-2">
-      <ThemeSetNote theme={$setByTheme$.theme} keys={locked} existingThemes={optionsForTheme} />
+      <ThemeSetNote
+        theme={$setByTheme$.theme}
+        keys={locked}
+        existingThemes={optionsForTheme}
+        language={$bookLook$.language}
+      />
     </div>
   {/if}
   <label class="mb-2 block">
@@ -415,7 +398,7 @@
   </div>
 
   <h3 class="mt-4 mb-1 font-medium">Copy from another device</h3>
-  <p class="mb-2 text-sm">Copies the theme and the settings of Japanese books.</p>
+  <p class="mb-2 text-sm">Pick a device, then what to copy: a language on its own, or the theme.</p>
   {#if !devices}
     <button
       class={button}
@@ -433,32 +416,26 @@
   {:else}
     <ul>
       {#each devices as device (device.deviceId)}
-        <li
-          class="flex items-center justify-between gap-2 border-t border-c-line py-2"
-          data-testid="appearance-copy-device"
-        >
-          <span>
-            <span class="block font-medium">{deviceLabel(device)}</span>
-            <span class="block text-sm">changed {formatAge(Date.now() - device.updatedAt)}</span>
-          </span>
-          <button class="{button} c-btn-sm" on:click={() => (confirming = device)}>Copy</button>
+        <li class="border-t border-c-line py-2" data-testid="appearance-copy-device">
+          <div class="flex items-center justify-between gap-2">
+            <span>
+              <span class="block font-medium">{deviceLabel(device)}</span>
+              <span class="block text-sm">changed {formatAge(Date.now() - device.updatedAt)}</span>
+            </span>
+            <button
+              class="{button} c-btn-sm"
+              aria-expanded={from === device}
+              on:click={() => (from = from === device ? undefined : device)}
+            >
+              {from === device ? 'Close' : 'Choose'}
+            </button>
+          </div>
+          {#if from === device}
+            <CopyGroups {device} deviceName={deviceLabel(device)} />
+          {/if}
         </li>
       {/each}
     </ul>
   {/if}
-  {#if confirming}
-    <div class="mt-2">
-      <InlineConfirm
-        {...copyLookCopy(deviceLabel(confirming))}
-        testid="appearance-copy-confirm"
-        confirmTestid="appearance-copy-confirm-button"
-        on:confirm={() => confirming && copyFrom(confirming)}
-        on:cancel={() => (confirming = undefined)}
-      />
-    </div>
-  {/if}
-  {#if copyMessage}
-    <p class="mt-2" role="status" data-testid="appearance-copy-message">{copyMessage}</p>
-  {/if}
-  <p class="mt-4 text-sm">More options in Settings > Reader.</p>
+  <p class="mt-4 text-sm">More options, each explained, in Settings › Reader › Languages.</p>
 </section>

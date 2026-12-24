@@ -135,6 +135,7 @@ export type LangReason =
   | 'pictures'
   | 'no_text'
   | 'no_library'
+  | 'yours'
   /** other: a language with no library, listed only */
   | 'other_latin'
   | 'hangul'
@@ -149,6 +150,7 @@ export const LANG_REASON_TEXT: Record<LangReason, string> = {
   pictures: 'A picture book (never moved by language)',
   no_text: 'No text read',
   no_library: 'No cleanup library for this language',
+  yours: 'You marked it with another language',
   other_latin: 'Another Latin-script language (not English)',
   hangul: 'Korean text',
   unreadable: "The reader couldn't read the book",
@@ -164,6 +166,8 @@ export interface LangInput {
   hasTarget: boolean;
   /** The target holds a book with the same title (normalized). */
   sameTitleInTarget: boolean;
+  /** The language the user marked it with, as Calibre stores it; none when they didn't. */
+  yours?: string | null;
 }
 
 export interface LangDecision {
@@ -194,6 +198,7 @@ export function shares(c: ScriptCounts): {
 
 /**
  * The language rule (Q3 (a), Q4 (a), Q9 (a), Q11 (a)):
+ * - a book the user marked with another language than English stays (2026-12-23);
  * - a picture book stays (never moved by language);
  * - Japanese above `reviewBelowJa` (above `reviewMarkedBelowJa` for a book Calibre marks `eng`)
  *   stays; hangul as most of the letters is Korean (listed);
@@ -212,6 +217,7 @@ export function decideLanguage(input: LangInput, s: LangMoveSettings): LangDecis
     reason,
     ...sh,
   });
+  if (input.yours && input.yours !== ENGLISH_MARK) return out('stays', 'yours');
   if (input.pictureBook) return out('stays', 'pictures');
   if (sh.letters === 0) return out('stays', 'no_text');
   if (input.counts.hangul >= sh.letters / 2) return out('other', 'hangul');

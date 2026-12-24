@@ -105,7 +105,7 @@ describe('settings registry', () => {
   it('classifies every localStorage setting, with the right value type', () => {
     const declared = declaredSettings();
     expect(declared.size).toBeGreaterThan(190);
-    expect([...declared.keys()].filter((k) => k.startsWith('ttu-whispersync-'))).toHaveLength(78);
+    expect([...declared.keys()].filter((k) => k.startsWith('ttu-whispersync-'))).toHaveLength(80);
     const missing = [...declared.keys()].filter((k) => !(k in SETTINGS_REGISTRY));
     const stale = Object.keys(SETTINGS_REGISTRY).filter((k) => !declared.has(k));
     expect(missing, 'add these keys to SETTINGS_REGISTRY').toEqual([]);
@@ -147,6 +147,7 @@ describe('settings registry', () => {
     expect(keysWithScope('global')).toHaveLength(56); // + unknownBookLanguage (reading in several languages, 2026-12-22) + editionMissingLine (editions, 2026-12-08) + ratingSortAcrossLanguages (English books' ratings, 2026-12-08) + tagLabelsMixed (one tag across languages, 2026-12-07) + audiobookHideFor (hide the Audiobook section, 2026-12-04) + wordCountLanguages (English library part G, 2026-12-03) + reviewSpoilers (book reviews, 2026-12-02) + 4 recently viewed kinds (recentlyViewedBooks, recentlyViewedSeries, recentlyViewedAuthors, recentlyViewedTags; 2026-11-30) + 3 Overview (overviewOnCollections, overviewLevelBooks, overviewPaceDays; 2026-11-28) + 4 series figures (seriesKeptMinReaders, seriesKeptNeighbourPercent, seriesKeptMaxPercent, seriesKeptMinMonths; 2026-11-26) + 2 next in your series (nextInSeriesOn, nextInSeriesBonus; 2026-11-25) + searchHeaderButton (search palette step 2) + 2 search help (searchSuggestionsOn, searchReadsAsOn; 2026-11-24) + 5 recently viewed (recentlyViewedOn, recentlyViewedDwellSeconds, recentlyViewedKeep, recentlyViewedKeepBooks, recentlyViewedKeepDays; 2026-11-24) + libraryThemes (library themes, 2026-11-24) + 4 search history (searchHistoryOn, searchHistoryLimit, bookSearchHistoryOn, bookSearchHistoryLimit; 2026-11-24) + 15 + ankiAutoEnrich (Phase 8) + ankiAutoEnrichSeconds + ttsDialoguePauseMs (Phase 12 session 4) + speakerUnsureBelow (session 5) + summaryLanguages (book summaries session 3) + summarySpoilerBlur (session 4) + summaryAutoOnFirstCompletion (session 4b) + summaryRecapAuto (book summaries session 5)
     expect(keysWithScope('device')).toHaveLength(
       97 +
+        2 + // ttu-whispersync-match-words-found, -match-warn-below (English audiobooks, 2026-12-23)
         2 +
         77 +
         1 +

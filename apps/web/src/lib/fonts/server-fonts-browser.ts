@@ -6,7 +6,6 @@
 
 import { browser } from '$app/environment';
 import { map, Subject, type Observable } from 'rxjs';
-import { APPEARANCE_SETTINGS } from '$lib/components/book-reader/appearance-settings';
 import { IdbFontCache } from '$lib/fonts/font-cache-db';
 import { customFontNames } from '$lib/fonts/font-names';
 import { OLD_USER_FONTS_KEY, planOldFontCleanup } from '$lib/fonts/old-browser-fonts';
@@ -27,6 +26,7 @@ import { withoutFont } from '$lib/reader-language/theme-look';
 import { LibraryApi } from '$lib/library/api';
 import { getLibraryStore } from '$lib/library/library-db';
 import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
+import { LocalFont } from '$lib/data/fonts';
 import { logger } from '$lib/data/logger';
 
 /**
@@ -135,8 +135,8 @@ export async function fontApi(): Promise<LibraryApi | null> {
  */
 function resetDeletedFont(name: string): void {
   for (const [subject, fallback] of [
-    [fontFamilyGroupOne$, APPEARANCE_SETTINGS.fontFamilyGroupOne.defaultValue as string],
-    [fontFamilyGroupTwo$, APPEARANCE_SETTINGS.fontFamilyGroupTwo.defaultValue as string]
+    [fontFamilyGroupOne$, LocalFont.NOTOSERIFJP],
+    [fontFamilyGroupTwo$, LocalFont.NOTOSANSJP]
   ] as const) {
     if (subject.getValue() === name) {
       logger.warn(`Fonts: "${name}" was deleted; this device uses ${fallback} again`);
@@ -180,8 +180,8 @@ function cleanUpOldBrowserFonts(): void {
       raw,
       { groupOne: fontFamilyGroupOne$.getValue(), groupTwo: fontFamilyGroupTwo$.getValue() },
       {
-        groupOne: APPEARANCE_SETTINGS.fontFamilyGroupOne.defaultValue as string,
-        groupTwo: APPEARANCE_SETTINGS.fontFamilyGroupTwo.defaultValue as string
+        groupOne: LocalFont.NOTOSERIFJP,
+        groupTwo: LocalFont.NOTOSANSJP
       },
       serverFonts.names$.getValue()
     );

@@ -20,11 +20,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { localStorage } from '$lib/data/window/local-storage';
 import { settings$ } from '$lib/whispersync/lib/stores';
 import { applyDeviceSettings } from '$lib/sync/apply-device-settings';
-import {
-  allDeviceSettingKeys,
-  otherDevicesSettings,
-  planSettingsCopy
-} from '$lib/sync/copy-device-settings';
+import { allDeviceSettingKeys, otherDevicesSettings } from '$lib/sync/copy-device-settings';
+import { copyGroups, languageOf, planCopy } from '$lib/sync/copy-groups';
 import { applyGlobalSettingValue } from '$lib/sync/settings-apply';
 import { keysWithScope } from '$lib/sync/settings-registry';
 import {
@@ -33,6 +30,17 @@ import {
   publishAllSettings
 } from '$lib/sync/settings-source';
 import { Device, TestServer, seedServer } from './helpers/sync-harness';
+
+/** Everything ticked, as "Tick everything" does. */
+function planAll(values: Partial<Record<string, string | null>>, fonts: string[]) {
+  const ids = copyGroups(values, { fonts, looks: {}, same: () => false }, true).map((g) => g.id);
+  return planCopy(
+    values,
+    ids,
+    ids.map((id) => languageOf(id)),
+    { fonts, looks: {} }
+  );
+}
 
 const FOOTER = JSON.stringify([
   { action: 'Toggle playback', enabled: true },
@@ -183,7 +191,7 @@ describe('one tap copies all of another device’s own settings (real server)', 
 
   it('copies every per-device setting exactly, and nothing else', async () => {
     const [device] = await fresh.otherDevices();
-    const plan = planSettingsCopy(device.values, ['Noto Serif JP', 'Noto Sans JP']);
+    const plan = planAll(device.values, ['Noto Serif JP', 'Noto Sans JP']);
     const changed = applyDeviceSettings(plan.apply);
 
     expect(changed).toContain('fontSize');
@@ -218,6 +226,6 @@ describe('one tap copies all of another device’s own settings (real server)', 
     expect(old.values.ankiConnectKey).toBe('old-device-key');
     // Copying again changes nothing.
     const [device] = await fresh.otherDevices();
-    expect(applyDeviceSettings(planSettingsCopy(device.values, []).apply)).toEqual([]);
+    expect(applyDeviceSettings(planAll(device.values, []).apply)).toEqual([]);
   });
 });

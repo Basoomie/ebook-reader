@@ -17,6 +17,8 @@ export interface CountSource {
   lastModified: number | null;
   /** English library part G: a word book, whose words are counted with its characters. */
   words?: boolean;
+  /** Read for what its text says about its language (book-languages.ts). */
+  text?: boolean;
 }
 
 export function countSourceKey(src: Pick<CountSource, 'lastModified' | 'filePath' | 'fileSize'>) {
@@ -61,6 +63,8 @@ export interface CountRecord {
   /** Migration 40: a word book's words and the word spec they were counted with. */
   words: number | null;
   wordSpec: string | null;
+  /** Migration 47: what the text proves ('ja', 'en', '' nothing); null when not read for it. */
+  textLanguage: string | null;
 }
 
 interface CountRow {
@@ -80,6 +84,7 @@ interface CountRow {
   file_mtime_ns: string | null;
   words: number | null;
   word_spec: string | null;
+  text_language: string | null;
 }
 
 export function getCountRecord(db: Database.Database, bookId: string): CountRecord | null {
@@ -104,6 +109,7 @@ export function getCountRecord(db: Database.Database, bookId: string): CountReco
     fileMtimeNs: r.file_mtime_ns,
     words: r.words ?? null,
     wordSpec: r.word_spec ?? null,
+    textLanguage: r.text_language ?? null,
   };
 }
 

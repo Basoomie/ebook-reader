@@ -45,9 +45,18 @@
  * makes way for sentence clips after its current request, like an audiobook; it continues
  * from the answers it has.
  */
+import {
+  AUDIO_LANGUAGES,
+  audioLanguage,
+  LANGUAGE_WORKER_VERSION,
+  languageLabel,
+  whyNot,
+} from './book-language';
+import { languageSettled } from '../counts/book-languages';
 import type Database from 'better-sqlite3';
 import { getLibrary } from '../calibre/libraries';
 import { getBookFileFor } from '../catalog/queries';
+import type { BookTextRead, BookWordsPut } from './subtitle-text';
 import type { WorkerConfig } from '../config';
 import { assertNotHeld, isHeld } from './audio-hold';
 import { getAudioFolderByRelPath, listSubtitleFiles, type AudioFolder } from './audio-index';
@@ -375,6 +384,11 @@ export interface ClaimedJob {
   /** The audio's length as indexed (null while unknown): the worker's whole-job progress. */
   audioSeconds?: number | null;
   epubSize?: number | null;
+  /**
+   * The language to recognise (SubPlz's `gen`), when the book is in a language that is made that
+   * way. Absent for Japanese: the command is exactly as before.
+   */
+  language?: string;
   /** WP17 kinds: what the TTS run needs (tts-jobs.ts). */
   tts?: unknown;
   /** Report at least this often (seconds), or the job goes back to the queue. */
@@ -410,6 +424,15 @@ export interface SubtitleJobOptions {
   scan: AudioScanService;
   writer: AudioWriter;
   config: WorkerConfig;
+  /** Reads a book's own text for a language that is not Japanese; absent: no such jobs. */
+  bookText?: {
+    read: (book: { file: string; options: unknown }, timeoutMs: number) => Promise<BookTextRead>;
+    put: (given: { text: string; srt: string }, timeoutMs: number) => Promise<BookWordsPut>;
+    importOptions: unknown;
+    /** The book's EPUB on disk, or null. */
+    file: (bookId: string) => string | null;
+    timeoutSeconds: number;
+  };
   log?: (message: string) => void;
   logError?: (message: string, err?: unknown) => void;
   now?: () => number;
@@ -425,6 +448,11 @@ export class SubtitleJobService {
   private readonly now: () => number;
   /** Results being saved (a second upload of the same job waits for none, it is refused). */
   private readonly saving = new Set<number>();
+  private readonly bookText: SubtitleJobOptions['bookText'];
+  /** Books tagged with another language, read for their job (or why they can't be). */
+  private readonly read = new Map<number, BookTextRead | { error: string }>();
+  /** The job whose book is being read: one at a time. */
+  private reading: number | null = null;
   /** WP17: handlers of the other job kinds. */
   private readonly kinds = new Map<WorkerJobKind, WorkerKindHandler>();
   /** Read-aloud: whether a session needs the PC now (read-aloud.ts attaches it). */
@@ -440,6 +468,7 @@ export class SubtitleJobService {
     this.log = opts.log ?? console.log;
     this.logError = opts.logError ?? console.error;
     this.now = opts.now ?? Date.now;
+    this.bookText = opts.bookText;
   }
 
   // ---------------------------------------------------------------- reading
@@ -541,6 +570,12 @@ export class SubtitleJobService {
   /** Whether the PC's program can read aloud (worker 1.2.0+). */
   supportsLive(): boolean {
     return versionAtLeast(this.workerVersion(), LIVE_WORKER_VERSION);
+  }
+
+  /** Whether the PC's program is told a book's language (an older one runs Japanese's command). */
+  private knowsLanguages(): boolean {
+    const version = this.workerVersion();
+    return version === null || versionAtLeast(version, LANGUAGE_WORKER_VERSION);
   }
 
   /** A read-aloud session needs the PC now (and the PC can serve it, and isn't paused). */
@@ -799,8 +834,17 @@ export class SubtitleJobService {
       );
     }
     const folder = getAudioFolderByRelPath(this.db, link.folderRelPath) as AudioFolder;
+    const language = audioLanguage(this.db, userId, bookId);
+    const why = whyNot(language, 'subtitles');
+    if (why) throw new JobRequestError(409, 'language_not_supported', why);
+    if (AUDIO_LANGUAGES[language].subtitles!.language && !this.knowsLanguages())
+      throw new JobRequestError(
+        409,
+        'pc_too_old',
+        `Update the program on your PC first: it can't make subtitles for books in ${languageLabel(language)} yet (it needs version ${LANGUAGE_WORKER_VERSION})`,
+      );
     const lib = getLibrary(this.db, folder.libraryId);
-    if (!lib?.srtArchivePath || !this.writer.generatedRoots(lib.id).subtitles) {
+    if (!lib || !this.writer.generatedRoots(lib.id).subtitles) {
       throw new JobRequestError(
         409,
         'no_subtitle_dir',
@@ -1123,6 +1167,20 @@ export class SubtitleJobService {
           this.log(`GPU worker: job ${row.id} failed before it started: ${files.error}`);
           continue;
         }
+        const language = this.languageOf(row);
+        if (language === 'reading') continue;
+        // It would run Japanese's command: the job waits for the PC's update.
+        if (typeof language === 'string' && !this.knowsLanguages()) continue;
+        if (language !== null && typeof language === 'object') {
+          this.read.delete(row.id);
+          this.update(row.id, {
+            state: 'failed',
+            error: language.error,
+            finished_at: this.now(),
+          });
+          this.log(`GPU worker: job ${row.id} failed before it started: ${language.error}`);
+          continue;
+        }
         const now = this.now();
         this.update(row.id, {
           state: 'running',
@@ -1143,11 +1201,84 @@ export class SubtitleJobService {
           audioSize: files.audio.size,
           audioSeconds: files.audio.durationSeconds,
           epubSize: files.epubSize,
+          ...(language ? { language } : {}),
           leaseSeconds: this.config.leaseSeconds,
         };
       }
       return null;
     })();
+  }
+
+  /**
+   * The language to recognise for a job, null for the usual command (Japanese's). It is the
+   * book's own (book-language.ts): the user's mark, else the tag and the text. Where the tag
+   * isn't Japanese and the text wasn't read yet, the book is read first, in the background, one
+   * book at a time ('reading'), and the PC hears of the job when that is done. A book tagged
+   * with another language that can't be read, or whose language has no subtitles yet, is an
+   * error: the job never runs as something else.
+   */
+  private languageOf(row: JobRow): string | null | 'reading' | { error: string } {
+    const { language, unread } = this.jobLanguage(row);
+    if (unread && this.bookText) {
+      if (this.reading !== null) return 'reading';
+      this.reading = row.id;
+      void this.readBook(row.book_id!)
+        .catch((err) => ({ error: this.plain((err as Error).message) }))
+        .then((read) => {
+          this.read.set(row.id, read);
+          this.reading = null;
+          this.notify();
+        });
+      return 'reading';
+    }
+    const known = this.read.get(row.id);
+    if (known && 'error' in known && AUDIO_LANGUAGES[language]?.subtitles?.language) return known;
+    const why = whyNot(language, 'subtitles');
+    return why ? { error: why } : AUDIO_LANGUAGES[language].subtitles!.language;
+  }
+
+  /** `unread`: the book's text could still say another language and wasn't read. */
+  private jobLanguage(row: JobRow): { language: string; unread: boolean } {
+    const language = audioLanguage(this.db, row.user_id, row.book_id!);
+    if (language === 'ja' || languageSettled(this.db, row.book_id!))
+      return { language, unread: false };
+    const read = this.read.get(row.id);
+    const proven = read && !('error' in read) ? read.language : null;
+    return { language: proven ?? language, unread: read === undefined };
+  }
+
+  private async readBook(bookId: string): Promise<BookTextRead> {
+    const { read, importOptions, file, timeoutSeconds } = this.bookText!;
+    const epub = file(bookId);
+    if (!epub) throw new Error("The book's EPUB is no longer available");
+    return read({ file: epub, options: importOptions }, timeoutSeconds * 1000);
+  }
+
+  /**
+   * A finished file of a book in another language, with the book's own words in its lines. As
+   * it came for any other book, and when this fails (Match still works from it).
+   */
+  private async inBookWords(job: WorkerJob, srt: string): Promise<string> {
+    const row = this.db.prepare(`${JOB_SELECT} WHERE j.id = ?`).get(job.id) as JobRow;
+    const { language } = this.jobLanguage(row);
+    if (!AUDIO_LANGUAGES[language]?.subtitles?.language || !this.bookText) return srt;
+    try {
+      // Kept since the job was handed out; read again only after a restart in between.
+      const kept = this.read.get(job.id);
+      const book = kept && !('error' in kept) ? kept : await this.readBook(job.bookId!);
+      const {
+        srt: inBook,
+        lines,
+        inBook: count,
+      } = await this.bookText.put({ text: book.text, srt }, this.bookText.timeoutSeconds * 1000);
+      this.log(`GPU worker: job ${job.id}: ${count} of ${lines} lines are in the book`);
+      return inBook;
+    } catch (err) {
+      this.logError(
+        `GPU worker: job ${job.id}: saved as heard, without the book's words: ${this.plain((err as Error).message)}`,
+      );
+      return srt;
+    }
   }
 
   /** The job's two inputs as they are now, or why the job can't run. */
@@ -1307,6 +1438,8 @@ export class SubtitleJobService {
         progress: 0.99,
         lease_expires_at: this.now() + this.config.leaseSeconds * 1000,
       });
+      const srt = await this.inBookWords(job, checked.text);
+      this.read.delete(id);
       const title = job.bookTitle ?? (job.audioFileName ?? 'subtitles').replace(/\.[^.]+$/, '');
       const [first, ...fallbackNames] = subtitleNameCandidates(title, job.bookId!);
       let saved: { name: string; relPath: string };
@@ -1316,7 +1449,7 @@ export class SubtitleJobService {
           area: 'subtitles',
           relPath: first,
           fallbackNames,
-          source: Buffer.from(checked.text, 'utf8'),
+          source: Buffer.from(srt, 'utf8'),
         });
       } catch (err) {
         const error = `Could not save the subtitles: ${this.plain((err as Error).message)}`;

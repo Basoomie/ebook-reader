@@ -7,7 +7,7 @@
  * added here, in one place.
  */
 import { tagGroupKey, tagLinkCount, tagMemberSql } from './tag-groups';
-import { wordLanguagesOf, wordLibraryIds } from '../counts/word-units';
+import { primaryLanguage, countsInWords, wordUnitsOf } from '../counts/word-units';
 import type Database from 'better-sqlite3';
 import { getIndexState, Library, LibraryIndexState, listLibraries } from '../calibre/libraries';
 import { countTotalsByLibrary, CountTotals, SQL_COUNT_SOURCE_KEY } from '../counts/count-records';
@@ -100,10 +100,14 @@ export interface BookSummary {
   wordCount: number | null;
   /**
    * English library part G: the unit the book's length and reading are shown in for this user
-   * ('words' when its library's language is in their wordCountLanguages). Lets a page show
+   * ('words' when its own language is in their wordCountLanguages). Lets a page show
    * "Counting…" for a word book whose words aren't counted yet.
    */
   countUnit: 'chars' | 'words';
+  /** The book's own language as decided (counts/book-languages.ts); null when none is known. */
+  language: string | null;
+  /** The library's books get the English stores' links. */
+  englishLibrary: boolean;
   missing: boolean;
   /** Where the book comes from: a Calibre library, or an upload (WP7b, "Uploaded" badge). */
   source: 'calibre' | 'upload';
@@ -162,6 +166,7 @@ interface BookRow {
   char_count: number | null;
   char_count_ocr: number;
   word_count: number | null;
+  language: string | null;
   natively_level: number | null;
   natively_temporary: number | null;
   rating_x10: number | null;
@@ -196,7 +201,7 @@ export const SQL_CATALOG_SOURCE = "s.kind IN ('calibre', 'upload')";
 // first page drops from ~580 ms to ~1 ms (WP6 benchmark).
 const BOOK_SELECT = `
   SELECT b.id, b.library_id, b.title, b.title_sort, b.author_sort, se.name AS series_name,
-         b.series_index, b.publisher, b.published_at, b.added_at, b.char_count, b.char_count_ocr, b.word_count, b.description,
+         b.series_index, b.publisher, b.published_at, b.added_at, b.char_count, b.char_count_ocr, b.word_count, b.language, b.description,
          b.natively_level, b.natively_temporary, b.rating_x10, b.rating_count, b.rating_score,
          b.rating_rank, b.readers, b.rating, b.languages,
          (s.missing_at IS NOT NULL) AS missing, s.has_cover, s.kind AS source_kind,
@@ -291,7 +296,18 @@ function attachLists(
     illustrators.set(i.book_id, list);
   }
   const key = getOrCreateSecret(db, THUMBNAIL_URL_SECRET);
-  const wordLibs = new Set(wordLibraryIds(db, wordLanguagesOf(db, user.id)));
+  const units = wordUnitsOf(db, user.id);
+  // Store links only: an English library's books get the English stores (book-links/links.ts).
+  const englishLibraries = new Set(
+    (
+      db.prepare('SELECT id, language FROM libraries').all() as {
+        id: string;
+        language: string | null;
+      }[]
+    )
+      .filter((l) => units.languages.has(primaryLanguage(l.language)))
+      .map((l) => l.id),
+  );
   return rows.map((r) => ({
     id: r.id,
     libraryId: r.library_id,
@@ -325,7 +341,11 @@ function attachLists(
     charCountStatus: charCountStatus(r, countSpec),
     charCountEstimated: r.char_count_ocr === 1,
     wordCount: r.word_count ?? null,
-    countUnit: wordLibs.has(r.library_id) ? 'words' : 'chars',
+    language: r.language,
+    countUnit: countsInWords(units, r.language, r.char_count_ocr === 1, r.char_count)
+      ? 'words'
+      : 'chars',
+    englishLibrary: englishLibraries.has(r.library_id),
     missing: r.missing === 1,
     source: r.source_kind,
     thumbnail: r.has_cover

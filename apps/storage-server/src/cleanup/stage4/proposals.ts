@@ -206,6 +206,11 @@ export interface ProposalInput {
    */
   otherVolume?: ((key: string, value: string) => boolean) | null;
   /**
+   * The accepted 読書メーター listing is another edition (listing-edition.ts): the listing's ids
+   * that are not added and why, kept in the change's evidence.
+   */
+  heldListing?: { why: string; ids: Record<string, string> } | null;
+  /**
    * The series step's choice for this book (series-order.ts, stage4_series_order): its number,
    * a title with its number, a best guess with its reason, or a problem for review.
    */
@@ -1703,6 +1708,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
           ...(Object.keys(elsewhere).length ? { heldElsewhere: elsewhere } : {}),
           ...(Object.keys(otherEdition).length ? { otherImprint: otherEdition } : {}),
           ...(Object.keys(unproven).length ? { bookwalkerUnproven: unproven } : {}),
+          ...(input.heldListing ? { heldListing: input.heldListing } : {}),
         },
       },
       book.identifiers,

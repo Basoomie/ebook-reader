@@ -43,6 +43,8 @@
   export let busy = false;
   /** The Subtitles row is closed (2026-11-20 redesign): only a job's status shows. */
   export let compact = false;
+  /** Why the PC can't make subtitles for this book's language yet; null when it can. */
+  export let notPossible: string | null = null;
 
   /** Subtitle files already there, shown a page at a time. */
   const PAGE_SIZE = 5;
@@ -325,6 +327,11 @@
         >
           Cancel
         </button>
+      </div>
+    {:else if canStart && notPossible}
+      <div class="mt-1 max-w-3xl text-sm" data-testid="subtitle-job-language">
+        <p>{notPossible}</p>
+        <slot name="language" />
       </div>
     {:else if canStart && !compact}
       <p class="mt-1 max-w-3xl text-sm text-c-muted">

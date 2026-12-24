@@ -585,6 +585,10 @@ export interface GoogleFontFamily {
   category: string;
   /** The weights the reader would store: [400] or [400, 700]. */
   weights: number[];
+  /** The letters it has, by Google's names; missing from older servers (Japanese fonts only). */
+  subsets?: string[];
+  /** 1 = Google's most used. */
+  popularity?: number | null;
   /**
    * available: can be added. added: already added from Google Fonts. built_in: the reader
    * has it built in. name_taken: an uploaded font has this name.
@@ -735,7 +739,10 @@ export class LibraryApi {
    * caller can cancel.
    */
   async googleFonts(options: RequestOptions = {}): Promise<GoogleFontFamily[]> {
-    const response = await this.get('/fonts/google', { timeoutSeconds: 0, ...options });
+    const response = await this.get('/fonts/google?languages=all', {
+      timeoutSeconds: 0,
+      ...options
+    });
     return ((await response.json()) as { families: GoogleFontFamily[] }).families;
   }
 
@@ -922,6 +929,16 @@ export class LibraryApi {
       count: number;
     };
     return body.count;
+  }
+
+  /** The language the user marked a book with, and where it stands in Calibre. */
+  async languageMark(id: string): Promise<{
+    language: string | null;
+    state: 'in_calibre' | 'waiting' | 'not_written' | 'reader_only';
+    reason: string | null;
+    again?: boolean;
+  }> {
+    return (await this.get(`/books/${encodeURIComponent(id)}/language-mark`)).json();
   }
 
   /** Every book id of a list (select mode's Select All: also the books not loaded yet). */

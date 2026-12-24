@@ -774,6 +774,102 @@ describe('moving books to the manga library', () => {
     expect(second.items[0].move.leftover).toEqual({ calibreId: copy.id, uuid: copy.uuid });
   });
 
+  it('a book whose old record lost its file after its copy was added only has the old record removed', async () => {
+    const { A, B, epubA } = await addBooks();
+    updateSettings(env.cleanupDb, { libraryChangedPausePercent: 100 });
+    env.service.move.setMode('analyse');
+    await runPass();
+    env.service.move.setVerdict(A.uuid, 'right');
+    env.service.move.setVerdict(B.uuid, 'right');
+    env.service.move.choose(
+      env.service.move.spotList().find((b) => b.uuid === B.uuid)!.changeId,
+      'keep',
+    );
+    env.service.move.setMode('on');
+    await heartbeat();
+    await runPass();
+    const first = (await claimAndSave()).batch;
+    const item = first.items[0];
+    expect(item.uuid).toBe(A.uuid);
+    await report(first.id, item.itemId, { step: 'verified' });
+    await report(first.id, item.itemId, {
+      step: 'exported',
+      quarantineDir: '/quarantine/x/1',
+      exportSha256: sha(epubA),
+    });
+    const copy = await addToManga(A.id, epubA);
+    await report(first.id, item.itemId, { step: 'tagged', calibreId: copy.id, uuid: copy.uuid });
+    await report(first.id, item.itemId, {
+      step: 'failed',
+      detail: 'Calibre still lists the book after remove',
+    });
+    await request(env.app)
+      .post(`/api/v1/cleanup-apply/batches/${first.id}/finish`)
+      .set('Authorization', apply)
+      .send({})
+      .expect(200);
+    // The copy is indexed in manga-library with its own reader book (live: a month there).
+    await indexManga();
+    const copyBook = findCalibreSource(env.db, mangaId(), copy.uuid)!.bookId;
+    expect(copyBook).toBeTruthy();
+    // Live 2026-11-28 (japanese-library 77664): Calibre's remove took the files, kept the record.
+    const dir = env.lib.bookDir(A.id);
+    for (const f of fs.readdirSync(dir)) if (f.endsWith('.epub')) fs.rmSync(path.join(dir, f));
+    const nextRound = async () => {
+      env.service.move.resume();
+      const p = getMoveState(env.cleanupDb).progress;
+      saveMoveProgress(env.cleanupDb, { ...p, phase: 'done', snapshotMtimeMs: 1 });
+      await runPass();
+    };
+    const reasonOfA = () =>
+      (
+        env.cleanupDb
+          .prepare(
+            `SELECT review_reason FROM proposed_changes WHERE stage = ${MOVE_STAGE} AND calibre_uuid = ? ORDER BY id DESC LIMIT 1`,
+          )
+          .get(A.uuid) as { review_reason: string | null }
+      ).review_reason;
+
+    // The old record's reader book holds reading data: never removed, and the reason says so.
+    await nextRound();
+    expect(reasonOfA()).toMatch(/holds reading data: not removed/);
+    expect((await claimAndSave()).batch).toBeNull();
+
+    // Without it, the item starts at tagged with the copy: only the old record's removal is left.
+    env.db.prepare('DELETE FROM sync_records WHERE book_id = ?').run(A.bookId);
+    await nextRound();
+    const second = (await claimAndSave()).batch;
+    expect(second.items).toHaveLength(1);
+    expect(second.items[0]).toMatchObject({
+      uuid: A.uuid,
+      state: 'tagged',
+      move: { added: { calibreId: copy.id, uuid: copy.uuid }, leftover: null },
+    });
+    await report(second.id, second.items[0].itemId, { step: 'removed' });
+    await request(env.app)
+      .post(`/api/v1/cleanup-apply/batches/${second.id}/finish`)
+      .set('Authorization', apply)
+      .send({})
+      .expect(200);
+    const moved = env.cleanupDb
+      .prepare(
+        `SELECT to_uuid, state, handoff_json, rekey_json FROM calibre_moves WHERE batch_id = ?`,
+      )
+      .get(second.id) as Record<string, string>;
+    expect(moved).toMatchObject({ to_uuid: copy.uuid, state: 'moved', rekey_json: '{}' });
+    expect(JSON.parse(moved.handoff_json)).toEqual({ kind: 'kept' });
+    // Both reader books stay as they were: the copy's keeps its own row.
+    expect(findCalibreSource(env.db, mangaId(), copy.uuid)!.bookId).toBe(copyBook);
+    expect(findCalibreSource(env.db, env.libraryId(), A.uuid)!.bookId).toBe(A.bookId);
+    expect(reasonOfA()).toBeNull();
+    // No Undo: it would bring back a record without its file and take out the copy.
+    await request(env.app)
+      .post(`/api/v1/cleanup/batches/${second.id}/undo`)
+      .set('Authorization', userAuth)
+      .send({})
+      .expect(409);
+  });
+
   it('a new round after done counts only its own books, and waits while a new-arrivals run is going', async () => {
     const { T } = await addBooks();
     const lib = env.libraryId();

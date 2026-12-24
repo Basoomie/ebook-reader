@@ -323,6 +323,9 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
         const writer = service.batches.writerOf(batchId);
         const current = listed(body.current);
         const kept = await writer.keepCurrentCover(batchId, calibreId, current);
+        // Calibre's title sort, read on the lookup thread (a sort change, a title that may keep
+        // its reading: sort-readings.ts).
+        const liveSort = await writer.liveSortFor(batchId, calibreId, current);
         res.json(
           writer.verify(
             batchId,
@@ -331,6 +334,7 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
             quarantinePath(body.oldCoverPath),
             Date.now(),
             kept,
+            liveSort,
           ),
         );
       } catch (err) {
@@ -340,23 +344,29 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
   );
 
   // Stage 2: what Calibre shows after the write.
-  router.post('/cleanup-apply/batches/:id/books/:book/written', (req, res) => {
-    const service = serviceOr503(options);
-    const { batchId, calibreId } = bookParams(req);
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    const report: WrittenReport = {
-      current: listed(b.current),
-      error: typeof b.error === 'string' ? b.error.slice(0, 2000) : null,
-      final: b.final === true,
-      oldCoverPath: quarantinePath(b.oldCoverPath),
-      coverSkipped: typeof b.coverSkipped === 'string' ? b.coverSkipped.slice(0, 500) : null,
-    };
-    try {
-      res.json(service.batches.writerOf(batchId).writtenReport(batchId, calibreId, report));
-    } catch (err) {
-      rethrow(err);
-    }
-  });
+  router.post(
+    '/cleanup-apply/batches/:id/books/:book/written',
+    asyncHandler(async (req, res) => {
+      const service = serviceOr503(options);
+      const { batchId, calibreId } = bookParams(req);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const report: WrittenReport = {
+        current: listed(b.current),
+        error: typeof b.error === 'string' ? b.error.slice(0, 2000) : null,
+        final: b.final === true,
+        oldCoverPath: quarantinePath(b.oldCoverPath),
+        coverSkipped: typeof b.coverSkipped === 'string' ? b.coverSkipped.slice(0, 500) : null,
+      };
+      try {
+        const writer = service.batches.writerOf(batchId);
+        // A sort change is checked against Calibre's live title sort (liveSortFor).
+        const liveSort = await writer.liveSortFor(batchId, calibreId, report.current, 'written');
+        res.json(writer.writtenReport(batchId, calibreId, report, Date.now(), liveSort));
+      } catch (err) {
+        rethrow(err);
+      }
+    }),
+  );
 
   // Stage 2: the EPUB's own cover, ready for calibredb (D1). Read-only; no file is written.
   router.get(
@@ -1639,6 +1649,17 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.bookmeterStatus(libOf(service, req)));
   });
 
+  router.post('/cleanup/bookmeter/again', (req, res) => {
+    const { service, pass, lib } = bookmeterOr503(req);
+    try {
+      pass.again();
+    } catch (err) {
+      throw new ApiError(409, 'not_now', (err as Error).message);
+    }
+    service.bookmeterChanged(lib);
+    res.json(service.bookmeterStatus(lib));
+  });
+
   router.get('/cleanup/bookmeter/matches', (req, res) => {
     const { service, pass } = bookmeterOr503(req);
     const lib = libOf(service, req);
@@ -2447,9 +2468,14 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const p = service.move.state().progress;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
-    const reason = ['real_text', 'no_epub', 'no_count', 'too_long', 'not_in_reader'].includes(
-      q.reason ?? '',
-    )
+    const reason = [
+      'real_text',
+      'no_epub',
+      'no_count',
+      'incomplete',
+      'too_long',
+      'not_in_reader',
+    ].includes(q.reason ?? '')
       ? (q.reason as Parameters<typeof service.move.heldList>[4])
       : undefined;
     res.json(

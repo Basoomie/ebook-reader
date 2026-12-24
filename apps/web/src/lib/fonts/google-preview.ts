@@ -76,7 +76,9 @@ export class GooglePreviews {
 
   constructor(
     private readonly deps: PreviewDeps | null = browserDeps(),
-    private readonly parallel = 4
+    private readonly parallel = 4,
+    /** What the samples say, in the language the fonts are for. */
+    private readonly text = PREVIEW_TEXT
   ) {}
 
   /** The sample's family name once it loaded, or null when it can't be shown. */
@@ -93,7 +95,9 @@ export class GooglePreviews {
     const deps = this.deps;
     if (!deps || this.abort.signal.aborted) return null;
     try {
-      const url = previewFontUrl(await deps.fetchCss(previewCssUrl(family), this.abort.signal));
+      const url = previewFontUrl(
+        await deps.fetchCss(previewCssUrl(family, this.text), this.abort.signal)
+      );
       if (!url || this.abort.signal.aborted) return null;
       const name = previewFamilyName(family);
       const face = await deps.addFace(name, url);
