@@ -14,6 +14,8 @@ export const DISCORD_PIPE = '\\\\?\\pipe\\discord-ipc-';
 const WAIT_SECONDS = 25;
 /** Between tries while Discord is closed or the server is away (ms). */
 const RETRY_MS = 15_000;
+/** The same book's clock is set again only when it is off by more than this. */
+const START_TOLERANCE_MS = 2000;
 const ANSWER_MS = 10_000;
 /** No Discord answer is anywhere near this; more means it isn't Discord speaking. */
 const MAX_FRAME = 1024 * 1024;
@@ -25,8 +27,8 @@ export class RefusedError extends Error {}
 export interface DiscordActivityInput {
   details: string;
   state?: string;
-  /** By this PC's clock (ms). */
-  start: number;
+  /** By this PC's clock, in whole seconds: the unit Discord documents. */
+  startSeconds: number;
 }
 
 /** One connection to Discord's app for one application ID. */
@@ -89,7 +91,7 @@ export class DiscordConnection {
           activity: {
             details: activity.details,
             ...(activity.state ? { state: activity.state } : {}),
-            timestamps: { start: Math.round(activity.start) },
+            timestamps: { start: activity.startSeconds },
             // The short line (member list) shows the title, not the app's name.
             status_display_type: 2,
           },
@@ -178,6 +180,8 @@ export class DiscordPresence {
   private wake: (() => void) | null = null;
   private connection: DiscordConnection | null = null;
   private connectedId = '';
+  /** The clock Discord shows now. */
+  private clock: { details: string; startSeconds: number } | null = null;
   private state: State = 'idle';
   private lastProblem = '';
 
@@ -244,10 +248,21 @@ export class DiscordPresence {
         this.state = 'discord_closed';
         return;
       }
+      // Each answer's start differs a little (the timer's rounding, the network): the clock keeps
+      // the one it has, or it would step by a second with every new speed.
+      const start = a.activity.startedAt + (Date.now() - a.serverNow);
+      const kept = this.clock;
+      if (
+        !kept ||
+        kept.details !== a.activity.details ||
+        Math.abs(start - kept.startSeconds * 1000) > START_TOLERANCE_MS
+      ) {
+        this.clock = { details: a.activity.details, startSeconds: Math.floor(start / 1000) };
+      }
       await this.connection.set({
         details: a.activity.details,
         state: a.activity.state,
-        start: a.activity.startedAt + (Date.now() - a.serverNow),
+        startSeconds: this.clock!.startSeconds,
       });
       this.state = 'shown';
       this.lastProblem = '';
@@ -277,6 +292,7 @@ export class DiscordPresence {
   }
 
   private drop(): void {
+    this.clock = null;
     this.connection?.close();
     this.connection = null;
   }

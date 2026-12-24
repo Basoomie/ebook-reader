@@ -275,7 +275,8 @@ describe('the PC worker', () => {
       state: '14,400 字/時',
       status_display_type: 2,
     });
-    expect(Math.abs(discord.now()!.timestamps.start - (before - 600_000))).toBeLessThan(60_000);
+    // Whole seconds, the unit Discord documents.
+    expect(Math.abs(discord.now()!.timestamps.start - (before / 1000 - 600))).toBeLessThan(60);
     await as('post', '/now-reading', { ...REPORT, chars: 3000 });
     await until('the status in Discord', () => discord.now()?.state === '18,000 字/時');
     await until(
@@ -325,6 +326,54 @@ describe('the PC worker', () => {
     await until('another try at Discord', () => discord.connections >= 2);
     expect((await as('get', '/discord-status')).body.helper.online).toBe(true);
   });
+});
+
+it('keeps the clock still while only the speed changes, and corrects it when it is off', async () => {
+  const discord = await fakeDiscord();
+  cleanups.push(discord.close);
+  // By the reports: a few ms around a whole second, then a pause of 40 s taken off, then a new book.
+  const base = 1_700_000_000_000;
+  const starts: [string, number][] = [
+    ['本を読む', base],
+    ['本を読む', base - 8],
+    ['本を読む', base + 9],
+    ['本を読む', base + 40_000],
+    ['次の本', base + 40_900],
+  ];
+  let calls = 0;
+  const presence = new DiscordPresence({
+    log: memoryLogger(),
+    pipe: discord.pipe,
+    retryMs: 20,
+    api: {
+      discordChecked: async () => {},
+      discordNext: async () => {
+        const i = Math.min(calls, starts.length - 1);
+        // Nothing new: the server holds the question.
+        if (calls >= starts.length) await new Promise((r) => setTimeout(r, 20));
+        calls += 1;
+        return {
+          rev: `r${i}`,
+          applicationId: discord.known,
+          // `serverNow` is the server's clock; here it is the PC's own.
+          activity: { details: starts[i][0], state: `${i} 字/時`, startedAt: starts[i][1] },
+          serverNow: Date.now(),
+          expireSeconds: 3600,
+          check: null,
+        };
+      },
+    },
+  });
+  const done = presence.run();
+  await until('every status in Discord', () => discord.statuses.length >= starts.length);
+  presence.stop();
+  await done;
+  const sent = discord.statuses.slice(0, starts.length).map((s) => s!.timestamps.start);
+  expect(sent.every(Number.isInteger)).toBe(true);
+  expect(sent[1]).toBe(sent[0]);
+  expect(sent[2]).toBe(sent[0]);
+  expect(sent[3] - sent[0]).toBeGreaterThanOrEqual(40);
+  expect(sent[4]).toBeGreaterThanOrEqual(sent[3]);
 });
 
 it('clears the status when the server stays away', async () => {
