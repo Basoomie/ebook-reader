@@ -276,7 +276,7 @@ export function bookmeterLines(s: BookmeterStatus | null): string[] {
     );
   if (p.propose.listed)
     out.push(
-      `${n(p.propose.listed)} listed, not written: a look again writes only a match proven twice or of the book's own title, number and author.`
+      `${n(p.propose.listed)} listed, not written: a look again writes only a match proven twice or of the book's own title, number and author, and never one that may be another edition's.`
     );
   if (p.propose.reviewed)
     out.push(

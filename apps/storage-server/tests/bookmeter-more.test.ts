@@ -1719,7 +1719,9 @@ describe('More Bookmeter coverage: the pass', () => {
     expect(m?.proposal?.state).toBe('listed');
     expect(m?.proposal?.added.bookmeter).toBe('72');
     expect(runner.evidence.has(`${LIB}:k`)).toBe(false);
-    expect(runner.evidence.has(`${LIB}:c1`)).toBe(true); // not proven: another release
+    const c1 = p.listMatches(LIB, pr.run, 'rules', 0, 50).items.find((x) => x.uuid === 'c1');
+    expect(c1?.proposal?.state).toBe('listed'); // proven, but another release's
+    expect(c1?.reason).toMatch(/not written: /);
 
     // Its spot check allows no wrong one, and On writes under this run's own id.
     expect(p.spotCounts().size).toBe(2);

@@ -163,7 +163,7 @@ describe('More Bookmeter matches: the two-proof rule carries a version', () => {
     // own page proves it a book's); the two-proof rule passes none, so no decision changes.
     3: 'fd7c980e85dd016e',
     // bookmeter-release.ts joined (holds only).
-    4: '5c653607c5689f23',
+    4: 'd6a0537afcc26226',
   };
 
   it('its files are those of its version', () => {

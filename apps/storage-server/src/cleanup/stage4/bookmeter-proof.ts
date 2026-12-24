@@ -38,10 +38,10 @@ import {
 // 793 listed matches the rule takes 461, each read, none wrong; 217 are written (ids added only)
 // and 244 stay listed, two copies of one volume matching the one listing (the batch planner gives
 // a store record to one book only).
-// Version 4 (2026-12-23): a proven listing that is another release of the work (bookmeter-release.ts:
-// a single chapter, a collected, split or colour edition, or a title that goes on in other words)
-// is not proven. Holds only: of the 158 matches written under versions 1 to 3 it holds none; the
-// whole-library look that found the need for it is in .claude/rules/cleanup-one-pipeline.md.
+// Version 4 (2026-12-23): neither rule writes a match that may be another release of the work
+// (bookmeter-release.ts); it is listed. Holds only: of the 375 matches written under versions 1 to
+// 3 it holds none. The whole-library look that showed the need is in
+// .claude/rules/cleanup-one-pipeline.md.
 export const BM_PROOF_RULES_VERSION = 4 as number;
 export const BM_PROOF_APPROVED_VERSION = 4 as number;
 

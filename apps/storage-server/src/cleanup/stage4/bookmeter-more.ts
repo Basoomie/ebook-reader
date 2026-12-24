@@ -49,7 +49,12 @@ import { getStage } from '../stages';
 import { nfkc } from '../title-rules';
 import type { Stage2Book } from '../stage2-snapshot';
 import { isEmptyLook } from '../pipeline/empty-look';
-import { oneTimePassesDone, type BookmeterFacts, type Stage4Analysis } from './analysis';
+import {
+  bookmeterAnswers,
+  oneTimePassesDone,
+  type BookmeterFacts,
+  type Stage4Analysis,
+} from './analysis';
 import {
   BM_PROOF_APPROVED_VERSION,
   BM_PROOF_RULES_VERSION,
@@ -59,11 +64,14 @@ import {
   proveMatch,
   sameBookInput,
   type ProofCandidate,
+  compareIds,
+  isbn13Of,
   type ProofKind,
 } from './bookmeter-proof';
 import { pagesFar, pagesUnknown, type FilePictures } from './bookmeter-pages';
 import { plainMatch } from './bookmeter-plain';
-import { otherRelease } from './bookmeter-release';
+import { isbnAlone, otherRelease } from './bookmeter-release';
+import { listingEdition } from './listing-edition';
 import { chosenDecision, judge, mainTitle, type Check, type Gold } from './bookmeter-rules';
 import type { FetchQueue } from './queue';
 import {
@@ -312,6 +320,8 @@ export interface BmHit {
   proof?: ProofKind[];
   /** The daily pass's same-title rule (bookmeter-plain.ts) takes the match. */
   plain?: true;
+  /** Why such a match is listed and not written (bookmeter-release.ts). */
+  held?: string;
   /** Several results failing only one check: all of them (NEAR_MULTI_SPEC). */
   candidates?: (BookmeterHit & { failed: Check })[];
 }
@@ -1453,6 +1463,49 @@ export class BookmeterMore {
   // ------------------------------------------------------------ proposals
 
   /**
+   * Why a match written by itself is not proven to be the book's own release, or null. A look
+   * again (`strict`) also asks the edition check of a new book's first listing, and does not let
+   * the id the match was made by speak for it: that id is what is in question.
+   */
+  private unprovenRelease(
+    lib: string,
+    uuid: string,
+    hit: BmHit,
+    stores: StoreIds,
+    strict: boolean,
+  ): string | null {
+    const f = this.deps.analysis.bookmeterFacts(lib, uuid);
+    if (!f) return 'the book was not read';
+    const str = (x: unknown): x is string => typeof x === 'string' && x !== '';
+    const titles = [f.book.title, f.input.chosen?.opfTitle].filter(str);
+    // Its front pages and colophon (bookmeterOwnTexts' last two).
+    const text = (f.input.own ?? []).slice(-2).filter(str).join('\n');
+    const book = { titles, text };
+    const isbn = isbn13Of(stores.isbn);
+    const agree =
+      hit.proof ??
+      compareIds(f.book.identifiers, { stores, isbns: isbn ? [isbn] : [], amazon: null }).agree;
+    const why =
+      otherRelease(book, hit.title) ??
+      (agree.length && agree.every((k) => k === 'isbn')
+        ? isbnAlone(book, hit, bookmeterAnswers(f))
+        : null);
+    if (why || !strict) return why;
+    return listingEdition(
+      {
+        ...book,
+        publishers: f.book.publisher ? [f.book.publisher] : [],
+        amazonTitle: f.storeTitles[0] ?? null,
+        identifiers: {},
+        comic: f.book.tags.includes('マンガ'),
+        pictures: null,
+      },
+      { title: hit.title, pages: hit.pages },
+      {},
+    );
+  }
+
+  /**
    * The book's identifiers proposal under the pass's analysis id, from the reader's current
    * snapshot: stage 4's add-only keys (proposals.ts; never an id Calibre already has). Its earlier
    * open row is replaced. Held when another pass's identifiers change of the book is open.
@@ -1517,7 +1570,17 @@ export class BookmeterMore {
     const now = Date.now();
     // Never a listing stage 4's asking again holds for a review, or a review found wrong.
     const reviewed = this.reviewHolds(lib, uuid, hit.id);
+    // Never by itself a listing that may be another release's (bookmeter-release.ts).
+    const unproven =
+      hit.proof || hit.plain ? this.unprovenRelease(lib, uuid, hit, stores, selfOnly) : null;
     let out: Exclude<ProposeOutcome, 'gone' | 'written'> = 'proposed';
+    if ((unproven ?? undefined) !== hit.held) {
+      if (unproven) hit.held = unproven;
+      else delete hit.held;
+      db.prepare(
+        `UPDATE bookmeter_more_books SET hit_json = ?, updated_at = ? WHERE library_id = ? AND calibre_uuid = ?`,
+      ).run(JSON.stringify(hit), now, this.scoped ? this.lib() : lib, uuid);
+    }
     db.transaction(() => {
       // The earlier open row is replaced; a set-aside row stays (a batch may point at it).
       for (const m of mine)
@@ -1528,6 +1591,7 @@ export class BookmeterMore {
       if (yours) out = 'yours';
       else if (reviewed) out = 'reviewed';
       else if (selfOnly && !hit.proof && !hit.plain) out = 'listed';
+      else if (unproven) out = 'listed';
       else if (cut) out = 'cut';
       else if (!Object.keys(added).length) out = 'nothing';
       else if (other) out = 'held';
@@ -1957,9 +2021,7 @@ export class BookmeterMore {
         body: byId.get(c.id) ?? null,
       }));
       const proof = proveMatch(f.book.identifiers, sameBookInput(f), cands);
-      // An id the book holds can be another release's (bookmeter-release.ts): not proven then.
-      const titles = [f.book.title, f.input.chosen?.opfTitle ?? ''];
-      if (!proof || otherRelease(titles, proof.hit.title)) continue;
+      if (!proof) continue;
       pr.proven++;
       const chosen: BmHit = {
         ...plainHit(proof.hit),
@@ -2489,12 +2551,14 @@ export class BookmeterMore {
         url: `https://bookmeter.com/books/${hit.id}`,
         query: hit.query ?? 'stored',
       },
-      reason: hit.reason ?? null,
+      reason: hit.held
+        ? `${hit.reason ? `${hit.reason}; ` : ''}not written: ${hit.held}`
+        : (hit.reason ?? null),
       ai,
       storesFailed: row.stores_failed === 1,
       proposal: prop
         ? { state: prop.state, added, reason: prop.review_reason }
-        : again && cal && row.state === 'ready' && !hit.proof && !hit.plain
+        : again && cal && row.state === 'ready' && (hit.held || (!hit.proof && !hit.plain))
           ? { state: 'listed', added: this.wouldAdd(lib, cal, hit, row.stores_json), reason: null }
           : null,
     };
