@@ -70,7 +70,7 @@ async function setup() {
     defaultFor: string[];
   }[];
   const qwen = models.find((m) => m.source === QWEN)!.id;
-  const alive = (voiceEngines?: string[], version = '1.7.0') =>
+  const alive = (voiceEngines?: string[], version = '1.8.0') =>
     pc('post', '/heartbeat', { version, currentJobId: null, voiceEngines });
   return { ...t, get, send, pc, addVoice, models, qwen, alive };
 }
@@ -150,7 +150,7 @@ describe.skipIf(!HAS_FFMPEG)('voices for English books', () => {
 
     await t.alive(undefined, '1.6.0');
     expect(await claim()).toBeNull();
-    expect(await message()).toContain('English voices need version 1.7.0');
+    expect(await message()).toContain('English voices need version 1.8.0');
     await t.alive(['irodori']);
     expect(await claim()).toBeNull();
     expect(await message()).toContain('build-voices');

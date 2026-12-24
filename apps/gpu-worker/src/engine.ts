@@ -46,7 +46,7 @@ export interface ReadRequest {
   }[];
   /** The voice clip's sha256 (its file must be in voices\, see voiceFile), or null. */
   voiceSha: string | null;
-  /** 1.7.0 (engine 'audiocpp'): what is said in that clip, and the language read. */
+  /** 1.8.0 (engine 'audiocpp'): what is said in that clip, and the language read. */
   words?: string;
   language?: string;
   /**
@@ -180,7 +180,7 @@ export class VoiceEngine {
     }
   }
 
-  /** The program the process runs: Irodori's, or the one for other languages (1.7.0). */
+  /** The program the process runs: Irodori's, or the one for other languages (1.8.0). */
   private program: VoiceModel['engine'] = undefined;
 
   private async start(program: VoiceModel['engine']): Promise<void> {

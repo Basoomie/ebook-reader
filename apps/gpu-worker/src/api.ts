@@ -57,7 +57,7 @@ export interface SpeakerRequest {
 }
 
 /**
- * A voice model. `engine` (1.7.0): the program that runs it; absent: Irodori (Japanese), as
+ * A voice model. `engine` (1.8.0): the program that runs it; absent: Irodori (Japanese), as
  * before. 'audiocpp': the voices of other languages (voices/ttsu_voices.py).
  */
 export interface VoiceModel {
@@ -66,14 +66,14 @@ export interface VoiceModel {
   engine?: 'audiocpp';
 }
 
-/** A voice's clip and seed; `words` (1.7.0, engine 'audiocpp' only): what is said in the clip. */
+/** A voice's clip and seed; `words` (1.8.0, engine 'audiocpp' only): what is said in the clip. */
 export interface VoiceClip {
   sha256: string;
   seed: number;
   words?: string;
 }
 
-/** 1.7.0: a voice whose clip's words are not written down yet. */
+/** 1.8.0: a voice whose clip's words are not written down yet. */
 export interface WordlessVoice {
   id: string;
   name: string;
@@ -85,7 +85,7 @@ export interface WordlessVoice {
 export interface TtsClaim {
   kind: JobKind;
   model: VoiceModel;
-  /** 1.7.0: the book's language (engine 'audiocpp' only). */
+  /** 1.8.0: the book's language (engine 'audiocpp' only). */
   language?: string;
   voice: { sha256: string; seconds: number; words?: string } | null;
   /**
@@ -167,7 +167,7 @@ export interface LiveAssignment {
   session: {
     id: string;
     model: VoiceModel;
-    /** 1.7.0 (engine 'audiocpp' only). */
+    /** 1.8.0 (engine 'audiocpp' only). */
     language?: string;
     voice: { sha256: string; words?: string };
     seed: number;
@@ -276,7 +276,7 @@ export class ServerApi {
     version: string;
     image: string;
     ttsImage?: string;
-    /** 1.7.0: the voice programs on this PC ('irodori', 'audiocpp'). */
+    /** 1.8.0: the voice programs on this PC ('irodori', 'audiocpp'). */
     voiceEngines?: string[];
     problem: string | null;
     currentJobId: number | null;
@@ -509,7 +509,7 @@ export class ServerApi {
     };
   }
 
-  /** 1.7.0: voices whose clips have no words yet (an older server: none). */
+  /** 1.8.0: voices whose clips have no words yet (an older server: none). */
   async wordlessVoices(): Promise<WordlessVoice[]> {
     try {
       return (

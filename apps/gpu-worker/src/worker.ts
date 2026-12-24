@@ -57,10 +57,11 @@ const TTS_KINDS: JobKind[] = [
  * each read with its own voice (TTS image 3). The server gives two-voice work only to 1.3.0+.
  * 1.4.0: Season 2 Phase 12 session 5, per-character voices: speaker jobs ('attribute_speakers',
  * speakers.ts) with llama.cpp's server (its image pulled by `main.js pull-speakers`).
- * 1.7.0: voices of other languages (voices/, image built by `main.js build-voices`), and the
+ * 1.7.0: the Discord status (discord.ts).
+ * 1.8.0: voices of other languages (voices/, image built by `main.js build-voices`), and the
  * words of their clips written down while idle (voice-words.ts).
  */
-export const WORKER_VERSION = '1.7.0';
+export const WORKER_VERSION = '1.8.0';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
@@ -182,7 +183,7 @@ export class Worker {
     };
     const subplz = await has(this.s.image);
     const tts = await has(this.s.ttsImage);
-    // 1.7.0: told to the server, which keeps other languages' voices waiting without it.
+    // 1.8.0: told to the server, which keeps other languages' voices waiting without it.
     const voices = await has(this.s.voicesImage);
     const speakers = await has(this.s.speakerImage);
     // Manga part E: both OCR images (pages.py runs in NDLOCR's).
@@ -276,7 +277,7 @@ export class Worker {
     return 0;
   }
 
-  /** 1.7.0: writes down the words of one voice clip that has none; false: there was none. */
+  /** 1.8.0: writes down the words of one voice clip that has none; false: there was none. */
   private async nameWords(): Promise<boolean> {
     const [voice] = await this.api.wordlessVoices();
     if (!voice) return false;

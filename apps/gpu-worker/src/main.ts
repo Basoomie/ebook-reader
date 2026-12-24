@@ -7,7 +7,7 @@
  *                                            Windows account and after each worker update
  *                                            that changes it
  *   node C:\ttsu-worker\app\main.js build-voices  build the program for other languages' voices
- *                                            (1.7.0), once per Windows account
+ *                                            (1.8.0), once per Windows account
  *   node C:\ttsu-worker\app\main.js build-ocr  build the page reading program's images (manga
  *                                            part E), once per Windows account
  *   node C:\ttsu-worker\app\main.js ocr-models  copy the page readers' models into the fast
@@ -183,7 +183,7 @@ async function check(s: WorkerSettings): Promise<boolean> {
       line(false, 'GPU visible to the TTS program', (err as Error).message);
     }
   }
-  // 1.7.0: the program for other languages' voices.
+  // 1.8.0: the program for other languages' voices.
   if (dockerOk) {
     try {
       await docker(['image', 'inspect', '--format', '{{.Id}}', s.voicesImage]);
@@ -277,7 +277,7 @@ function buildImage(s: WorkerSettings, folder: string, image: string, note: stri
 const buildTts = (s: WorkerSettings) =>
   buildImage(s, 'tts', s.ttsImage, 'about 10 minutes and 9-10 GB the first time');
 
-/** 1.7.0: the program for other languages' voices. */
+/** 1.8.0: the program for other languages' voices. */
 const buildVoices = (s: WorkerSettings) =>
   buildImage(s, 'voices', s.voicesImage, 'an 8 GB download the first time');
 

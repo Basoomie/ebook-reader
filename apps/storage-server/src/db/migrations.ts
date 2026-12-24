@@ -2311,7 +2311,7 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
     //   idle; words_error: why it couldn't (the user types them then).
     // tts_voice_choices, pronunciation_fixes: the choice and the fixes for every book are one per
     //   language (a book's own row: its language says nothing, the book does).
-    // worker_status.voice_engines: the voice programs the PC has (JSON; NULL: before 1.7.0,
+    // worker_status.voice_engines: the voice programs the PC has (JSON; NULL: before 1.8.0,
     //   Irodori only).
     sql: `
       ALTER TABLE tts_models ADD COLUMN engine TEXT NOT NULL DEFAULT 'irodori'

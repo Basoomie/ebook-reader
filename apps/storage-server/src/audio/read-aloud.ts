@@ -176,7 +176,7 @@ export interface LiveAssignment {
   session: {
     id: string;
     model: { source: string; revision: string; engine?: 'audiocpp' };
-    /** 1.7.0 (engine 'audiocpp' only). */
+    /** 1.8.0 (engine 'audiocpp' only). */
     language?: string;
     voice: { sha256: string; words?: string };
     seed: number;

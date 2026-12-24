@@ -303,7 +303,7 @@ export interface HeartbeatInput {
   currentJobIds?: unknown;
   /** Read-aloud (worker 1.2.0+): its voice process, or null when none is loaded. */
   engine?: unknown;
-  /** 1.7.0: the voice programs on the PC ('irodori', 'audiocpp'). */
+  /** 1.8.0: the voice programs on the PC ('irodori', 'audiocpp'). */
   voiceEngines?: unknown;
 }
 
@@ -582,8 +582,8 @@ export class SubtitleJobService {
   }
 
   /**
-   * Why the PC can't run a voice program now ('audiocpp': other languages' voices, 1.7.0; none:
-   * Irodori's), or null. A PC never seen, or one that doesn't say (before 1.7.0): Irodori only.
+   * Why the PC can't run a voice program now ('audiocpp': other languages' voices, 1.8.0; none:
+   * Irodori's), or null. A PC never seen, or one that doesn't say (before 1.8.0): Irodori only.
    */
   voiceWait(engine: 'audiocpp' | undefined, language = 'ja'): string | null {
     const raw = this.db
@@ -599,7 +599,7 @@ export class SubtitleJobService {
       : `Waiting for the program on the PC to be updated: ${name} voices need version ${VOICE_LANGUAGE_WORKER_VERSION}`;
   }
 
-  /** The voice programs the PC says it has (1.7.0; an older one says nothing). */
+  /** The voice programs the PC says it has (1.8.0; an older one says nothing). */
   private recordVoiceEngines(raw: unknown): void {
     const known = Array.isArray(raw)
       ? JSON.stringify(raw.filter((e) => e === 'irodori' || e === 'audiocpp'))

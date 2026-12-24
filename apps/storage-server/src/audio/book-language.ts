@@ -47,7 +47,7 @@ export function voiceLanguages(): string[] {
 }
 
 /** The first program on the PC with voices for languages other than Japanese. */
-export const VOICE_LANGUAGE_WORKER_VERSION = '1.7.0';
+export const VOICE_LANGUAGE_WORKER_VERSION = '1.8.0';
 
 /** The book's language as a short code ('ja', 'en', 'grc'). */
 export function audioLanguage(db: Database.Database, userId: string, bookId: string): string {

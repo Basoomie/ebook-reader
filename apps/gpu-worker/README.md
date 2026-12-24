@@ -9,7 +9,7 @@ A small program for the PC with the GPU. It asks the reader's server for jobs an
 - **Narration and dialogue voices** (Season 2 Phase 12 session 4, worker 1.3.0, TTS image 3): when a book's PC voice has a dialogue voice, the server sends a sentence with dialogue in runs, each naming its voice; the TTS program reads each run with that voice's clip and seed (both voices in the same batches, the model loaded once) and joins a sentence's runs with a short pause, keeping one timing per sentence. The server gives two-voice work only to 1.3.0 or later; an older worker keeps reading one-voice work. Updating needs `install-local` and `build-tts` (step 8) in each Windows account.
 - **Per-character voices** (Season 2 Phase 12 session 5, worker 1.4.0): "Find who speaks each quote" on a book's page runs a speaker model (a GGUF file from the reader's list in **Settings > Audiobooks**; Gemma 4 26B A4B to start) in llama.cpp's server, in Docker with the GPU, listening on 127.0.0.1 only. The server sends the requests one at a time and keeps each answer, so a job that makes way (Pause, read-aloud, sentence audio) continues later where it was. Updating needs `install-local` and `pull-speakers` (step 10) in each Windows account; an older worker never asks for speaker jobs.
 
-- **Voices for other languages** (worker 1.7.0): books in English are read by a second program (audio.cpp, image `ttsu-voices:1`; see [Voices for other languages](#voices-for-other-languages-170)); Japanese books keep the program above, unchanged. The server gives a book in another language only to 1.7.0 or later. It also writes down what is said in a new voice clip in such a language (SubPlz's recognition).
+- **Voices for other languages** (worker 1.8.0): books in English are read by a second program (audio.cpp, image `ttsu-voices:1`; see [Voices for other languages](#voices-for-other-languages-180)); Japanese books keep the program above, unchanged. The server gives a book in another language only to 1.8.0 or later. It also writes down what is said in a new voice clip in such a language (SubPlz's recognition).
 
 The worker only asks for the kinds of job whose program is on this PC: without the TTS program it still makes subtitles, and the other way round.
 
@@ -97,7 +97,7 @@ After a worker update that changes `tts\` (the image tag in `TTS_IMAGE` changes,
 
 Speed on the RTX 4070 (measured): Irodori v4.1 Small reads about 7 times faster than real time, so a 10-hour audiobook takes about an hour and a half; the first chapter of a job waits 1–2 minutes while the model loads. The desktop's other programs share the GPU's memory; a model call that runs out of memory is retried in smaller batches (`ttsBatchSize`).
 
-## Voices for other languages (1.7.0)
+## Voices for other languages (1.8.0)
 
 Qwen3 TTS 1.7B, OmniVoice and Higgs Audio v3 read English. They run in an image built on this PC from `app\voices\` (audio.cpp 0.9.9, pinned by digest), in **each** Windows account (an 8 GB download the first time):
 

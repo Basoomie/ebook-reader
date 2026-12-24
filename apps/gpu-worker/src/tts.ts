@@ -318,7 +318,7 @@ export async function runTtsJob({
         ...(v.words !== undefined ? { words: v.words } : {}),
       };
     }
-    // 1.7.0: another language's voice has its own program and is told the language and the words.
+    // 1.8.0: another language's voice has its own program and is told the language and the words.
     const other = tts.model.engine === 'audiocpp';
     await fsp.mkdir(s.ttsModelsDir, { recursive: true });
     await fsp.writeFile(

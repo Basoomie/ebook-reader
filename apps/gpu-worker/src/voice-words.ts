@@ -1,5 +1,5 @@
 /**
- * What is said in a voice clip, written down on the PC (1.7.0). The voices of languages other
+ * What is said in a voice clip, written down on the PC (1.8.0). The voices of languages other
  * than Japanese copy a clip only together with its words. When the PC is idle it asks the server
  * for clips without them, listens to one with SubPlz's recognition (the program that already
  * writes subtitles for these languages) and sends the text; the user can correct it in Settings.

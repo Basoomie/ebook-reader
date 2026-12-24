@@ -207,7 +207,7 @@ export function createTtsWorkerRouter(db: Database.Database, options: TtsOptions
     });
   });
 
-  // 1.7.0: clips whose words the PC writes down while it is idle.
+  // 1.8.0: clips whose words the PC writes down while it is idle.
   router.get('/worker/voices/wordless', (_req, res) => {
     res.json({
       voices: (options.voices?.wordless() ?? []).map((v) => ({

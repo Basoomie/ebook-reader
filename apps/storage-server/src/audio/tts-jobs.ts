@@ -122,7 +122,7 @@ export const TWO_VOICES_UPDATE =
 /** What the worker gets for a TTS job when it claims it. */
 export interface TtsClaim {
   kind: WorkerJobKind;
-  /** `engine` 'audiocpp' (1.7.0): the program for other languages' voices; absent: Irodori. */
+  /** `engine` 'audiocpp' (1.8.0): the program for other languages' voices; absent: Irodori. */
   model: { source: string; revision: string; engine?: 'audiocpp' };
   /** The language to read (engine 'audiocpp' only). */
   language?: string;
