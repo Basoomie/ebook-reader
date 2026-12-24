@@ -375,6 +375,11 @@ export async function support(
   progress: Progress,
   /** Filled with what the check found off, per fact not supported. */
   reasons: Map<string, string> = new Map(),
+  /**
+   * Whether a claim its passage doesn't support at all is also checked against the whole chapter
+   * (a wording made from the chapter may say what stands pages away), not only one shown partly.
+   */
+  refusedToo = false,
 ): Promise<Map<string, Verdict>> {
   const out = new Map<string, Verdict>();
   const ids = facts.map((x) => x.id);
@@ -421,12 +426,15 @@ export async function support(
         `no verdict for ${open().length} facts`,
       );
   }
-  const partly = facts.filter((x) => out.get(x.id) === 'partly');
+  const again = facts.filter(
+    (x) => out.get(x.id) === 'partly' || (refusedToo && out.get(x.id) === 'not_supported'),
+  );
+  const asked = new Set(again.map((x) => x.id));
   await askAll(
     d,
     SUPPORT_CHAPTER_SPEC,
     checker,
-    supportChapterParts(b.title, book, partly).map((p) => ({
+    supportChapterParts(b.title, book, again).map((p) => ({
       ...p,
       key: `${b.key}|${label}|${p.key}`,
     })),
@@ -435,7 +443,7 @@ export async function support(
     progress,
     (a) => {
       for (const v of verdictsOf(a)) {
-        if (out.get(v.id) !== 'partly') continue;
+        if (!asked.has(v.id)) continue;
         if (v.verdict === 'supported') {
           out.set(v.id, 'supported');
           reasons.delete(v.id);
@@ -447,7 +455,7 @@ export async function support(
 }
 
 /**
- * Refused facts, worded again by `reader` from their passage and what the check found off, and
+ * Refused facts, worded again by `reader` from their chapter and what the check found off, and
  * checked again by the same `checker`; what it refuses again goes round again (`rewordRounds`).
  * A new wording passes only the full check, and its quote must be in the book.
  */
@@ -509,6 +517,7 @@ export async function rewordRefused(
       refusals,
       progress,
       nextOff,
+      true,
     );
     for (const x of open) {
       const list = became.get(x.id) ?? [];

@@ -337,7 +337,7 @@ export function supportChapterParts(
     });
 }
 
-/** Refused facts to word again, grouped like the check's requests. */
+/** Refused facts to word again, each with its whole chapter, grouped like the check's requests. */
 export function rewordParts(
   meta: BookMeta,
   book: CardBook,
@@ -345,19 +345,25 @@ export function rewordParts(
   reasons: Map<string, string>,
   o: CardOptions,
 ): { key: string; evidence: RewordEvidence }[] {
-  return supportParts(meta.title, book, refused, o).map((p) => ({
-    key: p.key,
-    evidence: {
-      title: meta.title,
-      author: meta.author,
-      facts: p.evidence.claims.map((c) => ({
-        id: c.id,
-        text: c.text,
-        off: reasons.get(c.id) ?? '',
-        passage: c.passage,
-      })),
-    },
-  }));
+  const byId = new Map(refused.map((f) => [f.id, f]));
+  return supportParts(meta.title, book, refused, o).map((p) => {
+    const facts = p.evidence.claims.map((c) => byId.get(c.id)!);
+    const { index, title, text } = book.chapters[facts[0].chapter];
+    return {
+      key: p.key,
+      evidence: {
+        title: meta.title,
+        author: meta.author,
+        chapter: { index, title, text },
+        facts: facts.map((f) => ({
+          id: f.id,
+          text: f.text,
+          off: reasons.get(f.id) ?? '',
+          quote: f.quote,
+        })),
+      },
+    };
+  });
 }
 
 /**

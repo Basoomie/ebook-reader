@@ -7,6 +7,7 @@
  *   facts  checks given facts against the book (passage, then chapter)
  *   check  checks given cards (answers, judges, judges again against the chapter)
  *   write  given facts into cards (the code checks included)
+ *   reword  given refused facts again (`off`: what was off), checked by the setup "best"'s fact checker
  *   rewrite  given refused cards again (`off`: what was off), checked by the setup "best"'s checker
  *
  * Test-only: `cli cards test-run <epub> --compare <job> --models a,b,…`.
@@ -18,6 +19,7 @@ import {
   CARD_SETUPS,
   checkCards,
   readBook,
+  rewordRefused,
   rewriteRefused,
   support,
   writeFacts,
@@ -28,17 +30,17 @@ import {
 import { checkWritten, type CardOptions } from './pipeline';
 import type { Card, Fact } from './types';
 
-export type CompareJob = 'read' | 'facts' | 'check' | 'write' | 'rewrite';
-export const COMPARE_JOBS: CompareJob[] = ['read', 'facts', 'check', 'write', 'rewrite'];
+export type CompareJob = 'read' | 'facts' | 'check' | 'write' | 'reword' | 'rewrite';
+export const COMPARE_JOBS: CompareJob[] = ['read', 'facts', 'check', 'write', 'reword', 'rewrite'];
 
 export interface CompareInput {
   /** read: the chapters, each asked on its own. */
   chapters?: number[];
-  /** facts, write: the facts; check: the facts the cards cite. */
+  /** facts, write, reword: the facts; check: the facts the cards cite. */
   facts?: Fact[];
   /** check, rewrite: the cards. */
   cards?: Card[];
-  /** rewrite: per card id, what the check found off. */
+  /** reword, rewrite: per fact or card id, what the check found off. */
   off?: Record<string, string>;
 }
 
@@ -98,6 +100,22 @@ async function one(
       verdicts: Object.fromEntries(r.verdicts),
       chapterVerdicts: Object.fromEntries(r.chapterVerdicts),
     };
+  }
+  if (job === 'reword') {
+    const r = await rewordRefused(
+      d,
+      b,
+      book,
+      facts,
+      new Map(Object.entries(input.off ?? {})),
+      model,
+      CARD_SETUPS.best.factChecker!,
+      label,
+      o,
+      refusals,
+      progress,
+    );
+    return { ...r, saved: [...r.saved] };
   }
   if (job === 'rewrite') {
     const cards = input.cards ?? [];

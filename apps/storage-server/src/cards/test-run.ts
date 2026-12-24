@@ -5,12 +5,16 @@
  *
  *   cli cards test-run <epub> --title <t> --author <a> --out <folder>
  *                      [--lang en] [--setup two|mixed|opus|best] [--chapters 2,4] [--budget <usd>] [--look]
- *                      [--until facts|cards] [--batch <a,b,…>]
+ *                      [--until facts|cards]
+ *                      [--batch <a,b,…> --full-after <minutes> --full-budget <dollars>]
  *   … --compare read|facts|check|write|rewrite --models <a,b,…> [--chapters 2,4] [--input <json>]
  *
  * --chapters makes cards from those chapters only (a sample of the measuring step).
  * --until stops after the checked facts, or after the written cards: a step tried alone.
- * --batch asks those models in batches (half the price, an answer within a day). What is stored
+ * --batch asks those models at half the price: in batches (an answer within a day), or OpenAI's
+ * Flex where the model has it. A step that takes longer than --full-after minutes ends that: its
+ * open batches are cancelled and the rest of the run is asked one call each at the full price,
+ * up to --full-budget (the same total as --budget, in its place). What is stored
  * is not asked again, so the same run can go on in batches where a run with --until stopped.
  * --compare asks each model the same one job instead of a whole run (compare.ts); --input holds
  * its { facts, cards }.
@@ -26,6 +30,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { AiCore } from '../ai/core';
 import { spentTotal } from '../ai/ledger';
+import { offersFlex } from '../ai/prices';
 import { providerOf } from '../ai/providers';
 import { AiRunner } from '../ai/runner';
 import { waitIsNote, waitText } from '../ai/waits';
@@ -35,6 +40,7 @@ import { countImportOptions } from '../counts/counter-bundle';
 import { initDatabase } from '../db/database';
 import { askedMetrics, Pump } from '../summaries/engine';
 import { modelOfRole } from '../summaries/specs';
+import { StepClock } from './step-clock';
 import { CARD_SCRIPT_MAX_SENTENCE, CardBook, chapterWindows } from './book';
 import { cardsDbPath, openCardsDb } from './cards-db';
 import { COMPARE_JOBS, compareModels, type CompareInput, type CompareJob } from './compare';
@@ -115,6 +121,12 @@ export function cardsListing(
   return lines.join('\n') + '\n';
 }
 
+/** Who checks what the compared models give, in the jobs that go round with the check. */
+const CHECKED_BY: Partial<Record<CompareJob, string[]>> = {
+  reword: [CARD_SETUPS.best.factChecker!],
+  rewrite: [CARD_SETUPS.best.checker],
+};
+
 export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv): Promise<number> {
   const file = rest[0] && !rest[0].startsWith('--') ? path.resolve(rest[0]) : null;
   const title = option(rest, '--title');
@@ -143,6 +155,12 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     return 1;
   }
   const batched = (option(rest, '--batch') ?? '').split(',').filter(Boolean).map(modelOfRole);
+  const fullAfter = Number(option(rest, '--full-after'));
+  const fullBudget = Number(option(rest, '--full-budget'));
+  if (batched.length && !(fullAfter > 0 && fullBudget > 0)) {
+    console.error('--batch needs --full-after <minutes> and --full-budget <dollars>.');
+    return 1;
+  }
   const inputFile = option(rest, '--input');
   const input: CompareInput = {
     ...(inputFile ? (JSON.parse(readFileSync(inputFile, 'utf8')) as CompareInput) : {}),
@@ -208,7 +226,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     const conf = CARD_SETUPS[setup];
     const models = (
       job
-        ? [...compared, ...(job === 'rewrite' ? [CARD_SETUPS.best.checker] : [])] // the rewritten cards' checker
+        ? [...compared, ...(CHECKED_BY[job] ?? [])]
         : [
             ...new Set([
               ...conf.read,
@@ -232,20 +250,26 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
       CARD_MODELS.includes(m) || models.includes(m) ? ['Anki cards (the measuring step)'] : [],
     );
     // The budget is a total, not a monthly limit: the copy's monthly limit is what is left of it.
+    let most = budget;
     const keepCap = (): number => {
       const total = spentTotal(state.db).usd;
       const thisMonth = core.room().spentUsd;
-      const cap = Math.max(0, Math.round((budget - (total - thisMonth)) * 10000) / 10000);
+      const cap = Math.max(0, Math.round((most - (total - thisMonth)) * 10000) / 10000);
       if (core.settings().spendLimitUsd !== cap) core.updateSettings({ spendLimitUsd: cap });
       return total;
     };
     const before = keepCap();
-    core.updateSettings({
-      modes: {
-        ...core.settings().modes,
-        ...Object.fromEntries(models.map((m) => [m, batched.includes(m) ? 'batch' : 'direct'])),
-      },
-    });
+    const ask = (half: string[], batchStallMinutes: number) =>
+      core.updateSettings({
+        batchStallMinutes,
+        modes: {
+          ...core.settings().modes,
+          ...Object.fromEntries(
+            models.map((m) => [m, !half.includes(m) ? 'direct' : offersFlex(m) ? 'flex' : 'batch']),
+          ),
+        },
+      });
+    ask(batched, batched.length ? fullAfter : core.settings().batchStallMinutes);
     if (before >= budget) {
       console.error(`Not started: this copy has spent ${usd(before)} of its ${usd(budget)}.`);
       return 1;
@@ -279,7 +303,19 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     pump.start();
     // A wait the run can't get past by itself (the cap, a key, a model) stops it with the reason.
     let stopped: string | null = null;
+    const clock30 = new StepClock(fullAfter * 60_000);
+    let half = batched.length > 0;
     const watch = setInterval(() => {
+      if (half && clock30.late()) {
+        half = false;
+        most = fullBudget;
+        // One minute: the shared layer cancels the batches still open and asks their questions
+        // one call each.
+        ask([], 1);
+        console.log(
+          `[${clock()}] This step has taken ${fullAfter} minutes: the rest is asked at the full price, up to ${usd(most)}.`,
+        );
+      }
       keepCap();
       const w = pump.lastWait;
       if (!w || waitIsNote(w) || w.kind === 'provider_busy') return;
@@ -288,10 +324,12 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     }, 3000);
     const deps = { runner, pump, runId };
     const theBook = { key, title, author, lang, script };
-    const progress = (step: string, done: number, total: number) =>
+    const progress = (step: string, done: number, total: number) => {
+      clock30.at(step);
       console.log(
-        `[${clock()}] ${step}: ${done} of ${total} · spent ${usd(spentTotal(state.db).usd)} of ${usd(budget)}`,
+        `[${clock()}] ${step}: ${done} of ${total} · spent ${usd(spentTotal(state.db).usd)} of ${usd(most)}`,
       );
+    };
     const base = path.join(out, `${path.basename(file).replace(/\.[^.]+$/, '')}-${what}`);
     mkdirSync(out, { recursive: true });
     try {

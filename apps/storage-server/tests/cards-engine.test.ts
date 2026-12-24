@@ -26,6 +26,7 @@ import {
   writeGroups,
 } from '../src/cards/pipeline';
 import { CARD_MODELS, cardModelForTask, CARD_SPECS } from '../src/cards/specs';
+import { StepClock } from '../src/cards/step-clock';
 import { cardsListing } from '../src/cards/test-run';
 import type { Card, Fact } from '../src/cards/types';
 import { isCountedChar } from '../src/summaries/book-text';
@@ -146,6 +147,22 @@ describe('the book text for the cards', () => {
     ]);
     expect(chapterWindows(book, 300)).toEqual([[0], [1, 2]]);
     expect(chapterWindows(book, 100_000)).toEqual([[0, 1, 2]]);
+  });
+});
+
+describe('the wait for half-price answers', () => {
+  it('counts from the start of a step, not of the run, and more of the same step is no new start', () => {
+    let now = 0;
+    const c = new StepClock(30, () => now);
+    c.at('reading');
+    now = 29;
+    expect(c.late()).toBe(false);
+    c.at('checking');
+    now = 50;
+    c.at('checking');
+    expect(c.late()).toBe(false);
+    now = 59;
+    expect(c.late()).toBe(true);
   });
 });
 
@@ -844,8 +861,10 @@ describe('a run through the shared layer', () => {
   });
 
   it('a refused fact is worded again and used only once the check supports it; a made-up quote never is', async () => {
+    const logs: Log[] = [];
     const run = async (rewords: boolean, rewordRounds: number, onlyChapters: number[] | null) => {
       const log: Log = { calls: [] };
+      logs.push(log);
       const { runner } = env(log, { rewords });
       return runCards(
         { runner, pump: pumpOf(runner), runId: 'r1' },
@@ -864,6 +883,10 @@ describe('a run through the shared layer', () => {
     expect(once.facts).toEqual(none.facts);
     expect(mouth(once)).toBe(1);
     const twice = await run(true, 2, null);
+    // It is worded from its whole chapter: a later page may take back what this one says.
+    const words = logs.at(-1)!.calls.filter((c) => c.schema === 'reworded_facts');
+    expect(words.length).toBeGreaterThan(0);
+    for (const c of words) expect(c.user).toContain('=== Chapter 1: Two: Slow ===');
     expect(
       twice.facts.map((f) => f.text).filter((t) => !none.facts.some((f) => f.text === t)),
     ).toEqual(['Practicing the perfect breath, step 3: breathe in softly through the nose.']);
