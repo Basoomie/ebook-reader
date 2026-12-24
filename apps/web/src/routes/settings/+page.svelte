@@ -42,6 +42,8 @@
     swipeThreshold$,
     mouseDragPageTurn$,
     mouseDragThreshold$,
+    pageTurnAnimation$,
+    pageCurlDuration$,
     jumpHistoryLimit$,
     highlightRefindChars$,
     highlightBarAnySelection$,
@@ -341,6 +343,8 @@
         bind:swipeThreshold={$swipeThreshold$}
         bind:mouseDragPageTurn={$mouseDragPageTurn$}
         bind:mouseDragThreshold={$mouseDragThreshold$}
+        bind:pageTurnAnimation={$pageTurnAnimation$}
+        bind:pageCurlDuration={$pageCurlDuration$}
         bind:jumpHistoryLimit={$jumpHistoryLimit$}
         bind:highlightRefindChars={$highlightRefindChars$}
         bind:highlightBarAnySelection={$highlightBarAnySelection$}

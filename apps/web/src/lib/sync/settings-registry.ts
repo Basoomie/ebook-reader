@@ -91,6 +91,8 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   zenMode: d('Boolean'),
   mouseDragPageTurn: d('Boolean'),
   mouseDragThreshold: d('Number'),
+  pageTurnAnimation: d('String'),
+  pageCurlDuration: d('Number'),
   jumpHistoryLimit: d('Number'),
   highlightLastColor: d('Number'),
   highlightRefindChars: d('Number'),

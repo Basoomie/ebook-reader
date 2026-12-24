@@ -1049,6 +1049,22 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     keywords: 'tap flip margin'
   },
   {
+    id: 'page-turn-animation',
+    section: 'reader-pages',
+    title: 'Page turn animation',
+    description:
+      'Page curl: the page folds over like paper, and follows your finger when you drag it. Off: the next page shows at once.',
+    keywords: 'curl flip effect transition paper'
+  },
+  {
+    id: 'page-curl-duration',
+    section: 'reader-pages',
+    title: 'Page curl time',
+    description: 'How long a page takes to turn over.',
+    keywords: 'speed animation curl',
+    parent: 'page-turn-animation'
+  },
+  {
     id: 'swipe-threshold',
     section: 'reader-pages',
     title: 'Swipe distance',

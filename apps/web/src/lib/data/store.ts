@@ -30,6 +30,7 @@ import { writableObjectLocalStorageSubject } from './internal/writable-object-lo
 import type { TextMarginMode } from './text-margin-mode';
 import type { CustomTheme } from './theme-option';
 import type { VerticalTextOrientation } from './vertical-text-orientation';
+import type { PageTurnAnimation } from './page-turn-animation';
 import { ViewMode } from './view-mode';
 import type { WritingMode } from './writing-mode';
 import { writableSetLocalStorageSubject } from './internal/writable-set-local-storage-subject';
@@ -198,6 +199,15 @@ export const mouseDragPageTurn$ = writableBooleanLocalStorageSubject()('mouseDra
 
 /** WP10a: how far (px) a mouse drag must move sideways to turn the page. */
 export const mouseDragThreshold$ = writableNumberLocalStorageSubject()('mouseDragThreshold', 80);
+
+/** How a page turns in pages mode: at once ('off', as always), or like paper ('curl'). */
+export const pageTurnAnimation$ = writableStringLocalStorageSubject<PageTurnAnimation>()(
+  'pageTurnAnimation',
+  'off'
+);
+
+/** How long the page curl takes (ms). */
+export const pageCurlDuration$ = writableNumberLocalStorageSubject()('pageCurlDuration', 450);
 
 /** WP10b: how many places the jump history keeps on each side (back and forward). */
 export const jumpHistoryLimit$ = writableNumberLocalStorageSubject()('jumpHistoryLimit', 50);

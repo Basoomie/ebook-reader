@@ -42,4 +42,24 @@ export interface PageManager {
   prevPage: () => void;
 
   updateSectionDataByOffset: (offset: number) => void;
+
+  /**
+   * A page turn the user made (a tap, key, swipe, drag or the wheel), at `y` px down the
+   * screen: shows the page curl when it is on. Absent: turn with nextPage / prevPage.
+   */
+  turnByUser?: (step: 1 | -1, y?: number) => void;
+
+  /** The drag that just ended was the page curl's: it turned the page, or put it back. */
+  dragTaken?: () => boolean;
+}
+
+/** A page turn the user made, in either reader. */
+export function turnPageByUser(manager: PageManager | undefined, step: 1 | -1, y?: number) {
+  if (manager?.turnByUser) {
+    manager.turnByUser(step, y);
+  } else if (step === 1) {
+    manager?.nextPage();
+  } else {
+    manager?.prevPage();
+  }
 }
