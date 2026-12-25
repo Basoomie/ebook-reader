@@ -136,6 +136,7 @@ export function cardsListing(
     if (c.example) lines.push('', `Example: ${c.example}`);
     if (c.context) lines.push('', `Context: ${c.context}`);
     if (c.action) lines.push('', `Action: ${c.action}`);
+    if (c.caution) lines.push('', `Caution: ${c.caution}`);
     for (const x of c.evidence ?? [])
       lines.push(
         '',

@@ -932,7 +932,9 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
     if (name === 'card_actions') {
       const ids = [...u.matchAll(/^CARD (\S+): /gm)].map((m) => m[1]);
       const step = /^(apply\S+) \[ch/m.exec(u)?.[1] ?? 'none';
-      // The refused line for the second card is put right.
+      // The terms' own cards get no line here.
+      if (u.includes('LINES ONLY FOR:')) return { actions: [] };
+      // The refused line for the second card is put right, as a caution.
       if (u.includes('REFUSED:'))
         return {
           actions: [
@@ -955,12 +957,11 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
     }
     if (name === 'action_verdicts')
       return {
-        verdicts: [...u.matchAll(/^CARD (\S+)\n[\s\S]*?^ACTION: (.*)$/gm)].map((m) => ({
+        verdicts: [...u.matchAll(/^CARD (\S+)\n[\s\S]*?^(?:ACTION|CAUTION): (.*)$/gm)].map((m) => ({
           id: m[1],
           wrong: m[2].includes('Tape') ? 'the book has no tape here' : '',
           clash: '',
-          // A warning belongs on a card's steps whatever the question asks.
-          serves: !m[2].startsWith('Only'),
+          serves: true,
           doable: true,
         })),
       };
@@ -1322,13 +1323,14 @@ describe('a run through the shared layer', () => {
       kept: 1,
     });
     // An action with a number its passages lack, and one the check refuses, are not shown.
-    // The refused one is put right once, and is then a warning on the card's steps.
+    // The refused one is put right once, and is then the card's caution, not its action.
     expect(run.report.actions).toEqual({ given: 4, inBook: 2, kept: 2 });
     expect(run.leftOut.filter((l) => l.step === 'action').map((l) => l.why)).toEqual([
       "the action says what its passages don't: 40; it could not be put right",
     ]);
     const [idea, answer, own] = run.cards;
-    expect(answer.action).toBe('Only sit up straight, in a quiet room.');
+    expect(answer.caution).toBe('Only sit up straight, in a quiet room.');
+    expect(answer.action ?? '').toBe('');
     expect(idea).toMatchObject({
       action: 'Sit up straight in a quiet room.',
       references: 'Olsson: the other man in the experiment',
@@ -1611,6 +1613,50 @@ describe('a run through the shared layer', () => {
     expect(run.leftOut.find((l) => l.text === 'sunburn')?.why).toContain(
       'only says the word again',
     );
+    // With the reader's marks: a removed card is gone, a kept one comes out as it was, and a kept
+    // one with a note gets its lines again.
+    const still = { ...cards[1], id: 'c', front: 'When not?', terms: 'as the reader kept it' };
+    const mark = (c: Card, kept: boolean, remark: string) => ({
+      front: c.front,
+      back: c.back,
+      kept,
+      remark,
+    });
+    const marked = await finishRun(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'alike', title: 'Alike' },
+      { ...CARD_SETUPS.ideas, evidence: undefined },
+      'ideas',
+      {
+        cards: [...cards, still],
+        facts: [],
+        leftOut: [],
+        rewordings: [],
+        rewrites: [],
+        report: {} as never,
+      },
+      {
+        ...OPTIONS,
+        remarks: [mark(cards[0], false, ''), mark(cards[1], true, 'a note'), mark(still, true, '')],
+      },
+      () => {},
+      {
+        pages: async (titles) =>
+          new Map(
+            titles.map((t) => [
+              t,
+              { site: 'Wikipedia', title: t, url: t, text: `The ${t} is an air-filled space.` },
+            ]),
+          ),
+        search: async () => [],
+        entry: async () => null,
+      },
+      null,
+    );
+    const out = new Map(marked.cards.map((c) => [c.id, c]));
+    expect(out.has('a')).toBe(false);
+    expect(out.get('b')!.terms).toContain('fever: ');
+    expect(out.get('c')!.terms).toBe('as the reader kept it');
   });
 
   it('the worth check: what stays, what is mended, what goes', () => {
@@ -1745,6 +1791,13 @@ describe('a run through the shared layer', () => {
     ];
     expect(cleanTerms([found], cards, 65).terms.map((t) => t.cards)).toEqual([['says', 'plural']]);
     expect(cleanTerms([{ ...found, cards: ['not'] }], cards, 65).terms).toEqual([]);
+    // A thing a longer phrase rests on counts as used where the phrase stands, as a term of its own.
+    const base = { ...found, term: 'zzbase', also: [], cards: ['says'], within: found.term };
+    expect(cleanTerms([found, base], cards, 65).terms.map((t) => t.term)).toEqual([
+      found.term,
+      'zzbase',
+    ]);
+    expect(cleanTerms([{ ...base, within: '' }], cards, 65).terms).toEqual([]);
   });
 
   it('two words for one thing are one term', () => {

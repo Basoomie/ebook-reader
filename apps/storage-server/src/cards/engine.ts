@@ -1809,6 +1809,8 @@ async function addActions(
   counts: ActionReport,
   refusals: CardRunReport['refusals'],
   progress: Progress,
+  /** The set's other cards: they get no line here, and what they ask is not told again. */
+  beside: Card[] = [],
 ): Promise<{ cards: Card[]; leftOut: LeftOut[] }> {
   const leftOut: LeftOut[] = [];
   let out = cards;
@@ -1827,7 +1829,8 @@ async function addActions(
           key: `${at}actions${again ? '-again' : ''}`,
           evidence: {
             ...ideaEvidence(b, book, facts, o),
-            finished: asFinished(cards),
+            finished: asFinished([...beside, ...cards]),
+            ...(beside.length ? { only: cards.map((c) => c.id) } : {}),
             ...(again ? { off } : {}),
           },
         },
@@ -1920,7 +1923,7 @@ export async function explainTerms(
             front: c.front,
             back: c.back,
             context: c.context,
-            action: c.action ?? '',
+            action: [c.action, c.caution].filter(Boolean).join(' '),
           })),
           remarks: o.remarks,
         },
@@ -2647,17 +2650,29 @@ export async function finishRun(
   const book = new CardBook(b.script, b.lang);
   const refusals: CardRunReport['refusals'] = [];
   const actions: ActionReport = { given: 0, inBook: 0, kept: 0 };
+  const said = new Map(o.remarks.map((r) => [`${r.front}\n${r.back}`, r]));
+  const mark = (c: Card) => said.get(`${c.front}\n${c.back}`);
+  const marked = (kept: boolean) => run.cards.filter((c) => mark(c)?.kept === kept);
   const bare = run.cards
-    .filter((c) => !c.outside)
-    .map((c) => ({ ...c, action: '', terms: '', glossary: [], evidence: undefined }));
+    // A card the reader removed doesn't come back.
+    .filter((c) => !c.outside && mark(c)?.kept !== false)
+    .map((c) => ({
+      ...c,
+      action: '',
+      caution: '',
+      terms: '',
+      glossary: [],
+      evidence: undefined,
+    }));
   const at = `${tag}|finish`;
-  const said = new Map(o.remarks.map((r) => [`${r.front}\n${r.back}`, r.kept]));
-  const marked = (kept: boolean) =>
-    run.cards.filter((c) => said.get(`${c.front}\n${c.back}`) === kept);
   const keptCards = marked(true);
+  // Kept without a note: it comes out as it was. A note asks for something, so the last steps run
+  // on that card again; its question, answer and context stay, and so does a term card's meaning.
+  const noted = (c: Card) => !!mark(c)?.remark.trim();
+  const frozen = keptCards.filter((c) => !noted(c));
   const removed = marked(false).flatMap((c) => c.outside ?? []);
   const reader = {
-    kept: new Set(keptCards.map((c) => c.id)),
+    kept: new Set(frozen.map((c) => c.id)),
     terms: keptCards
       .flatMap((c) => c.outside ?? c.glossary ?? [])
       .filter((t) => !removed.some((x) => sameTerm(x, t))),
@@ -2693,12 +2708,33 @@ export async function finishRun(
     ...acted.leftOut,
     ...done.leftOut,
   ];
-  const own = done.own.filter(
-    (c) => !keptCards.some((k) => k.outside && sameTerm(k.outside, c.outside!)),
+  // A term's own card gets what to do with it too, when the book says and no card asks.
+  const ownActed = await addActions(
+    dd,
+    b,
+    book,
+    [
+      ...done.own.filter(
+        (c) => !keptCards.some((k) => k.outside && sameTerm(k.outside, c.outside!)),
+      ),
+      ...keptCards
+        .filter((c) => c.outside && noted(c))
+        .map((c) => ({ ...c, action: '', caution: '' })),
+    ],
+    run.facts,
+    { writer: conf.writer, checker: conf.checker },
+    `${at}|own`,
+    o,
+    actions,
+    refusals,
+    progress,
+    done.cards,
   );
+  const own = ownActed.cards;
+  leftOut.push(...ownActed.leftOut);
   const cards = [
-    ...done.cards.map((c) => keptCards.find((k) => k.id === c.id) ?? c),
-    ...keptCards.filter((c) => c.outside),
+    ...done.cards.map((c) => frozen.find((k) => k.id === c.id) ?? c),
+    ...frozen.filter((c) => c.outside),
     ...own,
   ];
   return {
@@ -3134,7 +3170,23 @@ export async function runCards(
   );
   kept = finishing.cards;
   leftOut.push(...finishing.leftOut);
-  const own = finishing.own;
+  // A term's own card gets what to do with it too, when the book says and no card asks.
+  const ownActed = await addActions(
+    dd,
+    b,
+    book,
+    finishing.own,
+    facts,
+    { writer, checker },
+    `${tag}|own`,
+    o,
+    actions,
+    refusals,
+    progress,
+    kept,
+  );
+  const own = ownActed.cards;
+  leftOut.push(...ownActed.leftOut);
   const quoted = withShownQuotes(book, kept, facts, (id) => last.get(id), o.minQuoteForm);
 
   return {

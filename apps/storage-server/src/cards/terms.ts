@@ -165,7 +165,9 @@ export interface OpenTerm {
 
 /** Whether a card uses the term, or at least its last word, in any form ("arches" for "arch"). */
 export function saysTerm(card: Card, term: string): boolean {
-  const text = [card.front, card.back, card.context, card.action ?? ''].join(' \n ');
+  const text = [card.front, card.back, card.context, card.action ?? '', card.caution ?? ''].join(
+    ' \n ',
+  );
   if (evidenceForm(text).includes(evidenceForm(term))) return true;
   const last = term.toLowerCase().split(/\s+/).at(-1) ?? '';
   const stem = last.slice(0, Math.max(4, last.length - 3));
@@ -189,8 +191,10 @@ export function cleanTerms(
   const out = new Map<string, FoundTerm>();
   for (const t of found) {
     const key = evidenceForm(t.term);
+    // A thing a longer phrase rests on ("MRI scan" for "MRI angiogram") counts as used where the phrase stands.
     const names = [t.term, ...t.also];
-    const on = t.cards.filter((c) => byId.has(c) && names.some((n) => saysTerm(byId.get(c)!, n)));
+    const places = t.within ? [...names, t.within] : names;
+    const on = t.cards.filter((c) => byId.has(c) && places.some((n) => saysTerm(byId.get(c)!, n)));
     if (!key || !on.length) continue;
     // Listed under another of its names already: one term.
     const had =
@@ -225,7 +229,9 @@ export function cleanTerms(
 
 /** The card as the definer and its checker see it: the term may stand in any of its texts. */
 const useOf = (c: Card): string =>
-  [`${c.front} → ${c.back}`, c.context, c.action ?? ''].filter(Boolean).join(' | ');
+  [`${c.front} → ${c.back}`, c.context, c.action ?? '', c.caution ?? '']
+    .filter(Boolean)
+    .join(' | ');
 
 export function defineEvidence(
   title: string,

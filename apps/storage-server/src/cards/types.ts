@@ -108,6 +108,8 @@ export interface Card {
   glossary?: CardTerm[];
   /** How to apply the idea, from the book. */
   action?: string;
+  /** A warning from the book about what the card tells the reader to do. */
+  caution?: string;
   /** What evidence outside the book says, labelled as that. */
   evidence?: CardEvidence[];
   /** What to look up, a line each: "who or what: what it is and which part of the card is its". */

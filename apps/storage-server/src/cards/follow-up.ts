@@ -91,7 +91,8 @@ export function checkActions(
   const seen = new Set<string>();
   for (const l of lines) {
     const c = byId.get(l.id);
-    if (!c || seen.has(l.id)) continue;
+    // One action and one caution a card at most.
+    if (!c || seen.has(lineKey(l))) continue;
     const cited = [...new Set(l.cites)].flatMap((id) => fact.get(id) ?? []);
     const passages = passagesOf(book, cited, o.passageChars);
     const missing = notInSource(l.action, [...passages, title].join('\n'));
@@ -107,21 +108,25 @@ export function checkActions(
       });
       continue;
     }
-    seen.add(l.id);
+    seen.add(lineKey(l));
     out.lines.push({ ...l, cites: cited.map((f) => f.id) });
     out.evidence.push({
-      id: l.id,
+      id: lineKey(l),
       front: c.front,
       back: c.back,
       context: c.context,
       action: l.action,
+      ...(l.warns ? { warns: true } : {}),
       passages,
     });
   }
   return out;
 }
 
-/** The cards with the action lines that passed the check. */
+/** A line's own id: a card may have an action and a caution. */
+export const lineKey = (l: { id: string; warns: boolean }): string => (l.warns ? `${l.id}!` : l.id);
+
+/** The cards with the action and caution lines that passed the check. */
 export function withActions(
   cards: Card[],
   lines: ActionLine[],
@@ -131,20 +136,24 @@ export function withActions(
   const dropped: DroppedLine[] = [];
   const byId = new Map(cards.map((c) => [c.id, c]));
   for (const l of lines) {
-    const v = verdicts.get(l.id);
+    const v = verdicts.get(lineKey(l));
     const why = !v
       ? 'no verdict on it'
       : [
           v.wrong,
           v.clash,
-          // A danger the card's steps leave out belongs on it whatever its question asks.
-          v.serves || l.warns ? '' : "it doesn't serve the card's question",
+          v.serves
+            ? ''
+            : l.warns
+              ? "it warns of something the card doesn't tell the reader to do"
+              : "it doesn't serve the card's question",
+
           v.doable ? '' : "a reader couldn't do it with this line alone",
         ]
           .filter(Boolean)
           .join('; ');
     const c = byId.get(l.id)!;
-    if (!why) good.set(l.id, l);
+    if (!why) good.set(lineKey(l), l);
     else
       dropped.push({
         id: l.id,
@@ -159,8 +168,15 @@ export function withActions(
   }
   return {
     cards: cards.map((c) => {
-      const l = good.get(c.id);
-      return l ? { ...c, action: l.action, cites: [...new Set([...c.cites, ...l.cites])] } : c;
+      const act = good.get(c.id);
+      const warn = good.get(`${c.id}!`);
+      if (!act && !warn) return c;
+      return {
+        ...c,
+        ...(act ? { action: act.action } : {}),
+        ...(warn ? { caution: warn.action } : {}),
+        cites: [...new Set([...c.cites, ...(act?.cites ?? []), ...(warn?.cites ?? [])])],
+      };
     }),
     dropped,
     kept: good.size,
