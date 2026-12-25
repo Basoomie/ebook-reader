@@ -72,6 +72,7 @@ export const FEATURE_IDS = [
   'voices',
   'cleanup',
   'audiobook-cleanup',
+  'pictures',
 ] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 
@@ -827,6 +828,44 @@ function audiobookCleanup(d: ReadinessDeps): FeatureReadiness {
   });
 }
 
+/**
+ * Picture books opening in the picture reader by themselves (picture reader stop 3; the user's
+ * option C, 2026-12-24). The switch is a synced setting. "Automatic" goes by the cleanup's
+ * labels, so it works without the server's pages pass; the pass only adds the new picture books
+ * the cleanup has not labelled, and says so when it is off.
+ */
+function pictures(d: ReadinessDeps): FeatureReadiness {
+  const on = globalBoolean(d.db, d.userId, 'pictureBooksAutomatic', false);
+  const passOn = d.catalog.pages?.backgroundOn === true;
+  return feature({
+    id: 'pictures',
+    name: 'Picture books in the picture reader',
+    what: 'A book left on "Automatic" opens in the picture reader when the cleanup labelled it as manga, or the server found that its pages are pictures.',
+    href: '/settings?tab=reader#s-reader-pictures',
+    inUse: on,
+    needed: [],
+    optional: on
+      ? passOn
+        ? []
+        : [
+            {
+              id: 'pictures-pass',
+              text:
+                'The server is not looking at new books’ pages (PAGES_BACKGROUND=false in its ' +
+                'container settings). A new picture book the cleanup has not labelled stays in ' +
+                'the text reader until you set it yourself.',
+            },
+          ]
+      : [
+          {
+            id: 'pictures-automatic',
+            text: 'Open picture books in the picture reader is off.',
+            href: '/settings?tab=reader#setting-picture-automatic',
+          },
+        ],
+  });
+}
+
 /** Every feature's readiness, in the order Setup shows them. */
 export function readiness(d: ReadinessDeps): FeatureReadiness[] {
   const all: Record<FeatureId, (d: ReadinessDeps) => FeatureReadiness> = {
@@ -845,6 +884,7 @@ export function readiness(d: ReadinessDeps): FeatureReadiness[] {
     voices,
     cleanup: cleanupFeature,
     'audiobook-cleanup': audiobookCleanup,
+    pictures,
   };
   return FEATURE_IDS.map((id) => {
     try {

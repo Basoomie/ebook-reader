@@ -85,6 +85,8 @@ export interface PassStatus {
   /** Books whose file could not be read as an EPUB. */
   failed: number;
   running: boolean;
+  /** Whether the pass runs by itself after every index (PAGES_BACKGROUND). */
+  background: boolean;
 }
 
 export interface PageServiceOptions {
@@ -97,6 +99,16 @@ export interface PageServiceOptions {
   background?: boolean;
   /** Pause between two books of the pass (ms). */
   pauseMs?: number;
+  /**
+   * The Calibre root on the data disk's own path (CALIBRE_DISK_DIR), read only. The pass reads a
+   * book from there when the file is there: the same file, not through the shared folder the
+   * server's own database is read through (decisions.md 2026-12-09: reads through it made the
+   * server miss its health checks).
+   */
+  diskDir?: string | null;
+  /** The main thread's lag now (ms); the pass waits before a book while it is over `pauseAtLagMs`. */
+  lagMs?: () => number;
+  pauseAtLagMs?: number;
   /** Books the pass reads at once (default 1: one book's reads at a time on the library's disk). */
   atOnce?: number;
   /**
@@ -154,6 +166,9 @@ const SQL_READABLE = `
        AND s.file_path IS NOT NULL
   JOIN libraries l ON l.id = s.library_id AND l.enabled = 1 AND l.available = 1`;
 
+/** How long the pass waits before it looks at the main thread's lag again. */
+const LAG_WAIT_MS = 1000;
+
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export class PageService {
@@ -186,6 +201,7 @@ export class PageService {
 
   private async locate(
     location: BookFileLocation,
+    fromDisk = false,
   ): Promise<Source | { ok: false; problem: PageProblem }> {
     let file: string;
     let opener: ReadOnlyOpener;
@@ -201,6 +217,16 @@ export class PageService {
       if (!found) return { ok: false, problem: 'file_missing' };
       file = found.file;
       opener = openSourceFile;
+      // The pass: the same file on the data disk's own path, when it is there.
+      const diskDir = fromDisk ? this.opts.diskDir : null;
+      if (diskDir) {
+        const inside = path.relative(calibreDir, file);
+        if (inside && !inside.startsWith('..') && !path.isAbsolute(inside)) {
+          const onDisk = path.join(diskDir, inside);
+          const identity = await fileIdentity(onDisk).catch(() => null);
+          if (identity) return { ok: true, file: onDisk, opener, identity };
+        }
+      }
     }
     const identity = await fileIdentity(file);
     if (!identity) return { ok: false, problem: 'file_missing' };
@@ -472,6 +498,11 @@ export class PageService {
       });
   }
 
+  /** Whether the pass runs by itself after every index (PAGES_BACKGROUND). */
+  get backgroundOn(): boolean {
+    return this.opts.background === true;
+  }
+
   /** What the pass (or a list) learned of a book; null when it has not been read. */
   facts(bookId: string): StoredFacts | null {
     const r = this.opts.db
@@ -519,7 +550,46 @@ export class PageService {
 
   // ------------------------------------------------------------------------------- the pass
 
-  /** Books whose facts are missing or older than their file, newest first. */
+  /** The pass looks at books added after this (ttsu.db 50: the newest book when that step ran). */
+  private lookSince(): number {
+    const row = this.opts.db
+      .prepare('SELECT since_added_at AS since FROM page_look_state WHERE id = 1')
+      .get() as { since: number } | undefined;
+    return row?.since ?? 0;
+  }
+
+  /** How many books are listed for the pass (`cli pages want`); part of what a settled pass saw. */
+  private wantedCount(): number {
+    return (
+      this.opts.db.prepare('SELECT COUNT(*) AS n FROM page_look_wanted').get() as { n: number }
+    ).n;
+  }
+
+  /**
+   * The listed books (page_look_wanted) whose facts are missing or older than their file. Looked
+   * up by their ids, never by going through the library.
+   */
+  private pendingWanted(limit: number): PendingRow[] {
+    return this.opts.db
+      .prepare(
+        `SELECT b.id AS bookId, b.added_at AS addedAt, s.kind, ${SQL_SOURCE_KEY} AS sourceKey
+           FROM page_look_wanted w
+           JOIN books b ON b.id = w.book_id
+           JOIN book_sources s
+             ON s.book_id = b.id AND s.kind IN ('calibre', 'upload') AND s.missing_at IS NULL
+                AND s.file_path IS NOT NULL
+           JOIN libraries l ON l.id = s.library_id AND l.enabled = 1 AND l.available = 1
+           LEFT JOIN book_page_facts f ON f.book_id = b.id
+          WHERE f.book_id IS NULL OR f.rule <> @rule OR f.source_key <> ${SQL_SOURCE_KEY}
+          ORDER BY w.asked_at, b.id LIMIT @limit`,
+      )
+      .all({ rule: PAGE_RULE_VERSION, limit }) as PendingRow[];
+  }
+
+  /**
+   * Books added after `lookSince` whose facts are missing or older than their file, newest
+   * first. A library that was already here is never gone through (the user's option C).
+   */
   private pendingWindows(limit: number, after?: AddedCursor) {
     const query = (window: boolean) =>
       this.opts.db.prepare(
@@ -527,16 +597,21 @@ export class PageService {
          ${SQL_READABLE}
          LEFT JOIN book_page_facts f ON f.book_id = b.id
          WHERE ${AFTER_CURSOR} ${window ? `AND ${DOWN_TO_LAST}` : ''}
+           AND b.added_at > @since
            AND (f.book_id IS NULL OR f.rule <> @rule OR f.source_key <> ${SQL_SOURCE_KEY})
          ORDER BY b.added_at DESC, b.id DESC LIMIT @limit`,
       );
     const inWindow = query(true);
     const toEnd = query(false);
+    const since = this.lookSince();
     return addedWindows<PendingRow>(this.opts.db, limit, after, (cursor, last, remaining) => {
+      // Windows wholly at or before `since` hold nothing for the pass.
+      if (cursor.addedAt <= since) return [];
       const params = {
         addedAt: cursor.addedAt,
         bookId: cursor.bookId,
         rule: PAGE_RULE_VERSION,
+        since,
         limit: remaining,
       };
       return (
@@ -553,7 +628,7 @@ export class PageService {
     const src: Source | { ok: false; problem: PageProblem } =
       !location || location.missing
         ? { ok: false, problem: 'missing' }
-        : await this.locate(location);
+        : await this.locate(location, true);
     if (!src.ok) {
       this.keepFacts(bookId, sourceKey, null, null, `The book file was not found (${src.problem})`);
       return 'failed';
@@ -618,6 +693,14 @@ export class PageService {
       });
   }
 
+  /** Waits while the server's main thread lags (it then has no room for this pass's reads). */
+  private async whileLagging(): Promise<void> {
+    const limit = this.opts.pauseAtLagMs ?? 0;
+    const lag = this.opts.lagMs;
+    if (!limit || !lag) return;
+    while (!this.stopped && lag() > limit) await delay(LAG_WAIT_MS);
+  }
+
   /**
    * One pass over every book that needs reading. Returns what it did. A pass that found nothing
    * left is not made again until the book list changes (the index wakes it after every poll,
@@ -627,13 +710,19 @@ export class PageService {
     onBook?: (done: number) => void,
   ): Promise<{ read: number; kept: number; failed: number }> {
     const out = { read: 0, kept: 0, failed: 0 };
-    const version = bookListVersion(this.opts.db);
+    const version = `${bookListVersion(this.opts.db)}|${this.wantedCount()}`;
     if (this.settled === version) return out;
     const started = this.now();
     let cursor: AddedCursor | undefined;
+    let wantedLeft = true;
     try {
       while (!this.stopped) {
-        const batch = await drainWindowsAsync(this.pendingWindows(PASS_BATCH, cursor));
+        // The listed books first (by their ids), then the books added since the pass began.
+        const listed = wantedLeft ? this.pendingWanted(PASS_BATCH) : [];
+        if (listed.length === 0) wantedLeft = false;
+        const batch = listed.length
+          ? listed
+          : await drainWindowsAsync(this.pendingWindows(PASS_BATCH, cursor));
         if (batch.length === 0) {
           this.settled = version;
           break;
@@ -642,13 +731,17 @@ export class PageService {
           const before = await this.status();
           this.passProgress = { done: before.read, total: before.total };
         }
-        const last = batch[batch.length - 1];
-        cursor = { addedAt: last.addedAt, bookId: last.bookId };
+        if (!listed.length) {
+          const last = batch[batch.length - 1];
+          cursor = { addedAt: last.addedAt, bookId: last.bookId };
+        }
         const queue = [...batch];
         const worker = async () => {
           while (!this.stopped) {
             const row = queue.shift();
             if (!row) return;
+            await this.whileLagging();
+            if (this.stopped) return;
             out[await this.readFacts(row.bookId, row.sourceKey)]++;
             if (this.passProgress) this.passProgress.done++;
             onBook?.(out.read + out.kept + out.failed);
@@ -700,7 +793,13 @@ export class PageService {
         ];
       }),
     );
-    const out: PassStatus = { total: 0, read: 0, failed: 0, running: this.running };
+    const out: PassStatus = {
+      total: 0,
+      read: 0,
+      failed: 0,
+      running: this.running,
+      background: this.backgroundOn,
+    };
     for (const p of parts) {
       out.total += p.total;
       out.read += p.read ?? 0;

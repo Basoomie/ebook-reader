@@ -20,7 +20,7 @@ import { roomRows, sizesToAsk } from './device-room';
 import { defaultPageBookmarkName, pageBookmarkPlace, pageBookmarks } from './page-bookmarks';
 import type { PictureBook } from './picture-db';
 import { savedPercent } from './picture-books';
-import { bookReaderOf, opensInPictureReader } from './reader-choice';
+import { bookReaderOf, readerFor } from './reader-choice';
 import { directionOf, fitOf, pagesAheadOf } from './settings';
 
 /**
@@ -112,14 +112,16 @@ describe('a picture book’s entry has no text, and the code that reads text lea
 });
 
 describe('small rules of the picture reader', () => {
-  it('reads the per-book choice, and only "Picture reader" opens there (the rule is off)', () => {
+  it('reads the per-book choice, and only "Picture reader" opens there while the rule is off', () => {
     expect(bookReaderOf('pictures')).toBe('pictures');
     expect(bookReaderOf('text')).toBe('text');
     expect(bookReaderOf(undefined)).toBe('auto');
     expect(bookReaderOf('nonsense')).toBe('auto');
-    expect(opensInPictureReader('pictures')).toBe(true);
-    expect(opensInPictureReader('auto')).toBe(false);
-    expect(opensInPictureReader('text')).toBe(false);
+    // The rule's switch starts off: Automatic is the text reader even for a picture book.
+    const off = { ruleOn: false, pictureBook: true, hasNotes: false };
+    expect(readerFor('pictures', off)).toBe('pictures');
+    expect(readerFor('auto', off)).toBe('text');
+    expect(readerFor('text', off)).toBe('text');
   });
 
   it('keeps its settings inside what the reader can use', () => {

@@ -11,13 +11,13 @@ import type { LocalBookInfo } from '$lib/library/decide-open';
 import type { CalibreLink } from '$lib/library/library-db';
 import { openCalibreBook, type OpenDeps } from '$lib/library/open-calibre-book';
 import type { CatalogBookDetail } from '$lib/library/types';
-import { openInPictureReader, type PictureOpenDeps } from './open-picture-book';
+import { decideReader, openInPictureReader, type PictureOpenDeps } from './open-picture-book';
 import { LAST_PLACES_KEY, readLastPlace, writeLastPlace } from './last-place';
 import type { ServerPageList } from './page-list';
 import { pageOfPosition } from './page-place';
 import { doorIds, noteDoor, PICTURE_DOOR_KEY, readDoor } from './picture-door';
 import { createPictureDb, PictureStore } from './picture-db';
-import type { BookReader } from './reader-choice';
+import { automaticHint, bookHasNotes, readerFor, type BookReader } from './reader-choice';
 
 const BOOK = '11111111-1111-4111-8111-111111111111';
 const TARGET = { id: BOOK, title: '漫画 1' };
@@ -53,7 +53,16 @@ function setup(choice: BookReader, pageCount = 10) {
   const calls: string[] = [];
   const storage = memoryStorage();
   let nextId = 40;
-  const state = { choice, list: listOf(pageCount) as ServerPageList | Error };
+  const state = {
+    choice,
+    list: listOf(pageCount) as ServerPageList | Error,
+    // The rule's switch, the server's word on the book's pages, and the book's notes.
+    ruleOn: false,
+    pictureBook: undefined as boolean | undefined,
+    // The book's Calibre tags, as its library row has them (the cleanup's labels among them).
+    tags: undefined as string[] | undefined,
+    hasNotes: false
+  };
   const detail = {
     id: BOOK,
     title: TARGET.title,
@@ -64,6 +73,14 @@ function setup(choice: BookReader, pageCount = 10) {
   } as unknown as CatalogBookDetail;
   const deps: PictureOpenDeps = {
     reader: async () => state.choice,
+    ruleOn: () => {
+      calls.push('ruleOn');
+      return state.ruleOn;
+    },
+    hasNotes: async () => {
+      calls.push('hasNotes');
+      return state.hasNotes;
+    },
     pictures,
     removePages: async (bookId) => {
       calls.push('removePages');
@@ -114,8 +131,19 @@ function setup(choice: BookReader, pageCount = 10) {
   };
   // The door's list exists on this device (written once by the door itself).
   storage.setItem(PICTURE_DOOR_KEY, '[]');
-  const open = () => openInPictureReader(TARGET, deps, new AbortController().signal);
-  return { deps, pictures, local, links, textPlaces, calls, storage, state, open };
+  const open = () =>
+    openInPictureReader(
+      {
+        ...TARGET,
+        ...(state.pictureBook === undefined ? {} : { pictureBook: state.pictureBook }),
+        ...(state.tags ? { tags: state.tags } : {})
+      },
+      deps,
+      new AbortController().signal
+    );
+  /** What was done, without the decision's own two questions. */
+  const did = () => calls.filter((c) => c !== 'ruleOn' && c !== 'hasNotes');
+  return { deps, pictures, local, links, textPlaces, calls, did, storage, state, open };
 }
 
 describe('opening a book in the picture reader', () => {
@@ -123,10 +151,172 @@ describe('opening a book in the picture reader', () => {
     for (const choice of ['auto', 'text'] as const) {
       const t = setup(choice);
       expect(await t.open()).toBeNull();
-      expect(t.calls).toEqual([]);
+      expect(t.did()).toEqual([]);
       expect(t.links.size).toBe(0);
       expect(await t.pictures.getAll()).toEqual([]);
       expect(t.storage.data.get(PICTURE_DOOR_KEY)).toBe('[]');
+    }
+  });
+
+  it('Automatic with the rule off opens every book as before, whatever the server says', async () => {
+    for (const pictureBook of [true, false, undefined]) {
+      const t = setup('auto');
+      t.state.pictureBook = pictureBook;
+      expect(await t.open()).toBeNull();
+      // One local read of the switch; the notes are not read, nothing is asked or written.
+      expect(t.calls).toEqual(['ruleOn']);
+      expect(await t.pictures.getAll()).toEqual([]);
+    }
+  });
+
+  it('Automatic with the rule on: a picture book opens in the picture reader', async () => {
+    const t = setup('auto');
+    t.state.ruleOn = true;
+    t.state.pictureBook = true;
+    const answer = await t.open();
+    // Exactly as a book set to the picture reader opens (the test below).
+    expect(answer?.outcome).toEqual({ status: 'opened', localId: 41, how: 'imported' });
+    expect(t.did()).toEqual(['api.book', 'api.pages', 'addEntry', 'cover', 'download']);
+    expect(await t.pictures.get(BOOK)).toMatchObject({ localId: 41, parts: 10 });
+  });
+
+  it('Automatic with the rule on leaves a text book alone: no notes read, no request', async () => {
+    for (const pictureBook of [false, undefined]) {
+      const t = setup('auto');
+      t.state.ruleOn = true;
+      t.state.pictureBook = pictureBook;
+      expect(await t.open()).toBeNull();
+      expect(t.calls).toEqual(['ruleOn']);
+      expect(await t.pictures.getAll()).toEqual([]);
+    }
+  });
+
+  it('Automatic goes by the cleanup’s label when the server has not looked at the book', async () => {
+    for (const label of ['マンガ', '画像のみ']) {
+      const t = setup('auto');
+      t.state.ruleOn = true;
+      t.state.tags = ['冒険', label];
+      const answer = await t.open();
+      expect(answer?.outcome, label).toEqual({ status: 'opened', localId: 41, how: 'imported' });
+      expect(t.did(), label).toEqual(['api.book', 'api.pages', 'addEntry', 'cover', 'download']);
+    }
+    // No such label, or tags that are not known: the book stays where it is, nothing is asked.
+    for (const tags of [['冒険', '小説'], [], undefined]) {
+      const t = setup('auto');
+      t.state.ruleOn = true;
+      t.state.tags = tags;
+      expect(await t.open()).toBeNull();
+      expect(t.calls).toEqual(['ruleOn']);
+    }
+    // The server's own look wins over the label, and the switch over both.
+    const no = setup('auto');
+    no.state.ruleOn = true;
+    no.state.tags = ['マンガ'];
+    no.state.pictureBook = false;
+    expect(await no.open()).toBeNull();
+    expect(no.calls).toEqual(['ruleOn']);
+    const off = setup('auto');
+    off.state.tags = ['マンガ'];
+    expect(await off.open()).toBeNull();
+    expect(off.calls).toEqual(['ruleOn']);
+  });
+
+  it('a labelled book is checked when it opens: one the picture reader cannot show stays in the text reader', async () => {
+    // Its file has no pages (a labelled book made of one scripted document, a file that is no EPUB).
+    const none = setup('auto', 0);
+    none.state.ruleOn = true;
+    none.state.tags = ['マンガ'];
+    expect(await none.open()).toBeNull();
+    // Asked once, nothing written: no entry, no record, no download.
+    expect(none.did()).toEqual(['api.book', 'api.pages']);
+    expect(await none.pictures.getAll()).toEqual([]);
+    expect(none.local.size).toBe(0);
+
+    // Its pages are mostly text by the rule (the server's answer in the list).
+    const text = setup('auto');
+    text.state.ruleOn = true;
+    text.state.tags = ['マンガ'];
+    text.state.list = { ...(text.state.list as ServerPageList), pictureBook: false };
+    expect(await text.open()).toBeNull();
+    expect(await text.pictures.getAll()).toEqual([]);
+    expect(text.local.size).toBe(0);
+
+    // The server cannot be asked (offline, an error): the text reader opens it as it always did.
+    const offline = setup('auto');
+    offline.state.ruleOn = true;
+    offline.state.tags = ['マンガ'];
+    offline.state.list = new Error('Failed to fetch');
+    expect(await offline.open()).toBeNull();
+    expect(await offline.pictures.getAll()).toEqual([]);
+    expect(offline.local.size).toBe(0);
+
+    // A labelled book with notes or highlights stays in the text reader, unasked.
+    const notes = setup('auto');
+    notes.state.ruleOn = true;
+    notes.state.tags = ['マンガ'];
+    notes.state.hasNotes = true;
+    expect(await notes.open()).toBeNull();
+    expect(notes.did()).toEqual([]);
+  });
+
+  it('a book set to the picture reader itself still says why it cannot open', async () => {
+    const t = setup('pictures');
+    t.state.list = new Error('Failed to fetch');
+    await expect(t.open()).rejects.toThrow('Failed to fetch');
+  });
+
+  it('Automatic keeps a picture book with notes or highlights in the text reader', async () => {
+    const t = setup('auto');
+    t.state.ruleOn = true;
+    t.state.pictureBook = true;
+    t.state.hasNotes = true;
+    expect(await t.open()).toBeNull();
+    expect(t.did()).toEqual([]);
+    // Notes that cannot be read: no guess either way, so the book stays where it is.
+    t.deps.hasNotes = async () => {
+      throw new Error('the device’s store is closed');
+    };
+    expect(await t.open()).toBeNull();
+    expect(t.did()).toEqual([]);
+  });
+
+  it('Automatic never removes a book’s pages on a guess', async () => {
+    // Read in the picture reader by the rule...
+    const t = setup('auto');
+    t.state.ruleOn = true;
+    t.state.pictureBook = true;
+    await t.open();
+    t.calls.length = 0;
+    // ...then opened from a place that has no word on its pages (an older offline copy of
+    // the library, a link): it opens from its pages as last time.
+    t.state.pictureBook = undefined;
+    const answer = await t.open();
+    expect(answer?.outcome).toMatchObject({ status: 'opened', how: 'cached' });
+    // No server, no removal: only its unfinished download goes on.
+    expect(t.did()).toEqual(['download']);
+    expect(await t.pictures.get(BOOK)).toBeDefined();
+  });
+
+  it('Automatic takes a book back to the text reader when the rule says so', async () => {
+    for (const change of ['switch off', 'no longer a picture book', 'a note was made'] as const) {
+      const t = setup('auto');
+      t.state.ruleOn = true;
+      t.state.pictureBook = true;
+      await t.open();
+      t.calls.length = 0;
+      if (change === 'switch off') t.state.ruleOn = false;
+      if (change === 'no longer a picture book') t.state.pictureBook = false;
+      if (change === 'a note was made') t.state.hasNotes = true;
+      const answer = await t.open();
+      // As when the book itself is set back: today's reader gets its copy first, and the
+      // pages go only after (afterText).
+      expect(answer?.outcome, change).toBeUndefined();
+      expect(answer?.afterText, change).toBeTypeOf('function');
+      expect(
+        t.did().filter((c) => c === 'removePages'),
+        change
+      ).toEqual([]);
+      expect(await t.pictures.get(BOOK), change).toBeDefined();
     }
   });
 
@@ -381,10 +571,10 @@ describe('opening a book in the picture reader', () => {
     t.state.choice = 'auto';
     t.calls.length = 0;
     const answer = await t.open();
-    expect(t.calls).toEqual([]);
+    expect(t.did()).toEqual([]);
     expect(answer?.fillEntry).toBeUndefined();
     await answer!.afterText!(7);
-    expect(t.calls).toEqual(['removePages']);
+    expect(t.did()).toEqual(['removePages']);
     expect(t.local.has(7)).toBe(true);
     expect(await t.pictures.get(BOOK)).toBeUndefined();
   });
@@ -580,5 +770,100 @@ describe('a place record read as a page', () => {
     expect(pageOfPosition({ charPos: 1200 }, 201)).toBeNull();
     expect(pageOfPosition(null, 201)).toBeNull();
     expect(pageOfPosition({ page: 3, pageCount: 0, progress: 0.5 }, 0)).toBeNull();
+  });
+});
+
+describe('where a book opens', () => {
+  const on = { ruleOn: true, pictureBook: true, hasNotes: false } as const;
+
+  it('a book’s own choice wins over everything', () => {
+    for (const facts of [on, { ruleOn: false, pictureBook: false, hasNotes: true }]) {
+      expect(readerFor('pictures', facts)).toBe('pictures');
+      expect(readerFor('text', facts)).toBe('text');
+    }
+    expect(readerFor('pictures', { ruleOn: null, pictureBook: undefined, hasNotes: null })).toBe(
+      'pictures'
+    );
+  });
+
+  it('Automatic: every case', () => {
+    expect(readerFor('auto', on)).toBe('pictures');
+    expect(readerFor('auto', { ...on, ruleOn: false })).toBe('text');
+    expect(readerFor('auto', { ...on, pictureBook: false })).toBe('text');
+    expect(readerFor('auto', { ...on, hasNotes: true })).toBe('text');
+    // What is not known is never read as a yes or a no.
+    expect(readerFor('auto', { ...on, ruleOn: null })).toBe('unknown');
+    expect(readerFor('auto', { ...on, pictureBook: undefined })).toBe('unknown');
+    // The cleanup's label stands in while the server has not looked; the server's no wins.
+    const labelled = { ...on, pictureBook: undefined, labelled: true } as const;
+    expect(readerFor('auto', labelled)).toBe('pictures');
+    expect(readerFor('auto', { ...labelled, labelled: false })).toBe('unknown');
+    expect(readerFor('auto', { ...labelled, labelled: undefined })).toBe('unknown');
+    expect(readerFor('auto', { ...labelled, hasNotes: true })).toBe('text');
+    expect(readerFor('auto', { ...labelled, hasNotes: null })).toBe('unknown');
+    expect(readerFor('auto', { ...labelled, ruleOn: false })).toBe('text');
+    expect(readerFor('auto', { ...on, pictureBook: false, labelled: true })).toBe('text');
+    expect(readerFor('auto', { ...on, hasNotes: null })).toBe('unknown');
+    // Off is off, and a text book is a text book, whatever else is unknown.
+    expect(readerFor('auto', { ruleOn: false, pictureBook: undefined, hasNotes: null })).toBe(
+      'text'
+    );
+    expect(readerFor('auto', { ruleOn: true, pictureBook: false, hasNotes: null })).toBe('text');
+  });
+
+  it('the decision never rejects: what cannot be read is unknown', async () => {
+    const broken = async () => {
+      throw new Error('closed');
+    };
+    const deps = { reader: async () => 'auto' as const, ruleOn: () => true, hasNotes: broken };
+    expect(await decideReader({ ...TARGET, pictureBook: true }, deps)).toBe('unknown');
+    expect(await decideReader(TARGET, { ...deps, reader: broken })).toBe('unknown');
+    expect(
+      await decideReader(TARGET, {
+        ...deps,
+        ruleOn: () => {
+          throw new Error('no storage');
+        }
+      })
+    ).toBe('unknown');
+  });
+
+  it('a book has notes when it has a highlight or a note that is not deleted', async () => {
+    const engineWith = (records: { kind: string; deletedAt: number | null }[]) =>
+      ({ getForBook: async () => records }) as unknown as Parameters<typeof bookHasNotes>[0];
+    expect(await bookHasNotes(engineWith([]), BOOK)).toBe(false);
+    expect(await bookHasNotes(engineWith([{ kind: 'highlight', deletedAt: null }]), BOOK)).toBe(
+      true
+    );
+    expect(await bookHasNotes(engineWith([{ kind: 'note', deletedAt: null }]), BOOK)).toBe(true);
+    // A deleted one, the place, a bookmark and the book's own choice are no notes.
+    expect(
+      await bookHasNotes(
+        engineWith([
+          { kind: 'highlight', deletedAt: 5 },
+          { kind: 'note', deletedAt: 5 },
+          { kind: 'position', deletedAt: null },
+          { kind: 'bookmark', deletedAt: null },
+          { kind: 'book-reader', deletedAt: null }
+        ]),
+        BOOK
+      )
+    ).toBe(false);
+  });
+
+  it('the dialog says what Automatic does for this book, and why', () => {
+    expect(automaticHint({ ...on, ruleOn: false })).toContain('until “Open picture books');
+    expect(automaticHint(on)).toMatch(/This book: the picture reader\.$/);
+    expect(automaticHint({ ...on, pictureBook: false })).toMatch(/This book: the text reader\.$/);
+    expect(automaticHint({ ...on, pictureBook: undefined, labelled: false })).toContain(
+      'not labelled as manga'
+    );
+    expect(automaticHint({ ...on, pictureBook: undefined, labelled: true })).toContain(
+      'because it is labelled as manga'
+    );
+    expect(automaticHint({ ...on, pictureBook: false, labelled: true })).toContain(
+      'not a picture book the picture reader can show'
+    );
+    expect(automaticHint({ ...on, hasNotes: true })).toContain('notes or highlights');
   });
 });

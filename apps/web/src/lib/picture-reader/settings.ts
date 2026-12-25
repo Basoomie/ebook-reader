@@ -4,14 +4,16 @@
  * All rights reserved.
  */
 
+import { writableBooleanLocalStorageSubject } from '$lib/data/internal/writable-boolean-local-storage-subject';
 import { writableNumberLocalStorageSubject } from '$lib/data/internal/writable-number-local-storage-subject';
 import { writableStringLocalStorageSubject } from '$lib/data/internal/writable-string-local-storage-subject';
 import type { PageDirection } from './page-list';
 
 /**
  * The picture reader's settings (docs/design/picture-reader.md 5.1; Settings › Reader ›
- * Picture books). Per device, like the text reader's look: copied by "Copy settings from
- * another device".
+ * Picture books). The look is per device, like the text reader's: copied by "Copy settings
+ * from another device". The rule (its switch and two numbers, below) is the same on every
+ * device.
  */
 
 /** The way pages turn in a book whose file states no direction. */
@@ -44,6 +46,46 @@ export const pictureReaderPagesAhead$ = writableNumberLocalStorageSubject()(
   'pictureReaderPagesAhead',
   PAGES_AHEAD_DEFAULT
 );
+
+/**
+ * The rule (docs/design/picture-reader.md section 4; the same on every device, synced).
+ *
+ * On: a book left on "Automatic" opens in the picture reader when the server's reading of its
+ * own pages calls it a picture book. Off (as it starts): Automatic opens every book in the
+ * text reader, as before the picture reader existed.
+ */
+export const pictureBooksAutomatic$ = writableBooleanLocalStorageSubject()(
+  'pictureBooksAutomatic',
+  false
+);
+
+/** The rule's two numbers; the server reads them (pages/picture-rule.ts, the same ranges). */
+export const PICTURE_RULE_DEFAULTS = { minSharePercent: 90, maxChars: 2000 } as const;
+export const PICTURE_RULE_LIMITS = {
+  minSharePercent: { min: 50, max: 100 },
+  maxChars: { min: 0, max: 20000 }
+} as const;
+
+/** A picture book has at least this share of pages that are one picture and nothing else. */
+export const pictureBookMinSharePercent$ = writableNumberLocalStorageSubject()(
+  'pictureBookMinSharePercent',
+  PICTURE_RULE_DEFAULTS.minSharePercent
+);
+
+/** …and at most this many characters of text on its other pages. */
+export const pictureBookMaxChars$ = writableNumberLocalStorageSubject()(
+  'pictureBookMaxChars',
+  PICTURE_RULE_DEFAULTS.maxChars
+);
+
+/** A typed number within the rule's range, else the default (what the server would use). */
+export function ruleNumberOf(key: keyof typeof PICTURE_RULE_LIMITS, value: unknown): number {
+  const n = Math.round(Number(value));
+  const { min, max } = PICTURE_RULE_LIMITS[key];
+  return value !== '' && value !== null && Number.isFinite(n) && n >= min && n <= max
+    ? n
+    : PICTURE_RULE_DEFAULTS[key];
+}
 
 export function fitOf(value: unknown): PictureFit {
   return PICTURE_FITS.includes(value as PictureFit) ? (value as PictureFit) : 'page';

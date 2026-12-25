@@ -640,6 +640,7 @@
   let timerInterval: ReturnType<typeof setInterval> | undefined;
   /** Paused by the auto pause (the page hidden or out of focus), not by hand. */
   let pausedByAutoPause = false;
+  let pausedByCover = false;
   let lastTimerSave = 0;
   let lastTimerActivity = 0;
   /** "Complete book" added the pages left in this visit already. */
@@ -801,6 +802,22 @@
     // A hidden page ends the session, as in the text reader (it may never come back).
     if (hidden) void sealTimerSession();
     nowReading?.setHidden(hidden);
+  }
+
+  /** As a hidden page, which an e-reader's cover doesn't always make of it (watch-cover.ts). */
+  function onCoverClosed() {
+    nowReading?.coverClosed();
+    if (trackerAutoPause$.getValue() !== TrackerAutoPause.OFF && timer && !timer.paused) {
+      pausedByCover = true;
+      autoPause(true);
+    }
+    void sealTimerSession();
+  }
+
+  function onCoverOpened() {
+    nowReading?.used();
+    if (pausedByCover) autoPause(false);
+    pausedByCover = false;
   }
 
   function onTimerBlur() {
@@ -1266,10 +1283,11 @@
     window.addEventListener('pointermove', onTimerActivity, { passive: true });
     window.addEventListener('blur', onTimerBlur);
     window.addEventListener('focus', onTimerFocus);
-    const stopCover = watchCover(
-      () => nowReading,
-      () => $einkMode$
-    );
+    const stopCover = watchCover({
+      eink: () => $einkMode$,
+      closed: onCoverClosed,
+      opened: onCoverOpened
+    });
     return () => {
       stopCover();
       document.removeEventListener('visibilitychange', onHidden);
