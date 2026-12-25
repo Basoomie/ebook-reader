@@ -244,7 +244,7 @@ function parseCss(css: string, options = {}): CssTree {
       return error("missing '{'");
     }
 
-    let decls = comments();
+    const decls = comments();
 
     while (css.length && css[0] !== '}') {
       const start = css;
@@ -268,7 +268,7 @@ function parseCss(css: string, options = {}): CssTree {
         }
       }
 
-      decls = decls.concat(comments());
+      decls.push(...comments());
     }
 
     if (!close()) {
@@ -323,11 +323,11 @@ function parseCss(css: string, options = {}): CssTree {
     }
 
     let frame;
-    let frames = comments();
+    const frames = comments();
 
     while ((frame = keyframe())) {
       frames.push(frame);
-      frames = frames.concat(comments());
+      frames.push(...comments());
     }
 
     if (!close()) {
@@ -493,7 +493,7 @@ function parseCss(css: string, options = {}): CssTree {
       return error("missing '{'");
     }
 
-    let rules = comments();
+    const rules = comments();
 
     while (css.length && (core || css[0] !== '}')) {
       const start = css;
@@ -516,7 +516,8 @@ function parseCss(css: string, options = {}): CssTree {
         }
       }
 
-      rules = rules.concat(comments());
+      // Added to the list, never a copy of it: some books have 60,000 rules
+      rules.push(...comments());
     }
 
     if (!core && !close()) {

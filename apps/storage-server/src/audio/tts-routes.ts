@@ -298,12 +298,26 @@ export function createTtsRouter(db: Database.Database, options: TtsOptions): Rou
     }),
   );
 
-  router.get('/books/:id/audiobook-preview', (req, res) => {
-    const { user } = getAuth(res);
-    bookOr404(user.id, req.params.id);
-    const job = options.tts?.latest(user.id, req.params.id, 'preview_audiobook') ?? null;
-    res.json({ job: job ? workerJobView(job) : null });
-  });
+  /** Every preview of the book the user has not removed, newest first. */
+  router.get(
+    '/books/:id/audiobook-previews',
+    asyncHandler(async (req, res) => {
+      const { user } = getAuth(res);
+      bookOr404(user.id, req.params.id);
+      const jobs = (await options.tts?.previews(user.id, req.params.id)) ?? [];
+      res.json({ jobs: jobs.map(workerJobView) });
+    }),
+  );
+
+  router.delete(
+    '/audio/previews/:id',
+    asyncHandler(async (req, res) => {
+      const tts = ttsOr503(options);
+      const { user } = getAuth(res);
+      await attempt(() => tts.removePreview(user.id, id(req.params.id)));
+      res.status(204).end();
+    }),
+  );
 
   /** The audio of a finished preview or voice sample (FLAC). */
   router.get(
