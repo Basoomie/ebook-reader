@@ -106,7 +106,7 @@ describe.skipIf(!HAS_FFMPEG)('voices and models', () => {
     expect((await request(t.app).get('/api/v1/voices').set(t.auth)).body.voices).toEqual([]);
   });
 
-  it('lists the starting models, adds one pinned to its revision, removes one', async () => {
+  it('lists the starting models, refuses one that is there, removes one', async () => {
     const t = await ttsEnv();
     // The Japanese ones (the others: english-voices.test.ts).
     const list = async () =>
@@ -122,23 +122,21 @@ describe.skipIf(!HAS_FFMPEG)('voices and models', () => {
     ]);
     expect(start[0].isDefault).toBe(true);
     expect(
-      (await request(t.app).post('/api/v1/tts/models').set(t.auth).send({ source: '../x' })).body
-        .error.code,
+      (
+        await request(t.app)
+          .post('/api/v1/tts/models')
+          .set(t.auth)
+          .send({ source: '../x', language: 'ja' })
+      ).body.error.code,
     ).toBe('invalid_model');
     expect(
       (
         await request(t.app)
           .post('/api/v1/tts/models')
           .set(t.auth)
-          .send({ source: start[0].source })
+          .send({ source: start[0].source, language: 'ja' })
       ).body.error.code,
     ).toBe('exists');
-    const added = await request(t.app)
-      .post('/api/v1/tts/models')
-      .set(t.auth)
-      .send({ source: 'https://huggingface.co/Someone/New-TTS/' });
-    expect(added.status).toBe(201);
-    expect(added.body.model).toMatchObject({ source: 'Someone/New-TTS', revision: 'f'.repeat(40) });
     expect(
       (await request(t.app).delete(`/api/v1/tts/models/${start[2].id}`).set(t.auth)).status,
     ).toBe(204);

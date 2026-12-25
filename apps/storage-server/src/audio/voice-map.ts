@@ -19,6 +19,7 @@
  */
 import { buildReading, type FixHit, type RubyRun } from '../pronunciation/fix-rules';
 import type { FixSummary } from '../pronunciation/fix-service';
+import type { ModelSpec } from './tts-models';
 
 export interface Pauses {
   sentenceMs: number;
@@ -54,6 +55,8 @@ export interface ModelRef {
   label: string;
   /** The program for other languages' voices; absent: Irodori (Japanese). */
   engine?: 'audiocpp';
+  /** How that program runs a model it doesn't know itself. */
+  spec?: ModelSpec;
 }
 
 /** The voice map, v1: one narrator (jobs queued before session 4). */
@@ -92,6 +95,10 @@ export interface VoiceMapV2 {
   speakers?: { characters: number; quotes: number; narrator: boolean };
   /** The language read; absent: Japanese. */
   language?: string;
+  /** A model being tried before it joins the list (tts_model_tests.id). */
+  test?: number;
+  /** A described voice's sample that was kept as a voice. */
+  kept?: true;
 }
 
 export type StoredVoiceMap = VoiceMapV1 | VoiceMapV2;

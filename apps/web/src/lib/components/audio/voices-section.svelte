@@ -13,7 +13,8 @@
    * or tries again. Also the pauses used in made audiobooks (for every device).
    *
    * Each voice has a language. One in another language than Japanese is copied together with
-   * the words of its clip: the PC writes them down, and the user can correct them here.
+   * the words of its clip: the PC writes them down. Edit changes a voice's name, language and
+   * words. A voice is described for one language, which reads its sample.
    * Under the voices: the default voice of each language that has one.
    */
   import DefaultVoicesTable from '$lib/components/audio/default-voices-table.svelte';
@@ -21,6 +22,7 @@
   import SettingRow from '$lib/components/settings/setting-row.svelte';
   import SettingField from '$lib/components/settings/setting-field.svelte';
   import PagedList from '$lib/components/settings/paged-list.svelte';
+  import VoiceEditForm from '$lib/components/audio/voice-edit-form.svelte';
   import { compareText, type ListSort } from '$lib/settings/paged-list';
   import type { GpuWorkerStatus } from '$lib/audio/audio-types';
   import {
@@ -30,8 +32,10 @@
     ttsSentencePauseMs$
   } from '$lib/audio/tts-settings';
   import {
+    ALL,
     audiobookJobText,
     jobVoices,
+    languageFilters,
     languageName,
     languagesInUse,
     modelsForDescriptions,
@@ -57,6 +61,10 @@
 
   const POLL_MS = 2000;
   const WORDS_POLL_MS = 5000;
+  const EXAMPLES: Record<string, string> = {
+    ja: '落ち着いた声の大人の女性が、丁寧に本を朗読している。',
+    en: 'A calm woman in her forties with a warm, low voice, reading a book aloud'
+  };
 
   // The server's order first (as the list was), or by name.
   const voiceSorts: ListSort<VoicePreset>[] = [
@@ -89,14 +97,13 @@
   let uploadProgress = 0;
   let uploadError = '';
 
-  // The words of a clip, being corrected
-  let wordsOf = '';
-  let wordsText = '';
-  let wordsSaving = false;
-  let wordsSaved = '';
-  let wordsError = '';
+  // The voice being edited, and the one just saved
+  let editingId = '';
+  let savedId = '';
+  let filter = ALL;
 
   // Describe a voice
+  let describeLanguage = 'ja';
   let describeName = '';
   let description = '';
   let describeModelId: number | null = null;
@@ -110,10 +117,17 @@
     started = true;
     void load();
   }
-  $: describeModels = modelsForDescriptions(models);
-  $: if (describeModelId === null && describeModels.length) describeModelId = describeModels[0].id;
+  $: describeModels = modelsForDescriptions(models, describeLanguage);
+  $: if (!describeModels.some((m) => m.id === describeModelId))
+    describeModelId = describeModels[0]?.id ?? null;
+  $: filters = languageFilters<VoicePreset>((list?.voices ?? []).map(voiceLanguage), (v) => [
+    voiceLanguage(v)
+  ]);
+  $: if (!filters.some((f) => f.id === filter)) filter = ALL;
   $: inUse = languagesInUse(languages, list?.voices ?? []);
-  $: voicesKey = (list?.voices ?? []).map((v) => `${v.id}${v.words ? 1 : 0}`).join();
+  $: voicesKey = (list?.voices ?? [])
+    .map((v) => `${v.id}${v.name}${voiceLanguage(v)}${v.words ? 1 : 0}`)
+    .join();
   $: severalLanguages = inUse.some((l) => l.language !== 'ja');
   $: sampleActive = ttsJobActive(sample);
 
@@ -154,6 +168,7 @@
         (ttsJobActive(s) || (s.state === 'done' && now - (s.finishedAt ?? 0) < 86_400_000))
       ) {
         sample = s;
+        fillFrom(s);
         if (s.state === 'done') void loadSample(s);
         else schedulePoll();
       }
@@ -183,27 +198,22 @@
     }, WORDS_POLL_MS);
   }
 
-  function editWords(v: VoicePreset) {
-    wordsOf = v.id;
-    wordsText = v.words ?? '';
-    wordsError = '';
-    wordsSaved = '';
+  /** Try again describes the same voice, also after the page was left. */
+  function fillFrom(s: AudiobookJob) {
+    if (s.params?.mapVersion !== 2) return;
+    const voice = s.params.voices[s.params.roles.narration];
+    describeLanguage = s.params.language ?? 'ja';
+    describeName = voice?.name ?? '';
+    description = voice?.description ?? '';
+    describeModelId = s.params.model.id;
   }
 
-  async function saveWords(v: VoicePreset) {
-    if (wordsSaving || !wordsText.trim()) return;
-    wordsSaving = true;
-    wordsError = '';
-    try {
-      const saved = await api.setVoiceWords(v.id, wordsText.trim());
-      if (list) list = { ...list, voices: list.voices.map((x) => (x.id === v.id ? saved : x)) };
-      wordsOf = '';
-      wordsSaved = v.id;
-    } catch (err) {
-      wordsError = describe(err);
-    } finally {
-      wordsSaving = false;
-    }
+  function edited(saved: VoicePreset) {
+    if (list) list = { ...list, voices: list.voices.map((x) => (x.id === saved.id ? saved : x)) };
+    editingId = '';
+    savedId = saved.id;
+    watchWords();
+    void loadDefaults();
   }
 
   function schedulePoll() {
@@ -308,7 +318,8 @@
       sample = await api.startVoiceSample({
         name: describeName.trim(),
         description: description.trim(),
-        modelId: describeModelId ?? undefined
+        modelId: describeModelId ?? undefined,
+        language: describeLanguage
       });
       worker = await api.gpuWorker().catch(() => worker);
       now = Date.now();
@@ -378,7 +389,11 @@
         text={(v) => `${v.name} ${languageName(voiceLanguage(v))} ${v.description ?? ''}`}
         searchLabel="Search voices"
         sorts={voiceSorts}
+        {filters}
+        bind:filter
+        fullTools
         label="Voices"
+        testid="voices-tools"
         let:rows
       >
         <ul data-testid="voices-list">
@@ -403,75 +418,48 @@
                 </button>
                 <button
                   class="c-btn c-btn-secondary c-btn-sm"
+                  data-testid="voice-edit"
+                  aria-expanded={editingId === v.id}
+                  on:click={() => (editingId = editingId === v.id ? '' : v.id)}
+                >
+                  Edit
+                </button>
+                <button
+                  class="c-btn c-btn-secondary c-btn-sm voice-danger"
                   data-testid="voice-delete"
                   on:click={() => remove(v)}
                 >
                   Delete…
                 </button>
               </div>
-              {#if voiceLanguage(v) !== 'ja' || v.words || v.wordsWaiting || v.wordsError}
+              {#if editingId === v.id}
+                <VoiceEditForm
+                  {api}
+                  voice={v}
+                  {languages}
+                  on:saved={(ev) => edited(ev.detail)}
+                  on:cancel={() => (editingId = '')}
+                />
+              {:else if voiceLanguage(v) !== 'ja' || v.words || v.wordsWaiting || v.wordsError}
                 <div class="w-full text-sm" data-testid="voice-words">
-                  {#if wordsOf === v.id}
-                    <label class="grid gap-1">
-                      <span class="text-c-muted">What is said in the recording, word for word</span>
-                      <textarea
-                        class="c-input min-h-[7rem] py-2 text-base"
-                        lang={voiceLanguage(v)}
-                        maxlength="4000"
-                        bind:value={wordsText}
-                        data-testid="voice-words-text"
-                      />
+                  <p role="status" data-testid="voice-words-state">
+                    {#if v.words}
                       <span class="text-c-muted"
-                        >Every word of it: with a part missing, the voice rambles or skips text.</span
+                        >{savedId === v.id ? 'Saved. It says:' : 'It says:'}</span
                       >
-                    </label>
-                    {#if wordsError}
-                      <p class="c-notice mt-2" role="alert" data-testid="voice-words-error">
-                        {wordsError}
-                      </p>
+                      <span lang={voiceLanguage(v)}>“{shortWords(v.words)}”</span>
+                    {:else if v.wordsWaiting}
+                      {savedId === v.id ? 'Saved. ' : ''}The PC will write down what is said in it,
+                      when it is on and free. Then it can read with this voice.
+                    {:else}
+                      The PC couldn't write down what is said in it{v.wordsError
+                        ? ` (${v.wordsError})`
+                        : ''}. Type it in with Edit, so the PC can read with this voice.
                     {/if}
-                    <div class="mt-2 flex flex-wrap gap-2">
-                      <button
-                        class="c-btn c-btn-secondary c-btn-sm"
-                        data-testid="voice-words-save"
-                        disabled={wordsSaving || !wordsText.trim()}
-                        on:click={() => saveWords(v)}
-                      >
-                        {wordsSaving ? 'Saving…' : 'Save the words'}
-                      </button>
-                      <button
-                        class="c-btn c-btn-ghost c-btn-sm"
-                        data-testid="voice-words-cancel"
-                        on:click={() => (wordsOf = '')}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  {:else}
-                    <p role="status" data-testid="voice-words-state">
-                      {#if v.words}
-                        <span class="text-c-muted"
-                          >{wordsSaved === v.id ? 'Saved. It says:' : 'It says:'}</span
-                        >
-                        <span lang={voiceLanguage(v)}>“{shortWords(v.words)}”</span>
-                      {:else if v.wordsWaiting}
-                        The PC will write down what is said in it, when it is on and free. Then it
-                        can read with this voice.
-                      {:else}
-                        The PC couldn't write down what is said in it{v.wordsError
-                          ? ` (${v.wordsError})`
-                          : ''}. Type it in, so the PC can read with this voice.
-                      {/if}
-                    </p>
-                    <button
-                      class="c-link min-h-[2.75rem]"
-                      data-testid="voice-words-edit"
-                      on:click={() => editWords(v)}
-                    >
-                      {v.words ? 'Correct the words' : 'Type the words'}
-                    </button>
-                  {/if}
+                  </p>
                 </div>
+              {:else if savedId === v.id}
+                <p class="w-full text-sm text-c-muted" role="status">Saved.</p>
               {/if}
               {#if playingId === v.id && playUrl}
                 <!-- svelte-ignore a11y-media-has-caption -->
@@ -555,9 +543,7 @@
       <summary id="setting-voice-describe">Describe a voice</summary>
       <div class="s-fold-body">
         <p class="text-sm text-c-muted">
-          For Japanese books. Write what the voice should sound like, in Japanese works best (e.g.
-          「落ち着いた声の大人の女性が、丁寧に本を朗読している。」). The PC makes a short sample;
-          keep it if you like it, or try again for another one.
+          The PC makes a short sample; keep it if you like it, or try again for another one.
         </p>
         {#if sample && sample.state !== 'cancelled' && sample.state !== 'failed'}
           <div data-testid="voice-sample" data-state={sample.state}>
@@ -611,6 +597,20 @@
               {audiobookJobText(sample, worker, now)}
             </p>
           {/if}
+          {#if languages.length > 1}
+            <label class="grid gap-1 text-sm">
+              <span class="text-c-muted">Language</span>
+              <select
+                class="c-input block w-full text-base sm:w-80"
+                bind:value={describeLanguage}
+                data-testid="voice-describe-language"
+              >
+                {#each languages as l (l.language)}
+                  <option value={l.language}>{l.name}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
           <label class="grid gap-1 text-sm">
             <span class="text-c-muted">Name</span>
             <input
@@ -621,15 +621,20 @@
             />
           </label>
           <label class="grid gap-1 text-sm">
-            <span class="text-c-muted">Description</span>
+            <span class="text-c-muted">What it should sound like</span>
             <textarea
               class="c-input min-h-[5rem] py-2 text-base"
               maxlength="300"
+              placeholder={EXAMPLES[describeLanguage] ?? EXAMPLES.en}
               bind:value={description}
               data-testid="voice-describe-text"
             />
           </label>
-          {#if describeModels.length > 1}
+          {#if describeModels.length === 0}
+            <p class="c-notice" data-testid="voice-describe-no-model">
+              No model in the list can describe a voice in {languageName(describeLanguage)}.
+            </p>
+          {:else if describeModels.length > 1}
             <label class="grid gap-1 text-sm">
               <span class="text-c-muted">Model</span>
               <select
@@ -652,7 +657,10 @@
             <button
               class="c-btn c-btn-secondary"
               data-testid="voice-describe-button"
-              disabled={!describeName.trim() || !description.trim() || describing}
+              disabled={!describeName.trim() ||
+                !description.trim() ||
+                describing ||
+                !describeModels.length}
               on:click={makeSample}
             >
               Make a sample
@@ -728,6 +736,10 @@
 {/if}
 
 <style>
+  .voice-danger {
+    color: var(--c-danger);
+  }
+
   .s-fold > summary {
     display: flex;
     align-items: center;

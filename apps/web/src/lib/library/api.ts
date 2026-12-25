@@ -54,6 +54,9 @@ import type {
   SentenceClip,
   SentencePc,
   TtsModel,
+  TtsModelList,
+  TtsModelOffer,
+  TtsModelOffers,
   TtsPauses,
   LanguageVoice,
   VoiceChoice,
@@ -1834,10 +1837,14 @@ export class LibraryApi {
     return this.sendWithProgress(`/voices?${qs}`, file, 'application/octet-stream', options);
   }
 
-  /** The words spoken in a voice's clip, as the user typed them. */
-  async setVoiceWords(id: string, words: string, options?: RequestOptions): Promise<VoicePreset> {
+  /** Edits a voice; a new language without new words has the PC write them down again. */
+  async editVoice(
+    id: string,
+    changes: { name?: string; language?: string; words?: string },
+    options?: RequestOptions
+  ): Promise<VoicePreset> {
     const path = `/voices/${encodeURIComponent(id)}`;
-    const response = await this.sendJson('PATCH', path, { words }, options);
+    const response = await this.sendJson('PATCH', path, changes, options);
     return ((await response.json()) as { voice: VoicePreset }).voice;
   }
 
@@ -1853,7 +1860,7 @@ export class LibraryApi {
 
   /** "Describe a voice": the PC makes a sample from the description. */
   async startVoiceSample(
-    body: { name: string; description: string; modelId?: number },
+    body: { name: string; description: string; modelId?: number; language?: string },
     options?: RequestOptions
   ): Promise<AudiobookJob> {
     const response = await this.post('/voices/samples', body, options);
@@ -1872,7 +1879,7 @@ export class LibraryApi {
     return ((await response.json()) as { voice: VoicePreset }).voice;
   }
 
-  async ttsModels(options?: RequestOptions): Promise<{ available: boolean; models: TtsModel[] }> {
+  async ttsModels(options?: RequestOptions): Promise<TtsModelList> {
     try {
       return await (await this.get('/tts/models', options)).json();
     } catch (error) {
@@ -1883,17 +1890,43 @@ export class LibraryApi {
     }
   }
 
-  async addTtsModel(source: string, options: RequestOptions = {}): Promise<TtsModel> {
-    const response = await this.post('/tts/models', { source }, { timeoutSeconds: 60, ...options });
-    return ((await response.json()) as { model: TtsModel }).model;
+  async ttsModelOffers(options?: RequestOptions): Promise<TtsModelOffers> {
+    return (await this.get('/tts/models/offers', options)).json();
+  }
+
+  /** Looks a model up on Hugging Face: whether the PC can run it, its size and licence. */
+  async checkTtsModel(
+    body: { source: string; language: string },
+    options: RequestOptions = {}
+  ): Promise<TtsModelOffer> {
+    const response = await this.post('/tts/models/check', body, { timeoutSeconds: 60, ...options });
+    return ((await response.json()) as { offer: TtsModelOffer }).offer;
+  }
+
+  /** Has the PC test a model for a language; it joins the list when that worked. */
+  async addTtsModel(
+    body: { source: string; language: string; languages?: string[] },
+    options: RequestOptions = {}
+  ): Promise<TtsModelList> {
+    return (await this.post('/tts/models', body, { timeoutSeconds: 60, ...options })).json();
+  }
+
+  /** Stops a model's test, or takes a failed one off the page. */
+  async removeTtsModelTest(id: number, options?: RequestOptions): Promise<void> {
+    await this.sendJson('DELETE', `/tts/models/tests/${id}`, undefined, options);
   }
 
   async removeTtsModel(id: number, options?: RequestOptions): Promise<void> {
     await this.sendJson('DELETE', `/tts/models/${id}`, undefined, options);
   }
 
-  async setDefaultTtsModel(id: number, options?: RequestOptions): Promise<TtsModel[]> {
-    const response = await this.sendJson('PUT', `/tts/models/${id}/default`, {}, options);
+  /** Without a language: the default of every language it reads. */
+  async setDefaultTtsModel(
+    id: number,
+    language?: string,
+    options?: RequestOptions
+  ): Promise<TtsModel[]> {
+    const response = await this.sendJson('PUT', `/tts/models/${id}/default`, { language }, options);
     return ((await response.json()) as { models: TtsModel[] }).models;
   }
 

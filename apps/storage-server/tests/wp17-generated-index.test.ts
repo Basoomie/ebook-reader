@@ -63,7 +63,7 @@ describe('migration 15', () => {
           n: number;
         }
       ).n,
-    ).toBe(7); // 4 Japanese, 3 English (migration 49)
+    ).toBe(8); // 4 Japanese, 3 English (migration 49), VoiceDesign (migration 51)
     db.close();
   });
 });

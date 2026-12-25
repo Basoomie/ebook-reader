@@ -29,6 +29,8 @@
   export let filter = '';
   /** Draw the slot even when there are no rows (it has its own empty text or form). */
   export let slotWhenEmpty = false;
+  /** Search, sort and count shown however short the list is (lists that look alike). */
+  export let fullTools = false;
   export let label = 'List';
   export let testid = '';
 
@@ -50,10 +52,10 @@
   });
   $: filterCounts = filters.map((f) => items.filter(f.test).length);
   $: narrowed = !!query.trim() || (!!filters.length && filter !== filters[0].id);
-  $: showSearch = !!text && (items.length > pageSize || !!query);
-  $: showSort = sorts.length > 1 && items.length > 1;
+  $: showSearch = !!text && (fullTools || items.length > pageSize || !!query);
+  $: showSort = sorts.length > 1 && (fullTools || items.length > 1);
   $: showTools = showSearch || showSort || filters.length > 0;
-  $: showCount = result.matched > 0 && (result.pages > 1 || narrowed);
+  $: showCount = result.matched > 0 && (fullTools || result.pages > 1 || narrowed);
 
   function restart() {
     page = 1;

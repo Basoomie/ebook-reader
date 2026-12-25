@@ -13,6 +13,9 @@ import {
   jobVoicesText,
   dialogueVoiceText,
   languagesInUse,
+  downloadText,
+  languageFilters,
+  modelTestText,
   modelsForDescriptions,
   modelsForVoices,
   ttsJobActive,
@@ -20,7 +23,7 @@ import {
   workerJobTitle
 } from './tts-text';
 import { folderDetails, subtitleDetails } from './audio-link';
-import type { AudiobookJob, TtsModel, VoiceMapV1, VoiceMapV2 } from './tts-types';
+import type { AudiobookJob, TtsModel, TtsModelTest, VoiceMapV1, VoiceMapV2 } from './tts-types';
 
 describe('the voices a job read with (session 4)', () => {
   const model = { id: 1, source: 'o/m', revision: 'r', label: 'M' };
@@ -212,6 +215,34 @@ describe('audiobook texts', () => {
     const list = [m(1, true, true), m(2, false, true), m(3, null, null), m(4, true, false)];
     expect(modelsForVoices(list).map((x) => x.id)).toEqual([1, 2, 3]);
     expect(modelsForDescriptions(list).map((x) => x.id)).toEqual([1, 3, 4]);
+  });
+
+  it('puts All, Japanese and English before the other languages, by name', () => {
+    const filters = languageFilters<string[]>(['fr', 'en', 'zh', 'ja', 'fr'], (l) => l);
+    expect(filters.map((f) => f.label)).toEqual([
+      'All',
+      'Japanese',
+      'English',
+      'Chinese',
+      'French'
+    ]);
+    expect(filters[0].test([])).toBe(true);
+    expect(filters[2].test(['en', 'fr'])).toBe(true);
+    expect(filters[2].test(['fr'])).toBe(false);
+  });
+
+  it('says how the test of a model being added stands', () => {
+    const test = (over: Partial<TtsModelTest>) =>
+      ({ language: 'fr', failed: false, error: null, job: null, ...over }) as TtsModelTest;
+    expect(modelTestText(test({ failed: true, error: 'No memory.' }), null, 0)).toBe(
+      'Not added: No memory.'
+    );
+    expect(modelTestText(test({ job: job({ state: 'queued' }) }), null, 0)).toContain('Waiting');
+    expect(
+      modelTestText(test({ job: job({ state: 'running', message: 'Loading the model' }) }), null, 0)
+    ).toBe('Your PC is trying it with a sentence in French. Loading the model…');
+    expect(downloadText(2695186240)).toBe('2.7 GB');
+    expect(downloadText(127868448)).toBe('128 MB');
   });
 
   it('labels generated audiobooks and their subtitles', () => {

@@ -20,6 +20,7 @@ import { getBookFor } from '../catalog/queries';
 import { ClipTooLargeError } from '../voices/voice-store';
 import { VoiceRequestError, type VoiceService, type Voice } from '../voices/voice-service';
 import { JobRequestError } from './subtitle-jobs';
+import { ModelAdding } from './model-adding';
 import { type TtsJobService } from './tts-jobs';
 import { ModelRequestError, type TtsModelService, modelDirName, type TtsModel } from './tts-models';
 import { workerJobView } from './worker-routes';
@@ -35,6 +36,8 @@ export interface TtsOptions {
   tts?: TtsJobService | null;
   models?: TtsModelService | null;
   voices?: VoiceService | null;
+  /** "Add a model"; made from the two above when absent (tests pass their own Hugging Face). */
+  adding?: ModelAdding | null;
 }
 
 const bigJson = express.json({ limit: '20mb' });
@@ -74,6 +77,10 @@ function modelsOr503(o: TtsOptions): TtsModelService {
     throw new ApiError(503, 'tts_off', 'Generated audiobooks are not set up on this server');
   return o.models;
 }
+function addingOr503(o: TtsOptions): ModelAdding {
+  o.adding ??= new ModelAdding(modelsOr503(o), ttsOr503(o));
+  return o.adding;
+}
 function voicesOr503(o: TtsOptions): VoiceService {
   if (!o.voices) throw new ApiError(503, 'voices_off', 'Voice presets are off on this server');
   return o.voices;
@@ -90,6 +97,10 @@ const modelView = (m: TtsModel) => ({
   isDefault: m.defaultFor.length > 0,
   languages: m.languages,
   defaultFor: m.defaultFor,
+  tested: m.tested,
+  summary: m.summary,
+  licence: m.licence,
+  size: m.size,
   addedAt: m.addedAt,
 });
 
@@ -404,15 +415,13 @@ export function createTtsRouter(db: Database.Database, options: TtsOptions): Rou
     }),
   );
 
-  /** Corrects the words of a clip ({ words }), or asks the PC again ({ words: null }). */
+  /** Edits a voice: { name?, language?, words? }; words null: the PC writes them down again. */
   router.patch('/voices/:id', (req, res) => {
     const voices = voicesOr503(options);
     const { user } = getAuth(res);
-    const { words } = body(req);
-    if (words === undefined) throw new ApiError(400, 'invalid_words', 'Type what is said');
     let voice: Voice | null;
     try {
-      voice = voices.setWords(user.id, req.params.id, words);
+      voice = voices.edit(user.id, req.params.id, body(req));
     } catch (err) {
       rethrow(err);
     }
@@ -461,21 +470,62 @@ export function createTtsRouter(db: Database.Database, options: TtsOptions): Rou
 
   // ------------------------------------------------------------ models
 
-  router.get('/tts/models', (_req, res) => {
-    res.json({
-      available: Boolean(options.models && options.tts),
-      models: options.models ? options.models.list().map(modelView) : [],
-    });
+  const modelList = () => ({
+    available: Boolean(options.models && options.tts),
+    models: options.models ? options.models.list().map(modelView) : [],
+    tests: (options.models?.tests() ?? []).map((t) => {
+      const job = t.jobId === null ? null : (options.tts?.testJob(t.jobId) ?? null);
+      return {
+        id: t.id,
+        source: t.source,
+        label: t.label,
+        language: t.language,
+        size: t.size,
+        failed: t.state === 'failed',
+        error: t.error,
+        job: job ? workerJobView(job) : null,
+      };
+    }),
   });
 
+  router.get('/tts/models', (_req, res) => {
+    res.json(modelList());
+  });
+
+  /** The languages and models "Add a model" offers. */
+  router.get('/tts/models/offers', (_req, res) => {
+    res.json(addingOr503(options).offers());
+  });
+
+  /** Looks a model up by its name, before it is added. */
+  router.post(
+    '/tts/models/check',
+    asyncHandler(async (req, res) => {
+      const adding = addingOr503(options);
+      res.json({ offer: await attempt(() => adding.check(body(req))) });
+    }),
+  );
+
+  /** Queues the PC's test of a model; it joins the list when that worked. */
   router.post(
     '/tts/models',
     asyncHandler(async (req, res) => {
-      const models = modelsOr503(options);
-      const model = await attempt(() => models.add(body(req)));
-      res.status(201).json({ model: modelView(model) });
+      const adding = addingOr503(options);
+      const { user } = getAuth(res);
+      await attempt(() => adding.add(user.id, body(req)));
+      res.status(202).json(modelList());
     }),
   );
+
+  /** Stops a model's test, or takes a failed one off the page. */
+  router.delete('/tts/models/tests/:id', (req, res) => {
+    const models = modelsOr503(options);
+    const test = models.tests().find((t) => t.id === id(req.params.id));
+    if (!test) throw new ApiError(404, 'not_found', 'No such test');
+    if (test.jobId !== null) options.tts?.stopTest(test.jobId);
+    models.closeTest(test.id);
+    res.status(204).end();
+  });
 
   router.delete('/tts/models/:id', (req, res) => {
     const models = modelsOr503(options);
@@ -485,7 +535,8 @@ export function createTtsRouter(db: Database.Database, options: TtsOptions): Rou
 
   router.put('/tts/models/:id/default', (req, res) => {
     const models = modelsOr503(options);
-    if (!models.setDefault(id(req.params.id)))
+    const { language } = body(req);
+    if (!models.setDefault(id(req.params.id), typeof language === 'string' ? language : undefined))
       throw new ApiError(404, 'not_found', 'No such model');
     res.json({ models: models.list().map(modelView) });
   });

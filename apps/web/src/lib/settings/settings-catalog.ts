@@ -383,7 +383,7 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     title: 'Voices',
     description:
       'The TTS voices the PC can read a book aloud in (a book’s Audiobook section > Text-to-speech). Stored on the server, so every device has them.',
-    keywords: 'recording describe'
+    keywords: 'recording describe edit rename language'
   },
   {
     id: 'audio-default-voices',
@@ -409,7 +409,7 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     title: 'Voice models',
     description:
       'The speech models the PC can read a book with. Each reads certain languages; a book is only offered models that read its language.',
-    keywords: 'tts irodori hugging face'
+    keywords: 'tts irodori qwen hugging face default'
   },
   {
     id: 'audio-speakers',
@@ -1943,6 +1943,12 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     keywords: 'upload voice'
   },
   { id: 'voice-describe', section: 'audio-voices', title: 'Describe a voice', keywords: 'sample' },
+  {
+    id: 'voice-model-add',
+    section: 'audio-models',
+    title: 'Add a model',
+    keywords: 'hugging face download language'
+  },
   { id: 'pause-sentence', section: 'audio-pauses', title: 'After a sentence' },
   { id: 'pause-paragraph', section: 'audio-pauses', title: 'After a paragraph' },
   { id: 'pause-chapter', section: 'audio-pauses', title: 'After a chapter' },

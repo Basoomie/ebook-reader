@@ -338,7 +338,11 @@ export class VoiceEngine {
     this.log.info(`Loading the voice model ${model.source}`);
     try {
       const caps = await this.request<Record<string, unknown>>('load', {
-        model: { source: model.source, revision: model.revision },
+        model: {
+          source: model.source,
+          revision: model.revision,
+          ...(model.spec ? { spec: model.spec } : {}),
+        },
         precision: this.s.ttsPrecision,
         modelsDir: '/models',
       });

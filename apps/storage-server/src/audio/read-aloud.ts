@@ -36,6 +36,7 @@ import type { TtsConfig } from '../config';
 import type { VoiceService } from '../voices/voice-service';
 import type { RubyRun } from '../pronunciation/fix-rules';
 import type { ScriptChapter } from './book-script';
+import type { ModelSpec } from './tts-models';
 import { ReadAloudWorkdir } from './read-aloud-workdir';
 import {
   JobRequestError,
@@ -47,6 +48,7 @@ import {
 } from './subtitle-jobs';
 import { encodeMp3, probeFile } from './tool-run';
 import {
+  needsNewerProgram,
   parsePauses,
   type Pauses,
   seedFor,
@@ -175,7 +177,7 @@ export interface SessionView {
 export interface LiveAssignment {
   session: {
     id: string;
-    model: { source: string; revision: string; engine?: 'audiocpp' };
+    model: { source: string; revision: string; engine?: 'audiocpp'; spec?: ModelSpec };
     /** 1.8.0 (engine 'audiocpp' only). */
     language?: string;
     voice: { sha256: string; words?: string };
@@ -271,7 +273,7 @@ export class ReadAloudService implements ReadAloudGate {
   /** Whether the PC's program can read this session (its voices). */
   private pcReadsSession(s: Session): boolean {
     return (
-      this.jobs.voiceWait(s.map.model.engine, s.map.language) === null &&
+      this.jobs.voiceWait(s.map.model.engine, s.map.language, needsNewerProgram(s.map)) === null &&
       (!usesSeveralVoices(s.map) ||
         versionAtLeast(this.jobs.workerVersion(), VOICES_WORKER_VERSION))
     );
@@ -629,7 +631,7 @@ export class ReadAloudService implements ReadAloudGate {
   // ---------------------------------------------------------------- inside
 
   private assignment(s: Session, b: Batch | null): LiveAssignment {
-    const { engine } = s.map.model;
+    const { engine, spec } = s.map.model;
     const voices = workerVoices(s.map, (id) => this.voices.byId(id)?.words ?? null);
     return {
       session: {
@@ -638,6 +640,7 @@ export class ReadAloudService implements ReadAloudGate {
           source: s.model.source,
           revision: s.model.revision,
           ...(engine ? { engine } : {}),
+          ...(spec ? { spec } : {}),
         },
         ...(engine ? { language: s.map.language } : {}),
         voice: {

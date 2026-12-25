@@ -64,6 +64,8 @@ export interface VoiceModel {
   source: string;
   revision: string;
   engine?: 'audiocpp';
+  /** 1.10.0: how to run one the user added (the program knows its own three). */
+  spec?: { family: string; file: string; language: boolean };
 }
 
 /** A voice's clip and seed; `words` (1.8.0, engine 'audiocpp' only): what is said in the clip. */

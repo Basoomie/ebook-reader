@@ -416,7 +416,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
         workDir: path.join(t.s.workDir, `job-${id}`),
         modelsDir: t.modelsDir,
         fastVolume: 'ttsu-voice-models',
-        image: 'ttsu-voices:1',
+        image: 'ttsu-voices:2',
         command: ['run', '--job', '/work/job.json'],
       }),
     );

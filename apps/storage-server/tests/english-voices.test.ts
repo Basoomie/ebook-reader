@@ -43,6 +43,7 @@ const SCRIPT: BookScript = {
     },
   ],
 };
+const QWEN_LANGUAGES = ['en', 'zh', 'ko', 'de', 'fr', 'ru', 'pt', 'es', 'it'];
 const QWEN = 'audio-cpp/audio.cpp-gguf/Qwen3-TTS-12Hz-1.7B-Base-GGUF';
 
 async function setup() {
@@ -84,29 +85,38 @@ describe.skipIf(!HAS_FFMPEG)('voices for English books', () => {
         .map((m) => [m.source.split('/')[1], m.defaultFor]);
     expect(await defaults()).toEqual([
       ['Irodori-TTS-v4.1-Small', ['ja']],
-      ['audio.cpp-gguf', ['en']],
+      ['audio.cpp-gguf', QWEN_LANGUAGES],
     ]);
     const mf = t.models.find((m) => m.source.endsWith('Small-MF'))!;
     await t.send('put', `/tts/models/${mf.id}/default`);
     expect(await defaults()).toEqual([
       ['Irodori-TTS-v4.1-Small-MF', ['ja']],
-      ['audio.cpp-gguf', ['en']],
+      ['audio.cpp-gguf', QWEN_LANGUAGES],
     ]);
     // Removing English's default passes it to another English model, never to a Japanese one.
     await t.send('delete', `/tts/models/${t.qwen}`);
     const after = (await t.get('/tts/models')).models as typeof t.models;
     expect(after.find((m) => m.defaultFor.includes('en'))!.source).toContain('OmniVoice');
-    await t.send('post', '/tts/models', { source: QWEN });
+    expect((await t.send('post', '/tts/models', { source: QWEN, language: 'en' })).status).toBe(
+      202,
+    );
     const back = ((await t.get('/tts/models')).models as typeof t.models).find(
       (m) => m.source === QWEN,
     );
-    expect(back).toMatchObject({ id: t.qwen, languages: ['en'], defaultFor: [] });
+    expect(back).toMatchObject({
+      id: t.qwen,
+      languages: QWEN_LANGUAGES,
+      tested: ['en'],
+      defaultFor: QWEN_LANGUAGES.slice(1),
+    });
     // Without any English model the book's page says so; Japanese books are told nothing new.
     const languageOf = async (title: string) =>
       (await t.get(`/books/${t.bookId(title)}/tts-voice-choice`)).language;
     expect((await languageOf(HITSUJI)).noModel).toBeUndefined();
+    // Qwen3 VoiceDesign stays: it describes voices, no book is read with it.
     for (const m of (await t.get('/tts/models')).models as typeof t.models) {
-      if (m.languages.includes('en')) await t.send('delete', `/tts/models/${m.id}`);
+      if (!m.source.includes('VoiceDesign') && m.languages.includes('en'))
+        await t.send('delete', `/tts/models/${m.id}`);
     }
     expect((await languageOf(HITSUJI)).noModel).toBe(true);
     expect(await languageOf(SPY)).not.toHaveProperty('noModel');
