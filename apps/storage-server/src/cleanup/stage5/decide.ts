@@ -48,8 +48,12 @@ import type { Format } from '../stage4/rules-v3';
  *   once), so the works of the books rules 8 took in are looked up (PandoraHearts had none).
  * 10 (2026-12-24): 百合 inside a person's name is no genre (catalogs/rules.ts: 夜王 6 and 7, a host
  *   club's manga, were to be tagged 百合 for a customer named 小百合).
+ * 11 (2026-12-24, the user's "Give neither tag"): a book the models give both a male and a female
+ *   lead gets neither from them (`bothLeads`). On the 63 labeled novels a book with one lead tag
+ *   was right 38 times of 38; of the 5 books with both, 4 had one of the two wrong (the only wrong
+ *   tags of the whole set), and nothing tells which. A lead RanobeDB states stays.
  */
-export const STAGE5_RULES_VERSION = 10;
+export const STAGE5_RULES_VERSION = 11;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
@@ -77,6 +81,8 @@ export interface OwnInputs {
   adaptationText: string;
 }
 
+const LEADS = ['male_lead', 'female_lead'] as const;
+
 export function ownTerms(i: OwnInputs): OwnTerms {
   const terms: Record<string, Source[]> = {};
   const add = (id: string, s: Source) => {
@@ -96,6 +102,8 @@ export function ownTerms(i: OwnInputs): OwnTerms {
     if (a.anime && b.anime && ANIME_WORDS.test(i.adaptationText)) add('anime', 'models');
     if (a.manga && b.manga && MANGA_WORDS.test(i.adaptationText)) add('manga', 'models');
   }
+  // Rules 11: both leads from the models say nothing about the book's lead.
+  if (LEADS.every((id) => terms[id]?.includes('models'))) for (const id of LEADS) delete terms[id];
   if (i.ranobedbTags) for (const id of fromRanobedb(i.ranobedbTags)) add(id, 'ranobedb');
   for (const id of fromStoreCategories(i.storeCategories)) add(id, 'store');
   return { terms, asked: !!(a && b), oneModel };
