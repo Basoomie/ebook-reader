@@ -949,6 +949,7 @@
   $: tapButtonTop = `${showHeader ? 3 : 2}rem`;
 
   $: footerChapterProgress = getCurrentChapterProgress($sectionData$, readerWords?.ratio);
+  $: [chapterFigure, chapterRest] = footerChapterProgress.split(' words') as [string, string?];
 
   // WP12c: time left in the bottom bar (opt-in per device), redone after page changes only.
   let timeLeftText = '';
@@ -4792,7 +4793,9 @@
       {#if timeLeftText}
         <span class="mr-4" data-testid="footer-time-left">{timeLeftText}</span>
       {/if}
-      <span class="mr-4" class:invisible={!footerChapterProgress}>{footerChapterProgress}</span>
+      <!-- On a phone the unit is said once, by the whole book's figure: twice runs over the buttons. -->
+      <!-- prettier-ignore -->
+      <span class="mr-4" class:invisible={!footerChapterProgress} data-testid="footer-chapter">{chapterFigure}{#if chapterRest !== undefined}<span class={$showCharacterCounter$ ? 'hidden sm:inline' : ''}>{' words'}</span>{chapterRest}{/if}</span>
       <span class:invisible={!$showCharacterCounter$ && !$showPercentage$}>{currentProgress}</span>
     </div>
   {/if}
