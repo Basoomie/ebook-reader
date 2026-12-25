@@ -1381,6 +1381,43 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     keywords: 'fit width height original size zoom whole page'
   },
   {
+    id: 'picture-view',
+    section: 'reader-pictures',
+    title: 'View',
+    description:
+      'One page, two pages side by side, or every page in one strip you scroll. Automatic: two pages on a screen wider than tall, one page on a tall one, and a long-strip book (a webtoon) as a strip. A book can keep its own view: the reader’s Appearance button.',
+    keywords: 'single double two pages spread continuous strip webtoon scroll view'
+  },
+  {
+    id: 'picture-keep-zoom',
+    section: 'reader-pictures',
+    title: 'Keep the zoom when the page turns',
+    description:
+      'Zoom by pinching, a double tap or double click in the middle of the page, Ctrl and the wheel, or the + and - keys (0: whole page again). Off: every page starts whole.',
+    keywords: 'zoom pinch magnify double tap'
+  },
+  {
+    id: 'picture-invert',
+    section: 'reader-pictures',
+    title: 'Invert the pages',
+    description: 'White becomes black and black white: easier on the eyes in the dark.',
+    keywords: 'invert negative dark night'
+  },
+  {
+    id: 'picture-greyscale',
+    section: 'reader-pictures',
+    title: 'Show the pages in greys',
+    description: 'Colour pages are shown without colour.',
+    keywords: 'greyscale grayscale black white colour color'
+  },
+  {
+    id: 'picture-dim',
+    section: 'reader-pictures',
+    title: 'Dim the pages',
+    description: 'Makes the pages darker by this much. 0: as they are.',
+    keywords: 'dim dimmer brightness dark'
+  },
+  {
     id: 'picture-ahead',
     section: 'reader-pictures',
     title: 'Pages loaded ahead',

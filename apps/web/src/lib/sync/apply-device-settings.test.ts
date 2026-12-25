@@ -71,7 +71,12 @@ const KEYS = [
   'bookLinksSearch',
   'pictureReaderDirection',
   'pictureReaderFit',
-  'pictureReaderPagesAhead'
+  'pictureReaderPagesAhead',
+  'pictureReaderView',
+  'pictureReaderKeepZoom',
+  'pictureReaderInvert',
+  'pictureReaderGreyscale',
+  'pictureReaderDim'
 ];
 
 beforeEach(() => {

@@ -105,11 +105,22 @@
     pictureBookMinSharePercent$,
     pictureBooksAutomatic$,
     pictureReaderDirection$,
+    pictureReaderDim$,
     pictureReaderFit$,
+    pictureReaderGreyscale$,
+    pictureReaderInvert$,
+    pictureReaderKeepZoom$,
     pictureReaderPagesAhead$,
+    pictureReaderView$,
     ruleNumberOf,
     type PictureFit
   } from '$lib/picture-reader/settings';
+  import {
+    DIM_MAX,
+    dimOf,
+    PICTURE_VIEW_LABELS,
+    type PictureViewChoice
+  } from '$lib/picture-reader/views';
   import PictureRuleStatus from '$lib/components/picture-reader/picture-rule-status.svelte';
   import {
     PAGE_CURL_DURATION,
@@ -496,6 +507,9 @@
         reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches
       });
 
+  const optionsForPictureView: ToggleOption<PictureViewChoice>[] = (
+    ['auto', 'single', 'double', 'strip'] as const
+  ).map((id) => ({ id, text: PICTURE_VIEW_LABELS[id] }));
   const optionsForPictureFit: ToggleOption<PictureFit>[] = PICTURE_FITS.map((id) => ({
     id,
     text: PICTURE_FIT_LABELS[id]
@@ -1239,6 +1253,53 @@
           labelledby={labelId}
           testid="settings-picture-fit"
         />
+      </SettingRow>
+      <SettingRow id="picture-view" let:labelId>
+        <SettingChoice
+          options={optionsForPictureView}
+          bind:value={$pictureReaderView$}
+          labelledby={labelId}
+          testid="settings-picture-view"
+        />
+      </SettingRow>
+      <SettingRow id="picture-keep-zoom" let:labelId>
+        <SettingSwitch
+          bind:checked={$pictureReaderKeepZoom$}
+          labelledby={labelId}
+          testid="settings-picture-keep-zoom"
+        />
+      </SettingRow>
+      <SettingRow id="picture-invert" let:labelId>
+        <SettingSwitch
+          bind:checked={$pictureReaderInvert$}
+          labelledby={labelId}
+          testid="settings-picture-invert"
+        />
+      </SettingRow>
+      <SettingRow id="picture-greyscale" let:labelId>
+        <SettingSwitch
+          bind:checked={$pictureReaderGreyscale$}
+          labelledby={labelId}
+          testid="settings-picture-greyscale"
+        />
+      </SettingRow>
+      <SettingRow id="picture-dim" let:labelId>
+        <SettingField unit="%">
+          <input
+            type="number"
+            step="5"
+            min="0"
+            max={DIM_MAX}
+            aria-labelledby={labelId}
+            data-testid="settings-picture-dim"
+            value={$pictureReaderDim$}
+            on:change={(e) => {
+              const kept = dimOf(e.currentTarget.value);
+              e.currentTarget.value = String(kept);
+              pictureReaderDim$.next(kept);
+            }}
+          />
+        </SettingField>
       </SettingRow>
       <SettingRow id="picture-ahead" let:labelId>
         <SettingField unit="pages">

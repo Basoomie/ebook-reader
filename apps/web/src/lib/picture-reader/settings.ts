@@ -8,6 +8,7 @@ import { writableBooleanLocalStorageSubject } from '$lib/data/internal/writable-
 import { writableNumberLocalStorageSubject } from '$lib/data/internal/writable-number-local-storage-subject';
 import { writableStringLocalStorageSubject } from '$lib/data/internal/writable-string-local-storage-subject';
 import type { PageDirection } from './page-list';
+import type { PictureViewChoice } from './views';
 
 /**
  * The picture reader's settings (docs/design/picture-reader.md 5.1; Settings › Reader ›
@@ -37,6 +38,32 @@ export const pictureReaderFit$ = writableStringLocalStorageSubject<PictureFit>()
   'pictureReaderFit',
   'page'
 );
+
+/**
+ * The view (package 3): Automatic shows two pages on a screen wider than tall, one page on a
+ * tall one, and a long-strip book as one strip. A book can keep its own (views.ts `BookView`).
+ */
+export const pictureReaderView$ = writableStringLocalStorageSubject<PictureViewChoice>()(
+  'pictureReaderView',
+  'auto'
+);
+
+/** A zoom stays when the page is turned; off: every page starts whole again. */
+export const pictureReaderKeepZoom$ = writableBooleanLocalStorageSubject()(
+  'pictureReaderKeepZoom',
+  false
+);
+
+/** The look of the pictures: inverted, in greys, and darker by so many percent (0-80). */
+export const pictureReaderInvert$ = writableBooleanLocalStorageSubject()(
+  'pictureReaderInvert',
+  false
+);
+export const pictureReaderGreyscale$ = writableBooleanLocalStorageSubject()(
+  'pictureReaderGreyscale',
+  false
+);
+export const pictureReaderDim$ = writableNumberLocalStorageSubject()('pictureReaderDim', 0);
 
 export const PAGES_AHEAD_DEFAULT = 3;
 export const PAGES_AHEAD_MAX = 20;

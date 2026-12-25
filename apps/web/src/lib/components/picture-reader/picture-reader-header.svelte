@@ -65,7 +65,7 @@
   let availability: Record<TopId, boolean>;
   $: availability = {
     toc: hasChapterData,
-    appearance: false,
+    appearance: true,
     search: false,
     notes: false,
     jumpBackForward: false,
