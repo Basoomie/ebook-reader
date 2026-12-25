@@ -27,9 +27,9 @@ import {
   writeFacts,
   type CardBookInput,
   type CardRunReport,
-  type Progress,
 } from './engine';
 import { checkWritten, type CardOptions } from './pipeline';
+import type { Progress } from './ask-all';
 import type { Card, Fact } from './types';
 
 export type CompareJob = 'read' | 'facts' | 'check' | 'write' | 'reword' | 'rewrite' | 'cover';

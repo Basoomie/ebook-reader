@@ -106,7 +106,7 @@ export interface Card {
   action?: string;
   /** What evidence outside the book says, labelled as that. */
   evidence?: CardEvidence[];
-  /** The studies, books and people the card's passages name. */
+  /** What to look up, a line each: "who or what: what it is and which part of the card is its". */
   references?: string;
   /** The name this card can also be asked for from its answer ('' = one direction only). */
   reverse?: string;
@@ -134,6 +134,7 @@ export interface LeftOut {
     | 'answer'
     | 'judge'
     | 'worth'
+    | 'action'
     | 'term'
     | 'evidence';
   why: string;

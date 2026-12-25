@@ -105,7 +105,7 @@ export const DEFAULT_CARD_OPTIONS: CardOptions = {
   onlyChapters: null,
   ideas: false,
   remarks: [],
-  explainBelow: 50,
+  explainBelow: 65,
 };
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -946,7 +946,7 @@ export function checkWritten(
             w.explanation,
             example,
             w.context,
-            ...(o.ideas ? [w.action ?? '', w.references ?? ''] : []),
+            ...(o.ideas ? [w.references ?? ''] : []),
           ].join('\n'),
           source,
         ),
@@ -978,7 +978,8 @@ export function checkWritten(
           ? {
               terms: '',
               glossary: [],
-              action: w.action ?? '',
+              // Written last, for the whole set (follow-up.ts).
+              action: '',
               references: w.references ?? '',
               reverse: reverseName(w.reverse ?? '', w.back),
             }
@@ -1090,6 +1091,8 @@ export interface RefusedCard {
   card: Card;
   left: LeftOut;
   off: string;
+  /** What stays when writing it again fails: the card without the lines that were off. */
+  fallback?: Card;
 }
 
 const factOf = (f: Fact): WriteEvidence['facts'][number] => ({
@@ -1287,6 +1290,8 @@ export function decideCards(
   other: OtherAnswers,
   verdicts: Map<string, JudgeVerdict>,
   chapterVerdicts: Map<string, JudgeVerdict>,
+  /** A card off only in its extra lines is written again first, and stays without them when that fails. */
+  mendExtras = false,
 ): Decided {
   const out: Decided = {
     kept: [],
@@ -1329,6 +1334,7 @@ export function decideCards(
     }
     const what = v.wrong ? `: ${v.wrong}` : '';
     if (v.answer === 'differs') drop('judge', `the book says otherwise${what}`);
+    else if (v.clash) drop('judge', `its texts tell different things: ${v.clash}`);
     else if (v.limits === 'changed') drop('judge', `it goes further than the book${what}`);
     else if (v.scope === 'changed')
       drop(
@@ -1351,14 +1357,20 @@ export function decideCards(
     else {
       if (again) out.recheckedKept++;
       if (v.extras === 'beyond') {
-        out.extrasCleared++;
-        out.kept.push({
+        const bare: Card = {
           ...c,
           explanation: '',
           example: '',
           context: '',
           ...(c.action === undefined ? {} : { action: '', references: '' }),
-        });
+        };
+        if (mendExtras) {
+          drop('judge', `its context or another extra line says more than the book shows${what}`);
+          out.refused.at(-1)!.fallback = bare;
+        } else {
+          out.extrasCleared++;
+          out.kept.push(bare);
+        }
       } else out.kept.push(c);
     }
   }

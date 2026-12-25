@@ -13,7 +13,7 @@
  *
  * Test-only for now (docs/design/anki-cards.md "The measuring step").
  */
-import type { AiStageSpec, StoredAnswer } from '../ai/types';
+import type { StoredAnswer } from '../ai/types';
 import type { BookScript } from '../audio/book-script';
 import { evidenceForm } from '../ai/evidence-check';
 import { ask, Refused, Unusable, type Asked, type EngineDeps } from '../summaries/engine';
@@ -71,6 +71,15 @@ import {
   titleNote,
   type TermLookup,
 } from './terms';
+import { askAll, type Progress } from './ask-all';
+import {
+  asFinished,
+  checkActions,
+  openFacts,
+  openQuestions,
+  withActions,
+  type ActionReport,
+} from './follow-up';
 import { planWorth, settleMended } from './worth';
 import {
   checkLines,
@@ -89,7 +98,16 @@ import {
   type EvidenceLine,
   type EvidenceVerdict,
   type FoundTopic,
+  ACTION_CHECK_SPEC,
+  ACTIONS_SPEC,
   APPLY_SPEC,
+  POINTS_SPEC,
+  QUESTION_CARDS_SPEC,
+  SUBJECTS_SPEC,
+  type ActionLine,
+  type ActionVerdict,
+  type OpenQuestion,
+  type SubjectsAnswer,
   DEFINE_CHECK_SPEC,
   DEFINE_AGAIN_SPEC,
   DEFINE_SPEC,
@@ -159,7 +177,10 @@ export interface CardSetupConf {
   ideas?: boolean;
   /** Who reads each finished card alone and decides whether it is worth studying (none when not given). */
   worth?: ModelRole;
-  /** Who looks through the whole book for how to apply a chapter's ideas (none when not given). */
+  /**
+   * Who adds what follows a chapter's ideas: the points no card teaches, the questions the cards
+   * raise (looked for in the whole book) and the actions (none when not given).
+   */
   apply?: ModelRole;
   /** Who finds the terms and words their meanings from an article, and who checks those. */
   terms?: { definer: ModelRole; checker: ModelRole };
@@ -291,7 +312,20 @@ export interface CardRunReport {
     faulted: number;
     mended: number;
   };
-  /** How-to facts found elsewhere in the book: given, with a quote from the book, kept by the checks. */
+  /**
+   * What follows the ideas: central facts no card rested on and the cards written for them;
+   * questions the cards raise, those no card answers and the cards written for them; those kept.
+   */
+  more: {
+    open: number;
+    points: number;
+    questions: number;
+    unanswered: string[];
+    answers: number;
+    kept: number;
+  };
+  actions: ActionReport;
+  /** Facts found for those questions in the whole book: given, with a quote from the book, kept by the checks. */
   apply: { given: number; quoted: number; kept: number };
   /** Terms on the cards: listed, already asked by a card, explained, own cards made, left without a meaning. */
   terms: {
@@ -374,35 +408,10 @@ export interface Rewrite {
   became: { id: string; front: string; back: string; kept: boolean; why: string }[];
 }
 
-export type Progress = (step: string, done: number, total: number) => void;
-
 function usable(a: StoredAnswer, stage: string): Record<string, unknown> {
   if (a.state === 'blocked') throw new Refused(stage, a.model);
   if (a.state !== 'answered' || !a.answer) throw new Unusable(stage, a.model, a.state);
   return a.answer;
-}
-
-/** Asks every part side by side; `each` gets an answered part, a refusal is recorded. */
-async function askAll<E>(
-  d: EngineDeps,
-  spec: AiStageSpec<E, ModelRole>,
-  role: ModelRole,
-  parts: { key: string; evidence: E }[],
-  refusals: CardRunReport['refusals'],
-  step: string,
-  progress: Progress,
-  each: (answer: Record<string, unknown>) => void,
-): Promise<void> {
-  let done = 0;
-  if (parts.length) progress(step, 0, parts.length);
-  await Promise.all(
-    parts.map(async (p) => {
-      const a = await ask(d, spec, role, p.key, p.evidence);
-      progress(step, ++done, parts.length);
-      if (a.state === 'blocked') refusals.push({ stage: spec.stage, model: a.model });
-      else if (a.state === 'answered' && a.answer) each(a.answer);
-    }),
-  );
 }
 
 /**
@@ -988,15 +997,10 @@ export async function coverFacts(
   };
 }
 
-/** A chapter's own facts, each with the how-to facts found for it (all of them, as they come). */
+/** The facts by chapter. */
 function ideaParts(facts: Fact[]): Fact[][] {
-  const applied = facts.filter((f) => f.id.startsWith('apply'));
-  const own = facts.filter((f) => !f.id.startsWith('apply'));
-  const chapters = [...new Set(own.map((f) => f.chapter))];
-  return chapters.map((c) => [
-    ...own.filter((f) => f.chapter === c),
-    ...applied.filter((f) => f.id.startsWith(`apply${c}:`)),
-  ]);
+  const chapters = [...new Set(facts.map((f) => f.chapter))];
+  return chapters.map((c) => facts.filter((f) => f.chapter === c));
 }
 
 /**
@@ -1062,6 +1066,7 @@ export async function checkCards(
   o: CardOptions,
   refusals: CardRunReport['refusals'],
   progress: Progress,
+  mendExtras = false,
 ): Promise<{
   decided: Decided;
   other: OtherAnswers;
@@ -1120,7 +1125,7 @@ export async function checkCards(
     },
   );
   return {
-    decided: decideCards(cards, other, verdicts, chapterVerdicts),
+    decided: decideCards(cards, other, verdicts, chapterVerdicts, mendExtras),
     other,
     verdicts,
     chapterVerdicts,
@@ -1245,6 +1250,11 @@ export async function rewriteRefused(
       });
     open = checked.decided.refused;
   }
+  for (const x of refused)
+    if (x.fallback && !out.saved.has(x.card.id)) {
+      out.cards.push(x.fallback);
+      out.saved.add(x.card.id);
+    }
   if (o.rewriteRounds) out.lost = open.filter((x) => out.saved.has(origin.get(x.card.id)!));
   return out;
 }
@@ -1364,7 +1374,7 @@ async function worthKnowing(
     verdicts: new Map(),
     repeats: plan.repeats,
   };
-  if (round === 1) counts.faulted = plan.mend.length;
+  if (round === 1) counts.faulted += plan.mend.length;
   if (!plan.mend.length) return out;
   if (round > o.rewriteRounds) {
     out.cards.push(...plan.mend.filter((m) => m.worthy).map((m) => m.card));
@@ -1412,17 +1422,19 @@ async function worthKnowing(
     for (const id of next.repeats) out.repeats.add(id);
   }
   const settled = settleMended(plan.mend, out.rewrites, next?.cards ?? [], out.repeats);
-  if (round === 1) counts.mended = settled.mended;
+  if (round === 1) counts.mended += settled.mended;
   out.cards.push(...settled.cards);
   out.leftOut.push(...settled.out);
   return out;
 }
 
-/** How a chapter's ideas are applied: passages from the whole book, as facts still to be checked. */
+/** What answers the questions a chapter's cards raise: passages of the whole book, still to be checked. */
 export async function findApplied(
   d: EngineDeps,
   b: CardBookInput,
   book: CardBook,
+  asked: Map<number, OpenQuestion[]>,
+  /** What is known already is not given again. */
   facts: Fact[],
   role: ModelRole,
   o: CardOptions,
@@ -1431,7 +1443,7 @@ export async function findApplied(
 ): Promise<ReadCheck> {
   const have = new Set(facts.map((f) => evidenceForm(f.text)));
   const all = new Map<number, ReadCheck>();
-  const chapters = [...new Set(facts.map((f) => f.chapter))];
+  const chapters = [...asked.keys()].filter((ch) => asked.get(ch)!.length);
   await Promise.all(
     chapters.map((ch) =>
       askAll(
@@ -1445,7 +1457,7 @@ export async function findApplied(
               title: b.title,
               author: b.author,
               chapter: { index: ch, title: book.chapters[ch].title },
-              facts: facts.filter((f) => f.chapter === ch).map((f) => ({ id: f.id, text: f.text })),
+              questions: asked.get(ch)!.map((q, i) => ({ id: `q${i}`, text: q.question })),
               chapters: book.chapters.map((c) => ({
                 index: c.index,
                 title: c.title,
@@ -1455,7 +1467,7 @@ export async function findApplied(
           },
         ],
         refusals,
-        `looking through the book for how to apply chapter ${ch} (${role})`,
+        `looking through the book for what chapter ${ch}'s cards leave open (${role})`,
         progress,
         (a) =>
           all.set(
@@ -1497,6 +1509,241 @@ export async function findApplied(
     }
   }
   return out;
+}
+
+interface FollowUps {
+  /** The new cards as written, before any check. */
+  cards: Card[];
+  /** Facts found in the whole book, checked. */
+  found: Fact[];
+  leftOut: LeftOut[];
+  rewordings: Rewording[];
+}
+
+/**
+ * What follows the chapters' ideas: a card for each central point no card teaches, then the
+ * questions a reader of the cards asks (cause, signs, avoiding, reaching); those no card answers
+ * are looked for in the whole book, checked like every fact, and get their cards.
+ */
+async function writeFollowUps(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  kept: Card[],
+  facts: Fact[],
+  roles: { writer: ModelRole; finder: ModelRole; checker: ModelRole; standing?: ModelRole },
+  label: string,
+  o: CardOptions,
+  report: Pick<CardRunReport, 'more' | 'apply' | 'refusals'>,
+  progress: Progress,
+): Promise<FollowUps> {
+  const out: FollowUps = { cards: [], found: [], leftOut: [], rewordings: [] };
+  const { more, apply, refusals } = report;
+  const chapters = [...new Set(facts.map((f) => f.chapter))];
+  const ofChapter = (cards: Card[], ch: number) => cards.filter((c) => c.chapter === ch);
+  const written = (a: Record<string, unknown>, from: Fact[]): Card[] => {
+    const r = checkWritten([a as unknown as WriteAnswer], from, book, b, o);
+    out.leftOut.push(...r.leftOut);
+    const ids = new Set([...kept, ...out.cards].map((c) => c.id));
+    const cards = r.cards.filter((c) => !ids.has(c.id));
+    out.cards.push(...cards);
+    return cards;
+  };
+  const questions = new Map<number, OpenQuestion[]>();
+  await Promise.all(
+    chapters.map(async (ch) => {
+      const own = facts.filter((f) => f.chapter === ch);
+      const have = ofChapter(kept, ch);
+      const open = openFacts(own, have);
+      more.open += open.length;
+      if (open.length)
+        await askAll(
+          d,
+          POINTS_SPEC,
+          roles.writer,
+          [
+            {
+              key: `${b.key}|${label}|points${ch}`,
+              evidence: {
+                ...writeEvidence(b, book, own),
+                remarks: o.remarks,
+                finished: asFinished(have),
+                open: open.map((f) => f.id),
+              },
+            },
+          ],
+          refusals,
+          `writing the points of chapter ${ch} no card teaches (${roles.writer})`,
+          progress,
+          (a) => (more.points += written(a, own).length),
+        );
+      const cards = [...have, ...ofChapter(out.cards, ch)];
+      if (!cards.length) return;
+      await askAll(
+        d,
+        SUBJECTS_SPEC,
+        roles.writer,
+        [
+          {
+            key: `${b.key}|${label}|questions${ch}`,
+            evidence: { title: b.title, author: b.author, finished: asFinished(cards) },
+          },
+        ],
+        refusals,
+        `listing the questions chapter ${ch}'s cards raise (${roles.writer})`,
+        progress,
+        (a) => {
+          const asked = (a as unknown as SubjectsAnswer).questions;
+          more.questions += asked.length;
+          questions.set(ch, openQuestions(asked, cards));
+        },
+      );
+    }),
+  );
+  for (const q of questions.values()) more.unanswered.push(...q.map((x) => x.question));
+
+  const found = await findApplied(
+    d,
+    b,
+    book,
+    questions,
+    facts,
+    roles.finder,
+    o,
+    refusals,
+    progress,
+  );
+  apply.given = found.extracted;
+  apply.quoted = found.facts.length;
+  out.leftOut.push(...found.leftOut);
+  const by = `${roles.checker}-checks-apply`;
+  const why = new Map<string, string>();
+  const v = await support(d, b, book, found.facts, roles.checker, by, o, refusals, progress, why);
+  let good = found.facts.filter((f) => v.get(f.id) === 'supported');
+  for (const f of found.facts)
+    if (!good.includes(f))
+      out.leftOut.push({
+        step: 'cross-check',
+        why: `a fact found for a question, refused: ${why.get(f.id) ?? 'no reason given'}`,
+        text: f.text,
+        back: f.quote,
+        chapter: f.chapter,
+      });
+  if (roles.standing && good.length) {
+    const r = await checkStanding(
+      d,
+      b,
+      book,
+      good,
+      roles.finder,
+      roles.standing,
+      roles.checker,
+      by,
+      o,
+      refusals,
+      progress,
+    );
+    good = r.facts;
+    out.rewordings.push(...r.rewordings);
+    out.leftOut.push(...r.leftOut);
+  }
+  apply.kept = good.length;
+  out.found = good;
+
+  await Promise.all(
+    [...questions].map(async ([ch, open]) => {
+      if (!open.length) return;
+      const from = [
+        ...facts.filter((f) => f.chapter === ch),
+        ...good.filter((f) => f.id.startsWith(`apply${ch}:`)),
+      ];
+      await askAll(
+        d,
+        QUESTION_CARDS_SPEC,
+        roles.writer,
+        [
+          {
+            key: `${b.key}|${label}|answers${ch}`,
+            evidence: {
+              ...writeEvidence(b, book, from),
+              remarks: o.remarks,
+              finished: asFinished([...ofChapter(kept, ch), ...ofChapter(out.cards, ch)]),
+              questions: open,
+            },
+          },
+        ],
+        refusals,
+        `writing the answers to chapter ${ch}'s open questions (${roles.writer})`,
+        progress,
+        (a) => (more.answers += written(a, from).length),
+      );
+    }),
+  );
+  return out;
+}
+
+/** What to do with the finished cards: a line for those whose question needs one, checked against its passages. */
+async function addActions(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  cards: Card[],
+  facts: Fact[],
+  roles: { writer: ModelRole; checker: ModelRole },
+  label: string,
+  o: CardOptions,
+  counts: ActionReport,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{ cards: Card[]; leftOut: LeftOut[] }> {
+  if (!cards.length) return { cards, leftOut: [] };
+  const given: ActionLine[] = [];
+  await askAll(
+    d,
+    ACTIONS_SPEC,
+    roles.writer,
+    [
+      {
+        key: `${b.key}|${label}|actions`,
+        evidence: {
+          ...writeEvidence(b, book, facts),
+          remarks: o.remarks,
+          finished: asFinished(cards),
+        },
+      },
+    ],
+    refusals,
+    `writing what to do with the cards (${roles.writer})`,
+    progress,
+    (a) => given.push(...(a as unknown as { actions: ActionLine[] }).actions),
+  );
+  counts.given = given.length;
+  const checked = checkActions(b.title, book, given, cards, facts, o);
+  counts.inBook = checked.lines.length;
+  const verdicts = new Map<string, ActionVerdict>();
+  await askAll(
+    d,
+    ACTION_CHECK_SPEC,
+    roles.checker,
+    checked.evidence.length
+      ? [
+          {
+            key: `${b.key}|${label}|action-check`,
+            evidence: { title: b.title, cards: checked.evidence },
+          },
+        ]
+      : [],
+    refusals,
+    `checking the actions (${roles.checker})`,
+    progress,
+    (a) => {
+      for (const v of (a as unknown as { verdicts: ActionVerdict[] }).verdicts)
+        verdicts.set(v.id, v);
+    },
+  );
+  const r = withActions(cards, checked.lines, verdicts);
+  counts.kept = r.kept;
+  return { cards: r.cards, leftOut: [...checked.dropped, ...r.dropped] };
 }
 
 /** What every term on the cards means: found, looked up, worded from the article, checked. */
@@ -1880,6 +2127,8 @@ export async function findEvidence(
           v.people === 'changed' ? 'of other people than its source' : '',
           v.stance === 'wrong' ? `"${l.line.stance}" is not what the source does` : '',
           v.fits ? '' : "it doesn't fit the card",
+          // A line against the book's advice always stays.
+          v.use || l.line.stance === 'disagrees' ? '' : 'it changes nothing for the reader',
         ]
           .filter(Boolean)
           .join('; ');
@@ -2106,49 +2355,6 @@ export async function runCards(
     leftOut.push(...r.leftOut);
   }
 
-  // 2c. How to apply the chapters' ideas, from the whole book, through the same two checks.
-  const apply: CardRunReport['apply'] = { given: 0, quoted: 0, kept: 0 };
-  if (conf.apply && facts.length) {
-    const found = await findApplied(dd, b, book, facts, conf.apply, o, refusals, progress);
-    apply.given = found.extracted;
-    apply.quoted = found.facts.length;
-    leftOut.push(...found.leftOut);
-    const checker2 = checkerOf(roles[0]);
-    const label = `${checker2}-checks-apply`;
-    const why = new Map<string, string>();
-    const v = await support(dd, b, book, found.facts, checker2, label, o, refusals, progress, why);
-    let good = found.facts.filter((f) => v.get(f.id) === 'supported');
-    for (const f of found.facts)
-      if (!good.includes(f))
-        leftOut.push({
-          step: 'cross-check',
-          why: `a how-to fact the check refused: ${why.get(f.id) ?? 'no reason given'}`,
-          text: f.text,
-          back: f.quote,
-          chapter: f.chapter,
-        });
-    if (conf.standing && good.length) {
-      const r = await checkStanding(
-        dd,
-        b,
-        book,
-        good,
-        conf.apply,
-        conf.standing,
-        checker2,
-        label,
-        o,
-        refusals,
-        progress,
-      );
-      good = r.facts;
-      rewordings.push(...r.rewordings);
-      leftOut.push(...r.leftOut);
-    }
-    apply.kept = good.length;
-    facts = [...facts, ...good];
-  }
-
   // 3. Write. A writer that is a reader that refused is replaced by the reader that is left.
   const writer =
     conf.read.includes(conf.writer) && !roles.includes(conf.writer) ? roles[0] : conf.writer;
@@ -2201,6 +2407,7 @@ export async function runCards(
     o,
     refusals,
     progress,
+    o.ideas,
   );
 
   // 5. Refused cards are written again before they are left out.
@@ -2238,31 +2445,114 @@ export async function runCards(
     faulted: 0,
     mended: 0,
   };
-  let mended: Judged = {
-    cards: kept,
-    leftOut: [],
-    rewrites: [],
-    verdicts: new Map(),
-    repeats: new Set(),
-  };
-  if (conf.worth && kept.length) {
-    mended = await worthKnowing(
+  /** The last word of the book check on each card, for the quote it shows. */
+  const last = new Map([...verdicts, ...chapterVerdicts, ...second.verdicts]);
+  const rewrites = [...second.rewrites];
+  const inOrder = (cards: Card[]) =>
+    [...cards].sort((x, y) => x.chapter - y.chapter || x.position - y.position);
+  const worthwhile = async (cards: Card[], standing: Card[], at: string): Promise<Card[]> => {
+    if (!conf.worth || !cards.length) return cards;
+    const r = await worthKnowing(
       dd,
       b,
       book,
-      kept,
-      [],
+      cards,
+      standing,
       facts,
       { judge: conf.worth, writer, checker },
-      `${tag}|${roles.join('+')}`,
+      at,
       o,
       worth,
       refusals,
       progress,
     );
-    worth.removed = mended.leftOut.length;
-    leftOut.push(...mended.leftOut);
-    kept = [...mended.cards].sort((x, y) => x.chapter - y.chapter || x.position - y.position);
+    for (const [id, v] of r.verdicts) last.set(id, v);
+    rewrites.push(...r.rewrites);
+    leftOut.push(...r.leftOut);
+    worth.removed += r.leftOut.length;
+    return r.cards;
+  };
+  kept = inOrder(await worthwhile(kept, [], `${tag}|${roles.join('+')}`));
+
+  // 6'. What follows the ideas: missing points, the questions the cards raise, and the actions.
+  const apply: CardRunReport['apply'] = { given: 0, quoted: 0, kept: 0 };
+  const more: CardRunReport['more'] = {
+    open: 0,
+    points: 0,
+    questions: 0,
+    unanswered: [],
+    answers: 0,
+    kept: 0,
+  };
+  const actions: ActionReport = { given: 0, inBook: 0, kept: 0 };
+  if (conf.apply && facts.length && !o.until) {
+    const at = `${tag}|${roles.join('+')}|more`;
+    const r = await writeFollowUps(
+      dd,
+      b,
+      book,
+      kept,
+      facts,
+      { writer, finder: conf.apply, checker: checkerOf(roles[0]), standing: conf.standing },
+      at,
+      o,
+      { more, apply, refusals },
+      progress,
+    );
+    facts = [...facts, ...r.found];
+    leftOut.push(...r.leftOut);
+    rewordings.push(...r.rewordings);
+    const first = await checkCards(
+      dd,
+      b,
+      book,
+      r.cards,
+      facts,
+      checker,
+      `${at}|${checker}`,
+      o,
+      refusals,
+      progress,
+      true,
+    );
+    const again = await rewriteRefused(
+      dd,
+      b,
+      book,
+      first.decided.refused,
+      [...kept, ...first.decided.kept],
+      facts,
+      writer,
+      checker,
+      `${at}|${checker}`,
+      o,
+      refusals,
+      progress,
+    );
+    for (const m of [first.verdicts, first.chapterVerdicts, again.verdicts])
+      for (const [id, v] of m) last.set(id, v);
+    rewrites.push(...again.rewrites);
+    leftOut.push(
+      ...first.decided.refused.filter((x) => !again.saved.has(x.card.id)).map((x) => x.left),
+      ...again.lost.map((x) => x.left),
+    );
+    const added = await worthwhile([...first.decided.kept, ...again.cards], kept, at);
+    more.kept = added.length;
+    const acted = await addActions(
+      dd,
+      b,
+      book,
+      inOrder([...kept, ...added]),
+      facts,
+      { writer, checker },
+      at,
+      o,
+      actions,
+      refusals,
+      progress,
+    );
+    kept = acted.cards;
+    leftOut.push(...acted.leftOut);
   }
 
   // 6a. The terms the finished cards use, each explained from a dictionary or an article.
@@ -2407,24 +2697,14 @@ export async function runCards(
     else if (!t.again && own.some((c) => c.outside!.url === t.term.url)) same++;
     else own.push(termCard(t.term, on, bookSentence(book, t.term.term, on.chapter)));
   }
-  const quoted = withShownQuotes(
-    book,
-    kept,
-    facts,
-    (id) =>
-      mended.verdicts.get(id) ??
-      second.verdicts.get(id) ??
-      chapterVerdicts.get(id) ??
-      verdicts.get(id),
-    o.minQuoteForm,
-  );
+  const quoted = withShownQuotes(book, kept, facts, (id) => last.get(id), o.minQuoteForm);
 
   return {
     facts,
     cards: o.until === 'cards' ? code.cards : [...quoted.cards, ...own],
     leftOut,
     rewordings,
-    rewrites: [...second.rewrites, ...mended.rewrites],
+    rewrites,
     asked,
     report: {
       setup: tag,
@@ -2469,6 +2749,8 @@ export async function runCards(
       standing,
       cover,
       worth,
+      more,
+      actions,
       apply,
       terms: {
         listed: explained.listed,

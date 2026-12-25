@@ -4,6 +4,7 @@
  * worth keeping is never lost to a failed mending.
  */
 import type { Rewrite } from './engine';
+import { sizeFaults } from './follow-up';
 import type { RefusedCard } from './pipeline';
 import type { WorthVerdict } from './specs';
 import type { Card, LeftOut } from './types';
@@ -68,7 +69,12 @@ export function planWorth(
     if (beside) plan.cleared++;
     const c = beside ? { ...card, context: '' } : card;
     const off = [
-      v.names ? `the question leans on a source (${v.names}): ask the thing itself` : '',
+      v.names
+        ? `a source or a name nobody needs (${v.names}): ask the thing itself, the name goes to the references`
+        : '',
+      v.vague ? `vague words (${v.vague}): say what is meant, or leave them out` : '',
+      v.missing ? `missing, to be added when the facts give it: ${v.missing}` : '',
+      ...sizeFaults(c),
       v.ideas.length > 1
         ? `it asks ${v.ideas.length} separate ideas (${v.ideas.join('; ')}): one card for each`
         : '',

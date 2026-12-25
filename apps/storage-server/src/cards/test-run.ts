@@ -16,6 +16,9 @@
  * open batches are cancelled and the rest of the run is asked one call each at the full price,
  * up to --full-budget (the same total as --budget, in its place). What is stored
  * is not asked again, so the same run can go on in batches where a run with --until stopped.
+ * --by-hand <folder> asks no model: each question becomes a file there and its answer is read from
+ * a file (by-hand.ts). It needs no key and no --budget, and a DB_DIR of its own: its answers are
+ * stored like a model's.
  * --compare asks each model the same one job instead of a whole run (compare.ts); --input holds
  * its { facts, cards }.
 
@@ -40,6 +43,7 @@ import { countImportOptions } from '../counts/counter-bundle';
 import { initDatabase } from '../db/database';
 import { askedMetrics, Pump } from '../summaries/engine';
 import { modelOfRole } from '../summaries/specs';
+import { byHand } from './by-hand';
 import { healthEvidence } from './health-sources';
 import { wiktionaryEntry } from './dictionary';
 import { wikipediaLookup } from './wikipedia';
@@ -84,7 +88,9 @@ export function cardsListing(
     `- second check: ${r.standing.checked} facts checked against their chapter, ${r.standing.off} found off, ${r.standing.statements} new statements, ${r.standing.kept} kept (${r.standing.saved} facts saved); ${r.standing.unnamed} facts where the chapter's clause names nobody and more than one fits`,
     `- cover check: ${r.cover.facts} facts looked at, ${r.cover.missing} with something no card asks, ${r.cover.cards} cards added`,
     `- worth check: ${r.worth.judged} cards read alone (mended ones again), ${r.worth.removed} left out (${r.worth.repeats} repeats, ${r.worth.noVerdict} without a verdict), ${r.worth.cleared} contexts beside the point taken off; ${r.worth.faulted} cards with a fault that can be mended, ${r.worth.mended} mended`,
-    `- how-to facts from the whole book: ${r.apply.given} given, ${r.apply.quoted} with a quote from the book, ${r.apply.kept} kept by both checks`,
+    `- added after the ideas: ${r.more.open} central facts without a card gave ${r.more.points} cards; ${r.more.questions} questions the cards raise, ${r.more.unanswered.length} not asked by a card, gave ${r.more.answers} cards; ${r.more.kept} of the new cards kept`,
+    `- actions: ${r.actions.given} given, ${r.actions.inBook} with their numbers and names in the book, ${r.actions.kept} passed the check`,
+    `- facts found for those questions in the whole book: ${r.apply.given} given, ${r.apply.quoted} with a quote from the book, ${r.apply.kept} kept by both checks`,
     `- terms: ${r.terms.listed} listed, ${r.terms.explained} explained, ${r.terms.cards} cards of their own (${r.terms.taught} already asked by a card, ${r.terms.same} the same article as another term); without a meaning: ${r.terms.missing.join(', ') || 'none'}; not explained because most readers know them (of 100): ${r.terms.common.join(', ') || 'none'}`,
     `- evidence from outside the book: ${r.evidence.topics} topics looked up, ${r.evidence.sourced} with guidance or a review; ${r.evidence.given} lines given, ${r.evidence.quoted} with a sentence of their source, ${r.evidence.right} passed the check; ${r.evidence.cards} cards have one`,
     `- refused cards written again: ${r.rewritten.refused} cards, ${r.rewritten.cards} new ones checked, ${r.rewritten.kept} kept (${r.rewritten.saved} cards saved)`,
@@ -123,7 +129,7 @@ export function cardsListing(
         `Evidence (not from the book; ${x.stance}): ${x.text} [${x.source}, ${x.kind}${x.year ? `, ${x.year}` : ''}: ${x.sourceTitle}, ${x.url}; "${x.quote}"]`,
       );
     if (c.terms) lines.push('', `Terms: ${c.terms}`);
-    if (c.references) lines.push('', `References: ${c.references}`);
+    if (c.references) lines.push('', `References: ${c.references.replace(/\n/g, ' / ')}`);
     if (c.reverse) lines.push('', `Also asked in reverse, answer: ${c.reverse}`);
     if (c.outside) lines.push('', `Its answer comes from: ${c.outside.source} ${c.outside.url}`);
     lines.push(
@@ -230,7 +236,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
   }
 
   // From here on the models are asked.
-  const budget = Number(option(rest, '--budget'));
+  const budget = Number(option(rest, '--budget') ?? (rest.includes('--by-hand') ? 1000 : NaN));
   if (env.CARDS_TEST !== '1') {
     console.error(
       'Not started: this asks the models. It runs only on a test copy, with CARDS_TEST=1.',
@@ -241,7 +247,8 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     console.error('Not started: --out <folder> says where the cards are written.');
     return 1;
   }
-  if (!Number.isFinite(budget) || budget <= 0) {
+  const handFolder = option(rest, '--by-hand');
+  if (!handFolder && (!Number.isFinite(budget) || budget <= 0)) {
     console.error('Not started: --budget <usd> is the most this test copy may have spent in all.');
     return 1;
   }
@@ -253,7 +260,16 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
   }
   const cdb = openCardsDb(cardsDbPath(dbDir));
   try {
-    const core = new AiCore({ db: state.db, dbDir });
+    const core = new AiCore({
+      db: state.db,
+      dbDir,
+      ...(handFolder
+        ? {
+            keys: { read: () => 'by hand' },
+            providers: byHand(path.resolve(handFolder), CARD_MODELS),
+          }
+        : {}),
+    });
     const conf = CARD_SETUPS[setup];
     const models = (
       job

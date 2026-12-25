@@ -7,6 +7,7 @@
  * that drops the book's "some" or names the wrong person, answers cut off, a book with nothing
  * worth a card, and a run started again asking nothing twice.
  */
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CallInput, CallResult, ProviderClient } from '../src/ai/providers';
@@ -34,6 +35,7 @@ import {
   CARD_MODELS,
   cardModelForTask,
   CARD_SPECS,
+  referenceLines,
   type JudgeVerdict,
   type WorthVerdict,
 } from '../src/cards/specs';
@@ -42,9 +44,11 @@ import { cardsListing } from '../src/cards/test-run';
 import type { Card, Fact } from '../src/cards/types';
 import { healthEvidence, medlinePages, pubmedPages } from '../src/cards/health-sources';
 import { entryText, wiktionaryEntry } from '../src/cards/dictionary';
-import { bookSentence, titleNote } from '../src/cards/terms';
+import { bookSentence, cleanTerms, titleNote } from '../src/cards/terms';
 import { wikipediaLookup } from '../src/cards/wikipedia';
 import { planWorth, settleMended } from '../src/cards/worth';
+import { byHand, questionFile } from '../src/cards/by-hand';
+import { sizeFaults } from '../src/cards/follow-up';
 import { isCountedChar } from '../src/summaries/book-text';
 import { askedMetrics, Pump } from '../src/summaries/engine';
 import { MODELS } from '../src/summaries/specs';
@@ -367,12 +371,13 @@ describe('writing requests and the quote on a card', () => {
       extras,
       question: 'ok',
     });
-    const decide = (chapter: 'ok' | 'beyond') =>
+    const decide = (chapter: 'ok' | 'beyond', mendExtras = false, clash = '') =>
       decideCards(
         [card],
         new Map([['c', { status: 'answered' as const, answer: 'a' }]]),
         new Map([['c', verdict('beyond')]]),
-        new Map([['c', verdict(chapter)]]),
+        new Map([['c', { ...verdict(chapter), clash }]]),
+        mendExtras,
       );
     // The passages didn't show the extra lines, the whole chapter does: they stay.
     expect(decide('ok')).toMatchObject({ kept: [card], extrasCleared: 0, refused: [] });
@@ -382,6 +387,16 @@ describe('writing requests and the quote on a card', () => {
       extrasCleared: 1,
       refused: [],
       leftOut: [],
+    });
+    // With a second writing to come, it is written again first, and falls back to those two.
+    expect(decide('beyond', true)).toMatchObject({
+      kept: [],
+      refused: [{ fallback: { id: 'c', back: 'a', context: '' } }],
+    });
+    // An answer the book's own sentence takes back is never shown as it is.
+    expect(decide('ok', false, 'the book says it does not last')).toMatchObject({
+      kept: [],
+      refused: [{ off: expect.stringContaining('tell different things') }],
     });
   });
 });
@@ -803,7 +818,7 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
         explanation: '',
         example: '',
         context: '',
-        references: '',
+        references: [] as { name: string; about: string }[],
         reverse: '',
       };
       return {
@@ -814,9 +829,15 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
               ? 'What does the book say breathing through the nose does to the air?'
               : 'What does breathing through the nose do to the air?',
             back: 'It filters and warms it.',
-            cites: [id('filters'), id('step 1')],
+            cites: [id('filters')],
             quote_from: id('filters'),
-            action: 'Sit up straight in a quiet room.',
+            references: [
+              { name: 'Olsson', about: 'the other man in the experiment' },
+              { name: 'Stanford', about: '' },
+            ],
+            // The words the stand-in's terms stand on.
+            context:
+              'It passes the sinus and the turbinate of the nasal cavity: no miasma reaches the lungs.',
             reverse: 'nasal breathing',
           },
           {
@@ -825,12 +846,72 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
             back: 'narrowed: because the experiment lasted.',
             cites: [id('13 points')],
             quote_from: id('13 points'),
-            action: '',
           },
         ],
         no_card: [],
       };
     }
+    if (name === 'point_cards') return { cards: [], no_card: [] };
+    if (name === 'open_questions') {
+      const id = /^CARD (\S+): /m.exec(u)![1];
+      const q = (question: string, answered_by: string) => ({
+        subject: 'nose breathing',
+        asks: 'reach',
+        question,
+        answered_by,
+      });
+      return {
+        questions: [
+          q('What does the nose do?', id),
+          q('How is the perfect breath practiced?', ''),
+          q('How is the perfect breath practiced?', 'made up'),
+        ],
+      };
+    }
+    if (name === 'answer_cards') {
+      const step = /^(apply\S+) \[ch/m.exec(u)?.[1];
+      const card = (front: string, back: string) => ({
+        kind: 'action',
+        front,
+        back,
+        cites: [step ?? 'none'],
+        quote_from: step ?? 'none',
+        explanation: '',
+        example: '',
+        context: '',
+        references: [],
+        reverse: '',
+      });
+      return {
+        cards: [
+          card('How is the perfect breath practiced?', 'Sit up straight in a quiet room.'),
+          card('How long is the perfect breath practiced?', 'For 40 minutes.'),
+        ],
+        no_card: [],
+      };
+    }
+    if (name === 'card_actions') {
+      const ids = [...u.matchAll(/^CARD (\S+): /gm)].map((m) => m[1]);
+      const step = /^(apply\S+) \[ch/m.exec(u)?.[1] ?? 'none';
+      return {
+        actions: [
+          { id: ids[0], action: 'Breathe like this for 40 minutes.', cites: [step] },
+          { id: ids[0], action: 'Sit up straight in a quiet room.', cites: [step] },
+          { id: ids[1], action: 'Tape the mouth in a quiet room.', cites: [step] },
+          { id: 'made up', action: 'Sit.', cites: [step] },
+        ],
+      };
+    }
+    if (name === 'action_verdicts')
+      return {
+        verdicts: [...u.matchAll(/^CARD (\S+)\n[\s\S]*?^ACTION: (.*)$/gm)].map((m) => ({
+          id: m[1],
+          wrong: m[2].includes('Tape') ? 'the book has no tape here' : '',
+          clash: '',
+          serves: true,
+          doable: true,
+        })),
+      };
     if (name === 'card_terms') {
       const ids = [...u.matchAll(/^CARD (\S+)$/gm)].map((m) => m[1]);
       if (u.includes('Definitions'))
@@ -925,6 +1006,7 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           line('It helps 80 percent of people.'),
           line('Tape the mouth shut.', 'Taping the mouth is best'),
           line('It cures snoring.', 'may lower snoring in some adults'),
+          line('It says nothing new.', 'may lower snoring in some adults'),
           { ...line('A line for no card.'), card: 'made up' },
         ],
       };
@@ -938,6 +1020,7 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           people: 'same',
           stance: 'right',
           fits: true,
+          use: m[2].includes('nothing new') ? '' : 'something to do',
         })),
       };
     if (name === 'card_worth')
@@ -947,6 +1030,8 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           about: 'general',
           stranger: '',
           names: m[2].includes('the book say') ? 'the book' : '',
+          vague: '',
+          missing: '',
           ideas: ['one'],
           learns: 'something',
           gaps: '',
@@ -1099,14 +1184,35 @@ describe('a run through the shared layer', () => {
     );
     // A made-up quote and a wrong step never reach the writer; the right step does.
     expect(run.report.apply).toEqual({ given: 3, quoted: 2, kept: 1 });
+    // The question no card asks is looked for in the whole book and gets its card; the one a card
+    // asks, the same one twice and an answer with a number the book lacks get none.
     expect(run.cards.map((c) => c.front)).toEqual([
       'What does breathing through the nose do to the air?',
+      'How is the perfect breath practiced?',
       'What is a nasal cavity?',
       'What is a sinus?',
     ]);
-    const [idea, own] = run.cards;
+    const search = log.calls.find((c) => c.schema === 'apply_facts')!.user;
+    expect(search.split('QUESTIONS:\n')[1]).toBe('- How is the perfect breath practiced?');
+    expect(run.report.more).toEqual({
+      open: 0,
+      points: 0,
+      questions: 3,
+      unanswered: ['How is the perfect breath practiced?'],
+      answers: 1,
+      kept: 1,
+    });
+    // An action with a number its passages lack, and one the check refuses, are not shown.
+    expect(run.report.actions).toEqual({ given: 4, inBook: 2, kept: 1 });
+    expect(run.leftOut.filter((l) => l.step === 'action').map((l) => l.why)).toEqual([
+      "the action says what its passages don't: 40",
+      'the action failed the check: the book has no tape here',
+    ]);
+    const [idea, answer, own] = run.cards;
+    expect(answer.action).toBe('');
     expect(idea).toMatchObject({
       action: 'Sit up straight in a quiet room.',
+      references: 'Olsson: the other man in the experiment',
       reverse: 'nasal breathing',
       terms:
         'nasal cavity: What a nasal cavity is, in plain words; sinus: What a sinus is, in plain words',
@@ -1120,8 +1226,8 @@ describe('a run through the shared layer', () => {
     expect(run.report.evidence).toEqual({
       topics: 2,
       sourced: 1,
-      given: 6,
-      quoted: 3,
+      given: 7,
+      quoted: 4,
       right: 2,
       cards: 1,
     });
@@ -1131,6 +1237,7 @@ describe('a run through the shared layer', () => {
       "the sentence it rests on isn't in the source",
       'it names a card that was not given',
       'the evidence line failed the check: surer or less sure than its source',
+      'the evidence line failed the check: it changes nothing for the reader',
     ]);
     // The term's own card says where its answer comes from; its answer names it, so no reverse.
     expect(own).toMatchObject({
@@ -1176,7 +1283,7 @@ describe('a run through the shared layer', () => {
     const run = await runCards(
       { runner, pump: pumpOf(runner), runId: 'r1' },
       { ...INPUT, key: 'defs', title: 'Definitions' },
-      { ...CARD_SETUPS.ideas, factChecker: 'opus' },
+      { ...CARD_SETUPS.ideas, factChecker: 'opus', apply: undefined },
       'ideas',
       { ...OPTIONS, onlyChapters: [0] },
       () => {},
@@ -1227,6 +1334,8 @@ describe('a run through the shared layer', () => {
       about: 'general',
       stranger: '',
       names: '',
+      vague: '',
+      missing: '',
       ideas: ['one'],
       learns: 'something',
       gaps: '',
@@ -1242,6 +1351,9 @@ describe('a run through the shared layer', () => {
       twinA: { same_as: 'twinB' },
       twinB: { same_as: 'twinA' },
       two: { ideas: ['one', 'two'] },
+      // Worth keeping, but better when the book says it: it is never lost to that.
+      vague: { vague: 'properly' },
+      time: { missing: 'over what time' },
       gap: { keep: false, gaps: 'how much?' },
       dull: { keep: false, learns: '', reason: 'nothing to learn' },
       known: { same_as: 'standing' },
@@ -1263,6 +1375,8 @@ describe('a run through the shared layer', () => {
     ]);
     expect(plan.mend.map((m) => [m.card.id, m.worthy, m.ideas])).toEqual([
       ['two', true, 2],
+      ['vague', true, 1],
+      ['time', true, 1],
       ['gap', false, 1],
     ]);
     expect(plan.out.map((l) => l.text)).toEqual(['twinA', 'dull', 'known', 'silent']);
@@ -1285,10 +1399,13 @@ describe('a run through the shared layer', () => {
       return [r.cards.map((c) => c.id), r.out.length];
     };
     // One half refused: the card that was worth keeping stays. A second try counts for its card.
-    expect(settle(['two1'])).toEqual([['two'], 1]);
-    expect(settle(['two1', 'two2b', 'gap1'])).toEqual([['two1', 'two2b', 'gap1'], 0]);
+    expect(settle(['two1'])).toEqual([['two', 'vague', 'time'], 1]);
+    expect(settle(['two1', 'two2b', 'gap1'])).toEqual([
+      ['two1', 'two2b', 'vague', 'time', 'gap1'],
+      0,
+    ]);
     // The other half is on another card already.
-    expect(settle(['two1'], ['two2'])).toEqual([['two1'], 1]);
+    expect(settle(['two1'], ['two2'])).toEqual([['two1', 'vague', 'time'], 1]);
   });
 
   it('the dictionary: numbered senses, a pointer to another entry is no meaning, a missing word is none', async () => {
@@ -1316,6 +1433,64 @@ describe('a run through the shared layer', () => {
     const book = new CardBook(SCRIPT, 'en');
     expect(bookSentence(book, 'blood pressure', 0)).toMatch(/blood pressure rose/);
     expect(bookSentence(book, 'ressure', 0)).toBe('');
+    // Too short to show anything: a sentence of a good length further on is better, if there is one.
+    expect(bookSentence(book, 'miserable', 0)).toBe('Olsson called it “miserable.”');
+    expect(bookSentence(book, 'breath', 2)).toBe(
+      'Thanks to everyone who held their breath for me.',
+    );
+  });
+
+  it('a term is explained only on the cards that use the word', () => {
+    const card = (id: string, back: string) =>
+      ({ id, front: 'Why?', back, context: '', action: '' }) as unknown as Card;
+    const found = {
+      term: 'dental arch',
+      could_say: 20,
+      asked: false,
+      titles: [],
+      cards: ['says', 'plural', 'not'],
+      taught: '',
+    };
+    const cards = [
+      card('says', 'The dental arch widens.'),
+      card('plural', 'Both arches widen.'),
+      card('not', 'The mouth widens.'),
+    ];
+    expect(cleanTerms([found], cards, 65).terms.map((t) => t.cards)).toEqual([['says', 'plural']]);
+    expect(cleanTerms([{ ...found, cards: ['not'] }], cards, 65).terms).toEqual([]);
+  });
+
+  it('a card too long to be read in a few seconds is named, a short list is not', () => {
+    const words = (n: number) => Array(n).fill('word').join(' ');
+    expect(sizeFaults({ back: words(35), context: words(40) })).toEqual([]);
+    expect(sizeFaults({ back: Array(5).fill(words(9)).join('; '), context: '' })).toEqual([]);
+    expect(sizeFaults({ back: Array(6).fill(words(9)).join('; '), context: '' })).toHaveLength(1);
+    expect(sizeFaults({ back: words(50), context: words(60) })).toHaveLength(2);
+  });
+
+  it('a reference says who somebody is, or it is not shown', () => {
+    expect(
+      referenceLines([{ name: 'Dr. X', about: 'a surgeon; the first cause' }, { name: 'Dr. Y' }]),
+    ).toBe('Dr. X: a surgeon; the first cause');
+  });
+
+  it('a rehearsal: the question is a file, a broken answer is waited for again', async () => {
+    const dir = makeTempDir('by-hand');
+    const client = byHand(dir, CARD_MODELS, { everyMs: 5 })('anthropic');
+    const input = {
+      model: CARD_MODELS[0],
+      system: 'Say yes.',
+      user: 'Yes?',
+      schema: { name: 'yes', schema: {} },
+      maxTokens: 1,
+    };
+    const base = questionFile(dir, input);
+    writeFileSync(`${base}.out.json`, '{"yes": tr');
+    const answer = client.call(input, 1000);
+    while (!existsSync(`${base}.out.json.bad`)) await new Promise((r) => setTimeout(r, 5));
+    expect(readFileSync(`${base}.txt`, 'utf8')).toMatch(/^Say yes\.[\s\S]*=====\n\nYes\?\n$/);
+    writeFileSync(`${base}.out.json`, '{"yes": true}');
+    expect(await answer).toMatchObject({ kind: 'answered', json: { yes: true } });
   });
 
   it('the checker is told when an article is not titled like the term', () => {

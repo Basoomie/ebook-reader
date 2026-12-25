@@ -86,21 +86,38 @@ export function bookLines(
   return out;
 }
 
-/** The book's first sentence with the term, its own chapter first: the example on the term's card. */
+/** Words in a text, in any language. */
+export const wordCount = (text: string): number =>
+  [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text)].filter(
+    (w) => w.isWordLike,
+  ).length;
+
+/** An example says something and is read in one breath. */
+const EXAMPLE_WORDS = [8, 30];
+
+/**
+ * The book's sentence with the term, its own chapter first: the example on the term's card. The
+ * first of a good length; when there is none, the first at all.
+ */
 export function bookSentence(book: CardBook, term: string, chapter: number): string {
   const word = new RegExp(
     `(?<![\\p{L}\\p{N}])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]")}`,
     'iu',
   );
   const order = [chapter, ...book.chapters.map((c) => c.index).filter((c) => c !== chapter)];
+  let first = '';
   for (const c of order)
     for (const line of book.chapters[c]?.text.split('\n') ?? []) {
       if (!word.test(line)) continue;
-      const parts = [...new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(line)];
-      const at = parts.find((p) => word.test(p.segment));
-      if (at) return at.segment.replace(/\s+/g, ' ').trim();
+      for (const p of new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(line)) {
+        if (!word.test(p.segment)) continue;
+        const text = p.segment.replace(/\s+/g, ' ').trim();
+        const n = wordCount(text);
+        if (n >= EXAMPLE_WORDS[0] && n <= EXAMPLE_WORDS[1]) return text;
+        first ||= text;
+      }
     }
-  return '';
+  return first;
 }
 
 /** The book's own lines on a term, from the whole book, as a source. */
@@ -132,8 +149,20 @@ export interface OpenTerm {
   meaning: string;
 }
 
+/** Whether a card uses the term, or at least its last word, in any form ("arches" for "arch"). */
+export function saysTerm(card: Card, term: string): boolean {
+  const text = [card.front, card.back, card.context, card.action ?? ''].join(' \n ');
+  if (evidenceForm(text).includes(evidenceForm(term))) return true;
+  const last = term.toLowerCase().split(/\s+/).at(-1) ?? '';
+  const stem = last.slice(0, Math.max(4, last.length - 3));
+  return text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .some((w) => w.startsWith(stem));
+}
+
 /**
- * One entry per term (whatever its case), only with cards that exist, its dictionary entry first
+ * One entry per term (whatever its case), only with cards that exist and use the word, its dictionary entry first
  * among its sources; `common` = the words that enough people know (`explainBelow` of 100 or more).
  */
 export function cleanTerms(
@@ -141,11 +170,12 @@ export function cleanTerms(
   cards: Card[],
   explainBelow: number,
 ): { terms: FoundTerm[]; common: string[] } {
-  const ids = new Set(cards.map((c) => c.id));
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const ids = new Set(byId.keys());
   const out = new Map<string, FoundTerm>();
   for (const t of found) {
     const key = evidenceForm(t.term);
-    const on = t.cards.filter((c) => ids.has(c));
+    const on = t.cards.filter((c) => byId.has(c) && saysTerm(byId.get(c)!, t.term));
     if (!key || !on.length) continue;
     const had = out.get(key);
     if (!had)
