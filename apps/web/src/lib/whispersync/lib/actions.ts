@@ -18,7 +18,7 @@ import {
 	dialogs$,
 	lastError$,
 	currentAudioLoaded$,
-	currentAudioSourceUrl$,
+	currentAudioFile$,
 	paused$,
 	subtitleChange$,
 	bookData$,
@@ -61,12 +61,12 @@ function executeFilterAction(filterStore: Writable<Set<string>>, id: string) {
 async function executeEditSubtitle(activeSubtitle: Subtitle) {
 	paused$.set(true);
 
-	// The waveform editor needs the whole recording: only for a file of this device, never for the
-	// linked audiobook, which plays as a stream from the server.
+	// The waveform editor needs the whole recording: only for a file opened by hand, never for the
+	// linked audiobook (hours of audio, played as it comes in).
 	const openAdvancedEditor =
 		get(currentAudioLoaded$) &&
 		get(settings$.exportAudioProcessor$) === AudioProcessor.FFMPEG &&
-		get(currentAudioSourceUrl$).startsWith('blob:');
+		!!get(currentAudioFile$);
 	const component = openAdvancedEditor ? InteractiveEditSubtitleDialog : ManualEditSubtitleDialog;
 	const currentSubtitles = get(currentSubtitles$);
 	const subtitles = [...currentSubtitles.values()];
