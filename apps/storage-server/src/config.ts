@@ -392,12 +392,18 @@ export interface CalibreConfig {
    */
   illustrationsTimeoutSeconds: number;
   /**
-   * The picture reader's pass (src/pages/): false = a book's page facts are only learned when a
-   * device asks for its pages.
+   * The picture reader's pass (src/pages/): it looks at each new book's pages once, and at the
+   * books listed for it. false = a book's page facts are only learned when a device asks for
+   * its pages.
    */
   pagesBackground: boolean;
   /** Pause between two books of that pass (ms): it reads one book at a time. */
   pagesPauseMs: number;
+  /**
+   * That pass waits before a book while the main thread lags more than this (ms, its longest
+   * delay in the last 10 s; cleanup/loop-lag.ts); 0 = never waits.
+   */
+  pagesPauseAtLagMs: number;
 }
 
 export const DEFAULT_CALIBRE: Omit<CalibreConfig, 'dir' | 'cacheDir' | 'diskDir'> = {
@@ -416,11 +422,11 @@ export const DEFAULT_CALIBRE: Omit<CalibreConfig, 'dir' | 'cacheDir' | 'diskDir'
   thumbPerSecond: 8,
   thumbBackground: true,
   illustrationsTimeoutSeconds: 120,
-  // Off until its cost on the NAS is known (2026-12-24: the first deploy had the live server
-  // stopped for failing its health check twice within minutes of starting; the pass was running
-  // the first time). A book set to the picture reader gets its page list when it is opened.
-  pagesBackground: false,
+  // On: since ttsu.db 50 the pass looks only at books added after that step ran and at the books
+  // listed for it (the user's option C, 2026-12-24), never through a library that is already here.
+  pagesBackground: true,
   pagesPauseMs: 50,
+  pagesPauseAtLagMs: 500,
 };
 
 export const DEFAULT_SNAPSHOT_TIME: SnapshotTime = { hour: 3, minute: 0 };
@@ -584,6 +590,7 @@ export function parseCalibreConfig(env: Env, warnings: string[]): CalibreConfig 
     thumbBackground: bool('THUMB_BACKGROUND', d.thumbBackground),
     pagesBackground: bool('PAGES_BACKGROUND', d.pagesBackground),
     pagesPauseMs: num('PAGES_PAUSE_MS', d.pagesPauseMs, 0, 60000, true),
+    pagesPauseAtLagMs: num('PAGES_PAUSE_AT_LAG_MS', d.pagesPauseAtLagMs, 0, 60000, true),
     illustrationsTimeoutSeconds: num(
       'ILLUSTRATIONS_TIMEOUT_SECONDS',
       d.illustrationsTimeoutSeconds,

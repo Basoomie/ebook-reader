@@ -59,6 +59,8 @@ function setup(choice: BookReader, pageCount = 10) {
     // The rule's switch, the server's word on the book's pages, and the book's notes.
     ruleOn: false,
     pictureBook: undefined as boolean | undefined,
+    // The book's Calibre tags, as its library row has them (the cleanup's labels among them).
+    tags: undefined as string[] | undefined,
     hasNotes: false
   };
   const detail = {
@@ -131,7 +133,11 @@ function setup(choice: BookReader, pageCount = 10) {
   storage.setItem(PICTURE_DOOR_KEY, '[]');
   const open = () =>
     openInPictureReader(
-      { ...TARGET, ...(state.pictureBook === undefined ? {} : { pictureBook: state.pictureBook }) },
+      {
+        ...TARGET,
+        ...(state.pictureBook === undefined ? {} : { pictureBook: state.pictureBook }),
+        ...(state.tags ? { tags: state.tags } : {})
+      },
       deps,
       new AbortController().signal
     );
@@ -183,6 +189,80 @@ describe('opening a book in the picture reader', () => {
       expect(t.calls).toEqual(['ruleOn']);
       expect(await t.pictures.getAll()).toEqual([]);
     }
+  });
+
+  it('Automatic goes by the cleanup’s label when the server has not looked at the book', async () => {
+    for (const label of ['マンガ', '画像のみ']) {
+      const t = setup('auto');
+      t.state.ruleOn = true;
+      t.state.tags = ['冒険', label];
+      const answer = await t.open();
+      expect(answer?.outcome, label).toEqual({ status: 'opened', localId: 41, how: 'imported' });
+      expect(t.did(), label).toEqual(['api.book', 'api.pages', 'addEntry', 'cover', 'download']);
+    }
+    // No such label, or tags that are not known: the book stays where it is, nothing is asked.
+    for (const tags of [['冒険', '小説'], [], undefined]) {
+      const t = setup('auto');
+      t.state.ruleOn = true;
+      t.state.tags = tags;
+      expect(await t.open()).toBeNull();
+      expect(t.calls).toEqual(['ruleOn']);
+    }
+    // The server's own look wins over the label, and the switch over both.
+    const no = setup('auto');
+    no.state.ruleOn = true;
+    no.state.tags = ['マンガ'];
+    no.state.pictureBook = false;
+    expect(await no.open()).toBeNull();
+    expect(no.calls).toEqual(['ruleOn']);
+    const off = setup('auto');
+    off.state.tags = ['マンガ'];
+    expect(await off.open()).toBeNull();
+    expect(off.calls).toEqual(['ruleOn']);
+  });
+
+  it('a labelled book is checked when it opens: one the picture reader cannot show stays in the text reader', async () => {
+    // Its file has no pages (a labelled book made of one scripted document, a file that is no EPUB).
+    const none = setup('auto', 0);
+    none.state.ruleOn = true;
+    none.state.tags = ['マンガ'];
+    expect(await none.open()).toBeNull();
+    // Asked once, nothing written: no entry, no record, no download.
+    expect(none.did()).toEqual(['api.book', 'api.pages']);
+    expect(await none.pictures.getAll()).toEqual([]);
+    expect(none.local.size).toBe(0);
+
+    // Its pages are mostly text by the rule (the server's answer in the list).
+    const text = setup('auto');
+    text.state.ruleOn = true;
+    text.state.tags = ['マンガ'];
+    text.state.list = { ...(text.state.list as ServerPageList), pictureBook: false };
+    expect(await text.open()).toBeNull();
+    expect(await text.pictures.getAll()).toEqual([]);
+    expect(text.local.size).toBe(0);
+
+    // The server cannot be asked (offline, an error): the text reader opens it as it always did.
+    const offline = setup('auto');
+    offline.state.ruleOn = true;
+    offline.state.tags = ['マンガ'];
+    offline.state.list = new Error('Failed to fetch');
+    expect(await offline.open()).toBeNull();
+    expect(await offline.pictures.getAll()).toEqual([]);
+    expect(offline.local.size).toBe(0);
+
+    // A labelled book with notes or highlights stays in the text reader, unasked.
+    const notes = setup('auto');
+    notes.state.ruleOn = true;
+    notes.state.tags = ['マンガ'];
+    notes.state.hasNotes = true;
+    expect(await notes.open()).toBeNull();
+    expect(notes.did()).toEqual([]);
+  });
+
+  it('a book set to the picture reader itself still says why it cannot open', async () => {
+    const t = setup('pictures');
+    t.state.list = new Error('Failed to fetch');
+    await expect(t.open()).rejects.toThrow('Failed to fetch');
   });
 
   it('Automatic keeps a picture book with notes or highlights in the text reader', async () => {
@@ -714,6 +794,15 @@ describe('where a book opens', () => {
     // What is not known is never read as a yes or a no.
     expect(readerFor('auto', { ...on, ruleOn: null })).toBe('unknown');
     expect(readerFor('auto', { ...on, pictureBook: undefined })).toBe('unknown');
+    // The cleanup's label stands in while the server has not looked; the server's no wins.
+    const labelled = { ...on, pictureBook: undefined, labelled: true } as const;
+    expect(readerFor('auto', labelled)).toBe('pictures');
+    expect(readerFor('auto', { ...labelled, labelled: false })).toBe('unknown');
+    expect(readerFor('auto', { ...labelled, labelled: undefined })).toBe('unknown');
+    expect(readerFor('auto', { ...labelled, hasNotes: true })).toBe('text');
+    expect(readerFor('auto', { ...labelled, hasNotes: null })).toBe('unknown');
+    expect(readerFor('auto', { ...labelled, ruleOn: false })).toBe('text');
+    expect(readerFor('auto', { ...on, pictureBook: false, labelled: true })).toBe('text');
     expect(readerFor('auto', { ...on, hasNotes: null })).toBe('unknown');
     // Off is off, and a text book is a text book, whatever else is unknown.
     expect(readerFor('auto', { ruleOn: false, pictureBook: undefined, hasNotes: null })).toBe(
@@ -766,7 +855,15 @@ describe('where a book opens', () => {
     expect(automaticHint({ ...on, ruleOn: false })).toContain('until “Open picture books');
     expect(automaticHint(on)).toMatch(/This book: the picture reader\.$/);
     expect(automaticHint({ ...on, pictureBook: false })).toMatch(/This book: the text reader\.$/);
-    expect(automaticHint({ ...on, pictureBook: undefined })).toContain('has not looked at');
+    expect(automaticHint({ ...on, pictureBook: undefined, labelled: false })).toContain(
+      'not labelled as manga'
+    );
+    expect(automaticHint({ ...on, pictureBook: undefined, labelled: true })).toContain(
+      'because it is labelled as manga'
+    );
+    expect(automaticHint({ ...on, pictureBook: false, labelled: true })).toContain(
+      'not a picture book the picture reader can show'
+    );
     expect(automaticHint({ ...on, hasNotes: true })).toContain('notes or highlights');
   });
 });

@@ -1345,7 +1345,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'reader-pictures',
     title: 'Open picture books in the picture reader',
     description:
-      'On: a book left on “Automatic” opens in the picture reader when its own pages are pictures (the two numbers below say when). A book with notes or highlights stays in the text reader, and so does a book the server has not looked at yet. Off: Automatic opens every book in the text reader. A book set to “Picture reader” or “Text reader” itself always opens there.',
+      'On: a book left on “Automatic” opens in the picture reader when the cleanup labelled it as manga, or when the server looked at its pages and found a picture book (the two numbers below say when). Its file is checked when it opens: a book the picture reader cannot show stays in the text reader, and so does a book with notes or highlights. Off: Automatic opens every book in the text reader. A book set to “Picture reader” or “Text reader” itself always opens there.',
     keywords: 'manga comic automatic rule picture reader text reader switch'
   },
   {

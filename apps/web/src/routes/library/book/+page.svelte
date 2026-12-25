@@ -1038,7 +1038,7 @@
                 align="right"
                 label="More actions"
                 testid="details-more-actions"
-                panelWidth="w-64"
+                panelWidth="w-80"
                 let:close
               >
                 <span slot="button" class="flex items-center gap-2">

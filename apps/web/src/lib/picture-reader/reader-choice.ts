@@ -93,7 +93,7 @@ export function automaticHint(facts: AutomaticFacts): string {
   const rule = 'Picture books open in the picture reader, every other book in the text reader.';
   if (facts.pictureBook === false) {
     return facts.labelled === true
-      ? `${rule} This book: the text reader, because its file has no pages the picture reader can show.`
+      ? `${rule} This book: the text reader. It is labelled as manga, but its file is not a picture book the picture reader can show.`
       : `${rule} This book: the text reader.`;
   }
   if (facts.pictureBook === undefined && facts.labelled !== true) {

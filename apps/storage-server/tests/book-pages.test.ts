@@ -19,9 +19,11 @@ import {
   textBlocks,
   textChars,
 } from '../src/pages/book-pages';
+import { PageService } from '../src/pages/page-service';
 import { pictureBookAnswers, pictureRule } from '../src/pages/picture-rule';
 import { listUsers } from '../src/db/users';
-import { CalibreRoot } from './helpers/calibre-fixture';
+import { CalibreRoot, calibreDate } from './helpers/calibre-fixture';
+import { locateCalibreFile } from '../src/catalog/file-hashes';
 import { image, makeZip, type ZipInput } from './helpers/epub-fixture';
 import { enableLibrary, type IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { makeTempDir } from './helpers/spawn-server';
@@ -790,6 +792,119 @@ describe('the pass over the library', () => {
     await e.indexer.tick();
     await e.pages.idle();
     expect(e.logs.filter((l) => l.startsWith('Pages:'))).toEqual([]);
+  });
+
+  it('never goes through a library that is already here: only a new book and a listed one are looked at', async () => {
+    const { e, lib, idOf } = await env(
+      { 古い漫画: manga(6), 古い小説: novel(3, 500), 無印: manga(4, {}, 50) },
+      true,
+    );
+    await e.pages.idle();
+    // As on a server that already had its library when the step ran: the pass begins after the
+    // newest book there is, and nothing of it has been looked at.
+    e.db
+      .prepare('UPDATE page_look_state SET since_added_at = (SELECT MAX(added_at) FROM books)')
+      .run();
+    e.db.prepare('DELETE FROM book_page_facts').run();
+    const idByTitle = (title: string) =>
+      (e.db.prepare('SELECT id FROM books WHERE title = ?').get(title) as { id: string }).id;
+
+    // A book arrives: it is looked at, the library before it is not.
+    const arrived = await lib.addBook({
+      title: '新刊',
+      cover: 'none',
+      timestamp: calibreDate(new Date(Date.now() + 60_000)),
+    });
+    lib.replaceEpub(arrived, epub(manga(5, {}, 200)));
+    e.logs.length = 0;
+    await e.indexer.tick();
+    await e.pages.idle();
+    expect(e.logs.filter((l) => l.startsWith('Pages:'))).toEqual([
+      expect.stringMatching(/^Pages: read 1 books in /),
+    ]);
+    expect(e.pages.facts(idByTitle('新刊'))).toMatchObject({ status: 'ok', docs: 5 });
+    expect(
+      [idOf('古い漫画'), idOf('古い小説'), idOf('無印')].map((id) => e.pages.facts(id)),
+    ).toEqual([null, null, null]);
+
+    // A picture book the cleanup has not labelled is listed (cli pages want): the pass looks at
+    // it after the next index, by its id, and at no other book.
+    e.db
+      .prepare('INSERT INTO page_look_wanted (book_id, asked_at) VALUES (?, ?)')
+      .run(idOf('無印'), Date.now());
+    e.logs.length = 0;
+    await e.indexer.tick();
+    await e.pages.idle();
+    expect(e.logs.filter((l) => l.startsWith('Pages:'))).toEqual([
+      expect.stringMatching(/^Pages: read 1 books in /),
+    ]);
+    expect(e.pages.facts(idOf('無印'))).toMatchObject({ status: 'ok', docs: 4, singleDocs: 4 });
+    expect([e.pages.facts(idOf('古い漫画')), e.pages.facts(idOf('古い小説'))]).toEqual([
+      null,
+      null,
+    ]);
+
+    // Nothing left: the next index reads nothing.
+    e.logs.length = 0;
+    await e.indexer.tick();
+    await e.pages.idle();
+    expect(e.logs.filter((l) => l.startsWith('Pages:'))).toEqual([]);
+    expect(e.logs.filter((l) => l.startsWith('ERROR'))).toEqual([]);
+  });
+
+  it('reads a book from the disk’s own path when the file is there, and waits while the server lags', async () => {
+    const { e, idOf } = await env({ 漫画: manga(4) });
+    const id = idOf('漫画');
+    // A second root holding the same file under the same folders, as CALIBRE_DISK_DIR does.
+    // Its file there has seven pages here, so the test can tell which one was read.
+    const disk = makeTempDir('pages-disk');
+    fs.cpSync(e.calibre.dir, disk, { recursive: true });
+    const file = e.db
+      .prepare(
+        `SELECT l.folder || '/' || s.file_path AS p FROM book_sources s
+           JOIN libraries l ON l.id = s.library_id WHERE s.book_id = ?`,
+      )
+      .get(id) as { p: string };
+    fs.writeFileSync(path.join(disk, file.p), epub(manga(7)));
+    const opened: string[] = [];
+    let lag = 900;
+    let asked = 0;
+    const pass = new PageService({
+      db: e.db,
+      cacheDir: e.calibre.cacheDir,
+      calibreDir: () => e.calibre.dir,
+      uploads: null,
+      diskDir: disk,
+      pauseAtLagMs: 500,
+      lagMs: () => {
+        asked++;
+        const now = lag;
+        lag = 0; // the lag ends after the first look
+        return now;
+      },
+      locateFile: async (root, location) => {
+        const found = await locateCalibreFile(root, location);
+        if (found) opened.push(found.file);
+        return found;
+      },
+    });
+    expect(await pass.runPass()).toEqual({ read: 1, kept: 0, failed: 0 });
+    // It looked at the lag twice: once over the limit (it waited), once under (it read).
+    expect(asked).toBe(2);
+    expect(e.pages.facts(id)).toMatchObject({ status: 'ok', docs: 7 });
+    // The same book with the disk's copy gone: read through the library's own path.
+    fs.rmSync(disk, { recursive: true, force: true });
+    e.db.prepare('DELETE FROM book_page_facts').run();
+    const again = new PageService({
+      db: e.db,
+      cacheDir: e.calibre.cacheDir,
+      calibreDir: () => e.calibre.dir,
+      uploads: null,
+      diskDir: disk,
+    });
+    expect(await again.runPass()).toEqual({ read: 1, kept: 0, failed: 0 });
+    expect(e.pages.facts(id)).toMatchObject({ status: 'ok', docs: 4 });
+    expect(opened).toHaveLength(1);
   });
 
   it('does not run when it is switched off; a list still learns the book’s facts', async () => {

@@ -6,9 +6,10 @@
 
 /**
  * The line under "Open picture books in the picture reader" (Settings › Reader › Picture
- * books): how far the server is with looking at the library's books, in words. "Automatic"
- * can only follow the rule for a book the server has looked at, so a switch that is on while
- * the server is not looking says exactly that.
+ * books), in words: what "Automatic" goes by (the user's option C, 2026-12-24). Books the
+ * cleanup labelled as manga need nothing from the server. For the others the server looks at
+ * each new book once as it arrives, and at the books listed for it; when that is switched off
+ * the line says so.
  */
 
 export interface PagesPassStatus {
@@ -19,39 +20,37 @@ export interface PagesPassStatus {
   /** Books whose file could not be read. */
   failed: number;
   running: boolean;
-  /** Whether the server looks at books by itself; missing from a server before stop 3. */
+  /** Whether the server looks at new books by itself; missing from a server before stop 3. */
   background?: boolean;
 }
 
 export interface RuleStatusLine {
   text: string;
-  /** Something keeps the switch from doing its work. */
+  /** Something keeps the switch from doing all of its work. */
   problem: boolean;
 }
 
 const count = (n: number) => n.toLocaleString('en-US');
+const books = (n: number) => `${count(n)} ${n === 1 ? 'book' : 'books'}`;
+
+const LABELLED = 'Books the cleanup labelled as manga open in the picture reader.';
 
 export function ruleStatusLine(status: PagesPassStatus | null): RuleStatusLine {
   if (!status) {
     return {
-      text: 'How many books the server has looked at could not be read now. A book it has not looked at stays in the text reader.',
+      text: `${LABELLED} How many other books the server has looked at could not be read now.`,
       problem: false
     };
   }
-  const left = Math.max(0, status.total - status.read);
-  const looked = `The server has looked at the pages of ${count(status.read)} of ${count(status.total)} books`;
   const failed = status.failed
     ? ` (${count(status.failed)} could not be read and stay in the text reader)`
     : '';
-  if (left === 0) return { text: `${looked}${failed}.`, problem: false };
-  if (status.running || status.background === true) {
+  const looked = `${LABELLED} The server has looked at the pages of ${books(status.read)}${failed}`;
+  if (status.background === false) {
     return {
-      text: `${looked}${failed}; it is working through the other ${count(left)}. Until it has looked at a book, that book stays in the text reader.`,
-      problem: false
+      text: `${looked}, and it is not looking at new books (PAGES_BACKGROUND=false in the server’s container settings). A new picture book the cleanup has not labelled stays in the text reader until you set it yourself.`,
+      problem: true
     };
   }
-  return {
-    text: `${looked}${failed}, and it is not looking at the other ${count(left)}: its pages pass is off (PAGES_BACKGROUND=true in the server’s container settings switches it on). Those books stay in the text reader.`,
-    problem: true
-  };
+  return { text: `${looked}; it looks at each new book as it arrives.`, problem: false };
 }

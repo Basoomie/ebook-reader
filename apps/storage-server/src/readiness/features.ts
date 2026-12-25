@@ -829,9 +829,10 @@ function audiobookCleanup(d: ReadinessDeps): FeatureReadiness {
 }
 
 /**
- * Picture books opening in the picture reader by themselves (picture reader stop 3). The switch
- * is a synced setting; "Automatic" can only follow the rule for a book whose pages the server
- * has read, and it reads the library's books only while its background pass is on.
+ * Picture books opening in the picture reader by themselves (picture reader stop 3; the user's
+ * option C, 2026-12-24). The switch is a synced setting. "Automatic" goes by the cleanup's
+ * labels, so it works without the server's pages pass; the pass only adds the new picture books
+ * the cleanup has not labelled, and says so when it is off.
  */
 function pictures(d: ReadinessDeps): FeatureReadiness {
   const on = globalBoolean(d.db, d.userId, 'pictureBooksAutomatic', false);
@@ -839,23 +840,22 @@ function pictures(d: ReadinessDeps): FeatureReadiness {
   return feature({
     id: 'pictures',
     name: 'Picture books in the picture reader',
-    what: 'A book left on "Automatic" opens in the picture reader when its own pages are pictures.',
+    what: 'A book left on "Automatic" opens in the picture reader when the cleanup labelled it as manga, or the server found that its pages are pictures.',
     href: '/settings?tab=reader#s-reader-pictures',
     inUse: on,
-    needed:
-      on && !passOn
-        ? [
+    needed: [],
+    optional: on
+      ? passOn
+        ? []
+        : [
             {
               id: 'pictures-pass',
               text:
-                'The server is not looking at the library’s books: its pages pass is off ' +
-                '(PAGES_BACKGROUND=true in the server’s container settings switches it on). ' +
-                'Until it has looked at a book, that book stays in the text reader.',
+                'The server is not looking at new books’ pages (PAGES_BACKGROUND=false in its ' +
+                'container settings). A new picture book the cleanup has not labelled stays in ' +
+                'the text reader until you set it yourself.',
             },
           ]
-        : [],
-    optional: on
-      ? []
       : [
           {
             id: 'pictures-automatic',

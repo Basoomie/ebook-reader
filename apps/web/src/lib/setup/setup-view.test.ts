@@ -122,26 +122,6 @@ describe('Settings › Setup views', () => {
     expect(card.how).toContain('restart the container');
   });
 
-  it('says how to let the server look at the books’ pages (picture books, Automatic)', () => {
-    const r: Readiness = {
-      ...readiness,
-      features: [
-        feature({
-          id: 'pictures',
-          name: 'Picture books in the picture reader',
-          needed: [
-            { id: 'pictures-pass', text: 'The server is not looking at the library’s books.' }
-          ]
-        })
-      ]
-    };
-    const [card] = setupCards(r);
-    expect(card.title).toBe('Let the server look at your books’ pages');
-    expect(card.copy).toBe('PAGES_BACKGROUND=true');
-    expect(card.how).toContain('restart the container');
-    expect(card.unlocks).toEqual(['Picture books in the picture reader']);
-  });
-
   it('gives an item it has no card for a card of its own', () => {
     const r: Readiness = {
       ...readiness,
