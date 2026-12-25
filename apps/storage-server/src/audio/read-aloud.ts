@@ -345,7 +345,13 @@ export class ReadAloudService implements ReadAloudGate {
     }
     // Session 5: the book's character voices (the PC loads their clips with the others).
     if (bookId) {
-      for (const v of this.tts.speakers?.extend(userId, bookId, map) ?? []) {
+      const added = this.tts.speakers?.extend(userId, bookId, map) ?? [];
+      this.tts.assertWords(
+        choice.model,
+        added.map((v) => ({ id: v.voiceId })),
+        true,
+      );
+      for (const v of added) {
         clips.set(v.sha256, this.voices.clipRelative(v.voiceId));
       }
     }

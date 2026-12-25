@@ -47,7 +47,10 @@ export function textKey(text: string): string {
 }
 
 /** Paragraphs and quotes of a book script. */
-export function speakerBook(script: BookScript): SpeakerBook {
+export function speakerBook(script: BookScript, language = 'ja'): SpeakerBook {
+  // A script's sentences have no white space around them: Japanese has none between two
+  // sentences, the others a space.
+  const gap = language === 'ja' ? '' : ' ';
   const paragraphs: SpeakerParagraph[] = [];
   for (const chapter of script.chapters) {
     let text = '';
@@ -69,6 +72,7 @@ export function speakerBook(script: BookScript): SpeakerBook {
     };
     for (const s of chapter.sentences) {
       if (position < 0) position = s.position;
+      if (text) text += gap;
       const base = text.length;
       for (const p of s.parts ?? []) {
         const last = spans[spans.length - 1];

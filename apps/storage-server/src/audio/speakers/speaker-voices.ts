@@ -26,12 +26,14 @@ export interface VoiceLookup {
     sha256: string;
     description: string | null;
   } | null;
+  /** Why a voice that needs its clip's words can't be copied yet (voice-service.ts). */
+  wordsProblem?(voice: { id: string }): { waiting: boolean; message: string } | null;
 }
 
 export const characterKey = (no: number) => `character:${no}`;
 const isCharacterKey = (key: string) => key.startsWith('character:');
 
-const squeeze = (s: string) => s.normalize('NFKC').replace(/[\s「」『』]/gu, '');
+const squeeze = (s: string) => s.normalize('NFKC').replace(/[\s「」『』“”‘’"']/gu, '');
 
 /** How far (in quote numbers) a renumbered quote is looked for. */
 const NEAR = 80;

@@ -15,18 +15,25 @@
  *     speaker of each numbered quote, with the text before it (its quotes labelled with the
  *     speakers already found) for turn-taking.
  */
-import { CharacterMerger, type MergedCharacter } from './speaker-merge';
+import { CharacterMerger, JAPANESE_NAMES, type MergedCharacter } from './speaker-merge';
 import {
+  cleanName,
   parseCharacters,
   parseGroups,
   parseSpeakers,
   tokenProbs,
   type SpeakerAnswer,
 } from './speaker-parse';
+import { ENGLISH_SPEAKERS } from './speaker-english';
 import type { SpeakerBook, SpeakerParagraph } from './speaker-text';
 
 /** Bumped when the prompts or the windows change (recorded with each run). */
 export const PROMPT_VERSION = 5;
+
+/** The prompts' version for a book's language (recorded with each run). */
+export function promptVersion(language: string): number {
+  return language === 'en' ? ENGLISH_SPEAKERS.version : PROMPT_VERSION;
+}
 
 export interface RunOptions {
   charWindow: number;
@@ -157,12 +164,12 @@ function gbnfString(s: string): string {
 }
 
 /** The grammar of a speaker answer: one line per quote, in order. */
-export function speakerGrammar(quotes: number[], ids: number[]): string {
+export function speakerGrammar(quotes: number[], ids: number[], nameLength = 16): string {
   const speaker = ['"?"', '"+" name', ...ids.map((id) => gbnfString(`C${id}`))].join(' | ');
   return [
     `root ::= ${quotes.map((q) => `${gbnfString(`Q${q}=`)} speaker "\\n"`).join(' ')}`,
     `speaker ::= ${speaker}`,
-    'name ::= [^\\n=+?]{1,16}',
+    `name ::= [^\\n=+?]{1,${nameLength}}`,
     '',
   ].join('\n');
 }
@@ -224,13 +231,21 @@ export class SpeakerRun {
   readonly speakerWindows: Window[];
   private readonly charWindowOf = new Map<number, number>(); // paragraph → stage-1 window
   readonly opts: RunOptions;
+  private readonly english: boolean;
 
   constructor(
     readonly book: SpeakerBook,
     private readonly seed: MergedCharacter[] = [],
     opts: Partial<RunOptions> = {},
+    /** The book's language: English has its own prompts and rules for names. */
+    readonly language = 'ja',
   ) {
-    this.opts = { ...DEFAULT_RUN_OPTIONS, ...opts };
+    this.english = language === 'en';
+    this.opts = {
+      ...DEFAULT_RUN_OPTIONS,
+      ...(this.english ? ENGLISH_SPEAKERS.options : {}),
+      ...opts,
+    };
     this.charWindows = windows(book, this.opts.charWindow, Number.MAX_SAFE_INTEGER);
     this.speakerWindows = windows(book, this.opts.speakerWindow, this.opts.maxQuotes);
     this.charWindows.forEach((w, i) =>
@@ -264,7 +279,11 @@ export class SpeakerRun {
   }
 
   private replay(answers: Map<number, LlmAnswer>) {
-    const merger = new CharacterMerger(this.seed);
+    const merger = new CharacterMerger(
+      this.seed,
+      this.english ? ENGLISH_SPEAKERS.names : JAPANESE_NAMES,
+    );
+    const clean = this.english ? ENGLISH_SPEAKERS.cleanName : cleanName;
     const narration: { firstPerson: boolean; name: string | null }[] = [];
     let seq = 0;
     const progress = (stage: Stage | 'done'): RunProgress => ({
@@ -285,7 +304,7 @@ export class SpeakerRun {
           narrator: null,
         };
       }
-      const parsed = parseCharacters(a.content);
+      const parsed = parseCharacters(a.content, clean);
       for (const c of parsed.characters) merger.add({ ...c, window: w });
       narration[w] = parsed.narrator;
     }
@@ -301,6 +320,17 @@ export class SpeakerRun {
       for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
       const best = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
       if (best) narrator = merger.setNarrator(best);
+      // English: an "I" the text never names still speaks (half of many books' dialogue).
+      if (narrator === null && this.english) {
+        merger.add({
+          name: ENGLISH_SPEAKERS.unnamedNarrator,
+          aliases: [],
+          firstPerson: ['I'],
+          gender: '不明',
+          window: narration.findIndex((n) => n?.firstPerson),
+        });
+        narrator = merger.setNarrator(ENGLISH_SPEAKERS.unnamedNarrator);
+      }
     }
 
     // Stage 2: groups.
@@ -342,7 +372,7 @@ export class SpeakerRun {
       }
       const valid = new Set(listed.map((c) => c.id));
       const probs = a.probs === undefined ? null : tokenProbs(a.probs);
-      const parsed = parseSpeakers(a.content, probs, win.quotes, valid);
+      const parsed = parseSpeakers(a.content, probs, win.quotes, valid, 0, clean);
       for (const q of win.quotes) {
         const ans: SpeakerAnswer | undefined = parsed.get(q);
         if (!ans) {
@@ -509,6 +539,7 @@ export class SpeakerRun {
       .slice(0, 40)
       .map((c) => c.name);
     const text = this.charWindows[w].paragraphs.map((p) => p.text).join('\n');
+    if (this.english) return ENGLISH_SPEAKERS.characterRequest(seq, w, known, text);
     const content = [
       '次は小説の一部です。この部分で台詞を話す人物と、話しかけられている人物をすべて挙げてください。',
       '- name: 本文で最もよく使われる呼び名（「さん」「様」などの敬称は付けない）',
@@ -540,6 +571,7 @@ export class SpeakerRun {
 
   private groupRequest(seq: number, merger: CharacterMerger): LlmRequest {
     const list = merger.characters();
+    if (this.english) return ENGLISH_SPEAKERS.groupRequest(seq, list);
     const ids = list.map((c) => `C${c.id}`);
     const content = [
       '次は小説の登場人物の一覧です。同じ人物が別の名前で複数回載っていれば、そのIDの組をすべて挙げてください。',
@@ -588,13 +620,14 @@ export class SpeakerRun {
   ): LlmRequest {
     // The text before the window in its chapter, with the speakers found so far.
     const first = win.paragraphs[0];
+    const mark = this.english ? ENGLISH_SPEAKERS.marked : marked;
     const before: string[] = [];
     let chars = 0;
     for (let i = first.index - 1; i >= 0; i--) {
       const p = this.book.paragraphs[i];
       if (p.chapter !== first.chapter || chars + p.text.length > this.opts.contextChars) break;
       before.unshift(
-        marked(p, (q) => {
+        mark(p, (q) => {
           const f = found.get(q);
           return f?.character != null ? `C${f.character}` : '?';
         }),
@@ -603,6 +636,26 @@ export class SpeakerRun {
     }
     const scene = narration[this.charWindowOf.get(first.index) ?? -1];
     const pov = scene?.name ? merger.idOf(scene.name) : null;
+    if (this.english) {
+      const narrator = scene?.firstPerson
+        ? (pov ?? merger.characters().find((c) => c.narrator)?.id ?? null)
+        : null;
+      const ids = listed.map((c) => c.id);
+      return {
+        seq,
+        stage: 'speakers',
+        window: w,
+        messages: ENGLISH_SPEAKERS.speakerMessages(
+          listed,
+          narrator !== null && ids.includes(narrator) ? narrator : null,
+          before,
+          win.paragraphs.map((p) => mark(p)),
+        ),
+        grammar: speakerGrammar(win.quotes, ids, ENGLISH_SPEAKERS.nameLength),
+        nPredict: win.quotes.length * 24 + 16,
+        nProbs: 10,
+      };
+    }
     const note = (c: MergedCharacter) =>
       this.opts.markPov && c.id === pov
         ? scene?.firstPerson

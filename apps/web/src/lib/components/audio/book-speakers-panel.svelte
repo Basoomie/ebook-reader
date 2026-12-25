@@ -8,7 +8,7 @@
   /**
    * Season 2 Phase 12 session 5: a book's characters (the book page's "PC voice" area, after
    * the PC voice; closed until opened, like the pronunciation fixes). The PC works out who
-   * speaks each quote in 「」 with a model from the list in Settings > Audiobooks (chosen per
+   * speaks each quote (「」, or “ ” in English) with a model from the list in Settings > Audiobooks (chosen per
    * run, like the TTS models); each character can then have a voice preset. Quotes without
    * a speaker, or whose speaker has no voice, are read with the dialogue voice. Corrections,
    * renames, merges and voices stay through a new run. "Check quotes" is a page of its own.
@@ -28,6 +28,7 @@
     speakerJobActive,
     speakerJobText
   } from '$lib/audio/speakers/speaker-text';
+  import { languageName, quoteMarks, voiceLanguage } from '$lib/audio/tts-text';
   import { speakerUnsureBelow$, unsureBelow } from '$lib/audio/tts-settings';
   import type { VoicePreset } from '$lib/audio/tts-types';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -99,6 +100,21 @@
     destroyed = true;
     if (timer) clearTimeout(timer);
   });
+
+  $: language = overview?.language ?? 'ja';
+  $: ownVoices = voices.filter((v) => voiceLanguage(v) === language);
+  // The other languages' voices come after the book's own, by language.
+  $: otherVoices = [...new Set(voices.map(voiceLanguage))]
+    .filter((code) => code !== language)
+    .map((code) => ({
+      name: languageName(code),
+      voices: voices.filter((v) => voiceLanguage(v) === code)
+    }));
+  // Except for Japanese books, a clip needs its words before it can be copied.
+  $: wordless =
+    language === 'ja'
+      ? undefined
+      : voices.find((v) => !v.words && overview?.characters.some((c) => c.voiceId === v.id));
 
   function describe(err: unknown): string {
     if (err instanceof LibraryApiError && (err.kind === 'unreachable' || err.kind === 'timeout')) {
@@ -172,7 +188,13 @@
   }
 
   const setVoice = (c: SpeakerCharacter, value: string) =>
-    act(() => api.editCharacter(bookId, c.id, { voiceId: value || null }));
+    act(async () => {
+      await api.editCharacter(bookId, c.id, { voiceId: value || null });
+      // Choosing a clip without words has the PC write them down.
+      if (wordless || !voices.find((v) => v.id === value)?.words) {
+        voices = (await api.voices()).voices;
+      }
+    });
 
   const setHidden = (c: SpeakerCharacter, hidden: boolean) =>
     act(() => api.editCharacter(bookId, c.id, { hidden }));
@@ -235,9 +257,10 @@
     {/if}
     {#if open}
       <p class="mt-2 max-w-3xl text-sm text-c-muted">
-        The PC works out who speaks each quote in 「」, so each character can have a voice of their
-        own in audiobooks made on the PC, in read-aloud and in sentence audio for Anki. Quotes
-        without a speaker, or whose speaker has no voice, are read with the dialogue voice.
+        The PC works out who speaks each quote in {quoteMarks(language)}, so each character can have
+        a voice of their own in audiobooks made on the PC, in read-aloud and in sentence audio for
+        Anki. Quotes without a speaker, or whose speaker has no voice, are read with the dialogue
+        voice.
       </p>
 
       {#if job && (active || job.state === 'failed' || job.state === 'cancelled')}
@@ -345,6 +368,14 @@
         </label>
       {/if}
 
+      {#if wordless}
+        <p class="mt-3 text-sm" role="status" data-testid="book-speakers-words">
+          {wordless.wordsError
+            ? `The PC couldn't write down what is said in “${wordless.name}”: type it in Settings > Audiobooks > Voices.`
+            : `The PC still has to write down what is said in “${wordless.name}”. It does that by itself when it is on and free; then it can read with it.`}
+        </p>
+      {/if}
+
       {#if characters.length}
         <PagedList
           items={listed}
@@ -359,12 +390,14 @@
               <li class="c-crow py-3" data-testid="book-speaker" data-name={c.name}>
                 <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <div class="min-w-0 grow basis-48">
-                    <div class="break-words text-[15px]" lang="ja">
+                    <div class="break-words text-[15px]" lang={language}>
                       <span class="font-bold" class:text-c-muted={c.hidden}>{c.name}</span>
                       {#if c.narrator}<span class="text-xs text-c-muted"> · narrator</span>{/if}
                     </div>
-                    <div class="text-xs text-c-muted" lang="ja">
-                      {c.aliases.length ? `${c.aliases.slice(0, 4).join('、')} · ` : ''}{c.quotes}
+                    <div class="text-xs text-c-muted" lang={language}>
+                      {c.aliases.length
+                        ? `${c.aliases.slice(0, 4).join(language === 'ja' ? '、' : ', ')} · `
+                        : ''}{c.quotes}
                       {c.quotes === 1 ? 'quote' : 'quotes'}{c.hidden ? ' · not a character' : ''}
                     </div>
                   </div>
@@ -379,8 +412,15 @@
                         on:change={(e) => setVoice(c, e.currentTarget.value)}
                       >
                         <option value="">Dialogue voice</option>
-                        {#each voices as v (v.id)}
+                        {#each ownVoices as v (v.id)}
                           <option value={v.id}>{v.name}</option>
+                        {/each}
+                        {#each otherVoices as g (g.name)}
+                          <optgroup label="{g.name} voices">
+                            {#each g.voices as v (v.id)}
+                              <option value={v.id}>{v.name}</option>
+                            {/each}
+                          </optgroup>
                         {/each}
                         {#if c.voiceId && !voices.some((v) => v.id === c.voiceId)}
                           <option value={c.voiceId}>A deleted voice</option>
@@ -437,7 +477,7 @@
                       New name
                       <input
                         class="c-input mt-1 block min-h-[3rem] w-56 text-base"
-                        lang="ja"
+                        lang={language}
                         maxlength="40"
                         data-testid="book-speaker-rename-input"
                         bind:value={renameTo}
@@ -507,7 +547,7 @@
             Add a character the PC missed
             <input
               class="c-input mt-1 block min-h-[3rem] w-56 text-base"
-              lang="ja"
+              lang={language}
               maxlength="40"
               data-testid="book-speakers-add-input"
               bind:value={addName}

@@ -203,6 +203,27 @@ export function namesOverlap(
   return forms(a).some((x) => fb.some((y) => x.includes(y) || y.includes(x)));
 }
 
+/** How a language's names are compared (Japanese here; the others in speaker-language.ts). */
+export interface NameRules {
+  normalizeName(name: string): string;
+  sameNameKey(name: string): string;
+  isJoiningName(name: string): boolean;
+  isPronoun(name: string): boolean;
+  /** Whether the model may join two of its characters. */
+  mayJoin(
+    a: { name: string; aliases: string[]; gender?: Gender },
+    b: { name: string; aliases: string[]; gender?: Gender },
+  ): boolean;
+}
+
+export const JAPANESE_NAMES: NameRules = {
+  normalizeName,
+  sameNameKey,
+  isJoiningName,
+  isPronoun,
+  mayJoin: namesOverlap,
+};
+
 export type Gender = '男' | '女' | '不明';
 
 /** One character as one window of the book listed it. */
@@ -283,7 +304,10 @@ export class CharacterMerger {
   private readonly joinedInto = new Map<number, number>();
   private nextId = 1;
 
-  constructor(seed: MergedCharacter[] = []) {
+  constructor(
+    seed: MergedCharacter[] = [],
+    private readonly rules: NameRules = JAPANESE_NAMES,
+  ) {
     for (const c of seed) {
       this.list.push({
         ...c,
@@ -297,9 +321,9 @@ export class CharacterMerger {
   }
 
   private form(map: Map<number, Set<string>>, id: number, name: string): void {
-    if (!isJoiningName(name)) return;
+    if (!this.rules.isJoiningName(name)) return;
     const set = map.get(id) ?? new Set<string>();
-    set.add(normalizeName(name));
+    set.add(this.rules.normalizeName(name));
     map.set(id, set);
   }
 
@@ -307,8 +331,8 @@ export class CharacterMerger {
   private only(map: Map<number, Set<string>>, names: string[]): number | null {
     const hits = new Set<number>();
     for (const n of names) {
-      if (!isJoiningName(n)) continue;
-      const k = normalizeName(n);
+      if (!this.rules.isJoiningName(n)) continue;
+      const k = this.rules.normalizeName(n);
       for (const [id, set] of map) if (set.has(k)) hits.add(id);
     }
     if (hits.size === 1) return [...hits][0];
@@ -335,9 +359,9 @@ export class CharacterMerger {
    * the user 2026-11-17: every unnamed 兵士 is one "兵士" with one voice).
    */
   private named(name: string): number | null {
-    const k = sameNameKey(name);
+    const k = this.rules.sameNameKey(name);
     if (!k) return null;
-    const hits = this.list.filter((c) => sameNameKey(c.name) === k);
+    const hits = this.list.filter((c) => this.rules.sameNameKey(c.name) === k);
     if (!hits.length) return null;
     return hits.sort((a, b) => b.windows.length - a.windows.length || a.id - b.id)[0].id;
   }
@@ -351,7 +375,7 @@ export class CharacterMerger {
     const moved = new Map<number, number>();
     const byKey = new Map<string, MergedCharacter[]>();
     for (const c of this.list) {
-      const k = sameNameKey(c.name);
+      const k = this.rules.sameNameKey(c.name);
       if (!k) continue;
       byKey.set(k, [...(byKey.get(k) ?? []), c]);
     }
@@ -383,8 +407,8 @@ export class CharacterMerger {
    * first alias that is a name.
    */
   add(f: FoundCharacter): number | null {
-    if (isPronoun(f.name) || f.firstPerson.some((w) => w.trim() === f.name.trim())) {
-      const alias = f.aliases.find((a) => isJoiningName(a) && !isPronoun(a));
+    if (this.rules.isPronoun(f.name) || f.firstPerson.some((w) => w.trim() === f.name.trim())) {
+      const alias = f.aliases.find((a) => this.rules.isJoiningName(a) && !this.rules.isPronoun(a));
       if (!alias) return null;
       f = {
         ...f,
@@ -445,7 +469,7 @@ export class CharacterMerger {
       for (const id of ids.slice(1)) {
         const other = this.byId(id)!;
         if (other.fixed && keep.fixed) continue; // two of the user's characters: the user decides
-        if (!namesOverlap(keep, other)) continue;
+        if (!this.rules.mayJoin(keep, other)) continue;
         this.join(keep, other);
       }
     }

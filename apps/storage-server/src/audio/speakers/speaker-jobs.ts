@@ -20,13 +20,14 @@ import type { TtsJobService } from '../tts-jobs';
 import type { MergedCharacter } from './speaker-merge';
 import type { SpeakerModelService } from './speaker-models';
 import {
-  PROMPT_VERSION,
+  promptVersion,
   SpeakerRun,
   type LlmAnswer,
   type LlmRequest,
   type RunProgress,
 } from './speaker-run';
 import type { SpeakerStore } from './speaker-store';
+import { quoteMarks } from './speaker-language';
 import { speakerBook, type SpeakerBook } from './speaker-text';
 
 /** The first PC program that runs speaker jobs. */
@@ -53,6 +54,8 @@ export interface SpeakerJobParams {
   fileKey: string;
   quotes: number;
   requests: number;
+  /** Not there: Japanese. */
+  language?: string;
 }
 
 /** What the PC gets when it claims a speaker job (in the claim's `tts` field). */
@@ -164,6 +167,11 @@ export class SpeakerJobService {
       .run(KIND);
   }
 
+  /** An idle PC hears at once that there is something new for it. */
+  wake(): void {
+    this.jobs.notify();
+  }
+
   latest(userId: string, bookId: string): WorkerJob | null {
     return this.jobs.latestForBook(userId, bookId, [KIND]);
   }
@@ -200,13 +208,18 @@ export class SpeakerJobService {
         'The speakers of this book are being worked out already',
       );
     const script = await this.tts.bookScript(userId, bookId);
-    const book = speakerBook(script);
+    const language = this.tts.languageOf(userId, bookId);
+    const book = speakerBook(script, language);
     if (!book.quotes.length) {
-      throw new JobRequestError(422, 'no_quotes', 'This book has no dialogue in 「」');
+      throw new JobRequestError(
+        422,
+        'no_quotes',
+        `This book has no dialogue in ${quoteMarks(language)}`,
+      );
     }
     const fileKey = (await this.tts.fileKey(userId, bookId)) ?? '';
     const seeds = this.store.seeds(userId, bookId);
-    const run = new SpeakerRun(book, seeds);
+    const run = new SpeakerRun(book, seeds, {}, language);
     const params: SpeakerJobParams = {
       modelId: model.id,
       model: {
@@ -217,7 +230,8 @@ export class SpeakerJobService {
         sha256: model.sha256,
         label: model.label,
       },
-      promptVersion: PROMPT_VERSION,
+      promptVersion: promptVersion(language),
+      ...(language !== 'ja' ? { language } : {}),
       scriptVersion: script.version,
       dialogueRule: DIALOGUE_RULE,
       fileKey,
@@ -285,15 +299,16 @@ export class SpeakerJobService {
     // by other ids: the run starts over from the book.
     const job = this.jobs.get(id);
     const params = job ? this.params(job) : null;
-    if (params?.promptVersion === PROMPT_VERSION) {
+    const language = params?.language ?? 'ja';
+    if (params?.promptVersion === promptVersion(language)) {
       for (const r of rows) if (r.seq >= 0) answers.set(r.seq, JSON.parse(r.answer) as LlmAnswer);
     } else {
       this.db.prepare('DELETE FROM speaker_steps WHERE job_id = ? AND seq >= 0').run(id);
       this.jobs.update(id, {
-        params: JSON.stringify({ ...params, promptVersion: PROMPT_VERSION }),
+        params: JSON.stringify({ ...params, promptVersion: promptVersion(language) }),
       });
     }
-    const loaded = { run: new SpeakerRun(book, seeds), answers };
+    const loaded = { run: new SpeakerRun(book, seeds, {}, language), answers };
     this.loaded.set(id, loaded);
     return loaded;
   }

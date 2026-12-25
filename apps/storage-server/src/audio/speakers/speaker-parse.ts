@@ -72,17 +72,27 @@ export function cleanName(raw: string): string | null {
 
 const GENDERS = new Set(['男', '女', '不明']);
 
-function strings(v: unknown, max: number): string[] {
+/** The model's gender words, as stored. */
+const ENGLISH_GENDERS: Record<string, Gender> = { male: '男', female: '女', unknown: '不明' };
+
+function genderOf(v: unknown): Gender {
+  if (GENDERS.has(v as string)) return v as Gender;
+  return ENGLISH_GENDERS[v as string] ?? '不明';
+}
+
+type CleanName = (raw: string) => string | null;
+
+function strings(v: unknown, max: number, clean: CleanName): string[] {
   if (!Array.isArray(v)) return [];
   return v
     .filter((x): x is string => typeof x === 'string')
-    .map((x) => cleanName(x))
+    .map((x) => clean(x))
     .filter((x): x is string => !!x && x.length <= 40)
     .slice(0, max);
 }
 
 /** Stage 1: the characters of a window (an unreadable answer: none). */
-export function parseCharacters(content: string): ParsedCharacters {
+export function parseCharacters(content: string, clean: CleanName = cleanName): ParsedCharacters {
   let raw: unknown;
   try {
     raw = JSON.parse(content);
@@ -93,19 +103,19 @@ export function parseCharacters(content: string): ParsedCharacters {
   const characters = (Array.isArray(o.characters) ? o.characters : [])
     .map((c) => (c ?? {}) as Record<string, unknown>)
     .filter((c) => typeof c.name === 'string' && c.name.trim().length <= 60)
-    .map((c) => ({ raw: c, name: cleanName(c.name as string) }))
+    .map((c) => ({ raw: c, name: clean(c.name as string) }))
     .filter(
       (c): c is { raw: Record<string, unknown>; name: string } => !!c.name && c.name.length <= 40,
     )
     .slice(0, 60)
     .map(({ raw: c, name }) => ({
       name,
-      aliases: strings(c.aliases, 12),
-      firstPerson: strings(c.firstPerson, 6),
-      gender: (GENDERS.has(c.gender as string) ? c.gender : '不明') as Gender,
+      aliases: strings(c.aliases, 12, clean),
+      firstPerson: strings(c.firstPerson, 6, clean),
+      gender: genderOf(c.gender),
     }));
   const n = (o.narrator ?? {}) as Record<string, unknown>;
-  const name = typeof n.name === 'string' ? cleanName(n.name.slice(0, 60)) : null;
+  const name = typeof n.name === 'string' ? clean(n.name.slice(0, 60)) : null;
   return {
     characters,
     narrator: { firstPerson: n.firstPerson === true, name },
@@ -203,6 +213,7 @@ export function parseSpeakers(
   valid: Set<number>,
   /** Only lines from here on (a second look: after the model's thinking). */
   from = 0,
+  clean: CleanName = cleanName,
 ): Map<number, SpeakerAnswer> {
   const asked = new Set(quotes);
   const out = new Map<number, SpeakerAnswer>();
@@ -231,7 +242,7 @@ export function parseSpeakers(
     if (id && valid.has(Number(id[1]))) out.set(quote, { kind: 'character', id: Number(id[1]), p });
     else if (value.startsWith('+')) {
       // A name that is only a note (or "we", "unknown") counts as unknown.
-      const name = cleanName(value.slice(1));
+      const name = clean(value.slice(1));
       out.set(quote, name ? { kind: 'new', name: name.slice(0, 40), p } : { kind: 'unknown', p });
     } else if (value === '?') out.set(quote, { kind: 'unknown', p });
   }
