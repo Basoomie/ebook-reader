@@ -393,7 +393,8 @@ const USAGE = `Usage:
   cli cleanup data-repair --library <id> --key jl <list.tsv> [--run 1] [--propose]
                                              Wrong values in Calibre from a reviewed list (lib id
                                              title key value new proof): a dry run, or --propose;
-                                             keys sort/author_sort put back a lost sort reading
+                                             keys sort/author_sort put back a lost sort reading;
+                                             key series takes "<name> #<number>" in both columns
   cli cleanup resume 3                       Resume stage 3's failed analysis at the step that failed
                                              (keeps the books read and the pairs measured)
   cli cleanup audio-dryrun --stage 0|1|2 --out <folder>
