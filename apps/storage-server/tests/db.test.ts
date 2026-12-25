@@ -124,6 +124,7 @@ describe('migrations', () => {
       'term_labels',
       'thumbnails',
       'tts_job_chapters',
+      'tts_model_tests',
       'tts_models',
       'tts_sentence_clips',
       'tts_voice_choices',
