@@ -318,7 +318,7 @@
     {#if noteType}
       <div data-testid="anki-roles">
         {#each ENRICH_ROLES as role (role)}
-          <fieldset class="s-anki-role" data-testid="anki-role-{role}">
+          <fieldset class="s-anki-role c-hover-row" data-testid="anki-role-{role}">
             <legend class="sr-only">{ROLE_LABELS[role]}</legend>
             <span class="font-semibold" aria-hidden="true">{ROLE_LABELS[role]}</span>
             <label class="grid gap-1 text-sm text-c-muted">

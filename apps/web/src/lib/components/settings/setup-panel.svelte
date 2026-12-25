@@ -275,7 +275,10 @@
             </p>
             <ol class="flex flex-col gap-4">
               {#each cards as { card, main, commands }, i (card.key)}
-                <li class="setup-card flex gap-4 p-5" data-testid="setup-step-{card.key}">
+                <li
+                  class="setup-card c-hover-row flex gap-4 p-5"
+                  data-testid="setup-step-{card.key}"
+                >
                   <span class="setup-num" aria-hidden="true">{i + 1}</span>
                   <div class="flex min-w-0 flex-1 flex-col gap-2">
                     <h3 class="text-lg font-semibold leading-snug">{card.title}</h3>
@@ -365,7 +368,7 @@
             </p>
           {/if}
           {#if readyInUse.length}
-            <details class="setup-card px-5 py-4">
+            <details class="setup-card c-hover-row px-5 py-4">
               <summary class="cursor-pointer font-semibold">
                 Already working ({readyInUse.length})
               </summary>
@@ -400,7 +403,7 @@
         </div>
         <ul class="setup-card setup-list">
           {#each features as { f, state } (f.id)}
-            <li data-testid="setup-feature-{f.id}">
+            <li class="c-hover-row" data-testid="setup-feature-{f.id}">
               <button
                 type="button"
                 class="setup-row"
@@ -479,7 +482,7 @@
         </p>
         <ul class="setup-card setup-list" data-testid="setup-keys">
           {#each keyRows as { k, s, chip, usedBy } (k.name)}
-            <li class="setup-item" data-testid="setup-key-{k.name}">
+            <li class="setup-item c-hover-row" data-testid="setup-key-{k.name}">
               <span class="flex min-w-[13rem] flex-1 flex-col">
                 <span class="font-semibold">{k.label}</span>
                 <span class="text-sm text-c-muted">Used by {usedBy}</span>
@@ -521,7 +524,7 @@
         </p>
         <ul class="setup-card setup-list">
           {#each data.issued as t (t.scope)}
-            <li class="setup-item" data-testid="setup-issued-{t.scope}">
+            <li class="setup-item c-hover-row" data-testid="setup-issued-{t.scope}">
               <span class="flex min-w-[13rem] flex-1 flex-col">
                 <span class="font-semibold">{t.label}</span>
                 <span class="text-sm text-c-muted">Last visit: {t.seenBy}</span>
@@ -674,6 +677,15 @@
     border-radius: 6px;
     background: var(--c-raised);
     overflow-wrap: anywhere;
+  }
+  /* The tint under the mouse follows the card's round corners (inside its line). */
+  .setup-list > li:first-child {
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+  }
+  .setup-list > li:last-child {
+    border-bottom-left-radius: 9px;
+    border-bottom-right-radius: 9px;
   }
   .setup-list > li + li {
     border-top: 1px solid var(--c-line);

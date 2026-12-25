@@ -71,7 +71,7 @@
       >
         <ul>
           {#each rows as device (device.deviceId)}
-            <li class="s-item" data-testid="copy-device-settings-device">
+            <li class="s-item c-hover-row" data-testid="copy-device-settings-device">
               <div class="s-item-main">
                 <span class="s-item-title block">{deviceLabel(device)}</span>
                 <span class="s-item-meta block">settings saved {savedWhen(device)}</span>

@@ -541,7 +541,7 @@
                 </thead>
                 <tbody>
                   {#each view.events.filter((e) => e.section === section.id) as ev (ev.id)}
-                    <tr data-testid="notify-event-{ev.id}">
+                    <tr class="c-hover-row" data-testid="notify-event-{ev.id}">
                       <td class={view.settings.sections[section.id] ? '' : 'text-c-muted'}>
                         {ev.label}{#if ev.kind === 'digest'}<span class="text-c-muted"
                             >{' (daily summary)'}</span

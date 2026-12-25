@@ -432,7 +432,7 @@
           <span role="columnheader"><span class="sr-only">Actions</span></span>
         </div>
         {#each status.models as m (m.model)}
-          <div class="ai-row" role="row" data-testid="ai-model-{m.model}">
+          <div class="ai-row c-hover-row" role="row" data-testid="ai-model-{m.model}">
             <div class="ai-name" role="cell">
               <span class="font-medium">{m.model}</span>
               {#if m.inUse.length}
@@ -543,7 +543,7 @@
 
     <SettingsGroup id="ai-advanced" testid="ai-section-advanced">
       <details data-testid="ai-advanced">
-        <summary class="s-summary">Show the advanced settings</summary>
+        <summary class="s-summary c-hover-row">Show the advanced settings</summary>
         {#each ADVANCED as a (a.key)}
           <SettingRow id={a.id} let:labelId>
             <SettingField unit={a.unit}>

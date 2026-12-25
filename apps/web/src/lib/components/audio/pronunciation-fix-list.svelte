@@ -115,10 +115,10 @@
     <p class="mt-2 text-sm text-c-muted" data-testid="{testid}-empty">{emptyText}</p>
   {:else}
     <PagedList items={entries} size={pageSize} label="Fixes" testid="{testid}-pages" let:pageItems>
-      <ul class="mt-1 max-w-3xl">
+      <ul class={bookId === null ? '' : 'mt-1 max-w-3xl'}>
         {#each pageItems as fix (fix.id)}
           <li
-            class="c-frow py-3"
+            class="c-frow py-3 {bookId === null ? 'c-hover-row -mx-4 px-4 sm:-mx-5 sm:px-5' : ''}"
             data-testid="pron-fix"
             data-id={fix.id}
             data-kind={fix.kind}

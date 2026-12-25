@@ -274,7 +274,7 @@
             <!-- Focusable so Alt+Up/Down can move the row (the buttons do the same). -->
             <!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
             <li
-              class="s-row tb-row"
+              class="s-row tb-row c-hover-row"
               id={settingDomId(`toolbar-top-${entry.id}`)}
               tabindex="0"
               aria-label="{i + 1}. {TOP_LABELS[entry.id].name}"
@@ -344,7 +344,7 @@
           {#each bottom as entry, i (entry.id)}
             <!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
             <li
-              class="s-row tb-row"
+              class="s-row tb-row c-hover-row"
               id={settingDomId(`toolbar-bottom-${entry.id}`)}
               tabindex="0"
               aria-label="{i + 1}. {BOTTOM_LABELS[entry.id].name}"

@@ -56,6 +56,7 @@
   class="s-row s-{layout}"
   class:s-child={child}
   class:s-disabled={disabled}
+  class:c-hover-row={!disabled}
   id={id ? settingDomId(id) : undefined}
   data-testid={testid || undefined}
 >
@@ -99,26 +100,6 @@
   /* Rows in one wrapper are divided like rows of the card. */
   :global(.s-row + .s-row) {
     border-top: 1px solid var(--c-line);
-  }
-
-  /* The row under the mouse is tinted: half of the buttons' hover colour, so the buttons,
-     tags and choices on it still stand out. Not on touch or E-ink, nor a row that holds
-     rows of its own (those tint one by one). */
-  @media (hover: hover) {
-    :global(html:not(.eink) .s-row:not(.s-disabled):not(:has(.s-row)):hover) {
-      background-color: color-mix(in srgb, var(--c-sec-hover) 50%, var(--c-raised));
-    }
-
-    /* The dark look's hover colour is so close to the card's that half of it can't be seen:
-       the row takes all of it, and what is on the row hovers one step lighter. */
-    :global(html.catalogue-dark:not(.eink) .s-row:not(.s-disabled):not(:has(.s-row)):hover) {
-      background-color: var(--c-sec-hover);
-    }
-
-    :global(html.catalogue-dark:not(.eink) .s-row:not(.s-disabled):not(:has(.s-row)):hover > *) {
-      --c-sec-hover: var(--c-sec-active);
-      --c-tint: var(--c-sec-active);
-    }
   }
 
   .s-inline {

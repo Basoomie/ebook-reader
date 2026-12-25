@@ -398,7 +398,7 @@
       >
         <ul data-testid="voices-list">
           {#each rows as v (v.id)}
-            <li class="s-item" data-testid="voice" data-name={v.name}>
+            <li class="s-item c-hover-row" data-testid="voice" data-name={v.name}>
               <div class="s-item-main">
                 <div class="s-item-title font-mincho text-[15px]">{v.name}</div>
                 <div class="s-item-meta" data-testid="voice-details">
@@ -472,7 +472,7 @@
     {/if}
 
     <details class="s-fold" data-testid="voice-upload">
-      <summary id="setting-voice-upload">Add your own recording</summary>
+      <summary class="c-hover-row" id="setting-voice-upload">Add your own recording</summary>
       <div class="s-fold-body">
         <p class="text-sm text-c-muted">
           One clear speaker without music,
@@ -540,7 +540,7 @@
     </details>
 
     <details class="s-fold" data-testid="voice-describe" open={!!sample}>
-      <summary id="setting-voice-describe">Describe a voice</summary>
+      <summary class="c-hover-row" id="setting-voice-describe">Describe a voice</summary>
       <div class="s-fold-body">
         <p class="text-sm text-c-muted">
           The PC makes a short sample; keep it if you like it, or try again for another one.

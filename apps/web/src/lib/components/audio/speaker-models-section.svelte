@@ -114,7 +114,7 @@
     {:else}
       <ul data-testid="speaker-models-list">
         {#each models as m (m.id)}
-          <li class="s-item" data-testid="speaker-model" data-repo={m.repo}>
+          <li class="s-item c-hover-row" data-testid="speaker-model" data-repo={m.repo}>
             <div class="s-item-main">
               <div class="flex flex-wrap items-center gap-2 font-mincho text-[15px] font-bold">
                 {m.label}
