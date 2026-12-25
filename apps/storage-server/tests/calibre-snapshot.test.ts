@@ -370,6 +370,137 @@ describe("Calibre's lock (2026-11-27: Calibre's start failed with 'database is l
     }
   });
 
+  describe('a write that begins and ends at any two points of a lock-free read (2026-12-24)', () => {
+    // The test below failed once on a busy PC: a copy held rows of two commits. Calibre's write
+    // began between two of the reader's looks (journal, header). Here a write begins right after
+    // the reader's i-th file call and ends right after its j-th, for every i <= j: no clock, no
+    // race. A copy that is kept must be the file as it was before the write or after it.
+    interface Write {
+      begin(): void;
+      end(): void;
+    }
+
+    /** Runs one lock-free read per pair of points; returns the pairs whose kept copy is mixed. */
+    function mixedCopies(source: string, write: Write): { mixed: string[]; kept: number } {
+      const tmp = path.join(makeTempDir('cache'), 'x.tmp');
+      const names = ['existsSync', 'openSync', 'readSync', 'fstatSync'] as const;
+      const real = Object.fromEntries(names.map((n) => [n, fs[n]])) as Record<
+        (typeof names)[number],
+        (...a: unknown[]) => unknown
+      >;
+      const mixed: string[] = [];
+      let kept = 0;
+      let calls = 1;
+      for (let i = 0; i < calls; i++) {
+        for (let j = i; j < calls; j++) {
+          // Last written long ago, so a write now moves the file's time on any clock.
+          fs.utimesSync(source, 1_600_000_000, 1_600_000_000);
+          const before = fs.readFileSync(source);
+          const seen: string[] = [];
+          let state: 'before' | 'writing' | 'done' = 'before';
+          let writing = false; // the writer's own file calls are not the reader's
+          const step = () => {
+            writing = true;
+            if (state === 'before' && seen.length > i) {
+              write.begin();
+              state = 'writing';
+            }
+            if (state === 'writing' && seen.length > j) {
+              write.end();
+              state = 'done';
+            }
+            writing = false;
+          };
+          const spies = names.map((name) =>
+            vi.spyOn(fs, name).mockImplementation(((...args: unknown[]) => {
+              const result = real[name](...args);
+              if (!writing) {
+                seen.push(name);
+                step();
+              }
+              return result;
+            }) as never),
+          );
+          let ok: boolean;
+          try {
+            ok = copyWithoutLock(source, tmp);
+          } finally {
+            for (const spy of spies) spy.mockRestore();
+          }
+          calls = Math.max(calls, seen.length);
+          // The reader stopped first: finish the write for the next round.
+          if (state === 'before') write.begin();
+          if (state !== 'done') write.end();
+          if (!ok) continue;
+          kept += 1;
+          const copy = fs.readFileSync(tmp);
+          if (!copy.equals(before) && !copy.equals(fs.readFileSync(source)))
+            mixed.push(`begun after call ${i + 1}, ended after call ${j + 1}: ${seen.join(' ')}`);
+        }
+      }
+      expect(calls).toBeGreaterThan(8); // the points really covered a whole read
+      return { mixed, kept };
+    }
+
+    it('a commit: page 1 with the new counter first, then the other pages', () => {
+      const source = bigDatabase(2);
+      const older = fs.readFileSync(source);
+      const db = new Database(source);
+      db.exec('UPDATE filler SET x = zeroblob(4000)');
+      db.close();
+      const newer = fs.readFileSync(source);
+      expect(newer.length).toBe(older.length);
+      expect(newer.readUInt32BE(24)).not.toBe(older.readUInt32BE(24));
+      const page = newer.readUInt16BE(16);
+      // SQLite can't be stopped between two page writes, so its writes are played back in its
+      // order: the journal, page 1, the other pages, the journal's end.
+      let [to, next] = [older, newer];
+      const write = (bytes: Buffer, start: number, end: number) => {
+        const fd = fs.openSync(source, 'r+');
+        fs.writeSync(fd, bytes, start, end - start, start);
+        fs.closeSync(fd);
+      };
+      const { mixed, kept } = mixedCopies(source, {
+        begin: () => {
+          fs.writeFileSync(`${source}-journal`, 'x');
+          write(to, 0, page);
+        },
+        end: () => {
+          write(to, page, to.length);
+          fs.unlinkSync(`${source}-journal`);
+          [to, next] = [next, to];
+        },
+      });
+      expect(mixed).toEqual([]);
+      expect(kept).toBeGreaterThan(0);
+    });
+
+    it.each(['COMMIT', 'ROLLBACK'])(
+      "a change too big for SQLite's cache (pages written before the counter), then %s",
+      (finish) => {
+        const source = bigDatabase(2);
+        const db = new Database(source);
+        db.pragma('cache_size = 10');
+        db.pragma('synchronous = OFF');
+        const change = db.prepare('UPDATE filler SET x = ?');
+        let n = 0;
+        try {
+          const { mixed, kept } = mixedCopies(source, {
+            begin: () => {
+              db.exec('BEGIN');
+              change.run(Buffer.alloc(4000, 100 + (n++ % 100)));
+            },
+            end: () => db.exec(finish),
+          });
+          expect(mixed).toEqual([]);
+          expect(kept).toBeGreaterThan(0);
+        } finally {
+          db.close();
+        }
+      },
+    );
+  });
+
   it('every copy is a committed state while a writer keeps rewriting pages across the file', async () => {
     // Each commit sets every row (pages all over the file) to the same version, so a copy read
     // part-way through a commit would hold two versions.

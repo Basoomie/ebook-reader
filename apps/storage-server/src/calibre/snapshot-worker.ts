@@ -179,19 +179,27 @@ function removeCopy(tmp: string): void {
 
 /**
  * One read of the whole file without any lock. True when the copy is a state Calibre
- * committed: no journal before or after, and the header (with its change counter) and the
- * size unchanged from before the first byte to after the last. A commit in between changes the
- * counter; a write still going on at the end has its journal there; a write that began before
- * the start had its journal there then.
+ * committed: no journal before or after, and the header (with its change counter), the size and
+ * the time of the last write unchanged from before the first byte to after the last.
+ *
+ * The order of the looks matters (2026-12-24: a copy held rows of two commits). SQLite makes the
+ * journal, writes the pages (page 1, with the new counter, first; a change too big for its cache
+ * writes other pages long before page 1), then deletes the journal. So:
+ * - at the start the header is read BEFORE the journal is looked for: a commit that had already
+ *   written page 1 still has its journal there, or is complete. The other way round, a commit
+ *   that began between the two looks gave its new counter as the "before", and passed.
+ * - at the end the journal is looked for BEFORE the header is read: a write that ended by then
+ *   shows its new counter. The other way round, one that ended between the looks passed.
+ * - a big change that is undone (rolled back) during the read leaves the counter as it was; the
+ *   time of the last write shows it.
  */
 export function copyWithoutLock(source: string, tmp: string): boolean {
-  if (journalPresent(source)) return false;
   const fd = fs.openSync(source, 'r');
   let out = -1;
   try {
     const before = readAt(fd, HEADER_BYTES, 0);
-    const sizeBefore = fs.fstatSync(fd).size;
-    if (before.length < HEADER_BYTES) return false;
+    const statBefore = fs.fstatSync(fd, { bigint: true });
+    if (before.length < HEADER_BYTES || journalPresent(source)) return false;
     out = fs.openSync(tmp, 'w');
     const buf = Buffer.allocUnsafe(CHUNK);
     let pos = 0;
@@ -203,10 +211,11 @@ export function copyWithoutLock(source: string, tmp: string): boolean {
     }
     fs.closeSync(out);
     out = -1;
-    const after = readAt(fd, HEADER_BYTES, 0);
-    const sizeAfter = fs.fstatSync(fd).size;
     if (journalPresent(source)) return false;
-    if (!before.equals(after) || sizeBefore !== sizeAfter || pos !== sizeBefore) return false;
+    const after = readAt(fd, HEADER_BYTES, 0);
+    const statAfter = fs.fstatSync(fd, { bigint: true });
+    if (!before.equals(after) || statBefore.mtimeNs !== statAfter.mtimeNs) return false;
+    if (statBefore.size !== statAfter.size || BigInt(pos) !== statBefore.size) return false;
     // The copy's own first page is the state read before (not one read part-way through).
     const copied = fs.openSync(tmp, 'r');
     try {
