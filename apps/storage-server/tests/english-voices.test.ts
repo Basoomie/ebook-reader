@@ -101,6 +101,15 @@ describe.skipIf(!HAS_FFMPEG)('voices for English books', () => {
       (m) => m.source === QWEN,
     );
     expect(back).toMatchObject({ id: t.qwen, languages: ['en'], defaultFor: [] });
+    // Without any English model the book's page says so; Japanese books are told nothing new.
+    const languageOf = async (title: string) =>
+      (await t.get(`/books/${t.bookId(title)}/tts-voice-choice`)).language;
+    expect((await languageOf(HITSUJI)).noModel).toBeUndefined();
+    for (const m of (await t.get('/tts/models')).models as typeof t.models) {
+      if (m.languages.includes('en')) await t.send('delete', `/tts/models/${m.id}`);
+    }
+    expect((await languageOf(HITSUJI)).noModel).toBe(true);
+    expect(await languageOf(SPY)).not.toHaveProperty('noModel');
   });
 
   it('keeps one choice per language, and refuses a model of another language', async () => {

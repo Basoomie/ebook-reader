@@ -11,6 +11,7 @@ import {
   durationText,
   jobVoices,
   jobVoicesText,
+  dialogueVoiceText,
   languagesInUse,
   modelsForDescriptions,
   modelsForVoices,
@@ -292,5 +293,20 @@ describe('voices and models by language', () => {
   it('counts the length of an English book at its own speed', () => {
     expect(audioLengthText(50_400)).toBe('about 2 h 55 min of audio');
     expect(audioLengthText(50_400, 'en')).toBe('about 1 h of audio');
+  });
+});
+
+describe('a language line in Settings', () => {
+  it('names the dialogue voice, or says it is the same one', () => {
+    expect(dialogueVoiceText(null)).toBe('—');
+    expect(dialogueVoiceText({ dialogueVoiceId: null, dialogueVoiceName: null })).toBe(
+      'Same as the voice'
+    );
+    expect(dialogueVoiceText({ dialogueVoiceId: 'b', dialogueVoiceName: 'Mark F. Smith' })).toBe(
+      'Mark F. Smith'
+    );
+    expect(dialogueVoiceText({ dialogueVoiceId: 'gone', dialogueVoiceName: null })).toBe(
+      'A deleted voice'
+    );
   });
 });

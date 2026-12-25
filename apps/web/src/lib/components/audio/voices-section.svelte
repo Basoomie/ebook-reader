@@ -16,7 +16,7 @@
    * the words of its clip: the PC writes them down, and the user can correct them here.
    * Under the voices: the default voice of each language that has one.
    */
-  import PcVoiceChoice from '$lib/components/audio/pc-voice-choice.svelte';
+  import DefaultVoicesTable from '$lib/components/audio/default-voices-table.svelte';
   import SettingsGroup from '$lib/components/settings/settings-group.svelte';
   import SettingRow from '$lib/components/settings/setting-row.svelte';
   import SettingField from '$lib/components/settings/setting-field.svelte';
@@ -375,7 +375,7 @@
       <PagedList
         items={list.voices}
         pageSize={8}
-        text={(v) => `${v.name} ${v.description ?? ''}`}
+        text={(v) => `${v.name} ${languageName(voiceLanguage(v))} ${v.description ?? ''}`}
         searchLabel="Search voices"
         sorts={voiceSorts}
         label="Voices"
@@ -666,19 +666,7 @@
 
 {#if list?.available && inUse.length}
   <SettingsGroup id="audio-default-voices" testid="default-voices">
-    {#each inUse as l (l.language)}
-      <SettingRow title={l.name} layout="stack" shared testid="default-voice-{l.language}">
-        <!-- A voice added or deleted, or its words written down: the lists are read again. -->
-        {#key voicesKey}
-          <PcVoiceChoice
-            {api}
-            language={l.language}
-            testid="default-voice-choice-{l.language}"
-            on:changed={loadDefaults}
-          />
-        {/key}
-      </SettingRow>
-    {/each}
+    <DefaultVoicesTable {api} languages={inUse} {voicesKey} on:changed={loadDefaults} />
   </SettingsGroup>
 {/if}
 

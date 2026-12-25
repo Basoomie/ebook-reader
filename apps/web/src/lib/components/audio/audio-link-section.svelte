@@ -27,6 +27,7 @@
   import { createEventDispatcher, tick, onDestroy } from 'svelte';
   import AudioChooser from '$lib/components/audio/audio-chooser.svelte';
   import AudioFilesStep from '$lib/components/audio/audio-files-step.svelte';
+  import NoVoiceModel from '$lib/components/audio/no-voice-model.svelte';
   import SetBookLanguage from '$lib/components/audio/set-book-language.svelte';
   import SubtitleJobPanel from '$lib/components/audio/subtitle-job-panel.svelte';
   import AudiobookJobPanel from '$lib/components/audio/audiobook-job-panel.svelte';
@@ -137,7 +138,8 @@
   let voiceChoices: BookVoiceChoices | null = null;
   $: noSubtitles = voiceChoices?.language?.noSubtitles ?? null;
   $: noTts = voiceChoices?.language?.noTts ?? null;
-  $: if (noTts) canMakeAudiobook = false;
+  $: noModel = !noTts && !!voiceChoices?.language?.noModel;
+  $: if (noTts || noModel) canMakeAudiobook = false;
   $: noSpeakers = voiceChoices?.language?.noSpeakers ?? null;
   $: if (noSpeakers) characterCount = null;
   $: languageCode = voiceChoices?.language?.code ?? 'ja';
@@ -168,6 +170,9 @@
   $: currentFolderPath = link?.state === 'linked' ? link.folderRelPath : null;
   $: currentSubtitlePath = link?.subtitleState === 'linked' ? link.subtitleRelPath : null;
   $: folderName = link ? linkedFolderName(link) : '';
+  /** Subtitles the PC made are in the library's folders for generated files (audio-write.ts). */
+  const madeOnPc = (path?: string | null) =>
+    /(^|\/)(_generated|[^/]+-generated)\//.test(path ?? '');
   $: subtitleName = link ? linkedSubtitleName(link) : '';
   $: changesOff = !audioEnabled;
   $: ttsCounts = ttsCountsText(characterCount, fixCount);
@@ -554,7 +559,13 @@
         >
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-              <h3 class="text-xs text-c-muted">Audiobook</h3>
+              <div class="flex items-center gap-2">
+                <h3 class="text-xs text-c-muted">Audiobook</h3>
+                {#if voiceChoices?.language && languageCode !== 'ja'}
+                  <span class="c-audio-language" data-testid="audio-language">{languageOfBook}</span
+                  >
+                {/if}
+              </div>
               {#if view === 'choose'}
                 <p class="text-[15px]" data-testid="audio-choose">
                   {open === 'audio'
@@ -766,6 +777,11 @@
                   <div class="break-words text-sm font-medium" data-testid="audio-subtitle-name">
                     {subtitleName}
                   </div>
+                  {#if languageCode !== 'ja' && madeOnPc(link?.subtitleRelPath)}
+                    <div class="text-sm text-c-muted" data-testid="audio-subtitle-made">
+                      Made on your PC, {languageOfBook}
+                    </div>
+                  {/if}
                   {#if subView === 'missing'}
                     <p class="text-sm font-semibold" data-testid="audio-subtitle-missing">
                       {SUBTITLE_MISSING_NOTICE}
@@ -902,6 +918,8 @@
                       on:edit={() => dispatch('editLanguage')}
                     />
                   </div>
+                {:else if noModel}
+                  <NoVoiceModel language={languageOfBook} />
                 {:else if open !== 'tts'}
                   <p class="break-words text-sm" data-testid="audio-tts-voice">
                     {ttsVoiceText(voiceChoices)}
@@ -918,7 +936,7 @@
                   </p>
                 {/if}
               </div>
-              {#if !noTts}
+              {#if !noTts && !noModel}
                 <button
                   class="c-btn c-btn-secondary shrink-0"
                   aria-expanded={open === 'tts'}
@@ -930,7 +948,7 @@
               {/if}
             </div>
 
-            {#if !noTts}
+            {#if !noTts && !noModel}
               {#if open === 'tts'}
                 <BookVoiceChoice {api} {bookId} on:changed={(e) => (voiceChoices = e.detail)} />
               {/if}
@@ -979,6 +997,13 @@
   .c-apanel {
     background-color: var(--c-raised);
     border: var(--c-border-width) solid var(--c-line);
+  }
+
+  .c-audio-language {
+    padding: 0.0625rem 0.5rem;
+    border: 1px solid var(--c-line);
+    border-radius: 0.625rem;
+    font-size: 0.75rem;
   }
 
   .c-arow + .c-arow {

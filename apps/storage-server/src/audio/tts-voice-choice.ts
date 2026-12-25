@@ -49,6 +49,8 @@ export interface BookChoices {
     noSubtitles: string | null;
     noTts: string | null;
     noSpeakers: string | null;
+    /** The PC can read the language, but no model in the list does. */
+    noModel?: true;
   };
 }
 
@@ -136,6 +138,9 @@ export class VoiceChoiceService {
       noSubtitles: whyNot(code, 'subtitles'),
       noTts: whyNot(code, 'tts'),
       noSpeakers: whyNot(code, 'speakers'),
+      ...(code !== 'ja' && !this.models.list(code).some((m) => m.supportsClip !== false)
+        ? { noModel: true as const }
+        : {}),
     };
     return { book, global, effective, language };
   }

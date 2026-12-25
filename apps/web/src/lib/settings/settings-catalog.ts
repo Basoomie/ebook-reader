@@ -391,7 +391,7 @@ export const SETTINGS_SECTIONS: CatalogSection[] = [
     jp: '既定の声',
     title: 'Default voice per language',
     description:
-      'The voice the PC reads with: Read aloud, audiobooks made on the PC, and Anki’s sentence audio for a book without an audiobook. Off until you choose one. A book’s page can choose its own.',
+      'The voice the PC reads with: Read aloud, audiobooks made on the PC, and Anki’s sentence audio for a book without an audiobook. A book’s page can choose its own. The same on every device.',
     keywords: 'tts dialogue model english japanese sentence audio'
   },
   {
