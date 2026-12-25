@@ -1893,7 +1893,7 @@ Write in the book's language. Plain text: no line breaks, no ids in the text.`,
 export interface ActionsEvidence extends IdeaWriteEvidence {
   finished: FinishedCard[];
   /** Second try: the lines the check refused, each with what was off. */
-  off?: { id: string; action: string; why: string }[];
+  off?: { id: string; action: string; why: string; warns?: boolean }[];
   /** Lines are wanted for these cards alone; the others are there so that nothing is told twice. */
   only?: string[];
 }
@@ -1970,11 +1970,12 @@ Give only the cards that get a line. A card with an action and a caution is give
 export const ACTIONS_AGAIN_SPEC: AiStageSpec<ActionsEvidence, ModelRole> = {
   ...ACTIONS_SPEC,
   stage: 'cards.actions-again',
+  promptVersion: `k2.6.${EFFORT}`,
   system: `${ACTIONS_SPEC.system}
 
-These lines were written before and refused (REFUSED, each with what was off). Give only those again, with exactly that put right from the facts. What was left out is put in; when it no longer fits the length, a danger stays and the rest goes. What can't be put right gets no line.`,
+These lines were written before and refused (REFUSED, each with what was off). Give only those again, each as the kind of line it was (a caution stays a caution, warns: true), with exactly that put right from the facts. What was left out is put in; when it no longer fits the length, a danger stays and the rest goes. What can't be put right gets no line.`,
   userText: (e) =>
-    `${ACTIONS_SPEC.userText(e)}\n\nREFUSED:\n${(e.off ?? []).map((x) => `- card ${x.id}: ${x.action}\n  OFF: ${x.why}`).join('\n')}`,
+    `${ACTIONS_SPEC.userText(e)}\n\nREFUSED:\n${(e.off ?? []).map((x) => `- card ${x.id}, its ${x.warns ? 'CAUTION' : 'ACTION'}: ${x.action}\n  OFF: ${x.why}`).join('\n')}`,
 };
 
 export interface ActionCheckEvidence {

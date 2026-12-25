@@ -72,6 +72,8 @@ export interface ActionReport {
 
 /** A refused action line, by its card. */
 export interface DroppedLine {
+  /** The refused line was the card's caution. */
+  warns?: boolean;
   id: string;
   left: LeftOut;
 }
@@ -104,6 +106,7 @@ export function checkActions(
     if (why) {
       out.dropped.push({
         id: l.id,
+        ...(l.warns ? { warns: true } : {}),
         left: { step: 'action', why, text: c.front, back: l.action, chapter: c.chapter },
       });
       continue;
@@ -160,6 +163,7 @@ export function withActions(
     else
       dropped.push({
         id: l.id,
+        ...(l.warns ? { warns: true } : {}),
         left: {
           step: 'action',
           why: `the action failed the check: ${why}`,

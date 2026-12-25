@@ -1882,7 +1882,13 @@ async function addActions(
             back: x.action,
             chapter: cards.find((c) => c.id === x.id)!.chapter,
           });
-    } else off = dropped.map((x) => ({ id: x.id, action: x.left.back ?? '', why: x.left.why }));
+    } else
+      off = dropped.map((x) => ({
+        id: x.id,
+        action: x.left.back ?? '',
+        why: x.left.why,
+        ...(x.warns ? { warns: true } : {}),
+      }));
   }
   return { cards: out, leftOut };
 }
