@@ -18,8 +18,14 @@
     pictureReaderFit$,
     pictureReaderGreyscale$,
     pictureReaderInvert$,
-    pictureReaderKeepZoom$
+    pictureReaderKeepZoom$,
+    pictureReaderPageText$
   } from '$lib/picture-reader/settings';
+  import {
+    PAGE_TEXT_MODES,
+    PAGE_TEXT_MODE_LABELS,
+    pageTextModeOf
+  } from '$lib/picture-reader/page-text';
   import {
     DIM_MAX,
     dimOf,
@@ -41,7 +47,19 @@
   export let onBookView: (next: BookView) => PictureView = () => viewNow;
   export let getZoom: () => number = () => 1;
   export let setZoom: (zoom: number) => number = (z) => z;
-  export let resolver: (arg0: undefined) => void;
+  /** The text over this book's pages: read, not read (`none`), or not known (offline). */
+  export let pageTextState: 'read' | 'none' | 'unknown' = 'unknown';
+  /** The book's page in the library (where "Text from the pages" is). */
+  export let bookPagePath = '';
+  /** Answers what to open next: the page's text or the search (the reader opens it). */
+  export let resolver: (arg0: 'text' | 'search' | undefined) => void;
+
+  const textOptions = PAGE_TEXT_MODES.map((id) => ({ id, text: PAGE_TEXT_MODE_LABELS[id] }));
+
+  function leaveFor(next: 'text' | 'search') {
+    resolver(next);
+    dispatch('close');
+  }
 
   const dispatch = createEventDispatcher<{ close: void }>();
 
@@ -129,6 +147,56 @@
           on:change={({ detail }) => change({ shift: detail })}
         />
       </div>
+    {/if}
+  </ModalSection>
+
+  <ModalSection title="Text over the pages" hint="For looking words up in a dictionary.">
+    {#if pageTextState === 'read'}
+      <div class="pv-row">
+        <span id="pv-text">
+          Show the text
+          <small>It lies over each speech bubble, on the printed lines.</small>
+        </span>
+        <SettingChoice
+          options={textOptions}
+          value={pageTextModeOf($pictureReaderPageText$)}
+          labelledby="pv-text"
+          testid="page-view-text"
+          on:change={({ detail }) => pictureReaderPageText$.next(pageTextModeOf(detail))}
+        />
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button
+          type="button"
+          class="c-btn c-btn-secondary"
+          data-testid="page-view-page-text"
+          on:click={() => leaveFor('text')}
+        >
+          Text of this page
+        </button>
+        <button
+          type="button"
+          class="c-btn c-btn-secondary"
+          data-testid="page-view-search"
+          on:click={() => leaveFor('search')}
+        >
+          Search in this book
+        </button>
+      </div>
+    {:else if pageTextState === 'none'}
+      <p class="pv-note" data-testid="page-view-no-text">
+        This book’s pages have not been read yet, so it shows as pictures only.
+        {#if bookPagePath}
+          <a class="underline" href={bookPagePath} data-testid="page-view-read-link"
+            >“Text from the pages” on the book’s page</a
+          > reads them on your PC.
+        {/if}
+      </p>
+    {:else}
+      <p class="pv-note" data-testid="page-view-text-unknown">
+        Whether this book’s pages have been read could not be asked (no connection to the library
+        server).
+      </p>
     {/if}
   </ModalSection>
 

@@ -16,6 +16,7 @@ import path from 'path';
 import type { Writable } from 'stream';
 import { writeStoredZip, type ZipEntry } from '../cleanup/arrivals/zip-write';
 import { ZipFile } from '../migration/zip-read';
+import { blockLines } from './page-lines';
 
 export class OcrDownloadError extends Error {}
 
@@ -69,7 +70,9 @@ export async function mokuroForDownload(
   const pages = (doc.pages as Record<string, unknown>[]).map((p) => {
     const blocks = (p.blocks as Record<string, unknown>[]).map((b) => {
       // Keep only mokuro's own keys: the vote's extra (mokuro_lines, conf, ndl_type) stays out.
-      const { box, vertical, font_size, lines_coords, lines } = b as Record<string, unknown>;
+      // The text on its printed lines again (page-lines.ts), so a mokuro reader places it.
+      const { box, vertical, font_size, lines_coords } = b as Record<string, unknown>;
+      const lines = blockLines(b as never);
       return {
         box,
         vertical: vertical ?? false,

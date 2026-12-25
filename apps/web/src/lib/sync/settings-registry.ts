@@ -247,6 +247,9 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   pictureReaderInvert: d('Boolean'),
   pictureReaderGreyscale: d('Boolean'),
   pictureReaderDim: d('Number'),
+  // Package 2: the text over the pages (when it shows, and its smallest size on screen).
+  pictureReaderPageText: d('String'),
+  pictureReaderPageTextMinSize: d('Number'),
   // The rule (picture reader stop 3; every device): "Automatic" follows it when the switch is
   // on; the server reads the two numbers (pages/picture-rule.ts).
   pictureBooksAutomatic: g('Boolean'),

@@ -8,6 +8,7 @@ import { writableBooleanLocalStorageSubject } from '$lib/data/internal/writable-
 import { writableNumberLocalStorageSubject } from '$lib/data/internal/writable-number-local-storage-subject';
 import { writableStringLocalStorageSubject } from '$lib/data/internal/writable-string-local-storage-subject';
 import type { PageDirection } from './page-list';
+import { PAGE_TEXT_MIN_SIZE_DEFAULT, type PageTextMode } from './page-text';
 import type { PictureViewChoice } from './views';
 
 /**
@@ -64,6 +65,20 @@ export const pictureReaderGreyscale$ = writableBooleanLocalStorageSubject()(
   false
 );
 export const pictureReaderDim$ = writableNumberLocalStorageSubject()('pictureReaderDim', 0);
+
+/**
+ * Text over the pages (package 2; page-text.ts): shown when the pointer is over a bubble or it
+ * is tapped, always, or not at all; and the smallest size its letters are shown at, in screen
+ * pixels (0: exactly as large as the print).
+ */
+export const pictureReaderPageText$ = writableStringLocalStorageSubject<PageTextMode>()(
+  'pictureReaderPageText',
+  'hover'
+);
+export const pictureReaderPageTextMinSize$ = writableNumberLocalStorageSubject()(
+  'pictureReaderPageTextMinSize',
+  PAGE_TEXT_MIN_SIZE_DEFAULT
+);
 
 export const PAGES_AHEAD_DEFAULT = 3;
 export const PAGES_AHEAD_MAX = 20;

@@ -110,6 +110,8 @@
     pictureReaderGreyscale$,
     pictureReaderInvert$,
     pictureReaderKeepZoom$,
+    pictureReaderPageText$,
+    pictureReaderPageTextMinSize$,
     pictureReaderPagesAhead$,
     pictureReaderView$,
     ruleNumberOf,
@@ -121,6 +123,13 @@
     PICTURE_VIEW_LABELS,
     type PictureViewChoice
   } from '$lib/picture-reader/views';
+  import {
+    PAGE_TEXT_MIN_SIZE_MAX,
+    PAGE_TEXT_MODES,
+    PAGE_TEXT_MODE_LABELS,
+    pageTextMinSizeOf,
+    type PageTextMode
+  } from '$lib/picture-reader/page-text';
   import PictureRuleStatus from '$lib/components/picture-reader/picture-rule-status.svelte';
   import {
     PAGE_CURL_DURATION,
@@ -510,6 +519,10 @@
   const optionsForPictureView: ToggleOption<PictureViewChoice>[] = (
     ['auto', 'single', 'double', 'strip'] as const
   ).map((id) => ({ id, text: PICTURE_VIEW_LABELS[id] }));
+  const optionsForPageText: ToggleOption<PageTextMode>[] = PAGE_TEXT_MODES.map((id) => ({
+    id,
+    text: PAGE_TEXT_MODE_LABELS[id]
+  }));
   const optionsForPictureFit: ToggleOption<PictureFit>[] = PICTURE_FITS.map((id) => ({
     id,
     text: PICTURE_FIT_LABELS[id]
@@ -1297,6 +1310,32 @@
               const kept = dimOf(e.currentTarget.value);
               e.currentTarget.value = String(kept);
               pictureReaderDim$.next(kept);
+            }}
+          />
+        </SettingField>
+      </SettingRow>
+      <SettingRow id="picture-page-text" let:labelId>
+        <SettingChoice
+          options={optionsForPageText}
+          bind:value={$pictureReaderPageText$}
+          labelledby={labelId}
+          testid="settings-picture-page-text"
+        />
+      </SettingRow>
+      <SettingRow id="picture-page-text-size" let:labelId>
+        <SettingField unit="px">
+          <input
+            type="number"
+            step="1"
+            min="0"
+            max={PAGE_TEXT_MIN_SIZE_MAX}
+            aria-labelledby={labelId}
+            data-testid="settings-picture-page-text-size"
+            value={$pictureReaderPageTextMinSize$}
+            on:change={(e) => {
+              const kept = pageTextMinSizeOf(e.currentTarget.value);
+              e.currentTarget.value = String(kept);
+              pictureReaderPageTextMinSize$.next(kept);
             }}
           />
         </SettingField>

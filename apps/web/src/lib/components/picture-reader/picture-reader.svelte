@@ -125,6 +125,8 @@
     pictureReaderGreyscale$,
     pictureReaderInvert$,
     pictureReaderKeepZoom$,
+    pictureReaderPageText$,
+    pictureReaderPageTextMinSize$,
     pictureReaderPagesAhead$,
     pictureReaderView$
   } from '$lib/picture-reader/settings';
@@ -155,7 +157,18 @@
   import PageJumpDialog from './page-jump-dialog.svelte';
   import PageOverviewDialog from './page-overview-dialog.svelte';
   import PageTimerDialog from './page-timer-dialog.svelte';
+  import PageSearchDialog from './page-search-dialog.svelte';
+  import PageTextDialog from './page-text-dialog.svelte';
+  import PageTextLayer from './page-text-layer.svelte';
   import PageViewDialog from './page-view-dialog.svelte';
+  import {
+    byPage,
+    pageTextMinSizeOf,
+    pageTextModeOf,
+    textOfPage,
+    type StoredPageText
+  } from '$lib/picture-reader/page-text';
+  import { refreshPageText, storedPageText } from '$lib/picture-reader/picture-books';
   import PictureReaderHeader from './picture-reader-header.svelte';
 
   /** The book's entry in the `books` store (`/b?id=`). */
@@ -193,6 +206,32 @@
   let notice = '';
   let destroyed = false;
   let stage: HTMLElement | undefined;
+
+  /**
+   * The text over the pages (package 2): what this device keeps for the book, then the
+   * server's when it can be asked. It belongs to one version of the page list; text of
+   * another version is never laid over these pages.
+   */
+  let pageText: StoredPageText | null = null;
+  /** The server was asked and answered (so "not read yet" is known, not guessed). */
+  let pageTextAsked = false;
+  $: textFits = !!pageText && !!book && pageText.version === book.version;
+  $: textPages = byPage(textFits ? pageText : null);
+  $: hasPageText = textFits && !!pageText?.text;
+  $: textMode = pageTextModeOf($pictureReaderPageText$);
+  $: textMinSize = pageTextMinSizeOf($pictureReaderPageTextMinSize$);
+
+  async function loadText() {
+    const id = bookId;
+    if (!id) return;
+    const kept = await storedPageText(id);
+    if (destroyed || id !== bookId) return;
+    if (kept) pageText = kept;
+    const fresh = await refreshPageText(id);
+    if (destroyed || id !== bookId || !fresh) return;
+    pageText = fresh;
+    pageTextAsked = true;
+  }
 
   let showHeader = false;
   let showFooter = true;
@@ -463,6 +502,7 @@
     void scanSizes();
     page = clampPage(carriedPage(page, before, pages.length), pages.length);
     if (savedPage !== null) savedPage = next.place ? next.place.page : null;
+    void loadText();
     notice = 'This book’s file changed in the library. Its pages were read again.';
     await show(page);
   }
@@ -917,7 +957,7 @@
   function onPointerDown(event: PointerEvent) {
     releaseStrip();
     if (event.pointerType !== 'mouse' || event.button !== 0 || !stage || textShown) return;
-    if (event.target instanceof Element && event.target.closest('article')) return;
+    if (event.target instanceof Element && event.target.closest('article, .pt-block')) return;
     const scrollable =
       stage.scrollWidth > stage.clientWidth + 1 || stage.scrollHeight > stage.clientHeight + 1;
     if (!scrollable) return;
@@ -1666,15 +1706,38 @@
   }
 
   async function openView() {
-    await ask<void>(PageViewDialog, {
+    const next = await ask<'text' | 'search'>(PageViewDialog, {
       title,
       bookView,
       viewNow: mode,
       fileDirection: book?.direction ?? null,
       onBookView: changeBookView,
       getZoom: () => zoom,
-      setZoom: (next: number) => setZoom(next)
+      setZoom: (next: number) => setZoom(next),
+      pageTextState: hasPageText ? 'read' : pageTextAsked ? 'none' : 'unknown',
+      bookPagePath: bookId ? `/library/book?id=${encodeURIComponent(bookId)}` : ''
     });
+    if (next === 'text') await openPageText();
+    else if (next === 'search') await openSearch();
+  }
+
+  /** The pages on screen, with their bubbles in reading order. */
+  async function openPageText() {
+    if (!shown) return;
+    const onScreen =
+      mode === 'strip'
+        ? [page]
+        : shown.items.filter((i) => i.kind === 'picture').map((i) => i.page);
+    await ask<void>(PageTextDialog, {
+      title,
+      pages: onScreen.map((n) => ({ n, bubbles: textOfPage(textPages.get(n)) }))
+    });
+  }
+
+  async function openSearch() {
+    if (!hasPageText) return;
+    const target = await ask<number>(PageSearchDialog, { title, text: pageText });
+    if (typeof target === 'number') go(target);
   }
 
   async function openJump() {
@@ -1832,7 +1895,8 @@
     zenClick: toggleZen,
     // Decision 16: the book opens in the text reader from now on. The place is saved first,
     // and nothing is removed here before the text reader has its copy (open-picture-book.ts).
-    otherReaderClick: () => void leaveReader(readerSwitchPath(bookId, 'text'), false)
+    otherReaderClick: () => void leaveReader(readerSwitchPath(bookId, 'text'), false),
+    searchClick: () => void openSearch()
   };
 
   function run(event: HeaderEvent) {
@@ -1892,6 +1956,7 @@
     bookId = record.bookId;
     title = entryTitle;
     pages = record.pages;
+    void loadText();
     setOpenInReader(localId);
     void touchLastOpened();
 
@@ -2122,6 +2187,15 @@
                   data-testid="picture-page"
                   data-n={n}
                 />
+                {#each [textPages.get(n)] as words}
+                  {#if words && textMode !== 'off' && !blurred}
+                    <PageTextLayer
+                      text={words}
+                      always={textMode === 'always'}
+                      minSize={textMinSize}
+                    />
+                  {/if}
+                {/each}
               {:else if item?.kind === 'text'}
                 <article class="text-page" data-testid="picture-text-page">
                   {#each item.blocks as block, index (index)}
@@ -2237,6 +2311,15 @@
                   data-n={item.page}
                 />
               {/if}
+              {#each [textPages.get(item.page)] as words}
+                {#if words && textMode !== 'off' && !blurred}
+                  <PageTextLayer
+                    text={words}
+                    always={textMode === 'always'}
+                    minSize={textMinSize}
+                  />
+                {/if}
+              {/each}
             {/key}
           {/if}
         {/each}
@@ -2308,6 +2391,8 @@
       hasBookmarkData={savedPage !== null}
       hasBookState={!!bookId}
       hasPages={pageCount > 0}
+      {hasPageText}
+      on:searchClick={() => run('searchClick')}
       on:tocClick={() => run('tocClick')}
       on:appearanceClick={() => run('appearanceClick')}
       on:readerImageGalleryClick={() => run('readerImageGalleryClick')}
@@ -2440,6 +2525,7 @@
      a sheet smaller than the screen and lets a larger one scroll from its very edge
      (centring by alignment would cut its start off). Every page keeps its own proportions. */
   .sheet {
+    position: relative;
     display: flex;
     flex: none;
     align-items: flex-start;

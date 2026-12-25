@@ -1418,6 +1418,22 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     keywords: 'dim dimmer brightness dark'
   },
   {
+    id: 'picture-page-text',
+    section: 'reader-pictures',
+    title: 'Text over the pages',
+    description:
+      'A book whose pages have been read ("Text from the pages" on the book’s page) has its text laid over each speech bubble, so a dictionary finds the words. Shown when the pointer is over a bubble or it is tapped, always, or never.',
+    keywords: 'mokuro ocr text bubble yomitan dictionary lookup hover overlay'
+  },
+  {
+    id: 'picture-page-text-size',
+    section: 'reader-pictures',
+    title: 'Smallest size of the text over the pages',
+    description:
+      'The text is as large as the print. On a small screen that can be too small to read: letters are never shown smaller than this. 0: always as large as the print.',
+    keywords: 'mokuro ocr text size font small bubble'
+  },
+  {
     id: 'picture-ahead',
     section: 'reader-pictures',
     title: 'Pages loaded ahead',

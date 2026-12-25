@@ -30,6 +30,7 @@ import type {
 } from '$lib/audio/speakers/speaker-types';
 import type { ServerIllustrationList } from '$lib/library/illustrations/types';
 import type { ServerPageList } from '$lib/picture-reader/page-list';
+import type { ServerPageText } from '$lib/picture-reader/page-text';
 import type { PagesPassStatus } from '$lib/picture-reader/rule-status';
 import type {
   AudioCandidates,
@@ -1408,6 +1409,11 @@ export class LibraryApi {
    */
   async pages(id: string, options?: RequestOptions): Promise<ServerPageList> {
     return (await this.get(`/books/${encodeURIComponent(id)}/pages`, options)).json();
+  }
+
+  /** Picture reader: the text over the book's pages (null `text`: its pages are not read). */
+  async pageText(id: string, options?: RequestOptions): Promise<ServerPageText> {
+    return (await this.get(`/books/${encodeURIComponent(id)}/ocr/text`, options)).json();
   }
 
   /** Picture reader: how far the server is with looking at the library's books' pages. */

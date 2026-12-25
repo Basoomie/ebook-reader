@@ -14,7 +14,9 @@ import { getBookFileFor, getBookFor } from '../catalog/queries';
 import { locateCalibreFile } from '../catalog/file-hashes';
 import { storedZipSize, writeStoredZip } from '../cleanup/arrivals/zip-write';
 import { cbzEntries, mokuroForDownload, OcrDownloadError, writeCbz } from './ocr-download';
+import fs from 'fs';
 import path from 'path';
+import { pageTextFor } from './page-lines';
 import { JobRequestError } from '../audio/subtitle-jobs';
 import type { OcrJobService } from './ocr-jobs';
 import type { OcrKind } from './ocr-store';
@@ -201,6 +203,49 @@ export function createOcrRouter(
       res.set('Content-Length', String(storedZipSize(entries)));
       await writeCbz(entries, res);
       res.end();
+    }),
+  );
+
+  // ---- the text over the pages, for the picture reader (page-lines.ts) ----
+  // 200 {version, text: null | {id, kind, engine, createdAt, read, matched}, pages:[{n, w, h,
+  // blocks:[{box, vertical, size, lines:[{t, q?}]}]}]}: `version` is the page list's, `n` its
+  // page numbers (from 0); a page without bubbles is left out. `text` null: not read yet.
+  router.get(
+    '/books/:id/ocr/text',
+    asyncHandler(async (req, res) => {
+      const { user } = getAuth(res);
+      bookOr404(user.id, req.params.id);
+      if (!catalog.pages) throw new ApiError(503, 'pages_off', 'Book pages are unavailable');
+      const answer = await catalog.pages.list(user, req.params.id);
+      res.set('Cache-Control', 'private, no-store');
+      if (answer.status !== 'ready') {
+        throw new ApiError(404, 'no_pages', "This book's pages could not be listed");
+      }
+      const ocr = getOcr();
+      const cur = ocr?.store.current(req.params.id);
+      if (!ocr || !cur) {
+        res.json({ version: answer.list.version, text: null, pages: [] });
+        return;
+      }
+      const dir = path.join(ocr.store.root, cur.dir);
+      const [doc, manifest] = await Promise.all(
+        ['book.mokuro', 'manifest.json'].map(async (name) =>
+          JSON.parse(await fs.promises.readFile(path.join(dir, name), 'utf8')),
+        ),
+      );
+      const made = pageTextFor(doc, manifest, answer.list);
+      res.json({
+        version: answer.list.version,
+        text: {
+          id: cur.id,
+          kind: cur.kind,
+          engine: cur.engine,
+          createdAt: cur.createdAt,
+          read: made.read,
+          matched: made.matched,
+        },
+        pages: made.pages,
+      });
     }),
   );
 

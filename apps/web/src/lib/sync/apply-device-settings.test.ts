@@ -76,7 +76,9 @@ const KEYS = [
   'pictureReaderKeepZoom',
   'pictureReaderInvert',
   'pictureReaderGreyscale',
-  'pictureReaderDim'
+  'pictureReaderDim',
+  'pictureReaderPageText',
+  'pictureReaderPageTextMinSize'
 ];
 
 beforeEach(() => {
