@@ -114,7 +114,15 @@
 
       const timeout = Math.max(0, Number($libraryRequestTimeoutSeconds$) || 0);
       const api = new LibraryApi(connection.serverUrl, connection.token, timeout);
-      let book: { id: string; title: string; authors?: readonly { name: string }[] };
+      // With the server's word on its pages and its tags: "Automatic" reads them, as it does
+      // for a book opened from the Library (a link to a manga opened it in the text reader).
+      let book: {
+        id: string;
+        title: string;
+        authors?: readonly { name: string }[];
+        pictureBook?: boolean;
+        tags?: readonly string[];
+      };
 
       try {
         book = await api.book(target.bookId, { signal: controller.signal });
@@ -161,7 +169,13 @@
         .then((r) => r.libraries)
         .catch(() => []);
       const outcome = await openCatalogBook(
-        { id: book.id, title: book.title, authors: book.authors },
+        {
+          id: book.id,
+          title: book.title,
+          authors: book.authors,
+          pictureBook: book.pictureBook,
+          tags: book.tags
+        },
         api,
         store,
         libraries,
