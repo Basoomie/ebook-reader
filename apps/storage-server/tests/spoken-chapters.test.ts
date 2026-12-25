@@ -22,7 +22,12 @@ const chapter = (index: number, title: string, texts: string[]): ScriptChapter =
   })),
 });
 const STORY = ['He left.', '“Now?” she said.'];
-const ENTRIES = ['Index', 'Page numbers are those of the book.', 'dopamine, 12–14, 88', 'love, 3'];
+const ENTRIES = [
+  'Index',
+  'Page numbers are those of the book.',
+  ...['anger, 7', 'dopamine, 12–14, 88', 'see also reward', 'Freud, S.', 'fear, 30–31'],
+  ...['guilt, 9n', 'hope, 61', 'joy, 2', 'love, 3'],
+];
 
 describe('the chapters an audiobook reads', () => {
   const left = (language: string, ...chapters: ScriptChapter[]) =>
@@ -38,6 +43,31 @@ describe('the chapters an audiobook reads', () => {
     expect(left('en', story, chapter(1, 'Contents', ENTRIES))).toEqual([]);
     expect(left('en', chapter(0, 'Index', ENTRIES))).toEqual([]);
     expect(left('ja', story, chapter(1, 'Index', ENTRIES))).toEqual([]);
+  });
+
+  it('reads a chapter about an index whole, its lists too', () => {
+    const list = Array.from({ length: 12 }, () => 'a point without a full stop');
+    const text = [...STORY, ...STORY, ...STORY, ...STORY].concat(Array(12).fill('It rises.'));
+    const about = chapter(1, '27. Relative Strength Index', [...text, ...list]);
+    expect(spokenChapters([chapter(0, 'One', STORY), about], 'en').leftOut).toEqual([]);
+  });
+
+  it('finds a long index without page numbers after longer notes', () => {
+    const notes = Array(400).fill('Science 21 (2010): 384–90.');
+    const all = chapter(1, 'Index', [...notes, ...Array(300).fill('duration weighting')]);
+    const { chapters, leftOut } = spokenChapters([chapter(0, 'One', STORY), all], 'en');
+    expect(chapters[1].sentences).toHaveLength(400);
+    expect(leftOut).toMatchObject([{ title: 'Index' }]);
+  });
+
+  it('reads the notes and credits a book keeps in the same chapter', () => {
+    const notes = Array.from({ length: 9 }, (_, i) => `Science ${i} (2010): 384–90.`);
+    const after = ['About the Author', 'She writes.', ...notes];
+    const all = chapter(1, 'Index', [...notes, ...ENTRIES, ...after]);
+    const { chapters, leftOut } = spokenChapters([chapter(0, 'One', STORY), all], 'en');
+    expect(chapters[1].sentences.map((s) => s.text)).toEqual([...notes, ...after]);
+    expect(leftOut).toEqual([{ title: 'Index', characters: ENTRIES.length }]);
+    expect(chapters[1].characters).toBe(100 - ENTRIES.length);
   });
 });
 
