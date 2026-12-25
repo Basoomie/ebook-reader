@@ -98,6 +98,8 @@ describe('migrations', () => {
       'ocr_bulk',
       'ocr_files',
       'ocr_settings',
+      'page_look_state',
+      'page_look_wanted',
       'pairing_codes',
       'pronunciation_fixes',
       'series',

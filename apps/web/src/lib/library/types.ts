@@ -77,6 +77,12 @@ export interface CatalogBook {
   language?: string | null;
   /** The book's library gets the English stores' links (book-links/links.ts). */
   englishLibrary?: boolean;
+  /**
+   * Whether the book's own pages make it a picture book by your rule (Settings › Reader ›
+   * Picture books). Only on a book whose pages the server has read: missing means nothing is
+   * known yet (also from older servers and older offline copies), never "no".
+   */
+  pictureBook?: boolean;
   missing: boolean;
   /** Relative, signed thumbnail URL (works in a plain <img>), or null. */
   thumbnail: string | null;

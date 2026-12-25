@@ -610,7 +610,7 @@ export class Stage4Ai {
   ): { calibre_uuid: string; calibre_id: number; labeled: number }[] {
     // Read once per analysis and finish, sorted here: the ordered query per slice sorted all
     // 52,000 books each time (345 ms on a copy of the live cleanup.db; once: 62 ms).
-    const key = `${p.analysisId}|${p.finishedAt}|${withArrivals}`;
+    const key = `${p.analysisId}|${p.finishedAt}|${p.movedBooks?.taken}|${withArrivals}`;
     if (this.list?.key !== key) {
       // Rules 29 (deciding): the books a new-arrivals run added are decided again too, from their
       // stored answers and the run's design, and proposed under stage 4's own analysis (as the

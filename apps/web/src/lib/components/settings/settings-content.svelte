@@ -99,12 +99,18 @@
     PAGES_AHEAD_MAX,
     PICTURE_FITS,
     PICTURE_FIT_LABELS,
+    PICTURE_RULE_LIMITS,
     pagesAheadOf,
+    pictureBookMaxChars$,
+    pictureBookMinSharePercent$,
+    pictureBooksAutomatic$,
     pictureReaderDirection$,
     pictureReaderFit$,
     pictureReaderPagesAhead$,
+    ruleNumberOf,
     type PictureFit
   } from '$lib/picture-reader/settings';
+  import PictureRuleStatus from '$lib/components/picture-reader/picture-rule-status.svelte';
   import {
     PAGE_CURL_DURATION,
     PAGE_TURN_OPTIONS,
@@ -1165,6 +1171,59 @@
 
     <!-- Picture reader package 1: manga and picture books (this device). -->
     <SettingsGroup id="reader-pictures">
+      <SettingRow
+        id="picture-automatic"
+        layout="inline"
+        settingKey="pictureBooksAutomatic"
+        let:labelId
+      >
+        <svelte:fragment slot="description">
+          {#if $pictureBooksAutomatic$}
+            <PictureRuleStatus />
+          {/if}
+        </svelte:fragment>
+        <SettingSwitch
+          bind:checked={$pictureBooksAutomatic$}
+          labelledby={labelId}
+          testid="settings-picture-automatic"
+        />
+      </SettingRow>
+      <SettingRow id="picture-rule-share" settingKey="pictureBookMinSharePercent" child let:labelId>
+        <SettingField unit="%">
+          <input
+            type="number"
+            step="1"
+            min={PICTURE_RULE_LIMITS.minSharePercent.min}
+            max={PICTURE_RULE_LIMITS.minSharePercent.max}
+            aria-labelledby={labelId}
+            data-testid="settings-picture-rule-share"
+            value={$pictureBookMinSharePercent$}
+            on:change={(e) => {
+              const kept = ruleNumberOf('minSharePercent', e.currentTarget.value);
+              e.currentTarget.value = String(kept);
+              pictureBookMinSharePercent$.next(kept);
+            }}
+          />
+        </SettingField>
+      </SettingRow>
+      <SettingRow id="picture-rule-chars" settingKey="pictureBookMaxChars" child let:labelId>
+        <SettingField unit="characters">
+          <input
+            type="number"
+            step="100"
+            min={PICTURE_RULE_LIMITS.maxChars.min}
+            max={PICTURE_RULE_LIMITS.maxChars.max}
+            aria-labelledby={labelId}
+            data-testid="settings-picture-rule-chars"
+            value={$pictureBookMaxChars$}
+            on:change={(e) => {
+              const kept = ruleNumberOf('maxChars', e.currentTarget.value);
+              e.currentTarget.value = String(kept);
+              pictureBookMaxChars$.next(kept);
+            }}
+          />
+        </SettingField>
+      </SettingRow>
       <SettingRow id="picture-direction" let:labelId>
         <SettingChoice
           options={optionsForPictureDirection}

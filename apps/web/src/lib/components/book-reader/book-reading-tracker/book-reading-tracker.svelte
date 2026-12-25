@@ -261,6 +261,7 @@
   let actionInProgress = false;
   let hadError = false;
   let pausedByAutoPause = false;
+  let pausedByCover = false;
   let visibilityState: DocumentVisibilityState;
   /** WP12c: the active goals' current periods, for the menu. */
   let goalRows: { goal: StatGoal; period: StatsPeriod; progress: GoalProgress }[] = [];
@@ -408,10 +409,7 @@
   onMount(init);
 
   onMount(() =>
-    watchCover(
-      () => nowReading,
-      () => $einkMode$
-    )
+    watchCover({ eink: () => $einkMode$, closed: handleCoverClosed, opened: handleCoverOpened })
   );
 
   onDestroy(() => {
@@ -723,6 +721,32 @@
       !wasTrackerPaused &&
       ($trackerPopupDetection$ || !isDictionaryDisplayed())
     ) {
+      pausedByAutoPause = false;
+      isTrackerPaused$.next(false);
+    }
+  }
+
+  /** As a hidden page, which an e-reader's cover doesn't always make of it (watch-cover.ts). */
+  function handleCoverClosed() {
+    nowReading.coverClosed();
+    if ($trackerAutoPause$ !== TrackerAutoPause.OFF && !$isTrackerPaused$) {
+      pausedByCover = true;
+      pausedByAutoPause = true;
+      isTrackerPaused$.next(true);
+    }
+    void sealSession();
+  }
+
+  function handleCoverOpened() {
+    nowReading.used();
+    const resume =
+      pausedByCover &&
+      pausedByAutoPause &&
+      $isTrackerPaused$ &&
+      !wasTrackerPaused &&
+      !isDictionaryDisplayed();
+    pausedByCover = false;
+    if (resume) {
       pausedByAutoPause = false;
       isTrackerPaused$.next(false);
     }

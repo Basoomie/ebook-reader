@@ -89,6 +89,7 @@ import { rankEntries, rankForLanguage } from './audio/match';
 import { listLinks, resolveLink } from './audio/audio-links';
 import { createApplyToken, listApplyTokens, revokeApplyToken } from './cleanup/apply-tokens';
 import { initCleanupDatabase } from './cleanup/cleanup-db';
+import { addCheckedPictureLabels } from './cleanup/stage5/checked-pictures';
 import { listStages, stageLibraries } from './cleanup/stages';
 import { findStaleWrites, proposeStaleRepairs } from './cleanup/stale-writes';
 import { snapshotFile } from './calibre/indexer';
@@ -345,6 +346,9 @@ const USAGE = `Usage:
                                              Make thumbnails again (in the background)
   cli thumbs rotate-key                      Invalidate every signed thumbnail URL already handed out
   cli counts status                          Character counts per library and the latest failures
+  cli pages status                           Which books' pages the server looks at (the picture reader)
+  cli pages want <file of book ids>          List books for the server to look at (one id a line;
+                                             it reads them after its next index, in the background)
   cli counts rebuild (--book <id> | --library <id> | --all)
                                              Count again (in the background)
   cli counts retry                           Count the books that failed again
@@ -372,6 +376,9 @@ const USAGE = `Usage:
   cli summaries recaps [--series <name>] [--apply]
                                              Book summaries: the series that can have a story so far,
                                              and the cost; --apply has the server make the missing ones
+  cli cleanup picture-labels <file>         List picture books checked page by page (lines of
+                                             <library id> <calibre uuid> <manga|image-only>): stage 5
+                                             writes that label where the book is
   cli cleanup status                         The library cleanup's stages, batches and sidecar tokens
   cli cleanup revoke <token-id>              Revoke a cleanup sidecar token
   cli cleanup decide 3 <file>                Record the review's decisions on stage 3 pairs (marked as
@@ -651,6 +658,60 @@ function thumbsCommand(db: Database.Database, command: string, rest: string[]) {
   else scope = { all: true };
   const n = forgetThumbnails(db, scope);
   console.log(`${n} thumbnail(s) will be made again by the server in the background.`);
+}
+
+/**
+ * The picture reader's pages pass (ttsu.db 50): it looks at books added after it began and at
+ * the books listed here. Listing only writes the ids; the running server reads the files.
+ */
+function pagesCommand(db: Database.Database, command: string, rest: string[]) {
+  const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
+  switch (command) {
+    case 'status': {
+      if (rest.length) fail(`Unexpected arguments: ${rest.join(' ')}`);
+      const since = (
+        db.prepare('SELECT since_added_at AS s FROM page_look_state WHERE id = 1').get() as
+          | { s: number }
+          | undefined
+      )?.s;
+      console.log(
+        `looks at books added after ${since ? formatDate(since) : 'the start (every book)'}`,
+      );
+      console.log(
+        `listed=${count('SELECT COUNT(*) AS n FROM page_look_wanted')}  ` +
+          `listed and looked at=${count(
+            'SELECT COUNT(*) AS n FROM page_look_wanted w JOIN book_page_facts f ON f.book_id = w.book_id',
+          )}  looked at in all=${count('SELECT COUNT(*) AS n FROM book_page_facts')}  ` +
+          `could not be read=${count("SELECT COUNT(*) AS n FROM book_page_facts WHERE status = 'error'")}`,
+      );
+      break;
+    }
+    case 'want': {
+      const file = rest[0];
+      if (!file || rest.length > 1) fail('Give one file of book ids (one a line)');
+      const ids = readFileSync(file, 'utf8')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const add = db.prepare(
+        `INSERT OR IGNORE INTO page_look_wanted (book_id, asked_at)
+         SELECT id, @now FROM books WHERE id = @id`,
+      );
+      const now = Date.now();
+      let added = 0;
+      db.transaction(() => {
+        for (const id of ids) added += add.run({ id, now }).changes;
+      })();
+      console.log(
+        `${ids.length} ids in the file, ${added} newly listed, ` +
+          `${count('SELECT COUNT(*) AS n FROM page_look_wanted')} listed in all. ` +
+          'The server looks at them after its next index.',
+      );
+      break;
+    }
+    default:
+      fail(USAGE);
+  }
 }
 
 function countsCommand(
@@ -1060,6 +1121,19 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
   const db = state.db;
   try {
     switch (command) {
+      case 'picture-labels': {
+        // Picture books checked page by page (stage5/checked-pictures.ts).
+        const file = rest[0];
+        if (!file || rest.length > 1)
+          fail('Give one file with lines of: <library id> <calibre uuid> <manga|image-only>');
+        const res = addCheckedPictureLabels(db, readFileSync(file, 'utf8').split(/\r?\n/));
+        for (const line of res.bad) console.log(`not understood, left out: ${line}`);
+        console.log(
+          `${res.added} added, ${res.changed} changed, ${res.same} already listed, ` +
+            `${res.bad.length} left out. Stage 5's next plan reads them.`,
+        );
+        break;
+      }
       case 'token': {
         const label = rest.join(' ').trim();
         if (!label) fail('token cleanup needs a label, e.g. token cleanup "cleanup sidecar"');
@@ -1392,6 +1466,7 @@ export function main(argv: string[], env: Record<string, string | undefined>): v
     'cleanup',
     'summaries',
     'ai',
+    'pages',
   ];
   if (!groups.includes(group) || !command) {
     fail(USAGE);
@@ -1493,6 +1568,7 @@ export function main(argv: string[], env: Record<string, string | undefined>): v
     else if (group === 'uploads') uploadsCommand(db, command, env);
     else if (group === 'fonts') fontsCommand(db, command, env);
     else if (group === 'audio') audioCommand(db, command, rest, userName);
+    else if (group === 'pages') pagesCommand(db, command, rest);
     else thumbsCommand(db, command, rest);
   } finally {
     db.close();

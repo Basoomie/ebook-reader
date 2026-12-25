@@ -369,6 +369,8 @@ export interface Stage4Progress {
   textPages?: TextPagesState;
   /** The converted books looked up under the converter's title, listed to look up again. */
   convertedLookups?: { phase: 'done'; version: number; listed: number };
+  /** Books a move brought here under the other library's analysis id, taken in (movedBooksStep). */
+  movedBooks?: { phase: 'done'; version: number; taken: number };
   /** Books listed to look up again (stage4/relook.ts) read so far, before their lookups start. */
   relookOpened?: number;
   /** Books the final pass has proposed again (for its time left). */
@@ -633,6 +635,7 @@ export function emptyStage4Progress(libraryId: string, now = Date.now()): Stage4
     errorRead: doneErrorRead(),
     textPages: doneTextPages(),
     convertedLookups: doneConvertedLookups(),
+    movedBooks: doneMovedBooks(),
   };
 }
 
@@ -746,7 +749,8 @@ export function oneTimePassesDone(p: Stage4Progress): boolean {
     (p.errorRead.version ?? 0) >= ERROR_READ_VERSION &&
     p.textPages?.phase === 'done' &&
     (p.textPages.version ?? 0) >= TEXT_PAGES_VERSION &&
-    (p.convertedLookups?.version ?? 0) >= CONVERTED_LOOKUPS_VERSION
+    (p.convertedLookups?.version ?? 0) >= CONVERTED_LOOKUPS_VERSION &&
+    (p.movedBooks?.version ?? 0) >= MOVED_BOOKS_VERSION
   );
 }
 
@@ -759,6 +763,18 @@ export const CONVERTED_LOOKUPS_VERSION = 1;
 
 const doneConvertedLookups = (listed = 0) =>
   ({ phase: 'done', version: CONVERTED_LOOKUPS_VERSION, listed }) as const;
+
+/**
+ * The moved books' one-time pass (movedBooksStep). 1 (2026-12-24): a move between two libraries
+ * carried a book's stage-4 record along with the old library's analysis id, so the new library's
+ * re-decides, which take their own analysis's books and the arrivals runs', left 371
+ * manga-library books out. A move now gives the record the new library's id (move/rekey.ts); this
+ * pass takes in the ones moved before.
+ */
+export const MOVED_BOOKS_VERSION = 1;
+
+const doneMovedBooks = (taken = 0) =>
+  ({ phase: 'done', version: MOVED_BOOKS_VERSION, taken }) as const;
 
 /**
  * Text books' BOOK☆WALKER pages that are another book (textPagesStep). 1 (cleanup leftovers,
@@ -1141,6 +1157,7 @@ export class Stage4Analysis {
       errorRead: doneErrorRead(),
       textPages: doneTextPages(),
       convertedLookups: doneConvertedLookups(),
+      movedBooks: doneMovedBooks(),
     } as Stage4Progress;
   }
 
@@ -1461,7 +1478,9 @@ export class Stage4Analysis {
         await this.errorReadStep(p);
       else if (p.textPages?.phase !== 'done' || (p.textPages.version ?? 0) < TEXT_PAGES_VERSION)
         await this.textPagesStep(p);
-      else this.convertedLookupsStep(p);
+      else if ((p.convertedLookups?.version ?? 0) < CONVERTED_LOOKUPS_VERSION)
+        this.convertedLookupsStep(p);
+      else this.movedBooksStep(p);
       this.save(p, p.phase === 'done' ? 'ready' : 'analysing');
       return p.phase === 'done' && oneTimePassesDone(p);
     }
@@ -5274,6 +5293,30 @@ export class Stage4Analysis {
         `Stage 4: ${listed} converted books were looked up under the converter's title: looked up again under their own`,
       );
     addTime(p, 'converted lookups', performance.now() - t);
+  }
+
+  /**
+   * Takes the library's books whose record carries another library's analysis id into this one
+   * (MOVED_BOOKS_VERSION) and has the AI step decide again, from the stored answers: nothing is
+   * looked up or asked. A new-arrivals run's id stays: every re-decide takes those books already.
+   */
+  private movedBooksStep(p: Stage4Progress): void {
+    const t = performance.now();
+    const taken = this.db
+      .prepare(
+        `UPDATE stage4_books SET analysis_id = ?, updated_at = ?
+         WHERE library_id = ? AND analysis_id <> ? AND analysis_id NOT LIKE 'arrivals:%'`,
+      )
+      .run(p.analysisId, Date.now(), p.libraryId, p.analysisId).changes;
+    p.movedBooks = doneMovedBooks(taken);
+    if (taken) {
+      const ai = (p as { ai?: { rulesKey: string | null } }).ai;
+      if (ai) ai.rulesKey = null;
+      this.log(
+        `Stage 4: ${taken} books moved here from another library taken into this library's analysis: decided again`,
+      );
+    }
+    addTime(p, 'moved books', performance.now() - t);
   }
 
   /** Whether books listed to look up again are due a look (stage4/relook.ts). */

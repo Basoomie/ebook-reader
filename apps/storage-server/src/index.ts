@@ -38,6 +38,7 @@ import { OcrJobService } from './ocr/ocr-jobs';
 import { OcrStore } from './ocr/ocr-store';
 import { OcrSettingsStore } from './ocr/ocr-settings';
 import { PageService } from './pages/page-service';
+import { loopLagMs } from './cleanup/loop-lag';
 import { setPagesProgress } from './progress/sources/pages';
 import { OcrBulk } from './ocr/ocr-bulk';
 import { ReadAloudService } from './audio/read-aloud';
@@ -528,8 +529,11 @@ if (database.ok && config.calibre.dir) {
       cacheDir: config.calibre.cacheDir,
       calibreDir: () => (catalog.indexer.enabled ? (catalog.calibreDir ?? null) : null),
       uploads: uploadStore,
+      diskDir: config.calibre.diskDir,
       background: config.calibre.pagesBackground,
       pauseMs: config.calibre.pagesPauseMs,
+      pauseAtLagMs: config.calibre.pagesPauseAtLagMs,
+      lagMs: loopLagMs,
       log: (m) => console.log(m),
       logError: (m, err) => console.error(m, err),
     });

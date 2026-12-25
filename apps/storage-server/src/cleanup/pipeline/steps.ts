@@ -478,6 +478,20 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     checked: true,
   },
   {
+    id: 'one-time:moved-books',
+    name: 'Stage 4: books moved from another library, after a rules change',
+    fixes:
+      'A moved book kept the old library’s analysis id, so the new library’s re-decides left it out (371 in manga-library).',
+    files: ['stage4/analysis.ts', 'move/rekey.ts'],
+    oneTime: 'movedBooks',
+    daily: {
+      kind: 'in-step',
+      how: 'a move gives the book’s stage-4 record the new library’s analysis id (rekeyCleanupState), a move back the old one’s',
+    },
+    whole: 'MOVED_BOOKS_VERSION',
+    checked: true,
+  },
+  {
     id: 'gap:hand-pictures',
     name: 'Stage 3: picture books added by hand',
     fixes: 'A picture book added in Calibre is compared by its pages.',
@@ -542,6 +556,20 @@ export const PIPELINE_STEPS: PipelineStep[] = [
       how: 'stage 4 never adds a value another book holds, another volume’s or edition’s record, or one an applied change took off (proposals.ts: heldElsewhere, otherVolume, takenOff); the loop writes only a list proposed by the cli',
     },
     whole: 'cli cleanup data-repair <list.tsv> --propose',
+    checked: true,
+  },
+  {
+    id: 'cli:picture-labels',
+    name: 'cli cleanup picture-labels',
+    fixes:
+      'A picture book outside the manga library whose pages were looked at gets the format label found right (マンガ or 画像のみ), from a reviewed list; stage 5 writes it as its own change.',
+    files: ['stage5/checked-pictures.ts', 'stage5/hold.ts'],
+    cli: 'picture-labels',
+    daily: {
+      kind: 'in-step',
+      how: 'a manga a run adds from a manga folder gets マンガ by the three facts (stage5/arrival-manga.ts); any other picture book outside the manga library stays held, as before, until its pages are looked at and it is listed (no rule tells a comic from a novel’s scan), and opens in the picture reader either way',
+    },
+    whole: 'cli cleanup picture-labels <list>',
     checked: true,
   },
   {
