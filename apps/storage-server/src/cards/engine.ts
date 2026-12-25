@@ -2683,11 +2683,19 @@ export async function finishRun(
       .flatMap((c) => c.outside ?? c.glossary ?? [])
       .filter((t) => !removed.some((x) => sameTerm(x, t))),
   };
+  // A frozen card keeps its own action and caution: no line is written for it, and the steps
+  // after this one read the card as the reader kept it.
+  const own0 = new Map(frozen.map((c) => [c.id, c]));
+  const asKept = (c: Card): Card => ({
+    ...c,
+    action: own0.get(c.id)!.action,
+    caution: own0.get(c.id)!.caution,
+  });
   const acted = await addActions(
     dd,
     b,
     book,
-    bare,
+    bare.filter((c) => !own0.has(c.id)),
     run.facts,
     { writer: conf.writer, checker: conf.checker },
     at,
@@ -2695,12 +2703,14 @@ export async function finishRun(
     actions,
     refusals,
     progress,
+    bare.filter((c) => own0.has(c.id)).map(asKept),
   );
+  const written = new Map(acted.cards.map((c) => [c.id, c]));
   const done = await explainCards(
     dd,
     b,
     book,
-    acted.cards,
+    bare.map((c) => written.get(c.id) ?? asKept(c)),
     conf,
     { lookup, evidence },
     at,
@@ -2739,7 +2749,16 @@ export async function finishRun(
   const own = ownActed.cards;
   leftOut.push(...ownActed.leftOut);
   const cards = [
-    ...done.cards.map((c) => frozen.find((k) => k.id === c.id) ?? c),
+    // The one thing a frozen card may gain: evidence lines, when it has none (the reader's
+    // decision, 2026-12-25). Nothing it has is changed.
+    ...done.cards.map((c) => {
+      const k = own0.get(c.id);
+      return !k
+        ? c
+        : k.evidence?.length || !c.evidence?.length
+          ? k
+          : { ...k, evidence: c.evidence };
+    }),
     ...frozen.filter((c) => c.outside),
     ...own,
   ];

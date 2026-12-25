@@ -10,6 +10,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { EvidenceLookup } from '../src/cards/evidence';
+import type { TermLookup } from '../src/cards/terms';
 import type { CallInput, CallResult, ProviderClient } from '../src/ai/providers';
 import { AiRunner } from '../src/ai/runner';
 import type { BookScript } from '../src/audio/book-script';
@@ -1267,6 +1269,33 @@ describe('a run through the shared layer', () => {
     });
     const asked: string[][] = [];
     const looked: string[] = [];
+    const termLookup: TermLookup = {
+      pages: async (titles) => {
+        asked.push(titles);
+        return new Map(titles.map((t) => [t, t === 'Miasma' ? null : page(t)]));
+      },
+      search: async (t) => (t === 'sinus' ? ['Paranasal sinuses'] : []),
+      entry: async (t) => {
+        looked.push(t);
+        return null;
+      },
+    };
+    const evidenceLookup: EvidenceLookup = {
+      guidance: async (w) =>
+        w === 'snoring'
+          ? [
+              {
+                site: 'MedlinePlus',
+                kind: 'official health guidance',
+                title: 'Snoring',
+                year: '',
+                url: 'https://medlineplus.gov/snoring.html',
+                text: 'To reduce snoring: Do not sleep flat on your back. This may lower snoring in some adults.',
+              },
+            ]
+          : [],
+      reviews: async () => [],
+    };
     const run = await runCards(
       { runner, pump: pumpOf(runner), runId: 'r1' },
       INPUT,
@@ -1274,33 +1303,8 @@ describe('a run through the shared layer', () => {
       'ideas',
       { ...OPTIONS, rewriteRounds: 2, onlyChapters: [0] },
       () => {},
-      {
-        pages: async (titles) => {
-          asked.push(titles);
-          return new Map(titles.map((t) => [t, t === 'Miasma' ? null : page(t)]));
-        },
-        search: async (t) => (t === 'sinus' ? ['Paranasal sinuses'] : []),
-        entry: async (t) => {
-          looked.push(t);
-          return null;
-        },
-      },
-      {
-        guidance: async (w) =>
-          w === 'snoring'
-            ? [
-                {
-                  site: 'MedlinePlus',
-                  kind: 'official health guidance',
-                  title: 'Snoring',
-                  year: '',
-                  url: 'https://medlineplus.gov/snoring.html',
-                  text: 'To reduce snoring: Do not sleep flat on your back. This may lower snoring in some adults.',
-                },
-              ]
-            : [],
-        reviews: async () => [],
-      },
+      termLookup,
+      evidenceLookup,
     );
     // A made-up quote and a wrong step never reach the writer; the right step does.
     expect(run.report.apply).toEqual({ given: 3, quoted: 2, kept: 1 });
@@ -1365,6 +1369,35 @@ describe('a run through the shared layer', () => {
       "the sentence it rests on isn't in the source",
       'the evidence line failed the check: surer or less sure than its source',
     ]);
+    // A card the reader kept without a note gains the evidence it never had, and nothing else on
+    // it changes; evidence it has stays as it is.
+    const mine = [{ text: 'As the reader kept it.' }] as Card['evidence'];
+    const rerun = await finishRun(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      { ...CARD_SETUPS.ideas, factChecker: 'opus' },
+      'ideas',
+      {
+        ...run,
+        cards: run.cards.map((c) =>
+          c === idea ? { ...c, evidence: undefined } : c === answer ? { ...c, evidence: mine } : c,
+        ),
+      },
+      {
+        ...OPTIONS,
+        remarks: run.cards.map((c) => ({ front: c.front, back: c.back, kept: true, remark: '' })),
+      },
+      () => {},
+      {
+        ...termLookup,
+        // Not counted with the first run's lookups.
+        pages: async (titles) => new Map(titles.map((t) => [t, t === 'Miasma' ? null : page(t)])),
+        entry: async () => null,
+      },
+      evidenceLookup,
+    );
+    expect(rerun.cards.find((c) => c.id === idea.id)).toEqual(idea);
+    expect(rerun.cards.find((c) => c.id === answer.id)).toEqual({ ...answer, evidence: mine });
     // The term's own card says where its answer comes from; its answer names it, so no reverse.
     expect(own).toMatchObject({
       back: 'What a nasal cavity is, in plain words.',
