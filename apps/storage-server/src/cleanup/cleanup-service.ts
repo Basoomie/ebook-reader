@@ -1156,6 +1156,7 @@ export class CleanupService {
         db: opts.cleanup,
         main: opts.main,
         batches: this.batches,
+        queue: this.fetchQueue,
         writeWait: (lib) => this.bookmeterWriteWait(lib),
         log: this.log,
       },
