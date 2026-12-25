@@ -74,6 +74,7 @@ async function main() {
           stage4: { plan: async () => ({ batch: null, reason: 'rehearsal' }) },
           stage5: { plan: async () => ({ batch: null, reason: 'rehearsal' }) },
         },
+        queue: null,
         writeWait: () => 'rehearsal',
       },
       lib,

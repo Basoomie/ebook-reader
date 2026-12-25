@@ -202,8 +202,27 @@ describe('replaced books: the pass', () => {
   let ids: Record<string, number>;
   let uuids: Record<string, string>;
   let pass: InheritPass;
+  /** Google's pages by their request key: a page, or the state of a request not answered. */
+  let pages: Map<string, string>;
+  let asked: string[];
+  const googlePage = (title: string, author: string) =>
+    `<title>${title} - ${author} - Google ブックス</title><table id="metadata_content_table"><tr><td class="metadata_label">著者</td><td class="metadata_value"><span>${author}</span></td></tr></table>`;
+  const queue = {
+    enqueue: (spec: { key: string }) => {
+      if (!asked.includes(spec.key)) asked.push(spec.key);
+      return { id: asked.indexOf(spec.key) + 1, state: 'queued' };
+    },
+    requestState: (id: number) => {
+      const a = pages.get(asked[id - 1]);
+      return a === undefined ? 'queued' : a === 'failed' ? 'failed' : 'done';
+    },
+    readAnswer: (id: number) => Buffer.from(pages.get(asked[id - 1]) ?? ''),
+    requeue: (id: number) => void pages.delete(asked[id - 1]),
+  };
 
   beforeEach(async () => {
+    pages = new Map();
+    asked = [];
     const made = await makeCleanupEnv({ leaseSeconds: 3600 });
     env = made.env;
     addStage2Tables(env.lib);
@@ -339,6 +358,7 @@ describe('replaced books: the pass', () => {
         db,
         main: env.db,
         batches: env.service.batches,
+        queue,
         writeWait: () => (env.service.batches.open() ? 'A batch is being applied' : null),
       },
       lib,
@@ -545,10 +565,14 @@ describe('replaced books: the pass', () => {
         epub: makeMetaEpub({ title, creators: [{ name: '作者', role: 'aut' }] }),
         ...extra,
       });
-    const { rating, ...oldBook } = old as { rating?: number };
+    const { rating, google, ...oldBook } = old as { rating?: number; google?: string };
     const o = await add('ハンドレッド12', oldBook);
     const k = await add('ハンドレッド12', kept);
     const meta = new Database(path.join(env.lib.dir, 'metadata.db'));
+    if (google)
+      meta
+        .prepare("INSERT INTO identifiers (book, type, val) VALUES (?, 'google', ?)")
+        .run(o, google);
     if (rating) {
       meta.prepare('INSERT OR IGNORE INTO ratings (rating) VALUES (?)').run(rating);
       meta
@@ -619,6 +643,68 @@ describe('replaced books: the pass', () => {
     tags: ['SF', 'アニメ化', 'ライトノベル'],
     rating: 8,
   };
+
+  const google = (id: number) => {
+    const db = new Database(path.join(env.lib.dir, 'metadata.db'), { readonly: true });
+    try {
+      return (
+        db.prepare("SELECT val FROM identifiers WHERE book = ? AND type = 'google'").get(id) as
+          | { val: string }
+          | undefined
+      )?.val;
+    } finally {
+      db.close();
+    }
+  };
+
+  it('a Google id is given only from a page that is the volume; the rest never waits for it', async () => {
+    const right = await replace({ google: 'rightRight1' }, {});
+    const wrong = await replace({ google: 'wrongWrong1' }, {});
+    const late = await replace({ google: 'lateLateLat1', rating: 8 }, {});
+    pages.set('id:rightRight1', googlePage('ハンドレッド12', '作者'));
+    pages.set('id:wrongWrong1', googlePage('ハンドレッド7', '作者'));
+    pass.setMode('on');
+    const w = worker();
+    await drain(w);
+    await env.index();
+    expect([google(right.kept), google(wrong.kept), google(late.kept)]).toEqual([
+      'rightRight1',
+      undefined,
+      undefined,
+    ]);
+    // The late one's other values were written; a run asks nothing of it.
+    expect(dated(late.kept).rating).toBe(8);
+    expect(await pass.forRun(7)).toBeNull();
+    expect(pass.state().progress.google).toHaveLength(1);
+    expect(pass.state().progress.googleHeld).toEqual({ 'its title is another volume': 1 });
+
+    // Its page could not be read once, is asked again, then answers: the id is given by itself.
+    pages.set('id:lateLateLat1', 'failed');
+    await drain(w);
+    expect(pass.state().progress.google).toMatchObject([{ tries: 1 }]);
+    pages.set('id:lateLateLat1', googlePage('ハンドレッド12', '作者'));
+    await drain(w);
+    expect(google(late.kept)).toBe('lateLateLat1');
+    expect(pass.state().progress.google).toEqual([]);
+    expect(google(wrong.kept)).toBeUndefined();
+  });
+
+  it('a Google id waiting for its page is dropped once the copy has one of its own', async () => {
+    const b = await replace({ google: 'lateLateLat1' }, {});
+    pass.setMode('on');
+    const w = worker();
+    await drain(w);
+    const meta = new Database(path.join(env.lib.dir, 'metadata.db'));
+    meta
+      .prepare("INSERT INTO identifiers (book, type, val) VALUES (?, 'google', 'ownOwnOwn12')")
+      .run(b.kept);
+    meta.close();
+    await env.index();
+    pages.set('id:lateLateLat1', googlePage('ハンドレッド12', '作者'));
+    await drain(w);
+    expect(google(b.kept)).toBe('ownOwnOwn12');
+    expect(pass.state().progress.google).toEqual([]);
+  });
 
   it('rules 2: the kept copy gets the date, the rating and the tags it lacks; Undo takes them off', async () => {
     const b = await replace(OLD12, { tags: ['SF', 'バトル・アクション'] });

@@ -39,6 +39,11 @@ import { stage5LabelKinds } from '../stage5/hold';
 import { FORMAT_TAGS, isRemovedTag } from '../stage5/vocab';
 import { EN_FORMAT_LABELS } from '../stage5/en/labels';
 import { ruleCodeOf } from '../lang/scope';
+import { isbnDigits } from '../shared-ids/rules';
+import { lookupRequest } from '../shared-ids/records';
+import type { FetchQueue } from '../stage4/queue';
+import { absorbOpenbd, openbdRecord, openbdRequest } from '../wrong-volume/openbd';
+import { judgeGoogle, readGooglePage, type GoogleBook } from './google';
 
 export const INHERIT_ANALYSIS = 'inherit';
 const SOURCE = 'inherit';
@@ -51,6 +56,15 @@ const AGAIN_FIELDS: ReadonlySet<InheritField> = new Set(['pubdate', 'rating', 't
  * took 140-290 ms on the PC, too long for one slice of the server's thread).
  */
 const AGAIN_STEP = 25;
+/** The Google pages and openBD records asked: behind the daily arrivals' own requests. */
+const GOOGLE_PRIORITY = -3;
+/** A page nobody could read is asked this many times, then its id is left out. */
+const GOOGLE_TRIES = 3;
+const GOOGLE_RETRY_MS = 30 * 60_000;
+/** Old Google ids judged in one step (each reads one saved page). */
+const GOOGLE_STEP = 10;
+/** A write the reader's copy of Calibre has not shown by then no longer holds an id back. */
+const GOOGLE_INDEX_WAIT_MS = 24 * 3600_000;
 
 export type InheritMode = 'off' | 'analyse' | 'on';
 
@@ -62,6 +76,8 @@ export interface InheritDeps {
     stage4: Pick<Stage2Batches, 'plan'>;
     stage5: Pick<Stage2Batches, 'plan'>;
   };
+  /** The fetch queue, for the Google page of an id taken over (null: no such id is given). */
+  queue: Pick<FetchQueue, 'enqueue' | 'readAnswer' | 'requeue' | 'requestState'> | null;
   /** Why the pass's write must wait now (another write, the safety checks), or null. */
   writeWait: (libraryId: string) => string | null;
   log?: (msg: string) => void;
@@ -76,7 +92,22 @@ export interface InheritPair {
   run: number | null;
 }
 
+/** An old record's Google id whose page (or its ISBN's record) is not read yet. */
+interface GooglePending {
+  kept: string;
+  google: string;
+  fromUuid: string;
+  fromCalibreId: number;
+  run: number | null;
+  request: number;
+  tries: number;
+}
+
 interface Progress {
+  /** Old Google ids waiting for their page: given later, by themselves, once proven. */
+  google?: GooglePending[];
+  /** Old Google ids not given: how many, by why. */
+  googleHeld?: Record<string, number>;
   /** The pass's write: when its first batch was planned and how many were written then. */
   write?: { startedAt: number; writtenAtStart: number };
   waiting?: string | null;
@@ -114,6 +145,8 @@ export interface InheritEvidence {
   from?: number[];
   /** Found by the look again under newer rules (the replacement itself is older). */
   again?: boolean;
+  /** A Google id among the ids: what proved it is this book's volume. */
+  google?: 'isbn' | 'title';
 }
 
 /** The new arrivals run's line while this pass writes its batch (the run waits for the batch). */
@@ -204,7 +237,7 @@ export class InheritPass {
   private values(
     uuid: string,
     removed: boolean,
-  ): { values: InheritValues; title: string; calibreId: number } | null {
+  ): { values: InheritValues; title: string; authors: string[]; calibreId: number } | null {
     const src = this.deps.main
       .prepare(
         `SELECT book_id, calibre_id FROM book_sources
@@ -218,6 +251,7 @@ export class InheritPass {
     const series = v.series as { name: string | null; index: number | null };
     return {
       title: v.title,
+      authors: (v.authors as string[]) ?? [],
       calibreId: src.calibre_id,
       values: {
         series: { name: series.name ?? null, index: series.index ?? null },
@@ -353,6 +387,8 @@ export class InheritPass {
     );
     let changes = 0;
     let looked = 0;
+    const progress = this.state().progress;
+    let asked = false;
     this.db.transaction(() => {
       for (const keptUuid of [...new Set(pairs.map((p) => p.keptUuid))]) {
         const all = this.pairsOfKept(keptUuid);
@@ -366,7 +402,7 @@ export class InheritPass {
         const olds = all.map((pair) => ({ pair, old: this.values(pair.removedUuid, true) }));
         const known = olds.filter((o) => o.old !== null) as {
           pair: InheritPair;
-          old: { values: InheritValues; title: string; calibreId: number };
+          old: { values: InheritValues; title: string; authors: string[]; calibreId: number };
         }[];
         const rec = (p: InheritPair, state: string, fields: string[]) => {
           // A look again adds to the first look's record, never takes from it.
@@ -406,6 +442,46 @@ export class InheritPass {
           yours,
           this.tagRules(keptUuid, kept.values.tags, formats),
         ).filter((c) => !again || AGAIN_FIELDS.has(c.field));
+        // An old Google id is given only once its own page proves it (google.ts).
+        const idsAt = list.findIndex((c) => c.field === 'identifiers');
+        let proof: 'isbn' | 'title' | null = null;
+        if (idsAt >= 0 && !('google' in kept.values.identifiers)) {
+          const ids = list[idsAt].value as Record<string, string>;
+          if (ids.google) {
+            const series = list.find((c) => c.field === 'series' && !c.conflict)?.value as
+              | InheritValues['series']
+              | undefined;
+            const from = known.find((k) => k.old.values.identifiers.google === ids.google)!.pair;
+            const j = this.judge(ids.google, {
+              title: kept.title,
+              authors: kept.authors,
+              series: series ?? kept.values.series,
+              isbn: ids.isbn ?? null,
+            });
+            if ('request' in j) {
+              progress.google = [
+                ...(progress.google ?? []).filter((g) => g.kept !== keptUuid),
+                {
+                  kept: keptUuid,
+                  google: ids.google,
+                  fromUuid: from.removedUuid,
+                  fromCalibreId: from.removedId,
+                  run: from.run,
+                  request: j.request,
+                  tries: 0,
+                },
+              ];
+            } else if (j.proven) proof = j.by;
+            else this.held(progress, j.why);
+            asked = true;
+            if (!proof) {
+              const { google: _left, ...rest } = ids;
+              if (Object.keys(rest).length === Object.keys(kept.values.identifiers).length)
+                list.splice(idsAt, 1);
+              else list[idsAt] = { ...list[idsAt], value: rest };
+            }
+          }
+        }
         for (const c of list) {
           const src = c.from === null ? known[0].pair : known[c.from].pair;
           const prov = c.from === null ? null : this.provenance(src.removedUuid, c.field);
@@ -420,6 +496,7 @@ export class InheritPass {
             ...(known.length > 1 ? { from: known.map((k) => k.pair.removedId) } : {}),
             ...(prov?.unconfirmed ? { unconfirmed: true } : {}),
             ...(again ? { again: true } : {}),
+            ...(c.field === 'identifiers' && proof ? { google: proof } : {}),
           };
           insert.run(
             c.stage,
@@ -444,8 +521,173 @@ export class InheritPass {
             list.map((c) => c.field),
           );
       }
+      if (asked) this.saveProgress(progress, now);
     })();
     return { pairs: looked, changes };
+  }
+
+  private held(p: Progress, why: string): void {
+    p.googleHeld = { ...p.googleHeld, [why]: (p.googleHeld?.[why] ?? 0) + 1 };
+  }
+
+  /** Whether an old Google id is the kept copy's own volume, or the request its answer waits on. */
+  private judge(
+    google: string,
+    book: Omit<GoogleBook, 'isbnRecord'>,
+  ): { proven: true; by: 'isbn' | 'title' } | { proven: false; why: string } | { request: number } {
+    const queue = this.deps.queue;
+    const spec = lookupRequest('google', google, GOOGLE_PRIORITY);
+    if (!queue || !spec) return { proven: false, why: 'its page can’t be asked' };
+    const { id } = queue.enqueue(spec, null);
+    const state = queue.requestState(id);
+    if (state === 'gone') return { proven: false, why: 'Google has no page of it' };
+    if (state !== 'done') return { request: id };
+    const body = queue.readAnswer(id);
+    const page = body ? readGooglePage(body) : null;
+    if (!page) return { proven: false, why: 'its page can’t be read' };
+    const isbn = book.isbn ? isbnDigits(book.isbn) : '';
+    const read = () => (isbn ? openbdRecord(this.db, isbn) : null);
+    let v = judgeGoogle(page, { ...book, isbnRecord: read() });
+    if (v.proven || !v.wait) return v;
+    const q = queue.enqueue(openbdRequest([isbn], GOOGLE_PRIORITY), null);
+    if (queue.requestState(q.id) !== 'done') return { request: q.id };
+    if (!absorbOpenbd(this.db, this.deps.queue as FetchQueue, q.id))
+      return { proven: false, why: 'openBD’s record of the ISBN can’t be read' };
+    v = judgeGoogle(page, { ...book, isbnRecord: read() });
+    return v;
+  }
+
+  /**
+   * The old Google ids whose page was not read when the replacement was looked at: each one
+   * answered since is given by itself when proven, else left out. Never waited for: neither a
+   * run nor the pass's other values depend on it. Returns whether something was settled.
+   */
+  private googleStep(now: number): boolean {
+    const queue = this.deps.queue;
+    const p = this.state().progress;
+    if (!queue || !p.google?.length) return false;
+    const mine = this.db.prepare(
+      `SELECT state, new_json, updated_at FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers'
+         AND source = '${SOURCE}' AND analysis_id = '${INHERIT_ANALYSIS}'`,
+    );
+    const openIds = this.db.prepare(
+      `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
+       WHERE library_id = ? AND calibre_uuid = ? AND field = 'identifiers'
+         AND class = 'auto' AND state IN ('proposed', 'queued') LIMIT 1`,
+    );
+    const stay: GooglePending[] = [];
+    let settled = 0;
+    let moved = false;
+    let given = 0;
+    this.db.transaction(() => {
+      for (const g of p.google!) {
+        if (settled >= GOOGLE_STEP) {
+          stay.push(g);
+          continue;
+        }
+        const state = queue.requestState(g.request);
+        if (state === 'failed') {
+          if (g.tries + 1 >= GOOGLE_TRIES) {
+            this.held(p, 'its page can’t be read');
+            settled++;
+            continue;
+          }
+          queue.requeue(g.request, GOOGLE_PRIORITY, now, now + GOOGLE_RETRY_MS);
+          stay.push({ ...g, tries: g.tries + 1 });
+          moved = true;
+          continue;
+        }
+        // Another change of the copy's ids is open: this one adds to what that leaves.
+        if (
+          (state !== null && state !== 'done' && state !== 'gone') ||
+          openIds.get(this.libraryId, g.kept)
+        ) {
+          stay.push(g);
+          continue;
+        }
+        const kept = bookOfUuid(this.deps.main, this.libraryId, g.kept)
+          ? this.values(g.kept, false)
+          : null;
+        const before = mine.all(this.libraryId, g.kept) as {
+          state: string;
+          new_json: string;
+          updated_at: number;
+        }[];
+        const has = (json: string) => JSON.parse(json) as Record<string, string>;
+        if (
+          !kept ||
+          'google' in kept.values.identifiers ||
+          before.some((b) => has(b.new_json).google === g.google) ||
+          yoursOf(this.db, this.libraryId, g.kept).some((y) => y.field === 'identifiers')
+        ) {
+          settled++;
+          continue;
+        }
+        // The pass's own first write must be in the reader's copy, or this one's base is older.
+        if (
+          before.some(
+            (b) =>
+              b.state === 'applied' &&
+              now - b.updated_at < GOOGLE_INDEX_WAIT_MS &&
+              Object.keys(has(b.new_json)).some((t) => !(t in kept.values.identifiers)),
+          )
+        ) {
+          stay.push(g);
+          continue;
+        }
+        const j = this.judge(g.google, {
+          title: kept.title,
+          authors: kept.authors,
+          series: kept.values.series,
+          isbn: kept.values.identifiers.isbn ?? null,
+        });
+        if ('request' in j) {
+          if (j.request !== g.request) moved = true;
+          stay.push({ ...g, request: j.request, tries: j.request === g.request ? g.tries : 0 });
+          continue;
+        }
+        settled++;
+        if (!j.proven) {
+          this.held(p, j.why);
+          continue;
+        }
+        const ev: InheritEvidence = {
+          title: kept.title,
+          inherit: {
+            fromUuid: g.fromUuid,
+            fromCalibreId: g.fromCalibreId,
+            run: g.run,
+            provenance: 'merged',
+          },
+          google: j.by,
+        };
+        this.db
+          .prepare(
+            `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json,
+               new_json, source, evidence_json, class, state, analysis_id, created_at, updated_at)
+             VALUES (4, ?, ?, ?, 'identifiers', ?, ?, '${SOURCE}', ?, 'auto', 'proposed',
+               '${INHERIT_ANALYSIS}', ?, ?)`,
+          )
+          .run(
+            this.libraryId,
+            kept.calibreId,
+            g.kept,
+            JSON.stringify(kept.values.identifiers),
+            JSON.stringify({ ...kept.values.identifiers, google: g.google }),
+            JSON.stringify(ev),
+            now,
+            now,
+          );
+        given++;
+      }
+      if (settled || moved) {
+        p.google = stay;
+        this.saveProgress(p, now);
+      }
+    })();
+    if (given) this.deps.log?.(`Replaced books: ${given} Google ids proven and proposed`);
+    return settled > 0;
   }
 
   /**
@@ -634,6 +876,7 @@ export class InheritPass {
     this.regroup(now);
     if (this.lookAgain(now)) return 'more';
     if (this.scanNew(null, now)) return 'more';
+    if (this.googleStep(now)) return 'more';
     if (mode !== 'on') return 'idle';
     this.closeAnswered(now);
     if (this.open() === 0) return 'idle';

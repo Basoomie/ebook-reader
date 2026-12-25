@@ -146,7 +146,7 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     id: 'inherit',
     name: 'Replaced books',
     fixes: 'A new copy kept over a library book gets the values the old record had.',
-    files: ['inherit/pass.ts', 'inherit/rules.ts'],
+    files: ['inherit/pass.ts', 'inherit/rules.ts', 'inherit/google.ts'],
     loop: 'runInherit',
     daily: { kind: 'run-phase', phases: ['inherit'] },
     whole: null,
