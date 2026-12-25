@@ -12,6 +12,62 @@ export interface Correction {
   value: string[] | boolean | { name: string; position: number | null; label: string | null }[];
 }
 
+/**
+ * Corrections of recordings no store lists, keyed by the torrent folder or file (as the English
+ * list): the drama CDs and the voice drama of daily run 58 (2026-12-24).
+ */
+export interface TorrentCorrection {
+  ref: string;
+  torrent: string;
+  field: 'title' | 'authors' | 'narrators' | 'series';
+  value: string | string[] | { name: string; position: number | null; label: string | null }[];
+}
+
+const OREGAIRU = '_from-library/やはり俺の青春ラブコメはまちがっている/ドラマCD/';
+const OREGAIRU_DRAMA = [
+  { name: 'やはり俺の青春ラブコメはまちがっている。 ドラマCD', position: null, label: null },
+  { name: 'やはり俺の青春ラブコメはまちがっている。', position: null, label: null },
+];
+
+export const TORRENT_CORRECTIONS: readonly TorrentCorrection[] = [
+  // Its title and series were read from the folder and are right; its garbled tags are decoded
+  // now, which asks the models again: these stay whatever they answer.
+  ...(
+    [
+      [
+        'title',
+        'やはり俺の青春ラブコメはまちがっている。3 ドラマCD「たとえばこんなバースデーソング」',
+      ],
+      ['series', OREGAIRU_DRAMA],
+    ] as const
+  ).map(([field, value]) => ({
+    ref: 'run58-5173',
+    torrent: `${OREGAIRU}(一般小説) やはり俺の青春ラブコメはまちがっている。 第03巻 限定特装版特典 ドラマCD 「たとえばこんなバースデーソング」`,
+    field,
+    value,
+  })),
+  // The file's folder spells the series 間違っている; every volume is まちがっている。
+  ...(
+    [
+      ['title', 'やはり俺の青春ラブコメはまちがっている。 比企谷小町の計略'],
+      ['series', OREGAIRU_DRAMA],
+    ] as const
+  ).map(([field, value]) => ({
+    ref: 'run58-5174',
+    torrent: `${OREGAIRU}[MP3][121229(C83)] やはり俺の青春ラブコメは間違っている。 イベント限定スペシャルドラマCD 「比企谷小町の計略」`,
+    field,
+    value,
+  })),
+  // The novel's author (富士見ファンタジア文庫, ISBN 9784040748788); the tag names the channel.
+  {
+    ref: 'run58-5176',
+    torrent:
+      '_from-library/週に一度クラスメイトを買う話 ～ふたりの時間、言い訳の五千円～/『週に一度クラスメイトを買う話』限定ボイスドラマ① - KADOKAWAオフィシャルチャンネル.mp3',
+    field: 'authors',
+    value: ['羽田宇佐'],
+  },
+];
+
 /** Approved by the user, 2026-11-20 (evidence in decisions.md, "WP21d follow-up"). */
 const MARK_BOOK = ['audiobookjp:90310', 'audiobookjp:132097', 'audiobookjp:109881'];
 const ANIMA = [

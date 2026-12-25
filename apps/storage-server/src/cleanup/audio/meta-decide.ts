@@ -21,6 +21,8 @@
 import { answerOf, combineE, combineUpgrade, type UpgradeDesign } from '../ai-decide/combine';
 import type { FieldDecision, RulesValue } from '../ai-decide/types';
 import type { MetaEvidence, RecordBrief } from './meta-evidence';
+import { isUnreadable } from './mojibake';
+import { personKey } from './meta-names';
 import { META_FIELDS, seriesKey, titleKey } from './meta-prompt';
 import {
   isImprintSeries,
@@ -67,6 +69,45 @@ export interface SameBookUnit {
   user?: boolean;
   /** Its series is a models' guess kept for a printed volume number (the twin's still replaces it). */
   volumeGuess?: boolean;
+  /** No store record was found for it (never an AI book or a radio clip). */
+  noRecord?: boolean;
+  /** Its authors are confirmed by its store record. */
+  sureAuthors?: boolean;
+  /** Its authors are the user's own. */
+  userAuthors?: boolean;
+}
+
+const seriesBase = (name: string) => titleKey(name.replace(/\s*ドラマ\s*CD\s*$/iu, ''));
+
+/**
+ * The author of a recording no store lists and whose names and tags give none (a drama CD that
+ * came with a volume): the author every confirmed recording of its series has, when there are at
+ * least two of them (run 58, 2026-12-24: 俺ガイル's drama CDs were filed under _Unknown beside 20
+ * volumes by 渡航). Nobody common to all of them = still unknown.
+ */
+export function seriesAuthors(units: SameBookUnit[]): Map<string, string[]> {
+  const bySeries = new Map<string, string[][]>();
+  for (const u of units) {
+    if (!u.sureAuthors || !u.authors.length) continue;
+    for (const k of new Set((u.series ?? []).map((s) => seriesBase(s.name))))
+      if (k) bySeries.set(k, [...(bySeries.get(k) ?? []), u.authors]);
+  }
+  const out = new Map<string, string[]>();
+  for (const u of units) {
+    if (!u.noRecord || u.userAuthors || u.authors.length) continue;
+    for (const s of u.series ?? []) {
+      const lists = bySeries.get(seriesBase(s.name)) ?? [];
+      if (lists.length < 2) continue;
+      const common = lists[0].filter((a) =>
+        lists.every((l) => l.some((b) => personKey(b) === personKey(a))),
+      );
+      if (common.length) {
+        out.set(u.key, common);
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -189,6 +230,13 @@ export function needsUpgrade(out: UnitOutcome, design: 'F' | 'J'): boolean {
     if (!d || d.source === 'user') return false;
     return d.flagged || (design === 'J' && d.source === 'both_models');
   });
+}
+
+/** Text of a value (a title, a list of names, series) that can't be read. */
+function garbled(v: unknown): boolean {
+  if (typeof v === 'string') return isUnreadable(v);
+  if (Array.isArray(v)) return v.some(garbled);
+  return !!v && typeof v === 'object' && Object.values(v).some(garbled);
 }
 
 const rulesOut = <V>(r: RulesValue<V> | null) => (r ? { value: r.value, auto: r.auto } : null);
@@ -326,11 +374,19 @@ export function decideUnit(
     clean: (v: V | undefined) => V | undefined = (v) => v,
   ) => {
     const f = META_FIELDS[name] as unknown as Parameters<typeof combineE<V>>[0];
-    const r = rules[name] as unknown as RulesValue<V>;
-    const p = clean(ans<V>(META_FIELDS[name], answers.primary));
-    const s = clean(ans<V>(META_FIELDS[name], answers.secondary));
-    const sp = strong ? clean(ans<V>(META_FIELDS[name], strong.primary)) : undefined;
-    const ss = strong ? clean(ans<V>(META_FIELDS[name], strong.secondary)) : undefined;
+    const given = rules[name] as unknown as RulesValue<V>;
+    // Garbled text is never a value, whoever gives it (run 58: an author folder of it).
+    const r: RulesValue<V> = garbled(given.value)
+      ? { value: null, auto: false, reason: 'Garbled text (wrong encoding)' }
+      : given;
+    const read = (a: Answer) => {
+      const v = clean(ans<V>(META_FIELDS[name], a));
+      return garbled(v) ? undefined : v;
+    };
+    const p = read(answers.primary);
+    const s = read(answers.secondary);
+    const sp = strong ? read(strong.primary) : undefined;
+    const ss = strong ? read(strong.secondary) : undefined;
     fields[name] = {
       decision: combine(f, r, p, s, sp, ss) as FieldDecision,
       rules: rulesOut(r),

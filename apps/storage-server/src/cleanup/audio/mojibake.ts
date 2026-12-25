@@ -45,6 +45,48 @@ export function decodeMojibake(name: string): string | null {
   return JAPANESE.test(text) ? text : null;
 }
 
+/** Control characters (C0 but tab and line ends, DEL, C1) and U+FFFD: never in a real name. */
+// eslint-disable-next-line no-control-regex
+const UNREADABLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufffd]/;
+
+/** True for text that can't be a name or a title: it is never written (daily run 58, 2026-12-24). */
+export function isUnreadable(text: string): boolean {
+  return UNREADABLE.test(text);
+}
+
+/**
+ * A file tag whose Shift-JIS bytes were read as Latin-1: an ID3 tag that says Latin-1 and holds
+ * CP932, which ffprobe shows byte for byte ("\x8br\x96{\x81F\x93n \x8dq" = 脚本：渡 航; run 58).
+ * Accepted only when every character is one byte, one of them is a C1 control (Shift-JIS lead
+ * bytes; real Latin-1 text has none, so "Galápagos" is left alone), and the bytes decode to
+ * Japanese. A tag cut in the middle of a character (ID3v1's 30 bytes) loses that character.
+ */
+export function decodeLatin1ShiftJis(text: string): string | null {
+  if (!/[\u0080-\u009f]/.test(text)) return null;
+  const bytes = [...text].map((c) => c.codePointAt(0)!);
+  if (bytes.some((b) => b > 0xff)) return null;
+  for (const cut of [bytes, bytes.slice(0, -1)]) {
+    try {
+      const out = sjis().decode(Uint8Array.from(cut));
+      if (JAPANESE.test(out) && !isUnreadable(out)) return out;
+    } catch {
+      // Not whole Shift-JIS characters.
+    }
+  }
+  return null;
+}
+
+/** File tags with the garbled ones decoded; one that stays unreadable is left out. */
+export function readableTags(tags: Record<string, string> | null): Record<string, string> | null {
+  if (!tags) return null;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(tags)) {
+    const text = decodeLatin1ShiftJis(v) ?? v;
+    if (!isUnreadable(text)) out[k] = text;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 /** A root-relative path with every mojibake segment decoded, or null when none is. */
 export function decodePath(rel: string): string | null {
   let changed = false;
