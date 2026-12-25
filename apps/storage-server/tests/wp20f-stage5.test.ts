@@ -19,7 +19,7 @@ import { Worker } from '../../cleanup-apply/src/worker';
 import { AnthropicProvider, OpenAiProvider, type ProviderClient } from '../src/ai/providers';
 import { cleanupRunner, makeAiCore } from './helpers/ai-env';
 import type { Provider } from '../src/ai/types';
-import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
+import { CLEANUP_MIGRATIONS, initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { attachMarks, recordMarks } from '../src/cleanup/marks';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { isProcessed } from '../src/cleanup/stage2-rules';
@@ -143,6 +143,33 @@ describe('the vocabulary and the answers', () => {
       opening_text: '本文の冒頭',
     });
     expect(plainText('<p>一行目</p><p>二&amp;行目</p>')).toBe('一行目\n二&行目');
+  });
+});
+
+describe("the tags-found bar moves with rules 11 (the user's 68)", () => {
+  const run = (gate: unknown) => {
+    const db = new Database(':memory:');
+    db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL)');
+    db.prepare('INSERT INTO settings VALUES (?, ?)').run('gate', JSON.stringify(gate));
+    db.exec(CLEANUP_MIGRATIONS.find((m) => m.version === 83)!.sql);
+    const v = db.prepare("SELECT value_json v FROM settings WHERE key = 'gate'").get() as {
+      v: string;
+    };
+    db.close();
+    return JSON.parse(v.v) as unknown;
+  };
+  it('a bar at the old 70 becomes 68; nothing else changes', () => {
+    const gate = {
+      defaultPercent: 95,
+      stage5: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 70 },
+      stage5En: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 70 },
+    };
+    expect(run(gate)).toEqual({ ...gate, stage5: { ...gate.stage5, tagsFound: 68 } });
+  });
+  it("a bar the user set otherwise stays, and a gate without the stage's bars", () => {
+    const own = { stage5: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 75 } };
+    expect(run(own)).toEqual(own);
+    expect(run({ defaultPercent: 95 })).toEqual({ defaultPercent: 95 });
   });
 });
 
