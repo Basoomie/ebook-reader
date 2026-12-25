@@ -96,6 +96,21 @@ export function planWorth(
   return plan;
 }
 
+/** The cards about to be dropped as repeats, each beside the card said to teach the same. */
+export function repeatPairs(
+  plan: WorthPlan,
+  cards: Card[],
+  verdicts: Map<string, WorthVerdict>,
+  standing: Card[],
+): { id: string; card: Card; other: Card }[] {
+  const all = new Map([...standing, ...cards].map((c) => [c.id, c]));
+  return [...plan.repeats].map((id) => ({
+    id,
+    card: all.get(id)!,
+    other: all.get(verdicts.get(id)!.same_as)!,
+  }));
+}
+
 /** The cards written in place of a card, and in place of those. */
 function writtenFor(id: string, rewrites: Rewrite[]): Set<string> {
   const out = new Set<string>();

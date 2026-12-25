@@ -10,6 +10,7 @@ import type {
   ActionCheckEvidence,
   ActionLine,
   ActionVerdict,
+  DroppedCard,
   FinishedCard,
   OpenQuestion,
   SubjectsAnswer,
@@ -37,6 +38,12 @@ export function sizeFaults(c: Pick<Card, 'back' | 'context'>): string[] {
 export const asFinished = (cards: Card[]): FinishedCard[] =>
   cards.map(({ id, front, back, context }) => ({ id, front, back, context }));
 
+/** The cards of a chapter the worth check threw out, for the steps that write more. */
+export const droppedCards = (out: LeftOut[], chapter: number): DroppedCard[] =>
+  out
+    .filter((l) => l.step === 'worth' && l.chapter === chapter)
+    .map((l) => ({ front: l.text, back: l.back ?? '', why: l.why }));
+
 /** The central facts of the chapter no card rests on. */
 export function openFacts(facts: Fact[], cards: Card[]): Fact[] {
   const used = new Set(cards.flatMap((c) => c.cites));
@@ -63,6 +70,12 @@ export interface ActionReport {
   kept: number;
 }
 
+/** A refused action line, by its card. */
+export interface DroppedLine {
+  id: string;
+  left: LeftOut;
+}
+
 /** The program's own check of the action lines: a card and facts that exist, nothing the passages lack. */
 export function checkActions(
   title: string,
@@ -71,7 +84,7 @@ export function checkActions(
   cards: Card[],
   facts: Fact[],
   o: CardOptions,
-): { lines: ActionLine[]; evidence: ActionCheckEvidence['cards']; dropped: LeftOut[] } {
+): { lines: ActionLine[]; evidence: ActionCheckEvidence['cards']; dropped: DroppedLine[] } {
   const byId = new Map(cards.map((c) => [c.id, c]));
   const fact = new Map(facts.map((f) => [f.id, f]));
   const out: ReturnType<typeof checkActions> = { lines: [], evidence: [], dropped: [] };
@@ -88,12 +101,22 @@ export function checkActions(
         ? `the action says what its passages don't: ${missing.join(', ')}`
         : '';
     if (why) {
-      out.dropped.push({ step: 'action', why, text: c.front, back: l.action, chapter: c.chapter });
+      out.dropped.push({
+        id: l.id,
+        left: { step: 'action', why, text: c.front, back: l.action, chapter: c.chapter },
+      });
       continue;
     }
     seen.add(l.id);
     out.lines.push({ ...l, cites: cited.map((f) => f.id) });
-    out.evidence.push({ id: l.id, front: c.front, back: c.back, action: l.action, passages });
+    out.evidence.push({
+      id: l.id,
+      front: c.front,
+      back: c.back,
+      context: c.context,
+      action: l.action,
+      passages,
+    });
   }
   return out;
 }
@@ -103,9 +126,9 @@ export function withActions(
   cards: Card[],
   lines: ActionLine[],
   verdicts: Map<string, ActionVerdict>,
-): { cards: Card[]; dropped: LeftOut[]; kept: number } {
+): { cards: Card[]; dropped: DroppedLine[]; kept: number } {
   const good = new Map<string, ActionLine>();
-  const dropped: LeftOut[] = [];
+  const dropped: DroppedLine[] = [];
   const byId = new Map(cards.map((c) => [c.id, c]));
   for (const l of lines) {
     const v = verdicts.get(l.id);
@@ -114,7 +137,8 @@ export function withActions(
       : [
           v.wrong,
           v.clash,
-          v.serves ? '' : "it doesn't serve the card's question",
+          // A danger the card's steps leave out belongs on it whatever its question asks.
+          v.serves || l.warns ? '' : "it doesn't serve the card's question",
           v.doable ? '' : "a reader couldn't do it with this line alone",
         ]
           .filter(Boolean)
@@ -123,11 +147,14 @@ export function withActions(
     if (!why) good.set(l.id, l);
     else
       dropped.push({
-        step: 'action',
-        why: `the action failed the check: ${why}`,
-        text: c.front,
-        back: l.action,
-        chapter: c.chapter,
+        id: l.id,
+        left: {
+          step: 'action',
+          why: `the action failed the check: ${why}`,
+          text: c.front,
+          back: l.action,
+          chapter: c.chapter,
+        },
       });
   }
   return {

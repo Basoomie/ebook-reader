@@ -5,8 +5,8 @@
  * rests on a sentence the program finds in the source, and a second model checks it.
  */
 import { evidenceForm } from '../ai/evidence-check';
-import { notInSource } from './pipeline';
-import type { EvidenceEvidence, EvidenceLine, FoundTopic } from './specs';
+import { numbersNotIn } from './pipeline';
+import type { EvidenceEvidence, EvidenceLine, EvidenceVerdict, FoundTopic } from './specs';
 import type { Card, CardEvidence } from './types';
 
 export interface EvidencePage {
@@ -89,7 +89,8 @@ export function checkLines(
     const at = e.sources.findIndex((s) => s.id === l.source);
     const source = e.sources[at];
     const quote = evidenceForm(l.quote);
-    const numbers = source ? notInSource(l.text, source.text).filter((x) => /^\d/.test(x)) : [];
+    // The year stands beside the source, not in it: the writer was given both.
+    const numbers = source ? numbersNotIn(l.text, `${source.about}\n${source.text}`) : [];
     const why = !e.cards.some((c) => c.id === l.card)
       ? 'it names a card that was not given'
       : !source
@@ -122,11 +123,37 @@ export function checkLines(
   return { lines: out, dropped };
 }
 
+/**
+ * What the check found off in a line ('' = nothing), and whether other words would put it right:
+ * a line that doesn't bear on the card's answer, or only sends the reader to a doctor, is no line.
+ */
+export function evidenceFaults(
+  line: CardEvidence,
+  v: EvidenceVerdict | undefined,
+): { why: string; mendable: boolean } {
+  if (!v) return { why: 'no verdict on it', mendable: false };
+  const lost = [
+    v.fits ? '' : `it isn't about this card's answer (asked: ${v.asks}; told: ${v.tells})`,
+    v.expert ? 'it only sends the reader to a doctor or another expert' : '',
+    // A line against the book's advice always stays.
+    v.use || line.stance === 'disagrees' ? '' : 'it changes nothing for the reader',
+  ].filter(Boolean);
+  const words = [
+    v.wrong,
+    v.strength === 'changed' ? 'surer or less sure than its source' : '',
+    v.people === 'changed' ? 'of other people than its source' : '',
+    v.stance === 'wrong' ? `"${line.stance}" is not what the source does` : '',
+  ].filter(Boolean);
+  return { why: [...lost, ...words].join('; '), mendable: !lost.length };
+}
+
 /** The lines on their cards: nothing twice in the whole set, at most two on a card. */
 export function withEvidence(cards: Card[], lines: CheckedLine[]): Card[] {
   const seen = new Set<string>();
   const by = new Map<string, CardEvidence[]>();
-  for (const { card, line } of lines) {
+  // What speaks against the book's advice has the first claim to the room on a card.
+  const against = (x: CheckedLine) => (x.line.stance === 'disagrees' ? 0 : 1);
+  for (const { card, line } of [...lines].sort((a, b) => against(a) - against(b))) {
     const key = `${line.url}|${evidenceForm(line.quote)}`;
     const on = by.get(card) ?? [];
     if (seen.has(key) || on.length >= EVIDENCE_PER_CARD) continue;

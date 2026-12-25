@@ -7,6 +7,7 @@
  *                      [--lang en] [--setup two|mixed|opus|best] [--chapters 2,4] [--budget <usd>] [--look]
  *                      [--until facts|cards]
  *                      [--batch <a,b,…> --full-after <minutes> --full-budget <dollars>]
+ *   … --setup ideas --finish <run json>
  *   … --compare read|facts|check|write|rewrite --models <a,b,…> [--chapters 2,4] [--input <json>]
  *
  * --chapters makes cards from those chapters only (a sample of the measuring step).
@@ -19,9 +20,11 @@
  * --by-hand <folder> asks no model: each question becomes a file there and its answer is read from
  * a file (by-hand.ts). It needs no key and no --budget, and a DB_DIR of its own: its answers are
  * stored like a model's.
+ * --finish takes the cards and facts of a run made before and does only the steps after the cards:
+ * actions, terms, evidence. A change to those steps is tried without a new run.
  * --compare asks each model the same one job instead of a whole run (compare.ts); --input holds
  * its { facts, cards }.
-
+ *
  * --look reads the book and prints its chapters and windows; it asks no model and needs no key.
  * Asking the models needs CARDS_TEST=1 and --budget: the most this copy may have spent in all
  * (every feature, every month). The copy's monthly limit is kept at what is left of it, so the
@@ -51,7 +54,14 @@ import { StepClock } from './step-clock';
 import { CARD_SCRIPT_MAX_SENTENCE, CardBook, chapterWindows } from './book';
 import { cardsDbPath, openCardsDb } from './cards-db';
 import { COMPARE_JOBS, compareModels, type CompareInput, type CompareJob } from './compare';
-import { CARD_SETUPS, judgeWorth, runCards, type CardRun, type CardSetup } from './engine';
+import {
+  CARD_SETUPS,
+  finishRun,
+  judgeWorth,
+  runCards,
+  type CardRun,
+  type CardSetup,
+} from './engine';
 import { DEFAULT_CARD_OPTIONS, type CardOptions } from './pipeline';
 import type { Remark, WorthCard, WorthVerdict } from './specs';
 import { CARD_MODELS, cardModelForTask, CARD_SPECS } from './specs';
@@ -217,6 +227,8 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
   };
   // --worth <json>: only the worth check, on cards given ({groups: [{name, cards, remarks}]}).
   const worthFile = option(rest, '--worth');
+  // --finish <json>: only the steps after the cards, on a finished run's cards.
+  const finishFile = option(rest, '--finish');
   const warnings: string[] = [];
   const script = await readBookScript(file, {
     importOptions: countImportOptions(parseCountsConfig(env, warnings)),
@@ -290,7 +302,13 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
             ]),
           ]
     ).map((r) => modelOfRole(r));
-    const what = job ? `compare-${job}` : worthFile ? `${setup}-worth` : setup;
+    const what = job
+      ? `compare-${job}`
+      : worthFile
+        ? `${setup}-worth`
+        : finishFile
+          ? `${setup}-finish`
+          : setup;
     const missing = [...new Set(models.map((m) => providerOf(m)))].filter((p) => !core.key(p));
     if (missing.length) {
       console.error(
@@ -440,21 +458,35 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
         );
         return 0;
       }
-      const run = await runCards(
-        deps,
-        theBook,
-        conf,
-        setup,
-        { ...o, until, onlyChapters: input.chapters?.length ? input.chapters : null },
-        progress,
-        conf.terms
-          ? {
-              ...wikipediaLookup(lang, path.join(out, 'articles.json')),
-              entry: wiktionaryEntry(lang, path.join(out, 'dictionary.json')),
-            }
-          : null,
-        conf.evidence ? healthEvidence(path.join(out, 'evidence.json')) : null,
-      );
+      const lookup = conf.terms
+        ? {
+            ...wikipediaLookup(lang, path.join(out, 'articles.json')),
+            entry: wiktionaryEntry(lang, path.join(out, 'dictionary.json')),
+          }
+        : null;
+      const evidence = conf.evidence ? healthEvidence(path.join(out, 'evidence.json')) : null;
+      const run = finishFile
+        ? await finishRun(
+            deps,
+            theBook,
+            conf,
+            setup,
+            (JSON.parse(readFileSync(finishFile, 'utf8')) as { run: Omit<CardRun, 'asked'> }).run,
+            o,
+            progress,
+            lookup,
+            evidence,
+          )
+        : await runCards(
+            deps,
+            theBook,
+            conf,
+            setup,
+            { ...o, until, onlyChapters: input.chapters?.length ? input.chapters : null },
+            progress,
+            lookup,
+            evidence,
+          );
       const costs = askedMetrics(cdb, run.asked);
       const json = JSON.stringify(
         { title, author, setup, run: { ...run, asked: undefined }, costs },

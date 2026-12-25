@@ -344,7 +344,7 @@ function factPassage(book: CardBook, f: Fact, chars: number): string {
 
 /** Facts to check, grouped by chapter, at most `perRequest` per request. */
 export function supportParts(
-  title: string,
+  meta: BookMeta,
   book: CardBook,
   facts: Fact[],
   o: CardOptions,
@@ -358,7 +358,8 @@ export function supportParts(
       out.push({
         key: `${ch}.${i / o.perRequest}`,
         evidence: {
-          title,
+          title: meta.title,
+          author: meta.author,
           claims: list.slice(i, i + o.perRequest).map((x) => ({
             id: x.id,
             text: x.text,
@@ -372,7 +373,7 @@ export function supportParts(
 
 /** Facts to check again against their whole chapter, one request per chapter. */
 export function supportChapterParts(
-  title: string,
+  meta: BookMeta,
   book: CardBook,
   facts: Fact[],
 ): { key: string; evidence: SupportChapterEvidence }[] {
@@ -385,7 +386,8 @@ export function supportChapterParts(
       return {
         key: `ch${ch}`,
         evidence: {
-          title,
+          title: meta.title,
+          author: meta.author,
           chapter: { index: c.index, title: c.title, text: c.text },
           claims: [...byChapter.get(ch)!]
             .sort((x, y) => cmp(x.id, y.id))
@@ -433,7 +435,7 @@ export function rewordParts(
   o: CardOptions,
 ): { key: string; evidence: RewordEvidence }[] {
   const byId = new Map(refused.map((f) => [f.id, f]));
-  return supportParts(meta.title, book, refused, o).map((p) => {
+  return supportParts(meta, book, refused, o).map((p) => {
     const facts = p.evidence.claims.map((c) => byId.get(c.id)!);
     const { index, title, text } = book.chapters[facts[0].chapter];
     return {
@@ -617,6 +619,35 @@ export function writeEvidence(meta: BookMeta, book: CardBook, facts: Fact[]): Wr
   };
 }
 
+/** Where the book first speaks of each name: in the chapter of the facts, else anywhere. */
+function introductions(
+  book: CardBook,
+  names: string[],
+  chapter: number,
+): { chapter: number; start: number; end: number }[] {
+  const order = [chapter, ...book.chapters.map((c) => c.index).filter((c) => c !== chapter)];
+  return [...new Set(names)].flatMap((n) => {
+    for (const ch of order) {
+      const at = placeIn(book, ch, n, 0);
+      if (at) return [at];
+    }
+    return [];
+  });
+}
+
+/** The book's lines that introduce whoever the facts name, so a reference can say who they are. */
+export function namesOf(meta: BookMeta, book: CardBook, facts: Fact[], around = 160): string[] {
+  const own = new Set(namesIn(`. ${meta.title} ${meta.author}`));
+  const places = facts.flatMap((f) =>
+    introductions(
+      book,
+      namesIn(f.text).filter((n) => !own.has(n)),
+      f.chapter,
+    ),
+  );
+  return passagesOf(book, places, around).map((x) => x.replace(/\s+/g, ' ').trim());
+}
+
 /**
  * The facts in writing requests of at most `max` facts, in the book's order. The facts of one
  * chapter and topic (a study, a procedure) are never split; more of them than `max` stand alone.
@@ -642,9 +673,10 @@ export function writeGroups(facts: Fact[], max: number): Fact[][] {
 }
 
 const NUMBER = /\d+(?:[.,]\d+)*/g;
-/** "1,000" and "1000" are the same number; a decimal point stays. */
+/** "1,000" and "1000" are the same number, and so are "95.0" and "95"; a decimal point stays. */
 function numberForm(s: string): string {
-  return /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s) ? s.replace(/,/g, '') : s.replace(/[.,]+$/, '');
+  const n = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s) ? s.replace(/,/g, '') : s;
+  return n.replace(/[.,]+$/, '').replace(/^(\d+)\.0+$/, '$1');
 }
 export function numbersIn(text: string): string[] {
   return (text.normalize('NFKC').match(NUMBER) ?? []).map(numberForm);
@@ -720,6 +752,17 @@ export function spelledNumbersIn(text: string): string[] {
         cur = 100;
       }
       last = 'hundred';
+    } else if (w === 'dozen') {
+      // "a dozen", "half a dozen", "two dozen"
+      const half = words[i - 1] === 'half' || (words[i - 1] === 'a' && words[i - 2] === 'half');
+      if (last === 'unit' && cur > 0) cur *= 12;
+      else {
+        close();
+        if (!half && words[i - 1] !== 'a') return;
+        cur = half ? 6 : 12;
+      }
+      last = 'unit';
+      close();
     } else if (w in SCALE_WORDS) {
       if (last !== 'none' && last !== 'and' && cur > 0) {
         total += cur * SCALE_WORDS[w];
@@ -763,6 +806,33 @@ export function namesIn(text: string): string[] {
   }
   return out;
 }
+
+/** A word that says the number behind it is rounded. */
+const ABOUT =
+  /(?:about|around|nearly|almost|over|roughly|some|approximately|more than|close to|just under|up to)\s+$/i;
+/**
+ * Whether a number of the text is one of the source's, rounded and said to be ("about 320,000"
+ * for 322,558): within 5 % of it, and with fewer digits that count.
+ */
+export function roundedFrom(text: string, number: string, source: string): boolean {
+  const digits = (n: string) => n.replace(/\D/g, '').replace(/^0+|0+$/g, '').length;
+  const value = Number(number.replace(',', '.'));
+  const said = [...text.normalize('NFKC').matchAll(NUMBER)].filter(
+    (m) => numberForm(m[0]) === number,
+  );
+  return (
+    value > 0 &&
+    said.length > 0 &&
+    said.every((m) => ABOUT.test(text.normalize('NFKC').slice(0, m.index))) &&
+    numbersIn(source).some((n) => {
+      const x = Number(n.replace(',', '.'));
+      return digits(number) < digits(n) && Math.abs(x - value) <= 0.05 * x;
+    })
+  );
+}
+/** The numbers of a text its source doesn't have, not even rounded. */
+export const numbersNotIn = (text: string, source: string): string[] =>
+  notInSource(text, source).filter((x) => /^\d/.test(x) && !roundedFrom(text, x, source));
 
 /**
  * The numbers and names of `text` that are not in the source (the passages of the cited facts,
@@ -985,7 +1055,10 @@ export function checkWritten(
             }
           : {}),
         cites,
-        mentions: places,
+        // The check also reads where the book says who somebody under the references is.
+        mentions: o.ideas
+          ? [...places, ...introductions(book, namesIn(w.references ?? ''), from.chapter)]
+          : places,
         quote: from.quote,
         chapter: from.chapter,
         chapterTitle: book.chapters[from.chapter].title,
@@ -1160,6 +1233,7 @@ export function moreParts(
 /** Refused cards to write again, with the facts they rest on and the other cards of those facts. */
 export function rewriteParts(
   meta: BookMeta,
+  book: CardBook,
   refused: RefusedCard[],
   facts: Fact[],
   o: CardOptions,
@@ -1171,6 +1245,15 @@ export function rewriteParts(
     evidence: {
       title: meta.title,
       author: meta.author,
+      ...(o.ideas
+        ? {
+            names: namesOf(
+              meta,
+              book,
+              part.flatMap(({ card: c }) => c.cites.map((id) => byId.get(id)!)),
+            ),
+          }
+        : {}),
       cards: part.map(({ card: c, off, ideas }) => ({
         id: c.id,
         front: c.front,
@@ -1178,6 +1261,7 @@ export function rewriteParts(
         explanation: c.explanation,
         example: c.example,
         context: c.context,
+        ...(o.ideas && c.references ? { references: c.references } : {}),
         off,
         ...(o.ideas ? { most: ideas ?? 1 } : {}),
         facts: c.cites.map((id) => factOf(byId.get(id)!)),
@@ -1336,15 +1420,21 @@ export function decideCards(
       continue;
     }
     const what = v.wrong ? `: ${v.wrong}` : '';
+    // A slip in an extra line never costs a card whose question and answer are right. A context
+    // that takes the answer back is no slip: without it the answer would stand alone.
+    const inExtras = v.where === 'extras' && v.answer === 'same' && v.question === 'ok' && !v.clash;
+    const slip = v.limits === 'changed' || v.scope === 'changed' || v.speaker === 'changed';
     if (v.answer === 'differs') drop('judge', `the book says otherwise${what}`);
     else if (v.clash) drop('judge', `its texts tell different things: ${v.clash}`);
-    else if (v.limits === 'changed') drop('judge', `it goes further than the book${what}`);
-    else if (v.scope === 'changed')
+    else if (!inExtras && v.limits === 'changed')
+      drop('judge', `it goes further than the book${what}`);
+    else if (!inExtras && v.scope === 'changed')
       drop(
         'judge',
         `it says of one case what the book says of another or of more (the book: ${v.said_of || '?'})${what}`,
       );
-    else if (v.speaker === 'changed') drop('judge', `it names the wrong person${what}`);
+    else if (!inExtras && v.speaker === 'changed')
+      drop('judge', `it names the wrong person${what}`);
     else if (v.answer === 'beyond')
       drop('judge', `its answer says more than the book shows${what}`);
     else if (v.question === 'unclear')
@@ -1359,7 +1449,7 @@ export function decideCards(
       drop('answer', 'the second reader found several right answers');
     else {
       if (again) out.recheckedKept++;
-      if (v.extras === 'beyond') {
+      if (v.extras === 'beyond' || (inExtras && slip)) {
         const bare: Card = {
           ...c,
           explanation: '',
@@ -1368,7 +1458,7 @@ export function decideCards(
           ...(c.action === undefined ? {} : { action: '', references: '' }),
         };
         if (mendExtras) {
-          drop('judge', `its context or another extra line says more than the book shows${what}`);
+          drop('judge', `only its context or another extra line is off${what}`);
           out.refused.at(-1)!.fallback = bare;
         } else {
           out.extrasCleared++;

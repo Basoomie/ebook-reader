@@ -8,7 +8,7 @@
  */
 import { evidenceForm } from '../ai/evidence-check';
 import type { CardBook } from './book';
-import { cardId, notInSource, reverseName } from './pipeline';
+import { cardId, numbersNotIn, reverseName } from './pipeline';
 import type { DefineAnswer, DefineEvidence, FoundTerm } from './specs';
 import type { Card, CardTerm } from './types';
 
@@ -48,8 +48,14 @@ export const BOOK_SOURCE = 'THE BOOK';
 
 const INTRO_CHARS = 2500;
 const MORE_CHARS = 3000;
+/** A paragraph that says what is normal, high or low of something, with a number. */
+const NORMAL_VALUES =
+  /^(?=.*\d).*\b(normal(ly)?|typical(ly)?|average|healthy|reference (range|value)|considered (high|low))\b/i;
 
-/** What the definer reads of an article: its introduction, and later paragraphs that name the term. */
+/**
+ * What the definer reads of an article: its introduction, and later paragraphs that name the term
+ * or say which values are normal.
+ */
 export function sourceText(page: SourcePage, term: string): string {
   const at = page.text.search(/\n==/);
   const intro = (at < 0 ? page.text : page.text.slice(0, at)).trim().slice(0, INTRO_CHARS);
@@ -57,7 +63,8 @@ export function sourceText(page: SourcePage, term: string): string {
   let more = '';
   if (at >= 0 && form)
     for (const p of page.text.slice(at).split('\n')) {
-      if (!evidenceForm(p).includes(form) || p.startsWith('==')) continue;
+      if (p.startsWith('==')) continue;
+      if (!evidenceForm(p).includes(form) && !NORMAL_VALUES.test(p)) continue;
       if (more.length + p.length > MORE_CHARS) break;
       more += `\n${p.trim()}`;
     }
@@ -147,6 +154,13 @@ export interface OpenTerm {
   found: FoundTerm;
   off: string;
   meaning: string;
+  /**
+   * A right meaning that would do for another term just as well. When no try tells the two apart,
+   * the cards show it and only the other term gets a card.
+   */
+  like?: { term: CardTerm; other: string };
+  /** A meaning that passed, while an article that says more was still to be read. */
+  best?: CardTerm;
 }
 
 /** Whether a card uses the term, or at least its last word, in any form ("arches" for "arch"). */
@@ -175,9 +189,15 @@ export function cleanTerms(
   const out = new Map<string, FoundTerm>();
   for (const t of found) {
     const key = evidenceForm(t.term);
-    const on = t.cards.filter((c) => byId.has(c) && saysTerm(byId.get(c)!, t.term));
+    const names = [t.term, ...t.also];
+    const on = t.cards.filter((c) => byId.has(c) && names.some((n) => saysTerm(byId.get(c)!, n)));
     if (!key || !on.length) continue;
-    const had = out.get(key);
+    // Listed under another of its names already: one term.
+    const had =
+      out.get(key) ??
+      [...out.values()].find((x) =>
+        [x.term, ...x.also].some((a) => names.some((n) => evidenceForm(a) === evidenceForm(n))),
+      );
     if (!had)
       out.set(key, {
         ...t,
@@ -187,6 +207,8 @@ export function cleanTerms(
       });
     else {
       had.cards = [...new Set([...had.cards, ...on])];
+      const own = evidenceForm(had.term);
+      had.also = [...new Set([...had.also, ...names])].filter((n) => evidenceForm(n) !== own);
       had.titles = [...new Set([...had.titles, ...t.titles])];
       had.could_say = Math.min(had.could_say, t.could_say);
       had.asked ||= t.asked;
@@ -201,6 +223,10 @@ export function cleanTerms(
   };
 }
 
+/** The card as the definer and its checker see it: the term may stand in any of its texts. */
+const useOf = (c: Card): string =>
+  [`${c.front} → ${c.back}`, c.context, c.action ?? ''].filter(Boolean).join(' | ');
+
 export function defineEvidence(
   title: string,
   book: CardBook,
@@ -211,10 +237,12 @@ export function defineEvidence(
   const byId = new Map(cards.map((c) => [c.id, c]));
   return {
     title,
+    all: terms.map((t) => t.term),
     terms: terms.map((t, i) => ({
       id: `t${i}`,
       term: t.term,
-      uses: t.cards.slice(0, 2).map((id) => `${byId.get(id)!.front} → ${byId.get(id)!.back}`),
+      ...(t.also.length ? { also: t.also } : {}),
+      uses: t.cards.slice(0, 2).map((id) => useOf(byId.get(id)!)),
       book: bookLines(book, t.term, byId.get(t.cards[0])!.chapter),
       sources: t.titles.flatMap((x) => {
         const p = pages.get(x);
@@ -229,6 +257,23 @@ export interface CheckedTerms {
   terms: Map<string, CardTerm>;
   /** Why a term has none, by the evidence's term id. */
   dropped: Map<string, string>;
+}
+
+/** The term's own sources, then its neighbours': an article fetched for one may serve another. */
+export const sourcesFor = (
+  e: DefineEvidence,
+  t: DefineEvidence['terms'][number],
+): { title: string; text: string }[] => [
+  ...t.sources,
+  ...e.terms.flatMap((x) => x.sources).filter((s) => s.title !== BOOK_SOURCE),
+];
+
+/** The first sentence of a text with this number, '' when there is none. */
+function sentenceWith(text: string, number: string): string {
+  for (const line of text.split('\n'))
+    for (const p of new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(line))
+      if (!numbersNotIn(number, p.segment).length) return p.segment.trim();
+  return '';
 }
 
 /** The program's own check: the sentence is in the article, and the meaning's numbers are too. */
@@ -254,23 +299,58 @@ export function checkDefined(
     const source = t.sources.find((s) => s.title === a.page);
     const page = byTitle.get(a.page);
     const quote = evidenceForm(a.quote);
-    if (!source || !page || quote.length < minForm || !evidenceForm(source.text).includes(quote)) {
+    // A dictionary's sense can be two words long, and stands on a line of its own.
+    const short = quote.length < (a.page.endsWith(ENTRY) ? 1 : minForm);
+    if (!source || !page || short || !evidenceForm(source.text).includes(quote)) {
       drop("the sentence its meaning rests on isn't in the article");
       continue;
     }
-    const missing = notInSource(a.meaning, source.text).filter((x) => /^\d/.test(x));
+    const second = a.more_quote ? sourcesFor(e, t).find((s) => s.title === a.more_page) : undefined;
+    const secondPage = byTitle.get(a.more_page);
+    if (
+      a.more_quote &&
+      (!second || !secondPage || !evidenceForm(second.text).includes(evidenceForm(a.more_quote)))
+    ) {
+      drop("the second sentence its meaning rests on isn't in the article named for it");
+      continue;
+    }
+    const used = [source, ...(second ? [second] : [])];
+    const more = second && secondPage ? [{ quote: a.more_quote, page: secondPage }] : [];
+    let missing = numbersNotIn(a.meaning, used.map((s) => s.text).join('\n'));
+    // What is normal for two measures stands in two articles beside the term's own: a number may
+    // rest on another article given for this very term, whose sentence is then a source as well.
+    for (const s of t.sources) {
+      const p = byTitle.get(s.title);
+      const quote =
+        missing.length && p && !used.includes(s) ? sentenceWith(s.text, missing[0]) : '';
+      if (!p || !quote) continue;
+      used.push(s);
+      more.push({ quote, page: p });
+      missing = numbersNotIn(a.meaning, used.map((x) => x.text).join('\n'));
+    }
     if (missing.length) {
       drop(`numbers not in the article: ${missing.join(', ')}`);
       continue;
     }
     out.terms.set(t.id, {
       term: t.term,
+      ...(t.also?.length ? { also: t.also } : {}),
       meaning: a.meaning,
       question: a.question,
       quote: a.quote,
       source: page.site,
       sourceTitle: page.title,
       url: page.url,
+      ...(more.length
+        ? {
+            more: more.map((m) => ({
+              quote: m.quote,
+              source: m.page.site,
+              sourceTitle: m.page.title,
+              url: m.page.url,
+            })),
+          }
+        : {}),
     });
   }
   return out;
@@ -280,9 +360,44 @@ export function checkDefined(
 export const termsLine = (terms: CardTerm[]): string =>
   terms.map((t) => `${t.term}: ${t.meaning.replace(/[.\s]+$/, '')}`).join('; ');
 
+type Named = { term: string; also?: string[] };
+/** Two entries for one term: they share a name. */
+export const sameTerm = (a: Named, b: Named): boolean => {
+  const names = (t: Named) => [t.term, ...(t.also ?? [])].map(evidenceForm);
+  return names(a).some((n) => names(b).includes(n));
+};
+
+/** A term a card of the book's own explains, for the other cards that use it: the same words. */
+export const taughtTerm = (t: FoundTerm, c: Card): CardTerm => ({
+  term: t.term,
+  ...(t.also.length ? { also: t.also } : {}),
+  meaning: c.back,
+  question: c.front,
+  quote: c.quote,
+  source: 'The book',
+  sourceTitle: BOOK_SOURCE,
+  url: '',
+});
+
+/**
+ * The question of a term's own card asks what the thing is: one that goes on after the term
+ * ("What does X control?") asks something its answer doesn't say.
+ */
+export function termQuestion(t: CardTerm): string {
+  const plainly = `What does “${t.term}” mean?`;
+  const text = t.question.toLowerCase();
+  const ends = [t.term, ...(t.also ?? [])].map((n) => {
+    const at = text.lastIndexOf(n.toLowerCase());
+    return at < 0 ? -1 : at + n.length;
+  });
+  const end = Math.max(...ends);
+  if (end < 0) return plainly;
+  return /^(e?s)?["”’')]*\s*(mean)?\s*\?$/.test(text.slice(end)) ? t.question : plainly;
+}
+
 /** A term's own card, placed where the first card that uses it stands, with the book's sentence. */
 export function termCard(t: CardTerm, on: Card, example: string): Card {
-  const front = t.question || `What does “${t.term}” mean?`;
+  const front = termQuestion(t);
   return {
     id: cardId([t.url], front, t.meaning),
     kind: 'concept',

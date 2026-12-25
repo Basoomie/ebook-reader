@@ -16,7 +16,8 @@ import type { BookScript } from '../src/audio/book-script';
 import { CardBook, chapterWindows, mergeRanges } from '../src/cards/book';
 import { openCardsDb } from '../src/cards/cards-db';
 import { compareModels } from '../src/cards/compare';
-import { CARD_SETUPS, runCards, type CardBookInput } from '../src/cards/engine';
+import { CARD_SETUPS, finishRun, runCards, type CardBookInput } from '../src/cards/engine';
+import { checkLines, evidenceFaults } from '../src/cards/evidence';
 import {
   chapterParts,
   checkWritten,
@@ -24,7 +25,9 @@ import {
   DEFAULT_CARD_OPTIONS,
   inBooksWords,
   namesIn,
+  namesOf,
   notInSource,
+  numbersNotIn,
   numbersIn,
   placesOf,
   spelledNumbersIn,
@@ -36,15 +39,23 @@ import {
   cardModelForTask,
   CARD_SPECS,
   referenceLines,
+  type EvidenceVerdict,
   type JudgeVerdict,
   type WorthVerdict,
 } from '../src/cards/specs';
 import { StepClock } from '../src/cards/step-clock';
 import { cardsListing } from '../src/cards/test-run';
-import type { Card, Fact } from '../src/cards/types';
+import type { Card, CardEvidence, CardTerm, Fact } from '../src/cards/types';
 import { healthEvidence, medlinePages, pubmedPages } from '../src/cards/health-sources';
 import { entryText, wiktionaryEntry } from '../src/cards/dictionary';
-import { bookSentence, cleanTerms, titleNote } from '../src/cards/terms';
+import {
+  bookSentence,
+  checkDefined,
+  cleanTerms,
+  sourceText,
+  termQuestion,
+  titleNote,
+} from '../src/cards/terms';
 import { wikipediaLookup } from '../src/cards/wikipedia';
 import { planWorth, settleMended } from '../src/cards/worth';
 import { byHand, questionFile } from '../src/cards/by-hand';
@@ -217,6 +228,9 @@ describe('numbers and names must stand in the cited passages', () => {
         'Forty-five percent, a quarter; two hundred and fifty people, four thousand, a hundred, twenty-one, no one. Hundreds came, and nine',
       ),
     ).toEqual(['45', '250', '4000', '100', '21', '1', '9']);
+    expect(
+      spelledNumbersIn('between a dozen and 20, half a dozen eggs, two dozen men, dozens of them'),
+    ).toEqual(['12', '6', '24']);
     const source =
       'Forty-five percent of adults snore occasionally, and a quarter snore constantly.';
     expect(notInSource('What share of adults snore occasionally? 45 percent.', source)).toEqual([]);
@@ -393,6 +407,16 @@ describe('writing requests and the quote on a card', () => {
       kept: [],
       refused: [{ fallback: { id: 'c', back: 'a', context: '' } }],
     });
+    // A slip that stands only in the context costs the context, not the card.
+    const slip = (where: 'extras' | 'card') =>
+      decideCards(
+        [card],
+        new Map([['c', { status: 'answered' as const, answer: 'a' }]]),
+        new Map([['c', { ...verdict('ok'), speaker: 'changed' as const, where }]]),
+        new Map([['c', { ...verdict('ok'), speaker: 'changed' as const, where }]]),
+      );
+    expect(slip('extras')).toMatchObject({ kept: [{ back: 'a', context: '' }], refused: [] });
+    expect(slip('card')).toMatchObject({ kept: [], refused: [{ card: { id: 'c' } }] });
     // An answer the book's own sentence takes back is never shown as it is.
     expect(decide('ok', false, 'the book says it does not last')).toMatchObject({
       kept: [],
@@ -844,6 +868,17 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
               'It passes the sinus and the turbinate of the nasal cavity: no miasma reaches the lungs.',
             reverse: 'nasal breathing',
           },
+          ...(u.includes('BOOK: Twins')
+            ? ['Why breathe through the nose?', 'Which air is filtered and warmed?'].map(
+                (front) => ({
+                  ...extra,
+                  front,
+                  back: 'It filters and warms the air.',
+                  cites: [id('filters')],
+                  quote_from: id('filters'),
+                }),
+              )
+            : []),
           {
             ...extra,
             front: 'Why does plugging the nose raise blood pressure?',
@@ -897,6 +932,18 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
     if (name === 'card_actions') {
       const ids = [...u.matchAll(/^CARD (\S+): /gm)].map((m) => m[1]);
       const step = /^(apply\S+) \[ch/m.exec(u)?.[1] ?? 'none';
+      // The refused line for the second card is put right.
+      if (u.includes('REFUSED:'))
+        return {
+          actions: [
+            {
+              id: ids[1],
+              action: 'Only sit up straight, in a quiet room.',
+              warns: true,
+              cites: [step],
+            },
+          ],
+        };
       return {
         actions: [
           { id: ids[0], action: 'Breathe like this for 40 minutes.', cites: [step] },
@@ -912,7 +959,8 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           id: m[1],
           wrong: m[2].includes('Tape') ? 'the book has no tape here' : '',
           clash: '',
-          serves: true,
+          // A warning belongs on a card's steps whatever the question asks.
+          serves: !m[2].startsWith('Only'),
           doable: true,
         })),
       };
@@ -923,6 +971,7 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           terms: [
             {
               term: 'nasal breathing',
+              also: [],
               could_say: 20,
               asked: false,
               titles: ['Nasal breathing'],
@@ -931,8 +980,23 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
             },
           ],
         };
+      if (u.includes('BOOK: Alike'))
+        return {
+          terms: ['box breathing', 'overheating', 'heat stroke', 'sunburn', 'fever'].map(
+            (t, i) => ({
+              term: t,
+              also: [],
+              could_say: 20,
+              asked: false,
+              titles: [t],
+              cards: ids,
+              taught: i ? '' : ids[0],
+            }),
+          ),
+        };
       const term = (t: string, titles: string[], could_say = 20, asked = false) => ({
         term: t,
+        also: [],
         could_say,
         asked,
         titles,
@@ -962,19 +1026,36 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
               'nasal breathing': 'Nasal breathing',
               turbinate: 'Turbinate',
               sinus: u.includes('"Paranasal') ? 'Paranasal sinuses' : 'Sinus',
+              overheating: 'overheating',
+              'heat stroke': 'heat stroke',
+              sunburn: 'sunburn',
+              fever: 'fever',
             }[m[2]] ?? '',
           quote:
             m[2] === 'turbinate'
               ? 'a sentence the article does not have'
               : 'is an air-filled space',
-          meaning: `What a ${m[2]} is, in plain words.`,
+          meaning:
+            m[2] === 'fever' && u.includes('ARTICLE "Body temperature"')
+              ? 'What a fever is, and what is normal.'
+              : `What a ${m[2]} is, in plain words.`,
+          look_up: m[2] === 'fever' ? ['Body temperature'] : [],
           question: `What is a ${m[2]}?`,
         })),
       };
     }
     if (name === 'term_verdicts' && u.includes('MEANING: It filters and warms it.'))
       return {
-        verdicts: [{ id: 't0', wrong: 'that is what it does', sense: 'same', verdict: 'wrong' }],
+        verdicts: [
+          {
+            id: 't0',
+            wrong: 'that is what it does',
+            sense: 'same',
+            tells: 'x',
+            like: '',
+            verdict: 'wrong',
+          },
+        ],
       };
     if (name === 'term_verdicts')
       return {
@@ -982,6 +1063,13 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           id: m[1],
           wrong: m[2] === 'sinus' && !u.includes('"Paranasal') ? 'that is another thing' : '',
           sense: 'same',
+          tells: m[2] === 'sunburn' ? '' : 'what it is',
+          // Nobody could tell these two apart, whatever the wording.
+          like:
+            { overheating: 'heat stroke', 'heat stroke': 'overheating' }[m[2]]?.replace(
+              /.*/s,
+              (x) => new RegExp(`^(?:TERM )?(\\S+?):? ${x}\\b`, 'm').exec(u)?.[1] ?? '',
+            ) ?? '',
           verdict: m[2] === 'sinus' && !u.includes('"Paranasal') ? 'wrong' : 'right',
         })),
       };
@@ -995,6 +1083,18 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
       });
       return { topics: [topic('how to snore less', 'snoring'), topic('nothing on it', 'mewing')] };
     }
+    if (name === 'evidence_lines' && u.includes('REFUSED:'))
+      return {
+        lines: [
+          {
+            card: /^CARD (\S+)$/m.exec(u)![1],
+            source: 's0',
+            quote: 'may lower snoring in some adults',
+            text: 'It may lower snoring in some adults.',
+            stance: 'adds',
+          },
+        ],
+      };
     if (name === 'evidence_lines') {
       const line = (text: string, quote = 'Do not sleep flat on your back') => ({
         card: /^CARD (\S+)$/m.exec(u)![1],
@@ -1023,8 +1123,20 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           strength: m[2].includes('cures') ? 'changed' : 'same',
           people: 'same',
           stance: 'right',
+          asks: '',
+          tells: '',
           fits: true,
+          expert: false,
           use: m[2].includes('nothing new') ? '' : 'something to do',
+        })),
+      };
+    if (name === 'repeat_cards')
+      return {
+        pairs: [...u.matchAll(/^PAIR (\S+)\nFIRST: (.*)$/gm)].map((m) => ({
+          id: m[1],
+          needs: '',
+          from_other: '',
+          lost: m[2].startsWith('Why') ? 'the purpose' : '',
         })),
       };
     if (name === 'card_worth')
@@ -1040,7 +1152,10 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           learns: 'something',
           gaps: '',
           context: 'none',
-          same_as: '',
+          same_as:
+            u.includes('BOOK: Twins') && !m[2].startsWith('What does breathing')
+              ? /^CARD (\S+)\nQUESTION: What does breathing/m.exec(u)![1]
+              : '',
           obvious: false,
           keep: true,
           reason: '',
@@ -1207,13 +1322,13 @@ describe('a run through the shared layer', () => {
       kept: 1,
     });
     // An action with a number its passages lack, and one the check refuses, are not shown.
-    expect(run.report.actions).toEqual({ given: 4, inBook: 2, kept: 1 });
+    // The refused one is put right once, and is then a warning on the card's steps.
+    expect(run.report.actions).toEqual({ given: 4, inBook: 2, kept: 2 });
     expect(run.leftOut.filter((l) => l.step === 'action').map((l) => l.why)).toEqual([
-      "the action says what its passages don't: 40",
-      'the action failed the check: the book has no tape here',
+      "the action says what its passages don't: 40; it could not be put right",
     ]);
     const [idea, answer, own] = run.cards;
-    expect(answer.action).toBe('');
+    expect(answer.action).toBe('Only sit up straight, in a quiet room.');
     expect(idea).toMatchObject({
       action: 'Sit up straight in a quiet room.',
       references: 'Olsson: the other man in the experiment',
@@ -1226,22 +1341,27 @@ describe('a run through the shared layer', () => {
     // surer than the source; it stays apart from the book's own Action.
     expect(idea.evidence?.map((x) => [x.text, x.source])).toEqual([
       ['Sleep on your side.', 'MedlinePlus'],
+      ['It may lower snoring in some adults.', 'MedlinePlus'],
     ]);
     expect(run.report.evidence).toEqual({
       topics: 2,
       sourced: 1,
       given: 7,
       quoted: 4,
-      right: 2,
+      right: 3,
       cards: 1,
     });
     expect(run.leftOut.filter((l) => l.step === 'evidence').map((l) => l.why)).toEqual([
       'no guidance or review found on it',
+      'it names a card that was not given',
+      'the evidence line failed the check: it changes nothing for the reader',
+    ]);
+    // Three were refused for their words, and are worded again with what was off.
+    const again = log.calls.filter((c) => c.schema === 'evidence_lines')[1].user;
+    expect([...again.matchAll(/^ {2}OFF: (.*)$/gm)].map((m) => m[1])).toEqual([
       'numbers not in the source: 80',
       "the sentence it rests on isn't in the source",
-      'it names a card that was not given',
       'the evidence line failed the check: surer or less sure than its source',
-      'the evidence line failed the check: it changes nothing for the reader',
     ]);
     // The term's own card says where its answer comes from; its answer names it, so no reverse.
     expect(own).toMatchObject({
@@ -1350,6 +1470,147 @@ describe('a run through the shared layer', () => {
     expect(run.cards).toHaveLength(1);
     expect(run.cards[0].front).toContain('the book say');
     expect(run.report.worth).toMatchObject({ faulted: 1, mended: 0, removed: 0 });
+  });
+
+  it('a card called a repeat is dropped only when a second look finds nothing lost with it', async () => {
+    const { runner } = env({ calls: [] });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'twins', title: 'Twins' },
+      { ...CARD_SETUPS.ideas, factChecker: 'opus', apply: undefined, terms: undefined },
+      'ideas',
+      { ...OPTIONS, onlyChapters: [0] },
+      () => {},
+      null,
+      { guidance: async () => [], reviews: async () => [] },
+    );
+    expect(run.cards.map((c) => c.front)).toEqual([
+      'What does breathing through the nose do to the air?',
+      'Why breathe through the nose?',
+    ]);
+    expect(run.report.worth).toMatchObject({ repeats: 1, notRepeats: 1 });
+  });
+
+  it('the last steps run again on finished cards, and change no question or answer', async () => {
+    const { runner } = env({ calls: [] });
+    const deps = { runner, pump: pumpOf(runner), runId: 'r1' };
+    const none = { guidance: async () => [], reviews: async () => [] };
+    const conf = { ...CARD_SETUPS.ideas, factChecker: 'opus' as const };
+    const first = await runCards(
+      deps,
+      INPUT,
+      { ...conf, terms: undefined },
+      'ideas',
+      { ...OPTIONS, onlyChapters: [0] },
+      () => {},
+      null,
+      none,
+    );
+    const article = async (titles: string[]) =>
+      new Map(
+        titles.map((t) => [
+          t,
+          { site: 'Wikipedia', title: t, url: t, text: `The ${t} is an air-filled space.` },
+        ]),
+      );
+    const again = await finishRun(
+      deps,
+      INPUT,
+      conf,
+      'ideas',
+      first,
+      OPTIONS,
+      () => {},
+      { pages: article, search: async () => [], entry: async () => null },
+      none,
+    );
+    const texts = (cards: Card[]) => cards.map((c) => [c.id, c.front, c.back]);
+    expect(texts(again.cards.filter((c) => !c.outside))).toEqual(texts(first.cards));
+    expect(first.cards.some((c) => c.terms)).toBe(false);
+    expect(again.cards[0].terms).toContain('nasal cavity');
+    expect(again.cards.some((c) => c.outside)).toBe(true);
+
+    // A term's card the reader kept comes out word for word, and gives its meaning to the other
+    // cards; one they removed is worded again.
+    const own = again.cards.find((c) => c.outside)!;
+    const mine: Card = {
+      ...own,
+      back: 'My words.',
+      outside: { ...own.outside!, meaning: 'My words.' },
+    };
+    const marked = (kept: boolean) =>
+      finishRun(
+        deps,
+        INPUT,
+        conf,
+        'ideas',
+        { ...again, cards: [...again.cards.filter((c) => c !== own), mine] },
+        { ...OPTIONS, remarks: [{ front: mine.front, back: mine.back, kept, remark: '' }] },
+        () => {},
+        { pages: article, search: async () => [], entry: async () => null },
+        none,
+      );
+    const kept = await marked(true);
+    expect(kept.cards.filter((c) => c.front === mine.front)).toEqual([mine]);
+    expect(kept.cards[0].terms).toContain(`${mine.outside!.term}: My words`);
+    const removed = await marked(false);
+    expect(removed.cards.filter((c) => c.front === mine.front).map((c) => c.back)).toEqual([
+      own.back,
+    ]);
+    expect(removed.cards[0].terms).not.toContain('My words');
+  });
+
+  it('terms: a card’s own answer explains it elsewhere, one card for two alike, none that says itself', async () => {
+    const { runner } = env({ calls: [] });
+    const card = (id: string, front: string, back: string) =>
+      ({
+        id,
+        front,
+        back,
+        context: '',
+        cites: [],
+        quote: '',
+        chapter: 0,
+        position: 0,
+      }) as unknown as Card;
+    const cards = [
+      card('a', 'What is box breathing?', 'Breathing in four equal parts.'),
+      card('b', 'When never?', 'In box breathing: overheating, heat stroke, sunburn, fever.'),
+    ];
+    const run = await finishRun(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'alike', title: 'Alike' },
+      { ...CARD_SETUPS.ideas, evidence: undefined },
+      'ideas',
+      { cards, facts: [], leftOut: [], rewordings: [], rewrites: [], report: {} as never },
+      OPTIONS,
+      () => {},
+      {
+        pages: async (titles) =>
+          new Map(
+            titles.map((t) => [
+              t,
+              { site: 'Wikipedia', title: t, url: t, text: `The ${t} is an air-filled space.` },
+            ]),
+          ),
+        search: async () => [],
+        entry: async () => null,
+      },
+      null,
+    );
+    expect(run.cards[1].terms).toBe(
+      'fever: What a fever is, and what is normal; overheating: What a overheating is, in plain words; heat stroke: What a heat stroke is, in plain words; box breathing: Breathing in four equal parts',
+    );
+    expect(run.cards[0].terms).toBe('');
+    // The article the definer missed is fetched, and the meaning is worded again with it.
+    expect(run.cards.slice(2).map((c) => c.front)).toEqual([
+      'What is a fever?',
+      'What is a overheating?',
+    ]);
+    expect(run.report.terms).toMatchObject({ taught: 1, same: 1, cards: 2, missing: ['sunburn'] });
+    expect(run.leftOut.find((l) => l.text === 'sunburn')?.why).toContain(
+      'only says the word again',
+    );
   });
 
   it('the worth check: what stays, what is mended, what goes', () => {
@@ -1470,6 +1731,7 @@ describe('a run through the shared layer', () => {
       ({ id, front: 'Why?', back, context: '', action: '' }) as unknown as Card;
     const found = {
       term: 'dental arch',
+      also: [],
       could_say: 20,
       asked: false,
       titles: [],
@@ -1483,6 +1745,171 @@ describe('a run through the shared layer', () => {
     ];
     expect(cleanTerms([found], cards, 65).terms.map((t) => t.cards)).toEqual([['says', 'plural']]);
     expect(cleanTerms([{ ...found, cards: ['not'] }], cards, 65).terms).toEqual([]);
+  });
+
+  it('two words for one thing are one term', () => {
+    const card = { id: 'c', front: 'Why?', back: 'A heart attack, or infarction.', context: '' };
+    const found = (term: string, also: string[]) => ({
+      term,
+      also,
+      could_say: 20,
+      asked: false,
+      titles: [],
+      cards: ['c'],
+      taught: '',
+    });
+    const { terms } = cleanTerms(
+      [found('heart attack', ['infarction']), found('infarction', [])],
+      [card as unknown as Card],
+      65,
+    );
+    expect(terms.map((t) => [t.term, t.also])).toEqual([['heart attack', ['infarction']]]);
+  });
+
+  it('a meaning may rest on a second sentence, for what is normal; both stand in their source', () => {
+    const page = (title: string, text: string) => ({ site: 'Wikipedia', title, url: title, text });
+    const pages = [
+      page('fever (dictionary)', '1. (noun) Raised heat.'),
+      page('Body temperature', 'The normal range is 36.5 to 37.5 °C in most adults, never 40.0.'),
+    ];
+    const check = (more_quote: string, meaning: string) =>
+      checkDefined(
+        {
+          title: '',
+          // The second article was fetched for a neighbouring term.
+          terms: [
+            { id: 't0', term: 'fever', uses: [], book: [], sources: [pages[0]] },
+            { id: 't1', term: 'chill', uses: [], book: [], sources: [pages[1]] },
+          ],
+        },
+        [
+          {
+            id: 't0',
+            here: '',
+            page: 'fever (dictionary)',
+            quote: 'Raised heat.',
+            more_page: 'Body temperature',
+            more_quote,
+            meaning,
+            look_up: [],
+            question: 'What is a fever?',
+          },
+        ],
+        pages,
+        20,
+      );
+    const normal = 'The normal range is 36.5 to 37.5 °C';
+    expect(
+      check(normal, 'A body hotter than the normal 36.5 to 37.5 °C, never 40.').terms.get('t0'),
+    ).toMatchObject({
+      sourceTitle: 'fever (dictionary)',
+      more: [{ sourceTitle: 'Body temperature', quote: normal }],
+    });
+    expect(check(normal, 'A body hotter than 38 °C.').dropped.get('t0')).toContain('38');
+    expect(check('The normal range is 40', 'A hot body.').dropped.get('t0')).toContain(
+      "second sentence its meaning rests on isn't",
+    );
+  });
+
+  it('what is normal for two measures may rest on another article given for the term', () => {
+    const page = (title: string, text: string) => ({ site: 'Wikipedia', title, url: title, text });
+    const pages = [
+      page('Panting', 'Panting is quick, deep breathing.'),
+      page('Pulse', 'The pulse is felt at the wrist. It is 60 to 100 at rest.'),
+      page('Step rate', 'A walker takes 110 steps a minute.'),
+    ];
+    const check = (meaning: string) =>
+      checkDefined(
+        {
+          title: '',
+          // The last article was given for another term: a number found there proves nothing.
+          terms: [
+            { id: 't0', term: 'panting', uses: [], book: [], sources: pages.slice(0, 2) },
+            { id: 't1', term: 'walking', uses: [], book: [], sources: pages.slice(2) },
+          ],
+        },
+        [
+          {
+            id: 't0',
+            here: '',
+            page: 'Panting',
+            quote: 'Panting is quick, deep breathing.',
+            more_page: '',
+            more_quote: '',
+            meaning,
+            look_up: [],
+            question: 'What is panting?',
+          },
+        ],
+        pages,
+        20,
+      );
+    expect(check('Quick breathing; 60 to 100 is normal.').terms.get('t0')?.more).toMatchObject([
+      { sourceTitle: 'Pulse', quote: 'It is 60 to 100 at rest.' },
+    ]);
+    expect(check('Quick breathing; 110 is normal.').dropped.get('t0')).toContain('110');
+  });
+
+  it('what is normal further down an article is read too', () => {
+    const text =
+      'Fever is a sign.\n\n== Range ==\nNormal values are 36.5 to 37.5 °C.\nThe word is old.\n';
+    const read = sourceText({ site: '', title: 'Fever', url: '', text }, 'pyrexia');
+    expect(read).toContain('36.5');
+    expect(read).not.toContain('old');
+  });
+
+  it('a term’s own card asks what the thing is, never what it does', () => {
+    const of = (term: string, question: string, also: string[] = []) =>
+      termQuestion({ term, question, also } as unknown as CardTerm);
+    expect(of('vagus nerve', 'What is the vagus nerve?')).toBe('What is the vagus nerve?');
+    expect(of('insolvent', 'What does insolvent mean?')).toBe('What does insolvent mean?');
+    expect(
+      of('heart attack', 'What is a heart attack, also called infarction?', ['infarction']),
+    ).toBe('What is a heart attack, also called infarction?');
+    expect(of('vagus nerve', 'What does the vagus nerve control?')).toBe(
+      'What does “vagus nerve” mean?',
+    );
+  });
+
+  it('a rounded number that says "about" is its source’s number', () => {
+    const source = 'In all, 322,558 people in 18 studies took part.';
+    expect(numbersNotIn('Seen in about 320,000 people.', source)).toEqual([]);
+    expect(numbersNotIn('Seen in 320,000 people.', source)).toEqual(['320000']);
+    expect(numbersNotIn('Seen in about 400,000 people.', source)).toEqual(['400000']);
+    expect(numbersNotIn('Seen in about 19 studies.', source)).toEqual(['19']);
+  });
+
+  it('an evidence line beside the card’s answer, or that only names a doctor, is not worded again', () => {
+    const line = { stance: 'adds' } as CardEvidence;
+    const v = {
+      id: 'l0',
+      wrong: '',
+      strength: 'same',
+      people: 'same',
+      stance: 'right',
+      asks: 'when not to do it',
+      tells: 'what to do after a fall',
+      fits: true,
+      expert: false,
+      use: 'a step',
+    } as EvidenceVerdict;
+    expect(evidenceFaults(line, v)).toEqual({ why: '', mendable: true });
+    expect(evidenceFaults(line, { ...v, wrong: 'too sure' }).mendable).toBe(true);
+    expect(evidenceFaults(line, { ...v, fits: false })).toMatchObject({
+      why: expect.stringContaining('what to do after a fall'),
+      mendable: false,
+    });
+    expect(evidenceFaults(line, { ...v, expert: true }).mendable).toBe(false);
+    // What speaks against the book's advice stays, also when the reader can do nothing with it.
+    expect(evidenceFaults({ ...line, stance: 'disagrees' }, { ...v, use: '' }).why).toBe('');
+  });
+
+  it('the writer is given the lines that say who the people in the facts are', () => {
+    const book = new CardBook(SCRIPT, 'en');
+    const fact = { ...FACTS.nose, id: 'f', chapter: 1, text: 'It was rough, said Olsson.' };
+    expect(namesOf(INPUT, book, [fact as unknown as Fact], 20)).toEqual([
+      expect.stringContaining('Olsson called it'),
+    ]);
   });
 
   it('a card too long to be read in a few seconds is named, a short list is not', () => {
@@ -1573,6 +2000,42 @@ describe('a run through the shared layer', () => {
     expect(await look.reviews('nonsense zzqx')).toEqual([]);
     expect(await look.reviews('nonsense zzqx')).toEqual([]);
     expect(asked).toHaveLength(1);
+  });
+
+  it('an evidence line may name the year of its source, which stands beside the source', () => {
+    const text = 'Slow stretching may ease stiff backs.';
+    const page = { site: 'PubMed', kind: 'meta-analysis', title: 'Backs', year: '2022', url: 'u' };
+    const line = (words: string) =>
+      ({ card: 'c', source: 's0', quote: text, text: words, stance: 'adds' }) as const;
+    const got = checkLines(
+      {
+        title: 'A book',
+        topic: 'stretching',
+        cards: [{ id: 'c', front: '', back: '', context: '', action: '' }],
+        sources: [{ id: 's0', about: 'PubMed, meta-analysis, 2022', title: 'Backs', text }],
+      },
+      [{ ...page, text }],
+      [line('A 2022 review: it may ease stiff backs.'), line('A 2021 review: it may ease them.')],
+      10,
+    );
+    expect(got.lines.map((l) => l.line.text)).toEqual(['A 2022 review: it may ease stiff backs.']);
+    expect(got.dropped.map((d) => d.why)).toEqual(['numbers not in the source: 2021']);
+  });
+
+  it('health sources: a method named after a person is looked for in titles, after what the plain search finds', async () => {
+    const terms: string[] = [];
+    const lists = [['7'], ['8', '7']];
+    const look = healthEvidence(path.join(makeTempDir('evidence'), 'evidence.json'), {
+      pauseMs: 0,
+      fetchImpl: (async (url: string) => {
+        const q = new URL(url).searchParams;
+        if (!q.get('term')) return new Response(`<ids>${terms.push(q.get('id')!)}</ids>`);
+        terms.push(q.get('term')!.split(' AND (systematic')[0]);
+        return Response.json({ esearchresult: { idlist: lists.shift() } });
+      }) as typeof fetch,
+    });
+    await look.reviews('Pilates for pain');
+    expect(terms).toEqual(['(Pilates for pain)', '(Pilates[tiab] AND pain[tiab])', '7,8']);
   });
 
   it('a term lookup that is refused is asked again, and is never "no such article"', async () => {

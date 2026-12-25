@@ -66,6 +66,8 @@ export interface RawCard {
 /** What a term means, from a source outside the book, with the source's sentence it rests on. */
 export interface CardTerm {
   term: string;
+  /** Other words the cards use for the very same thing. */
+  also?: string[];
   meaning: string;
   /** The question of the term's own card. */
   question: string;
@@ -73,6 +75,8 @@ export interface CardTerm {
   source: string;
   sourceTitle: string;
   url: string;
+  /** Further sentences it rests on: the normal values, what sets it apart, the side the book speaks of. */
+  more?: { quote: string; source: string; sourceTitle: string; url: string }[];
 }
 
 /** What official guidance or a review of many studies says about what a card teaches: never the book's. */

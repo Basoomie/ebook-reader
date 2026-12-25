@@ -35,6 +35,7 @@ import {
   judgeChapterParts,
   inBookOrder,
   judgeParts,
+  namesOf,
   needsChapter,
   pairEvidence,
   readAgainEvidence,
@@ -66,6 +67,9 @@ import {
   type OpenTerm,
   type SourcePage,
   sourcePages,
+  sourcesFor,
+  sameTerm,
+  taughtTerm,
   termCard,
   termsLine,
   titleNote,
@@ -75,22 +79,26 @@ import { askAll, type Progress } from './ask-all';
 import {
   asFinished,
   checkActions,
+  droppedCards,
   openFacts,
   openQuestions,
   withActions,
   type ActionReport,
 } from './follow-up';
-import { planWorth, settleMended } from './worth';
+import { planWorth, repeatPairs, settleMended, type WorthPlan } from './worth';
 import {
   checkLines,
   cleanTopics,
   evidenceOf,
+  evidenceFaults,
   topicPages,
   withEvidence,
+  type CheckedLine,
   type EvidenceLookup,
   type EvidencePage,
 } from './evidence';
 import {
+  EVIDENCE_AGAIN_SPEC,
   EVIDENCE_CHECK_SPEC,
   EVIDENCE_SPEC,
   EVIDENCE_TOPICS_SPEC,
@@ -98,8 +106,12 @@ import {
   type EvidenceLine,
   type EvidenceVerdict,
   type FoundTopic,
+  REPEAT_SPEC,
+  type RepeatVerdict,
   ACTION_CHECK_SPEC,
+  ACTIONS_AGAIN_SPEC,
   ACTIONS_SPEC,
+  type ActionsEvidence,
   APPLY_SPEC,
   POINTS_SPEC,
   QUESTION_CARDS_SPEC,
@@ -308,6 +320,8 @@ export interface CardRunReport {
     removed: number;
     noVerdict: number;
     repeats: number;
+    /** Cards called repeats that a second look kept. */
+    notRepeats: number;
     cleared: number;
     faulted: number;
     mended: number;
@@ -581,7 +595,7 @@ export async function support(
       SUPPORT_SPEC,
       checker,
       // In halves the second time: an answer can also be missing because it was cut off.
-      supportParts(b.title, book, list, {
+      supportParts(b, book, list, {
         ...o,
         perRequest: again ? Math.ceil(o.perRequest / 2) : o.perRequest,
       }).map((p) => ({
@@ -619,7 +633,7 @@ export async function support(
     d,
     SUPPORT_CHAPTER_SPEC,
     checker,
-    supportChapterParts(b.title, book, again).map((p) => ({
+    supportChapterParts(b, book, again).map((p) => ({
       ...p,
       key: `${b.key}|${label}|${p.key}`,
     })),
@@ -850,7 +864,7 @@ export async function checkStanding(
     d,
     SUPPORT_STANDING_SPEC,
     checker,
-    supportChapterParts(b.title, book, next).map((p) => ({
+    supportChapterParts(b, book, next).map((p) => ({
       ...p,
       key: `${b.key}|${label}|st|${p.key}`,
     })),
@@ -997,6 +1011,13 @@ export async function coverFacts(
   };
 }
 
+/** What an ideas-first writer gets: the facts, who the people in them are, the reader's remarks. */
+const ideaEvidence = (b: CardBookInput, book: CardBook, facts: Fact[], o: CardOptions) => ({
+  ...writeEvidence(b, book, facts),
+  names: namesOf(b, book, facts),
+  remarks: o.remarks,
+});
+
 /** The facts by chapter. */
 function ideaParts(facts: Fact[]): Fact[][] {
   const chapters = [...new Set(facts.map((f) => f.chapter))];
@@ -1026,8 +1047,7 @@ export async function writeFacts(
     out.requests++;
     const a = o.ideas
       ? await ask(d, IDEA_WRITE_SPEC, writer, `${b.key}|${label}|${key}`, {
-          ...writeEvidence(b, book, part),
-          remarks: o.remarks,
+          ...ideaEvidence(b, book, part, o),
         })
       : await ask(d, WRITE_SPEC, writer, `${b.key}|${label}|${key}`, writeEvidence(b, book, part));
     if (a.state !== 'blocked' && (a.state !== 'answered' || !a.answer)) {
@@ -1179,7 +1199,7 @@ export async function rewriteRefused(
       d,
       o.ideas ? IDEA_REWRITE_SPEC : REWRITE_SPEC,
       writer,
-      rewriteParts(b, open, facts, o, [...kept, ...out.cards]).map((p) => ({
+      rewriteParts(b, book, open, facts, o, [...kept, ...out.cards]).map((p) => ({
         ...p,
         key: `${b.key}|${label}|r${round}|${p.key}`,
       })),
@@ -1321,6 +1341,62 @@ export async function judgeWorth(
   return out;
 }
 
+/**
+ * The plan after the worth check, with a second look at every repeat before a card is dropped for
+ * one: the pair side by side, and what a reader would lose with it.
+ */
+async function planWithRepeats(
+  d: EngineDeps,
+  b: CardBookInput,
+  cards: Card[],
+  verdicts: Map<string, WorthVerdict>,
+  standing: Card[],
+  role: ModelRole,
+  label: string,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<{ plan: WorthPlan; saved: number }> {
+  const said = new Map(verdicts);
+  const seen = new Set<string>();
+  let saved = 0;
+  // A card that stays after all can make its twin the repeat: that one is looked at too.
+  for (let look = 1; ; look++) {
+    const plan = planWorth(cards, said, standing);
+    const pairs = repeatPairs(plan, cards, said, standing).filter((p) => !seen.has(p.id));
+    if (!pairs.length) return { plan, saved };
+    const ids = new Set(pairs.map((p) => p.id));
+    for (const id of ids) seen.add(id);
+    await askAll(
+      d,
+      REPEAT_SPEC,
+      role,
+      [
+        {
+          key: `${b.key}|${label}|repeats${look}`,
+          evidence: {
+            title: b.title,
+            pairs: pairs.map((p) => ({
+              id: p.id,
+              card: asFinished([p.card])[0],
+              other: asFinished([p.other])[0],
+            })),
+          },
+        },
+      ],
+      refusals,
+      `looking again at the cards said to repeat another (${role})`,
+      progress,
+      (a) => {
+        for (const p of (a as unknown as { pairs: RepeatVerdict[] }).pairs)
+          if (ids.has(p.id) && p.lost) {
+            said.set(p.id, { ...said.get(p.id)!, same_as: '' });
+            saved++;
+          }
+      },
+    );
+  }
+}
+
 const worthCard = (c: Card): WorthCard => ({
   id: c.id,
   front: c.front,
@@ -1375,7 +1451,18 @@ async function worthKnowing(
     progress,
     standing.map(worthCard),
   );
-  const plan = planWorth(cards, said, standing);
+  const { plan, saved } = await planWithRepeats(
+    d,
+    b,
+    cards,
+    said,
+    standing,
+    roles.judge,
+    at,
+    refusals,
+    progress,
+  );
+  counts.notRepeats += saved;
   counts.judged += cards.length - plan.noVerdict;
   counts.noVerdict += plan.noVerdict;
   counts.repeats += plan.repeats.size;
@@ -1545,6 +1632,8 @@ async function writeFollowUps(
   kept: Card[],
   facts: Fact[],
   roles: { writer: ModelRole; finder: ModelRole; checker: ModelRole; standing?: ModelRole },
+  /** What was left out so far: a card the worth check threw out must not come back as it was. */
+  before: LeftOut[],
   label: string,
   o: CardOptions,
   report: Pick<CardRunReport, 'more' | 'apply' | 'refusals'>,
@@ -1578,10 +1667,10 @@ async function writeFollowUps(
             {
               key: `${b.key}|${label}|points${ch}`,
               evidence: {
-                ...writeEvidence(b, book, own),
-                remarks: o.remarks,
+                ...ideaEvidence(b, book, own, o),
                 finished: asFinished(have),
                 open: open.map((f) => f.id),
+                dropped: droppedCards(before, ch),
               },
             },
           ],
@@ -1678,17 +1767,29 @@ async function writeFollowUps(
           {
             key: `${b.key}|${label}|answers${ch}`,
             evidence: {
-              ...writeEvidence(b, book, from),
-              remarks: o.remarks,
+              ...ideaEvidence(b, book, from, o),
               finished: asFinished([...ofChapter(kept, ch), ...ofChapter(out.cards, ch)]),
               questions: open,
+              dropped: droppedCards(before, ch),
             },
           },
         ],
         refusals,
         `writing the answers to chapter ${ch}'s open questions (${roles.writer})`,
         progress,
-        (a) => (more.answers += written(a, from).length),
+        (a) => {
+          more.answers += written(a, from).length;
+          for (const n of (a as unknown as WriteAnswer).no_card) {
+            const q = open[Number(/^q(\d+)$/.exec(n.id)?.[1] ?? NaN)];
+            if (q)
+              out.leftOut.push({
+                step: 'writer',
+                why: `a question the cards raise got no card: ${n.reason || 'no reason given'}`,
+                text: q.question,
+                chapter: ch,
+              });
+          }
+        },
       );
     }),
   );
@@ -1709,54 +1810,78 @@ async function addActions(
   refusals: CardRunReport['refusals'],
   progress: Progress,
 ): Promise<{ cards: Card[]; leftOut: LeftOut[] }> {
-  if (!cards.length) return { cards, leftOut: [] };
-  const given: ActionLine[] = [];
-  await askAll(
-    d,
-    ACTIONS_SPEC,
-    roles.writer,
-    [
-      {
-        key: `${b.key}|${label}|actions`,
-        evidence: {
-          ...writeEvidence(b, book, facts),
-          remarks: o.remarks,
-          finished: asFinished(cards),
-        },
-      },
-    ],
-    refusals,
-    `writing what to do with the cards (${roles.writer})`,
-    progress,
-    (a) => given.push(...(a as unknown as { actions: ActionLine[] }).actions),
-  );
-  counts.given = given.length;
-  const checked = checkActions(b.title, book, given, cards, facts, o);
-  counts.inBook = checked.lines.length;
-  const verdicts = new Map<string, ActionVerdict>();
-  await askAll(
-    d,
-    ACTION_CHECK_SPEC,
-    roles.checker,
-    checked.evidence.length
-      ? [
-          {
-            key: `${b.key}|${label}|action-check`,
-            evidence: { title: b.title, cards: checked.evidence },
+  const leftOut: LeftOut[] = [];
+  let out = cards;
+  let off: NonNullable<ActionsEvidence['off']> = [];
+  // A refused line is put right once: a warning must not be lost to a slip.
+  for (const again of [false, true]) {
+    if (!cards.length || (again && !off.length)) break;
+    const at = `${b.key}|${label}|`;
+    const given: ActionLine[] = [];
+    await askAll(
+      d,
+      (again ? ACTIONS_AGAIN_SPEC : ACTIONS_SPEC) as typeof ACTIONS_SPEC,
+      roles.writer,
+      [
+        {
+          key: `${at}actions${again ? '-again' : ''}`,
+          evidence: {
+            ...ideaEvidence(b, book, facts, o),
+            finished: asFinished(cards),
+            ...(again ? { off } : {}),
           },
-        ]
-      : [],
-    refusals,
-    `checking the actions (${roles.checker})`,
-    progress,
-    (a) => {
-      for (const v of (a as unknown as { verdicts: ActionVerdict[] }).verdicts)
-        verdicts.set(v.id, v);
-    },
-  );
-  const r = withActions(cards, checked.lines, verdicts);
-  counts.kept = r.kept;
-  return { cards: r.cards, leftOut: [...checked.dropped, ...r.dropped] };
+        },
+      ],
+      refusals,
+      `writing what to do with the cards${again ? ', the refused lines again' : ''} (${roles.writer})`,
+      progress,
+      (a) => given.push(...(a as unknown as { actions: ActionLine[] }).actions),
+    );
+    const wanted = new Set(off.map((x) => x.id));
+    const lines = again ? given.filter((l) => wanted.has(l.id)) : given;
+    counts.given += again ? 0 : lines.length;
+    const checked = checkActions(b.title, book, lines, cards, facts, o);
+    counts.inBook += again ? 0 : checked.lines.length;
+    const verdicts = new Map<string, ActionVerdict>();
+    await askAll(
+      d,
+      ACTION_CHECK_SPEC,
+      roles.checker,
+      checked.evidence.length
+        ? [
+            {
+              key: `${at}action-check${again ? '-again' : ''}`,
+              evidence: { title: b.title, cards: checked.evidence },
+            },
+          ]
+        : [],
+      refusals,
+      `checking the actions (${roles.checker})`,
+      progress,
+      (a) => {
+        for (const v of (a as unknown as { verdicts: ActionVerdict[] }).verdicts)
+          verdicts.set(v.id, v);
+      },
+    );
+    const r = withActions(out, checked.lines, verdicts);
+    out = r.cards;
+    counts.kept += r.kept;
+    const dropped = [...checked.dropped, ...r.dropped];
+    if (again) {
+      leftOut.push(...dropped.map((x) => x.left));
+      const answered = new Set(lines.map((l) => l.id));
+      for (const x of off)
+        if (!answered.has(x.id))
+          leftOut.push({
+            step: 'action',
+            why: `${x.why}; it could not be put right`,
+            text: cards.find((c) => c.id === x.id)!.front,
+            back: x.action,
+            chapter: cards.find((c) => c.id === x.id)!.chapter,
+          });
+    } else off = dropped.map((x) => ({ id: x.id, action: x.left.back ?? '', why: x.left.why }));
+  }
+  return { cards: out, leftOut };
 }
 
 /** What every term on the cards means: found, looked up, worded from the article, checked. */
@@ -1771,6 +1896,8 @@ export async function explainTerms(
   o: CardOptions,
   refusals: CardRunReport['refusals'],
   progress: Progress,
+  /** Meanings on cards the reader kept: they stay word for word. */
+  settled: CardTerm[] = [],
 ): Promise<{
   terms: Explained[];
   open: OpenTerm[];
@@ -1804,12 +1931,21 @@ export async function explainTerms(
     progress,
     (a) => found.push(...(a as unknown as { terms: FoundTerm[] }).terms),
   );
-  const { terms, common } = cleanTerms(found, cards, o.explainBelow);
+  const listed = cleanTerms(found, cards, o.explainBelow);
+  const { common } = listed;
+  const done: Explained[] = [];
+  const terms = listed.terms.filter((t) => {
+    const term = settled.find((x) => sameTerm(x, t));
+    if (term) done.push({ term, cards: t.cards, taught: t.taught });
+    return !term;
+  });
   const titles = [...new Set(terms.flatMap((t) => t.titles))];
   progress('looking the terms up (dictionary, Wikipedia)', 0, titles.length);
   const pages = await sourcePages(lookup, titles);
   progress('looking the terms up (dictionary, Wikipedia)', titles.length, titles.length);
   const evidence = defineEvidence(b.title, book, cards, terms, pages);
+  const known = done.map((x) => x.term);
+  evidence.all = [...known, ...terms].map((t) => t.term);
   const r = await wordTerms(
     d,
     b,
@@ -1817,16 +1953,24 @@ export async function explainTerms(
     evidence,
     [...pages.values()],
     new Map(),
+    known,
     roles,
     label,
     o,
     refusals,
     progress,
   );
-  return { ...r, listed: terms.length, common };
+  return { open: r.open, terms: [...done, ...r.terms], listed: listed.terms.length, common };
 }
 
-type Explained = { term: CardTerm; cards: string[]; taught: string; again?: boolean };
+type Explained = {
+  term: CardTerm;
+  cards: string[];
+  taught: string;
+  again?: boolean;
+  /** Its meaning would do for another term, which has the card. */
+  like?: boolean;
+};
 
 /** Meanings worded from the evidence's articles, found there by the program, then checked. */
 async function wordTerms(
@@ -1837,6 +1981,8 @@ async function wordTerms(
   pages: (SourcePage | null)[],
   /** What was wrong the first time, by term id: the terms are tried again. */
   off: Map<string, string>,
+  /** Terms explained already, so that a meaning like one of theirs is seen. */
+  known: CardTerm[],
   roles: { definer: ModelRole; checker: ModelRole },
   label: string,
   o: CardOptions,
@@ -1852,6 +1998,7 @@ async function wordTerms(
       key: `${b.key}|${label}|define${i / PER}`,
       evidence: {
         title: b.title,
+        all: evidence.all,
         terms: evidence.terms
           .slice(i, i + PER)
           .map((t) => (again ? { ...t, off: off.get(t.id) ?? '' } : t)),
@@ -1877,7 +2024,9 @@ async function wordTerms(
         ? [
             {
               ...t,
-              sources: t.sources.filter((s) => s.title === m.sourceTitle),
+              sources: [
+                ...new Set([m.sourceTitle, ...(m.more ?? []).map((x) => x.sourceTitle)]),
+              ].flatMap((x) => sourcesFor(evidence, t).find((s) => s.title === x) ?? []),
               meaning: m.meaning,
               ...noted(t.term, pages, m.sourceTitle),
               // Asked again, a refused meaning must not pass unchanged by luck.
@@ -1890,24 +2039,58 @@ async function wordTerms(
     label,
     refusals,
     progress,
+    known.map((t, i) => ({ id: `k${i}`, term: t.term, meaning: t.meaning })),
   );
+  const nameOf = (id: string): string =>
+    terms[Number(/^t(\d+)$/.exec(id)?.[1] ?? NaN)]?.term ??
+    known[Number(/^k(\d+)$/.exec(id)?.[1] ?? NaN)]?.term ??
+    '';
   const out: Explained[] = [];
   const open: OpenTerm[] = [];
   terms.forEach((t, i) => {
     const id = `t${i}`;
     const m = checked.terms.get(id);
     const v = verdicts.get(id);
-    if (m && v?.verdict === 'right' && v.sense === 'same')
+    const like = v && v.like !== id ? nameOf(v.like) : '';
+    const off = !v
+      ? ''
+      : [
+          v.wrong,
+          v.sense === 'same'
+            ? ''
+            : v.here && v.first
+              ? `the cards and the book speak of this side of it: ${v.here}; the meaning says first: ${v.first}`
+              : 'another sense than the cards use',
+          v.tells
+            ? ''
+            : 'it only says the word again: say what counts as it, what is normal, or how one notices it',
+          like ? `a reader couldn't tell it from "${like}": say what sets the two apart` : '',
+        ]
+          .filter(Boolean)
+          .join('; ');
+    const right = !!m && !!v && !off && (v.verdict === 'right' || (!!v.like && !like));
+    // Articles the definer still misses: they are read in the next try.
+    const look = (answers.find((x) => x.id === id)?.look_up ?? []).filter(
+      (x) => !t.titles.includes(x),
+    );
+    if (right && !look.length)
       out.push({ term: m, cards: t.cards, taught: t.taught, ...(again ? { again } : {}) });
     else
       open.push({
-        found: t,
-        off: !m
-          ? (checked.dropped.get(id) ?? 'no answer for it')
-          : v
-            ? `${REFUSED} ${v.wrong || 'another sense'}`
-            : 'no verdict on it',
+        found: { ...t, titles: [...look, ...t.titles] },
+        off: right
+          ? `right, but it still lacks what this article may say, which is given now: ${look.join(', ')}; keep the rest`
+          : !m
+            ? (checked.dropped.get(id) ?? 'no answer for it')
+            : v
+              ? `${REFUSED} ${off || 'no reason given'}`
+              : 'no verdict on it',
+        ...(right ? { best: m } : {}),
         meaning: m?.meaning ?? '',
+        // Nothing else is wrong with it than the likeness.
+        ...(m && v && like && !v.wrong && v.sense === 'same' && v.tells
+          ? { like: { term: m, other: like } }
+          : {}),
       });
   });
   return { terms: out, open };
@@ -1925,8 +2108,10 @@ export async function explainAgain(
   book: CardBook,
   cards: Card[],
   open: OpenTerm[],
-  /** Terms explained already: the article of one inside this term (hypertension) is read too. */
+  /** Terms explained already. */
   known: CardTerm[],
+  /** Whether the article of one of them inside this term (hypertension) is read too. */
+  wider: boolean,
   roles: { definer: ModelRole; checker: ModelRole },
   lookup: TermLookup,
   label: string,
@@ -1943,6 +2128,7 @@ export async function explainAgain(
       titles: [
         ...new Set([
           ...known
+            .filter((k) => wider && k.sourceTitle !== BOOK_SOURCE)
             .filter((k) => evidenceForm(x.found.term).includes(evidenceForm(k.term)))
             .map((k) => k.sourceTitle),
           ...x.found.titles,
@@ -1967,13 +2153,35 @@ export async function explainAgain(
   const off = new Map(
     open.map((x, i) => [
       `t${i}`,
-      `${x.off}${x.meaning ? ` (the refused meaning: ${x.meaning})` : ''}`,
+      `${x.off}${x.meaning ? ` (the meaning so far: ${x.meaning})` : ''}`,
     ]),
   );
   // Every term's own book passages count as the page titled "THE BOOK".
   const first = [...books.values()][0];
   if (first) all.push(first);
-  return wordTerms(d, b, terms, evidence, all, off, roles, label, o, refusals, progress);
+  evidence.all = [...known.map((t) => t.term), ...terms.map((t) => t.term)];
+  const r = await wordTerms(
+    d,
+    b,
+    terms,
+    evidence,
+    all,
+    off,
+    known,
+    roles,
+    label,
+    o,
+    refusals,
+    progress,
+  );
+  const had = new Map(open.map((x) => [x.found.term, x]));
+  return {
+    terms: r.terms,
+    open: r.open.map((x) => {
+      const { like, best } = had.get(x.found.term)!;
+      return { ...x, like: x.like ?? like, best: x.best ?? best };
+    }),
+  };
 }
 
 /** The checker's note on an article that isn't titled like the term. */
@@ -1992,15 +2200,29 @@ export async function checkMeanings(
   label: string,
   refusals: CardRunReport['refusals'],
   progress: Progress,
+  known: { id: string; term: string; meaning: string }[] = [],
 ): Promise<Map<string, DefineVerdict>> {
   const out = new Map<string, DefineVerdict>();
   const PER = 10;
   const parts = [];
-  for (let i = 0; i < terms.length; i += PER)
+  for (let i = 0; i < terms.length; i += PER) {
+    const others = [
+      ...known,
+      ...[...terms.slice(0, i), ...terms.slice(i + PER)].map(({ id, term, meaning }) => ({
+        id,
+        term,
+        meaning,
+      })),
+    ];
     parts.push({
       key: `${b.key}|${label}|defcheck${i / PER}`,
-      evidence: { title: b.title, terms: terms.slice(i, i + PER) },
+      evidence: {
+        title: b.title,
+        terms: terms.slice(i, i + PER),
+        ...(others.length ? { others } : {}),
+      },
     });
+  }
   await askAll(
     d,
     DEFINE_CHECK_SPEC,
@@ -2068,92 +2290,103 @@ export async function findEvidence(
       leftOut.push({ step: 'evidence', why: 'no guidance or review found on it', text: t.topic });
   }
   counts.sourced = parts.length;
-  const written = await Promise.all(
-    parts.map(async (p, i) => {
-      const lines: EvidenceLine[] = [];
-      await askAll(
-        d,
-        EVIDENCE_SPEC,
-        roles.writer,
-        [{ key: `${b.key}|${label}|evidence${i}`, evidence: p.evidence }],
-        refusals,
-        `wording the evidence (${roles.writer}), topic ${i + 1} of ${parts.length}`,
-        progress,
-        (a) => lines.push(...(a as unknown as { lines: EvidenceLine[] }).lines),
-      );
-      counts.given += lines.length;
-      return checkLines(p.evidence, p.pages, lines, o.minQuoteForm);
-    }),
-  );
   const byId = new Map(cards.map((c) => [c.id, c]));
-  for (const x of written.flatMap((w) => w.dropped))
-    leftOut.push({
-      step: 'evidence',
-      why: x.why,
-      text: byId.get(x.card)?.front ?? '',
-      back: x.text,
-    });
-  const lines = written.flatMap((w) => w.lines);
-  counts.quoted = lines.length;
-  const verdicts = new Map<string, EvidenceVerdict>();
-  const PER = 6;
-  const checks = [];
-  for (let i = 0; i < lines.length; i += PER)
-    checks.push({
-      key: `${b.key}|${label}|evidence-check${i / PER}`,
-      evidence: {
-        title: b.title,
-        lines: lines.slice(i, i + PER).map((l, k) => {
-          const c = byId.get(l.card)!;
-          return {
-            id: `l${i + k}`,
-            front: c.front,
-            back: c.back,
-            action: c.action ?? '',
-            text: l.line.text,
-            stance: l.line.stance,
-            source: l.source,
-          };
-        }),
-      },
-    });
-  await askAll(
-    d,
-    EVIDENCE_CHECK_SPEC,
-    roles.checker,
-    checks,
-    refusals,
-    `checking the evidence against its sources (${roles.checker})`,
-    progress,
-    (a) => {
-      for (const v of (a as unknown as { verdicts: EvidenceVerdict[] }).verdicts)
-        verdicts.set(v.id, v);
-    },
-  );
-  const right = lines.filter((l, i) => {
-    const v = verdicts.get(`l${i}`);
-    const off = !v
-      ? 'no verdict on it'
-      : [
-          v.wrong,
-          v.strength === 'changed' ? 'surer or less sure than its source' : '',
-          v.people === 'changed' ? 'of other people than its source' : '',
-          v.stance === 'wrong' ? `"${l.line.stance}" is not what the source does` : '',
-          v.fits ? '' : "it doesn't fit the card",
-          // A line against the book's advice always stays.
-          v.use || l.line.stance === 'disagrees' ? '' : 'it changes nothing for the reader',
-        ]
-          .filter(Boolean)
-          .join('; ');
-    if (off)
-      leftOut.push({
-        step: 'evidence',
-        why: `the evidence line failed the check: ${off}`,
-        text: byId.get(l.card)!.front,
-        back: l.line.text,
+  const right: CheckedLine[] = [];
+  /** Per topic: the lines refused only for how they were worded. */
+  let off: NonNullable<EvidenceEvidence['off']>[] = parts.map(() => []);
+  for (const again of [false, true]) {
+    const tried = again ? '-again' : '';
+    const written = await Promise.all(
+      parts.map(async (p, i) => {
+        const lines: EvidenceLine[] = [];
+        if (again && !off[i].length) return checkLines(p.evidence, p.pages, [], o.minQuoteForm);
+        await askAll(
+          d,
+          (again ? EVIDENCE_AGAIN_SPEC : EVIDENCE_SPEC) as typeof EVIDENCE_SPEC,
+          roles.writer,
+          [
+            {
+              key: `${b.key}|${label}|evidence${i}${tried}`,
+              evidence: again ? { ...p.evidence, off: off[i] } : p.evidence,
+            },
+          ],
+          refusals,
+          `wording the evidence${again ? ', refused lines again' : ''} (${roles.writer}), topic ${i + 1} of ${parts.length}`,
+          progress,
+          (a) => lines.push(...(a as unknown as { lines: EvidenceLine[] }).lines),
+        );
+        if (!again) counts.given += lines.length;
+        const wanted = new Set(off[i].map((x) => x.card));
+        const now = again ? lines.filter((l) => wanted.has(l.card)) : lines;
+        for (const x of off[i])
+          if (!now.some((l) => l.card === x.card))
+            leftOut.push({
+              step: 'evidence',
+              why: `${x.why}; it could not be put right`,
+              text: byId.get(x.card)!.front,
+              back: x.text,
+            });
+        return checkLines(p.evidence, p.pages, now, o.minQuoteForm);
+      }),
+    );
+    const next: typeof off = parts.map(() => []);
+    /** A refused line: worded again when the slip is in its words, else left out for good. */
+    const refuse = (topic: number, card: string, text: string, why: string, mendable: boolean) => {
+      if (mendable && !again && byId.has(card)) next[topic].push({ card, text, why });
+      else leftOut.push({ step: 'evidence', why, text: byId.get(card)?.front ?? '', back: text });
+    };
+    written.forEach((w, i) => w.dropped.forEach((x) => refuse(i, x.card, x.text, x.why, true)));
+    const lines = written.flatMap((w, topic) => w.lines.map((l) => ({ ...l, topic })));
+    if (!again) counts.quoted = lines.length;
+    const verdicts = new Map<string, EvidenceVerdict>();
+    const PER = 6;
+    const checks = [];
+    for (let i = 0; i < lines.length; i += PER)
+      checks.push({
+        key: `${b.key}|${label}|evidence-check${tried}${i / PER}`,
+        evidence: {
+          title: b.title,
+          lines: lines.slice(i, i + PER).map((l, k) => {
+            const c = byId.get(l.card)!;
+            return {
+              id: `l${i + k}`,
+              front: c.front,
+              back: c.back,
+              action: c.action ?? '',
+              text: l.line.text,
+              stance: l.line.stance,
+              source: l.source,
+            };
+          }),
+        },
       });
-    return !off;
-  });
+    await askAll(
+      d,
+      EVIDENCE_CHECK_SPEC,
+      roles.checker,
+      checks,
+      refusals,
+      `checking the evidence against its sources (${roles.checker})`,
+      progress,
+      (a) => {
+        for (const v of (a as unknown as { verdicts: EvidenceVerdict[] }).verdicts)
+          verdicts.set(v.id, v);
+      },
+    );
+    lines.forEach((l, i) => {
+      const off = evidenceFaults(l.line, verdicts.get(`l${i}`));
+      if (!off.why) right.push(l);
+      else
+        refuse(
+          l.topic,
+          l.card,
+          l.line.text,
+          `the evidence line failed the check: ${off.why}`,
+          off.mendable,
+        );
+    });
+    off = next;
+  }
   counts.right = right.length;
   const out = withEvidence(cards, right);
   counts.cards = out.filter((c) => c.evidence?.length).length;
@@ -2168,6 +2401,323 @@ function withTerms(cards: Card[], terms: Explained[]): Card[] {
       .map((t) => t.term);
     return { ...c, glossary, terms: termsLine(glossary) };
   });
+}
+
+/**
+ * The last steps on finished cards, which never change a question or an answer: the terms they
+ * use, the evidence from outside the book, and the terms' own cards.
+ */
+export async function explainCards(
+  d: EngineDeps,
+  b: CardBookInput,
+  book: CardBook,
+  finished: Card[],
+  conf: CardSetupConf,
+  lookups: { lookup: TermLookup | null; evidence: EvidenceLookup | null },
+  label: string,
+  o: CardOptions,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+  reader: { kept: Set<string>; terms: CardTerm[] } = { kept: new Set(), terms: [] },
+): Promise<{
+  cards: Card[];
+  /** The terms' own cards. */
+  own: Card[];
+  leftOut: LeftOut[];
+  terms: CardRunReport['terms'];
+  evidence: CardRunReport['evidence'];
+}> {
+  const { lookup } = lookups;
+  const leftOut: LeftOut[] = [];
+  let kept = finished;
+  // 6a. The terms the finished cards use, each explained from a dictionary or an article.
+  let explained: Awaited<ReturnType<typeof explainTerms>> = {
+    terms: [],
+    open: [],
+    listed: 0,
+    common: [],
+  };
+  if (conf.terms && lookup && kept.length)
+    explained = await explainTerms(
+      d,
+      b,
+      book,
+      kept,
+      conf.terms,
+      lookup,
+      label,
+      o,
+      refusals,
+      progress,
+      reader.terms,
+    );
+  // 6b. A term still without a meaning is tried again.
+  let missing: OpenTerm[] = [];
+  /** The book's definition cards a term's own card stands in for. */
+  const replaced = new Map<string, Card>();
+  if (conf.terms && lookup && kept.length) {
+    const ids = new Set(kept.map((c) => c.id));
+    // A kept card that asks what the term is explains it.
+    missing = explained.open.filter((x) => !ids.has(x.found.taught));
+    for (let round = 1; round <= TERM_TRIES && missing.length; round++) {
+      const more = await explainAgain(
+        d,
+        b,
+        book,
+        kept,
+        missing,
+        explained.terms.map((t) => t.term),
+        round > 1,
+        conf.terms,
+        lookup,
+        `${label}|again${round === 1 ? '' : round}`,
+        o,
+        refusals,
+        progress,
+      );
+      missing = more.open;
+      explained.terms.push(...more.terms);
+    }
+    // No article said more: the meaning that passed stands.
+    for (const x of [...explained.open.filter((y) => ids.has(y.found.taught)), ...missing])
+      if (x.best)
+        explained.terms.push({ term: x.best, cards: x.found.cards, taught: x.found.taught });
+    missing = missing.filter((x) => !x.best);
+    // No try told it from another term: the cards show its meaning, the other term has the card.
+    for (const x of missing)
+      if (x.like)
+        explained.terms.push({
+          term: x.like.term,
+          cards: x.found.cards,
+          taught: x.found.taught,
+          // Of two like each other, the first has the card.
+          like: explained.terms.some((t) => t.term.term === x.like!.other),
+        });
+    missing = missing.filter((x) => !x.like);
+    // A term only a card of the book's own explains: the other cards that use it show its answer.
+    for (const x of explained.open) {
+      const c = kept.find((k) => k.id === x.found.taught);
+      if (c && !x.best)
+        explained.terms.push({
+          term: taughtTerm(x.found, c),
+          cards: x.found.cards,
+          taught: c.id,
+        });
+    }
+    // A card of the book's that asks only what the term is must agree with the article too: a
+    // definition is right or wrong. A wrong one gives way to the term's own card.
+    const defines = explained.terms.flatMap((t) => {
+      const c = kept.find((k) => k.id === t.taught && k.reverse && !reader.kept.has(k.id));
+      return c && t.term.sourceTitle !== BOOK_SOURCE ? [{ t, c }] : [];
+    });
+    if (defines.length) {
+      const pages = await sourcePages(
+        lookup,
+        defines.map((x) => x.t.term.sourceTitle),
+      );
+      const evidence = defineEvidence(
+        b.title,
+        book,
+        kept,
+        defines.map(({ t, c }) => ({
+          term: t.term.term,
+          also: t.term.also ?? [],
+          could_say: 0,
+          asked: false,
+          titles: [t.term.sourceTitle],
+          cards: [c.id],
+          taught: '',
+        })),
+        pages,
+      );
+      const verdicts = await checkMeanings(
+        d,
+        b,
+        evidence.terms.map((t, i) => ({
+          ...t,
+          meaning: defines[i].c.back,
+          ...noted(t.term, [...pages.values()], defines[i].t.term.sourceTitle),
+        })),
+        conf.terms.checker,
+        `${label}|own`,
+        refusals,
+        progress,
+      );
+      evidence.terms.forEach((e, i) => {
+        const v = verdicts.get(e.id);
+        if (v?.verdict === 'right' && v.sense === 'same') return;
+        const { t, c } = defines[i];
+        kept = kept.filter((k) => k.id !== c.id);
+        replaced.set(c.id, c);
+        t.taught = '';
+        leftOut.push({
+          step: 'term',
+          why: `the book's description of the term is off, its own card has the standard meaning: ${v?.wrong || 'no verdict on it'}`,
+          text: c.front,
+          back: c.back,
+          cites: c.cites,
+          chapter: c.chapter,
+        });
+      });
+    }
+    kept = withTerms(kept, explained.terms);
+    leftOut.push(
+      ...missing.map((x) => ({
+        step: 'term' as const,
+        why: x.off,
+        text: x.found.term,
+        back: x.meaning,
+      })),
+    );
+  }
+
+  // 6c. What official guidance and reviews of many studies say, on lines of their own.
+  const outside = await findEvidence(
+    d,
+    b,
+    kept,
+    conf.evidence ?? null,
+    lookups.evidence,
+    label,
+    o,
+    refusals,
+    progress,
+  );
+  kept = outside.cards;
+  leftOut.push(...outside.leftOut);
+
+  // 6d. Every explained term gets a card of its own, once, unless a kept card already asks it.
+  const own: Card[] = [];
+  const keptById = new Map(kept.map((c) => [c.id, c]));
+  /** The questions asked already: a term's card never asks one of them again. */
+  const asked = new Set(kept.map((c) => evidenceForm(c.front)));
+  let taught = 0;
+  let same = 0;
+  for (const t of explained.terms) {
+    const on = t.cards.map((id) => keptById.get(id) ?? replaced.get(id)).find((c) => !!c);
+    if (!on) continue;
+    if (keptById.has(t.taught)) taught++;
+    // Two words one article explains (orthodontist, orthodontics) are one card.
+    else if (t.like || (!t.again && own.some((c) => c.outside!.url === t.term.url))) same++;
+    else {
+      const card = termCard(t.term, on, bookSentence(book, t.term.term, on.chapter));
+      const front = evidenceForm(card.front);
+      if (asked.has(front)) taught++;
+      else own.push(card);
+      asked.add(front);
+    }
+  }
+  return {
+    cards: kept,
+    own,
+    leftOut,
+    terms: {
+      listed: explained.listed,
+      taught,
+      explained: explained.terms.length,
+      same,
+      cards: own.length,
+      missing: missing.map((x) => x.found.term),
+      common: explained.common,
+    },
+    evidence: outside.counts,
+  };
+}
+
+/**
+ * A finished run's cards through the steps that never change a question or an answer, once more:
+ * the actions, then explainCards. A change to these steps is tried without a new run. A card the
+ * reader kept (`remarks`) comes out as they kept it, its action, terms and evidence too, and a
+ * meaning on it is the term's meaning everywhere, unless they removed the term's own card.
+ */
+export async function finishRun(
+  d: EngineDeps,
+  b: CardBookInput,
+  conf: CardSetupConf,
+  tag: string,
+  run: Omit<CardRun, 'asked'>,
+  options: Partial<CardOptions>,
+  progress: Progress,
+  lookup: TermLookup | null,
+  evidence: EvidenceLookup | null,
+): Promise<CardRun> {
+  const o = { ...DEFAULT_CARD_OPTIONS, ...options, ideas: !!conf.ideas };
+  const asked: Asked[] = [];
+  const dd: EngineDeps = { ...d, onAsk: (a) => void asked.push(a) };
+  const book = new CardBook(b.script, b.lang);
+  const refusals: CardRunReport['refusals'] = [];
+  const actions: ActionReport = { given: 0, inBook: 0, kept: 0 };
+  const bare = run.cards
+    .filter((c) => !c.outside)
+    .map((c) => ({ ...c, action: '', terms: '', glossary: [], evidence: undefined }));
+  const at = `${tag}|finish`;
+  const said = new Map(o.remarks.map((r) => [`${r.front}\n${r.back}`, r.kept]));
+  const marked = (kept: boolean) =>
+    run.cards.filter((c) => said.get(`${c.front}\n${c.back}`) === kept);
+  const keptCards = marked(true);
+  const removed = marked(false).flatMap((c) => c.outside ?? []);
+  const reader = {
+    kept: new Set(keptCards.map((c) => c.id)),
+    terms: keptCards
+      .flatMap((c) => c.outside ?? c.glossary ?? [])
+      .filter((t) => !removed.some((x) => sameTerm(x, t))),
+  };
+  const acted = await addActions(
+    dd,
+    b,
+    book,
+    bare,
+    run.facts,
+    { writer: conf.writer, checker: conf.checker },
+    at,
+    o,
+    actions,
+    refusals,
+    progress,
+  );
+  const done = await explainCards(
+    dd,
+    b,
+    book,
+    acted.cards,
+    conf,
+    { lookup, evidence },
+    at,
+    o,
+    refusals,
+    progress,
+    reader,
+  );
+  const leftOut = [
+    ...run.leftOut.filter((l) => !['action', 'term', 'evidence'].includes(l.step)),
+    ...acted.leftOut,
+    ...done.leftOut,
+  ];
+  const own = done.own.filter(
+    (c) => !keptCards.some((k) => k.outside && sameTerm(k.outside, c.outside!)),
+  );
+  const cards = [
+    ...done.cards.map((c) => keptCards.find((k) => k.id === c.id) ?? c),
+    ...keptCards.filter((c) => c.outside),
+    ...own,
+  ];
+  return {
+    ...run,
+    cards,
+    leftOut,
+    asked,
+    report: {
+      ...run.report,
+      setup: tag,
+      options: o,
+      actions,
+      terms: done.terms,
+      evidence: done.evidence,
+      kept: cards.length,
+      leftOut: leftOut.length,
+      refusals,
+    },
+  };
 }
 
 /** One setup on one book. */
@@ -2454,6 +3004,7 @@ export async function runCards(
     removed: 0,
     noVerdict: 0,
     repeats: 0,
+    notRepeats: 0,
     cleared: 0,
     faulted: 0,
     mended: 0,
@@ -2507,6 +3058,7 @@ export async function runCards(
       kept,
       facts,
       { writer, finder: conf.apply, checker: checkerOf(roles[0]), standing: conf.standing },
+      leftOut,
       at,
       o,
       { more, apply, refusals },
@@ -2568,148 +3120,21 @@ export async function runCards(
     leftOut.push(...acted.leftOut);
   }
 
-  // 6a. The terms the finished cards use, each explained from a dictionary or an article.
-  let explained: Awaited<ReturnType<typeof explainTerms>> = {
-    terms: [],
-    open: [],
-    listed: 0,
-    common: [],
-  };
-  if (conf.terms && lookup && kept.length)
-    explained = await explainTerms(
-      dd,
-      b,
-      book,
-      kept,
-      conf.terms,
-      lookup,
-      `${tag}|${roles.join('+')}`,
-      o,
-      refusals,
-      progress,
-    );
-  // 6b. A term still without a meaning is tried again.
-  let missing: OpenTerm[] = [];
-  /** The book's definition cards a term's own card stands in for. */
-  const replaced = new Map<string, Card>();
-  if (conf.terms && lookup && kept.length) {
-    const ids = new Set(kept.map((c) => c.id));
-    // A kept card that asks what the term is explains it.
-    missing = explained.open.filter((x) => !ids.has(x.found.taught));
-    for (let round = 1; round <= TERM_TRIES && missing.length; round++) {
-      const more = await explainAgain(
-        dd,
-        b,
-        book,
-        kept,
-        missing,
-        round === 1
-          ? []
-          : explained.terms.map((t) => t.term).filter((t) => t.sourceTitle !== BOOK_SOURCE),
-        conf.terms,
-        lookup,
-        `${tag}|${roles.join('+')}|again${round === 1 ? '' : round}`,
-        o,
-        refusals,
-        progress,
-      );
-      missing = more.open;
-      explained.terms.push(...more.terms);
-    }
-    // A card of the book's that asks only what the term is must agree with the article too: a
-    // definition is right or wrong. A wrong one gives way to the term's own card.
-    const defines = explained.terms.flatMap((t) => {
-      const c = kept.find((k) => k.id === t.taught && k.reverse);
-      return c && t.term.sourceTitle !== BOOK_SOURCE ? [{ t, c }] : [];
-    });
-    if (defines.length) {
-      const pages = await sourcePages(
-        lookup,
-        defines.map((x) => x.t.term.sourceTitle),
-      );
-      const evidence = defineEvidence(
-        b.title,
-        book,
-        kept,
-        defines.map(({ t, c }) => ({
-          term: t.term.term,
-          could_say: 0,
-          asked: false,
-          titles: [t.term.sourceTitle],
-          cards: [c.id],
-          taught: '',
-        })),
-        pages,
-      );
-      const verdicts = await checkMeanings(
-        dd,
-        b,
-        evidence.terms.map((t, i) => ({
-          ...t,
-          meaning: defines[i].c.back,
-          ...noted(t.term, [...pages.values()], defines[i].t.term.sourceTitle),
-        })),
-        conf.terms.checker,
-        `${tag}|${roles.join('+')}|own`,
-        refusals,
-        progress,
-      );
-      evidence.terms.forEach((e, i) => {
-        const v = verdicts.get(e.id);
-        if (v?.verdict === 'right' && v.sense === 'same') return;
-        const { t, c } = defines[i];
-        kept = kept.filter((k) => k.id !== c.id);
-        replaced.set(c.id, c);
-        t.taught = '';
-        leftOut.push({
-          step: 'term',
-          why: `the book's description of the term is off, its own card has the standard meaning: ${v?.wrong || 'no verdict on it'}`,
-          text: c.front,
-          back: c.back,
-          cites: c.cites,
-          chapter: c.chapter,
-        });
-      });
-    }
-    kept = withTerms(kept, explained.terms);
-    leftOut.push(
-      ...missing.map((x) => ({
-        step: 'term' as const,
-        why: x.off,
-        text: x.found.term,
-        back: x.meaning,
-      })),
-    );
-  }
-
-  // 6c. What official guidance and reviews of many studies say, on lines of their own.
-  const outside = await findEvidence(
+  const finishing = await explainCards(
     dd,
     b,
+    book,
     kept,
-    conf.evidence ?? null,
-    evidence,
+    conf,
+    { lookup, evidence },
     `${tag}|${roles.join('+')}`,
     o,
     refusals,
     progress,
   );
-  kept = outside.cards;
-  leftOut.push(...outside.leftOut);
-
-  // 6d. Every explained term gets a card of its own, once, unless a kept card already asks it.
-  const own: Card[] = [];
-  const keptById = new Map(kept.map((c) => [c.id, c]));
-  let taught = 0;
-  let same = 0;
-  for (const t of explained.terms) {
-    const on = t.cards.map((id) => keptById.get(id) ?? replaced.get(id)).find((c) => !!c);
-    if (!on) continue;
-    if (keptById.has(t.taught)) taught++;
-    // Two words one article explains (orthodontist, orthodontics) are one card.
-    else if (!t.again && own.some((c) => c.outside!.url === t.term.url)) same++;
-    else own.push(termCard(t.term, on, bookSentence(book, t.term.term, on.chapter)));
-  }
+  kept = finishing.cards;
+  leftOut.push(...finishing.leftOut);
+  const own = finishing.own;
   const quoted = withShownQuotes(book, kept, facts, (id) => last.get(id), o.minQuoteForm);
 
   return {
@@ -2765,16 +3190,8 @@ export async function runCards(
       more,
       actions,
       apply,
-      terms: {
-        listed: explained.listed,
-        taught,
-        explained: explained.terms.length,
-        same,
-        cards: own.length,
-        missing: missing.map((x) => x.found.term),
-        common: explained.common,
-      },
-      evidence: outside.counts,
+      terms: finishing.terms,
+      evidence: finishing.evidence,
       written: {
         requests: written.requests,
         unusable: written.unusable,

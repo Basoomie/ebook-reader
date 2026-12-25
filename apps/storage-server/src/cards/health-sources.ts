@@ -10,6 +10,21 @@ import { decoded, plain } from './plain-text';
 
 const REVIEWS =
   '(systematic review[pt] OR meta-analysis[pt] OR practice guideline[pt] OR guideline[pt]) AND english[la] AND hasabstract NOT retracted publication[pt]';
+/** Words no title is found by. */
+const SMALL = /^(?:a|an|and|as|at|by|for|in|is|not|of|on|or|the|to|with)$/i;
+
+/**
+ * Every word in the title or abstract. Asked after the plain search, for the places it left empty:
+ * the plain one knows synonyms and subject headings, but takes a name alone for an author's, so a
+ * method named after a person was never found.
+ */
+export function inTitles(words: string): string {
+  return (words.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? [])
+    .filter((w) => !SMALL.test(w))
+    .map((w) => `${w}[tiab]`)
+    .join(' AND ');
+}
+
 const TOPICS = 2;
 const RECORDS = 5;
 
@@ -69,6 +84,21 @@ export function healthEvidence(cacheFile: string, o: KeptFetchOptions = {}): Evi
   const web = new KeptFetch<EvidencePage[]>(cacheFile, { pauseMs: 500, ...o });
   const eutils = (tool: string, params: Record<string, string>) =>
     `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/${tool}.fcgi?${new URLSearchParams({ db: 'pubmed', ...params })}`;
+  /** The reviews' numbers, best match first; null when PubMed doesn't know a word. */
+  const found = async (words: string, term: string): Promise<string[] | null> => {
+    const url = eutils('esearch', {
+      retmode: 'json',
+      sort: 'relevance',
+      retmax: String(RECORDS),
+      term: `(${term}) AND ${REVIEWS}`,
+    });
+    const { esearchresult: r } = (await (await web.get('PubMed', words, url)).json()) as {
+      esearchresult?: { idlist?: string[]; errorlist?: { phrasesnotfound?: string[] } };
+    };
+    // An answer without a list is an error of the site's, not "nothing found".
+    if (!r?.idlist) throw new Error(`PubMed gave no list for "${words}"`);
+    return r.errorlist?.phrasesnotfound?.length ? null : r.idlist;
+  };
   return {
     guidance: (words) =>
       web.kept(`medlineplus:${words}`, async () => {
@@ -80,26 +110,14 @@ export function healthEvidence(cacheFile: string, o: KeptFetchOptions = {}): Evi
         return medlinePages(await (await web.get('MedlinePlus', words, url)).text());
       }),
     reviews: (words) =>
-      web.kept(`pubmed:${words}`, async () => {
-        const found = (await (
-          await web.get(
-            'PubMed',
-            words,
-            eutils('esearch', {
-              retmode: 'json',
-              sort: 'relevance',
-              retmax: String(RECORDS),
-              term: `(${words}) AND ${REVIEWS}`,
-            }),
-          )
-        ).json()) as {
-          esearchresult?: { idlist?: string[]; errorlist?: { phrasesnotfound?: string[] } };
-        };
-        const ids = found.esearchresult?.idlist;
-        // An answer without a list is an error of the site's, not "nothing found".
-        if (!ids) throw new Error(`PubMed gave no list for "${words}"`);
+      web.kept(`pubmed2:${words}`, async () => {
+        const plainly = await found(words, words);
         // A word PubMed doesn't know is dropped from the search: what is left finds anything.
-        if (!ids.length || found.esearchresult?.errorlist?.phrasesnotfound?.length) return [];
+        if (!plainly) return [];
+        const titles = plainly.length < RECORDS ? inTitles(words) : '';
+        const more = titles ? ((await found(words, titles)) ?? []) : [];
+        const ids = [...new Set([...plainly, ...more])].slice(0, RECORDS);
+        if (!ids.length) return [];
         const url = eutils('efetch', { retmode: 'xml', id: ids.join(',') });
         return pubmedPages(await (await web.get('PubMed', words, url)).text());
       }),

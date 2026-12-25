@@ -331,7 +331,7 @@ export const PAIR_SPEC: AiStageSpec<PairEvidence, ModelRole> = {
 export type Verdict = 'supported' | 'partly' | 'not_supported';
 const VERDICTS: Verdict[] = ['supported', 'partly', 'not_supported'];
 
-const VERDICT_RULES = `Check every detail: the numbers and units, the names, the conditions, and above all these two, which are easy to miss. Limits: compare the claim with the text word for word for every "some", "many", "most", "often", "sometimes", "partly", "may", "about", "up to", "one of" and the like; a claim that drops one, adds one, or says of a whole group what the text says of some of it, is not supported. Speaker: whose statement or finding is it in the text? One the text makes in its own voice is not that of a person it quotes nearby, and what someone did is not what they advised; a claim that gives it to the wrong person is not supported. parts: before anything else take the claim apart into every separate thing it says (who; what; of whom or how many of them; how often or how surely; when, in what order and for how long; why, or what leads to what) and give for each the words of the text that state it, copied exactly (book), or "" when no words do. Whenever the claim joins two things ("so", "because", "which", "after", "like", a list), the link is a part of its own: the text must link the same two things the same way. differs: the parts whose words in the text say less, more or something else than the claim does, in a few words; "" when there are none. Fill it in before the verdict; when it isn't empty the verdict isn't supported. supported: the text states everything the claim says, every detail as the claim has it. partly: some of it isn't in the text you got (it may be elsewhere in the book), and nothing in the text says otherwise. not_supported: the text says otherwise about any detail, or shows none of it. Judge only from the text; don't use what you know about the subject or the book.`;
+const VERDICT_RULES = `Check every detail: the numbers and units, the names, the conditions, and above all these two, which are easy to miss. Limits: compare the claim with the text word for word for every "some", "many", "most", "often", "sometimes", "partly", "may", "about", "up to", "one of" and the like; a claim that drops one, adds one, or says of a whole group what the text says of some of it, is not supported. Speaker: whose statement or finding is it in the text? The text's own voice, its "I" and "me", is the AUTHOR's: a claim may give what it says to the author. One the text makes in its own voice is not that of a person it quotes nearby, and what someone did is not what they advised; a claim that gives it to the wrong person is not supported. parts: before anything else take the claim apart into every separate thing it says (who; what; of whom or how many of them; how often or how surely; when, in what order and for how long; why, or what leads to what) and give for each the words of the text that state it, copied exactly (book), or "" when no words do. Whenever the claim joins two things ("so", "because", "which", "after", "like", a list), the link is a part of its own: the text must link the same two things the same way. differs: the parts whose words in the text say less, more or something else than the claim does, in a few words; "" when there are none. Fill it in before the verdict; when it isn't empty the verdict isn't supported. supported: the text states everything the claim says, every detail as the claim has it. partly: some of it isn't in the text you got (it may be elsewhere in the book), and nothing in the text says otherwise. not_supported: the text says otherwise about any detail, or shows none of it. Judge only from the text; don't use what you know about the subject or the book.`;
 
 const verdictSchema = {
   type: 'object',
@@ -374,16 +374,17 @@ function parseVerdicts(raw: unknown): Record<string, unknown> | null {
 
 export interface SupportEvidence {
   title: string;
+  author: string;
   claims: { id: string; text: string; passage: string }[];
 }
 
 export const SUPPORT_SPEC: AiStageSpec<SupportEvidence, ModelRole> = {
   stage: 'cards.support',
-  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  promptVersion: `c2.0.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `For each claim about what a non-fiction book says, you get a passage from that book. Does the passage support the claim? ${VERDICT_RULES}`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n${e.claims.map((c) => `CLAIM ${c.id}: ${c.text}\nPASSAGE:\n${c.passage}`).join('\n\n---\n\n')}`,
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${e.claims.map((c) => `CLAIM ${c.id}: ${c.text}\nPASSAGE:\n${c.passage}`).join('\n\n---\n\n')}`,
   schema: verdictSchema,
   schemaName: 'verdicts',
   parseAnswer: parseVerdicts,
@@ -401,17 +402,18 @@ export const SUPPORT_SPEC: AiStageSpec<SupportEvidence, ModelRole> = {
 /** Claims a passage showed only partly: checked again against their whole chapter. */
 export interface SupportChapterEvidence {
   title: string;
+  author: string;
   chapter: { index: number; title: string; text: string };
   claims: { id: string; text: string }[];
 }
 
 export const SUPPORT_CHAPTER_SPEC: AiStageSpec<SupportChapterEvidence, ModelRole> = {
   stage: 'cards.support-chapter',
-  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  promptVersion: `c2.0.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You get one whole chapter of a non-fiction book and claims about what it says. Does the chapter support each claim? What a claim says may be spread over the chapter. ${VERDICT_RULES}`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n=== Chapter ${e.chapter.index}: ${e.chapter.title} ===\n${e.chapter.text}\n\nCLAIMS:\n${e.claims.map((c) => `CLAIM ${c.id}: ${c.text}`).join('\n')}`,
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n=== Chapter ${e.chapter.index}: ${e.chapter.title} ===\n${e.chapter.text}\n\nCLAIMS:\n${e.claims.map((c) => `CLAIM ${c.id}: ${c.text}`).join('\n')}`,
   schema: verdictSchema,
   schemaName: 'verdicts',
   parseAnswer: parseVerdicts,
@@ -433,7 +435,7 @@ export const SUPPORT_CHAPTER_SPEC: AiStageSpec<SupportChapterEvidence, ModelRole
 export const SUPPORT_STANDING_SPEC: AiStageSpec<SupportChapterEvidence, ModelRole> = {
   ...SUPPORT_CHAPTER_SPEC,
   stage: 'cards.support-standing',
-  promptVersion: `c1.6.${EFFORT}`,
+  promptVersion: `c1.7.${EFFORT}`,
   system: `${SUPPORT_CHAPTER_SPEC.system} Standing: a claim may tell something as what a person was taught, believed, assumed or claimed, or as what was held until the book corrects it. That is supported when the chapter tells it that way, in those words or by going on to reject or correct it; the words that do so are the book's words for that part. A claim that states as true, or as the book's own view, what the chapter tells as someone's teaching or belief, or goes on to reject, is not supported. Whose words: the book's "I" and "me" are its author, and a claim may name the author for them. Where the chapter reports what a person said and goes on in the same thought without quotation marks ("…, she told me. …", "both agreed. …"), a claim may give those sentences to that person or to the chapter: neither is a reason to refuse it. Refuse for whose words they are only when the chapter clearly gives the point to someone else than the claim does.`,
 };
 
@@ -468,7 +470,7 @@ export interface StandVerdict {
 
 export const STAND_SPEC: AiStageSpec<StandEvidence, ModelRole> = {
   stage: 'cards.stand',
-  promptVersion: `c1.9.${EFFORT}`,
+  promptVersion: `c2.0.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You get one whole chapter of a non-fiction book and statements about what it says. Each was already compared with the passage it was taken from. You check what a single passage can't show: whose statement it is, whether the chapter stands by it, and whether the chapter makes the links the statement makes. The statements become flashcards that the reader learns as what the book says, so one that gives a rejected teaching as the book's view, or a reason the book never gives, teaches something wrong.
 For each statement fill in these, in this order, only from the chapter, never from what you know:
@@ -477,7 +479,7 @@ For each statement fill in these, in this order, only from the chapter, never fr
 - link: when the statement joins two things (a reason or cause: "because", "so", "which makes", "therefore", "in order to"; a comparison; an order in time), the chapter's words that join the same two things the same way, copied exactly; "none" when the statement joins nothing; "" when the chapter states both things but doesn't join them that way.
 - whose: one entry for each thing the statement says happened to, was done by or belongs to a named person, group, kind of creature or thing: at most three, the ones the statement is about; [] when it names none. thing: the statement's words for what happened. says: who or what the statement says it was. words: the chapter's clause that tells that thing, copied exactly: only the clause, from the comma, colon or dash before it to the one after it, not the whole sentence. named: the word or words inside that clause that say who or what, copied (a "he", "she", "it", "they" or "their" counts); "" when the clause itself has none. others: every person, group or kind of creature that the clause's sentence and the sentence before it name, each in the chapter's words, whether or not you take the clause to be about it. open: true when named is "" and the clause as written could be about more than one of the others (a clause after a colon or a comparison takes up what stands just before it as readily as the subject of its sentence); else false.
 - off: what the statement has differently from the chapter, in one sentence; "" when nothing. It is off when: voice is held, or later isn't empty, and the statement still gives the point as true or as the book's or its author's own view, without saying that it was taught or believed or that the book corrects or limits it; it gives the point to another person than the chapter does, or to a person what the book says itself; link is ""; it drops or adds a limit ("some", "often", "may", "about") or a condition against the chapter's words; it gives a unit, a rate or a span of time the chapter doesn't give for that point ("per day", "each week", "a year": a count the chapter gives for a whole period is not a count per day); a whose entry has open true: the statement then says whose it was where the chapter leaves that open (the chapter's "symptoms eased", after it has spoken of both the patients and the volunteers, is not "the patients' symptoms eased"; naming the person or thing a "he", "she", "it" or "they" plainly stands for is not off); it says when or where something happened where the chapter leaves that open; or the chapter opens the passage by saying whose account it is or when it holds ("By some accounts, …", "Legend has it that …", "In winter, …"), the sentences after that opening still belong to it, and the statement gives the point as plain or general fact without it.
-A statement that already tells the point the way the chapter does ("She had been taught that …", "In the conventional view, …") is not off. Don't call a statement off for leaving out a detail or a caveat the chapter gives elsewhere: only for saying something the chapter doesn't.
+A statement that already tells the point the way the chapter does ("She had been taught that …", "In the conventional view, …") is not off. Don't call a statement off for leaving out a detail or a caveat the chapter gives elsewhere, unless that caveat takes the very point back, corrects it or says when it doesn't hold (then it stands under later): only for saying something the chapter doesn't.
 Give every id you got exactly once, as it is written.`,
   userText: (e) =>
     `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n=== Chapter ${e.chapter.index}: ${e.chapter.title} ===\n${e.chapter.text}\n\nSTATEMENTS:\n${e.claims.map((c) => `STATEMENT ${c.id}: ${c.text}`).join('\n')}`,
@@ -820,6 +822,8 @@ export interface RewriteEvidence {
     explanation: string;
     example: string;
     context: string;
+    /** Ideas-first cards only: they come back with the mended card. */
+    references?: string;
     off: string;
     /** Into how many cards it may be written: the separate ideas the worth check named. */
     most?: number;
@@ -1045,10 +1049,10 @@ function passageBlock(passages: string[]): string {
 
 export const ANSWER_SPEC: AiStageSpec<AnswerEvidence, ModelRole> = {
   stage: 'cards.answer',
-  promptVersion: `${CARDS_PROMPT_VERSION}.${EFFORT}`,
+  promptVersion: `c2.0.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You get questions about a non-fiction book, each with passages from the book. Answer each question from its passages alone, as briefly as the passages allow, in the book's language. Use nothing you know from elsewhere, even when you know the answer.
-status: answered (the passages answer it); not_in_passage (they don't: leave the answer empty); unclear_question (the question can't be understood on its own: it points at something it doesn't name); several_answers (the passages give several different right answers to it: give them all).`,
+status: answered (the passages answer it); not_in_passage (they don't: leave the answer empty); unclear_question (the question can't be understood on its own: it points at something it doesn't name); several_answers (different things would each by itself be a full right answer to it: give them all). A list the question asks for ("what are the signs of …", "which changes …") is one answer: answered.`,
   userText: (e) =>
     `BOOK: ${e.title}\n\n${e.questions.map((q) => `QUESTION ${q.id}: ${q.front}\n${passageBlock(q.passages)}`).join('\n\n---\n\n')}`,
   schema: {
@@ -1102,6 +1106,8 @@ status: answered (the passages answer it); not_in_passage (they don't: leave the
 export type JudgeAnswer = 'same' | 'differs' | 'beyond';
 export type JudgeExtras = 'ok' | 'beyond';
 export type JudgeKept = 'kept' | 'changed';
+export type JudgeWhere = 'none' | 'extras' | 'card';
+const JUDGE_WHERE: JudgeWhere[] = ['none', 'extras', 'card'];
 export type JudgeQuestion = 'ok' | 'unclear' | 'several' | 'gives_away';
 const JUDGE_ANSWER: JudgeAnswer[] = ['same', 'differs', 'beyond'];
 const JUDGE_EXTRAS: JudgeExtras[] = ['ok', 'beyond'];
@@ -1139,9 +1145,13 @@ export interface JudgeVerdict {
   said_of: string;
   /** Whether the card says it of the same (not of a narrower or another case). */
   scope: JudgeKept;
+  /** What the card gives to whom, and who says it in the book, item by item. */
+  whose?: string;
   speaker: JudgeKept;
   answer: JudgeAnswer;
   extras: JudgeExtras;
+  /** Which of the card's texts the faults stand in. */
+  where?: JudgeWhere;
   question: JudgeQuestion;
 }
 
@@ -1150,12 +1160,14 @@ const JUDGE_RULES = `For each card fill in these, in this order, only from the b
 - wrong: what any of the card's texts (question, answer, explanation, example, context, action, references) has differently from the book, in a few words; "" when nothing is.
 - clash: put the card's texts and the passage in shows side by side, as the reader will see them. Where do two of them tell the reader different things: an answer that gives as a way what the book's sentence says doesn't last or doesn't work, a context that takes the answer back, two figures for one thing? In a few words; "" when they all agree. A limit the card itself states ("it helps, but only for a while") is no clash.
 - limits: compare all of the card's texts with the book word for word for every "some", "many", "most", "often", "sometimes", "partly", "may", "about", "up to", "one of" and the like, and for every condition (when, for whom, how long). kept: the card has them as the book does. changed: it drops one, adds one, or says of a whole group what the book says of some of it. A question that says "one reason" or "some" keeps the limit for its answer.
-- said_of: read the book's sentence that gives the card's answer, and the sentences around it, and write in a few words of what, of whom and when the book says it ("of everyone who smokes", "of beginners", "of one experiment").
+- said_of: read the book's sentence that gives the card's answer, and the sentences around it, and write in a few words of what, of whom and when the book says it ("of everyone who smokes", "of beginners", "of one experiment"). Then do the same for every warning, limit and figure in the card's other texts: a warning the book gives for one way of doing a thing is not one for doing it at all.
 - scope: compare said_of with the condition, group or cause in the card's question. kept: the same. changed: the card ties to one case what the book says of every case, gives as the reason for one thing what the book gives as the reason for something else or for something wider, or says of one thing what the book says of the thing beside it. Two sentences that follow each other are not one cause and one effect unless the book links them: when the book says A makes a problem worse, and next explains how the problem itself comes about, that explanation is of the problem, not of A.
-- speaker: whose statement, finding or advice is it in the book? kept: the card gives it to the same person, or to the book or its author when the book says it in its own voice. changed: the card gives it to someone else, such as a person quoted nearby, or turns what someone did into what they advised.
+- whose: for every person, study or group the card names or points at ("an instructor", "one study"): what the card gives to them, and next to it who says it in the text, each item of a list by itself ("the first two warnings: the instructor; the last two: the author"). "" when the card points at nobody.
+- speaker: by what you wrote under whose: whose statement, finding or advice is it in the book? kept: the card gives it to the same person, or to the book or its author when the book says it in its own voice. changed: the card gives it to someone else, such as a person quoted nearby, or turns what someone did into what they advised.
 - answer: same (the text states the card's answer to this question, every detail as the card has it: numbers, units, names, who said or found it, conditions, how strongly it is put); differs (the text says otherwise about any detail); beyond (the card's answer says something the text doesn't show).
 - extras: read the explanation, the example, the context, the action and the references one statement at a time and find each in the text: who or what it is about, how many, how long, when, where. ok (they say only what the text shows, or are empty); beyond (any of them says something the text doesn't show, says it differently, or settles what the text leaves open: it names whose or who where the text doesn't, counts what the text doesn't count, or gives a time or place the text gives for something else).
-- question: ok; unclear (it can't be understood without the book open: it points at something it doesn't name); several (the text gives more than one different right answer to it; the other reader's answer shows what else fits); gives_away (its wording reveals the answer, or it can be answered with yes or no).`;
+- where: the texts your faults stand in. none: there is no fault. extras: every fault stands only in the explanation, the example, the context, the action or the references; the question and the answer are right as they are. card: a fault stands in the question or the answer.
+- question: ok; unclear (it can't be understood without the book open: it points at something it doesn't name); several (different things would each by itself be a full right answer; the other reader's answer shows what else fits. A list the question asks for is one answer, also when the other reader's list is longer: that the card's list leaves something out is a fault only when the card says or implies that it is all there is); gives_away (its wording reveals the answer, or it can be answered with yes or no).`;
 
 function judgeCardBlock(c: JudgeCard): string {
   return `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${extraTexts(c)}\nOTHER READER (${c.otherStatus}): ${c.other || '-'}`;
@@ -1179,9 +1191,11 @@ const judgeSchema = {
           'limits',
           'said_of',
           'scope',
+          'whose',
           'speaker',
           'answer',
           'extras',
+          'where',
           'question',
         ],
         properties: {
@@ -1192,9 +1206,11 @@ const judgeSchema = {
           limits: { type: 'string', enum: JUDGE_KEPT },
           said_of: { type: 'string' },
           scope: { type: 'string', enum: JUDGE_KEPT },
+          whose: { type: 'string' },
           speaker: { type: 'string', enum: JUDGE_KEPT },
           answer: { type: 'string', enum: JUDGE_ANSWER },
           extras: { type: 'string', enum: JUDGE_EXTRAS },
+          where: { type: 'string', enum: JUDGE_WHERE },
           question: { type: 'string', enum: JUDGE_QUESTION },
         },
       },
@@ -1225,9 +1241,11 @@ function parseJudge(raw: unknown): Record<string, unknown> | null {
         limits: v.limits as JudgeKept,
         said_of: str(v.said_of),
         scope: v.scope as JudgeKept,
+        whose: str(v.whose),
         speaker: v.speaker as JudgeKept,
         answer: v.answer as JudgeAnswer,
         extras: v.extras as JudgeExtras,
+        where: JUDGE_WHERE.includes(v.where as JudgeWhere) ? (v.where as JudgeWhere) : 'card',
         question: v.question as JudgeQuestion,
       })),
   };
@@ -1235,7 +1253,7 @@ function parseJudge(raw: unknown): Record<string, unknown> | null {
 
 export const JUDGE_SPEC: AiStageSpec<JudgeEvidence, ModelRole> = {
   stage: 'cards.judge',
-  promptVersion: `c2.1.${EFFORT}`,
+  promptVersion: `c3.0.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You check flashcards made from a non-fiction book. For each card you get its question, its answer, its extra texts, the answer another reader gave from the passages alone, and the passages from the book (a short one may be there only to show who or what a name on the card is).
 ${JUDGE_RULES}`,
@@ -1264,7 +1282,7 @@ export interface JudgeChapterEvidence {
 
 export const JUDGE_CHAPTER_SPEC: AiStageSpec<JudgeChapterEvidence, ModelRole> = {
   stage: 'cards.judge-chapter',
-  promptVersion: `c2.1.${EFFORT}`,
+  promptVersion: `c3.0.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You check flashcards made from one chapter of a non-fiction book. You get the whole chapter and, for each card, its question, its answer, its extra texts and the answer another reader gave from short passages alone. What a card says may be spread over the chapter.
 ${JUDGE_RULES}`,
@@ -1319,7 +1337,13 @@ const WORTH_KNOWING = `What is worth a card. The reader studies these cards for 
 - Nothing obvious: no answer that follows from the question itself, that anybody would guess, or that only sends the reader to a doctor or another expert.`;
 export interface IdeaWriteEvidence extends WriteEvidence {
   remarks: Remark[];
+  /** The book's lines that introduce whoever the facts name. */
+  names?: string[];
 }
+const namesBlock = (names: string[] | undefined): string =>
+  names?.length
+    ? `\n\nNAMES (the book's lines where it first speaks of whoever the facts name; only to say who somebody is):\n${names.map((x) => `- …${x}…`).join('\n')}`
+    : '';
 
 const ideaCardSchema = {
   ...cardSchema,
@@ -1343,7 +1367,7 @@ const IDEA_CARD_RULES = `Every card:
 - front: the question, understood without the book: it names its subject in plain words, gives the condition the answer depends on, doesn't give the answer away and can't be answered with yes or no.
 - back: the answer alone, as short as it can be while complete: at most 35 words, or a list of at most five items of at most eight words each, separated by "; ", the likeliest or best borne out first. It holds only what the question asks.
 - context: at most 40 words that explain or limit THIS answer, only from the cited facts: why it is so, how it happens, what it was seen in (the study or case in a clause: who, what was done, what came of it, how much). Test each sentence: does it help somebody who has just read the answer to understand that answer or to know how far it goes? What stands beside it (other causes, other effects, another treatment, an old quotation, a comparison that belongs to another idea) is not its context, however interesting: it has a card of its own or none. Praise and remarks ("it costs nothing", "everybody can") explain nothing. What the book gives as one person's experience, a guess or an anecdote is called that here. "" when the answer needs nothing more.
-- references: what the reader could look up to learn more about what the card says: the studies, tests, books and people the cited facts name as its source; [] when they name none. name: as fully as the facts give it (who, what, where, year). about: in a few words who or what that is, and which part of THIS card is theirs ("a soil scientist; the second cause is her finding", "the scale the answer uses"). Only from the facts: never complete one from what you know. "A study", "experts", the author, and a person whose finding isn't on the card are none.
+- references: what the reader could look up to learn more about what the card says: the studies, tests, books and people the cited facts name as its source; [] when they name none. name: as fully as the facts give it (who, what, where, year). about: in a few words who or what that is, and which part of THIS card is theirs ("a soil scientist; the second cause is her finding", "the scale the answer uses"). Who a person is stands in the facts or under NAMES: take it from there ("a professor of soil science"); "a researcher" or "an expert" tells nobody anything. Only from these: never complete one from what you know. "A study", "experts", the author, and a person whose finding isn't on the card are none.
 - reverse: only for a card that asks what a named thing is and whose answer describes it so that the name can be recalled from it: that name alone, as it should be answered; else "". The answer then doesn't contain the name.
 - example: the book's own example in the book's own words, only when a cited fact's QUOTE gives one: copied from that QUOTE exactly, nothing added (join two parts with "…"); else "".
 - explanation: always "" (the context carries it).
@@ -1352,13 +1376,14 @@ const IDEA_CARD_RULES = `Every card:
 - uses only what its cited facts say, and settles nothing they leave open: when a fact doesn't say whose, who, how many, how long, when or where, no text of the card says it either.
 ${NEVER_INVENT}
 - The question keeps the claim's limits: a question about what "some" did doesn't ask what all did, and a result seen in one study or one person is not asked as a law.
+- A card that tells the reader to do something (steps, an exercise, a treatment, a dose) also carries every danger, limit and person it isn't for that any of the FACTS states about it, cited: in the answer when it is short, else in the context, before anything else.
 - Where the book's own sentence is loose and another fact says the same thing exactly, the card says it exactly: its texts never contradict each other or themselves.
 - What a fact says of everyone or of every time is not asked as something special to one case, and the reason it gives for one thing is not given as the reason for the thing beside it.
 - Technical words stay as the book has them; their meanings are added to the card later, so don't explain them. When a fact explains a term worth knowing, that is an idea like any other ("What is X?").`;
 
 export const IDEA_WRITE_SPEC: AiStageSpec<IdeaWriteEvidence, ModelRole> = {
   stage: 'cards.write-ideas',
-  promptVersion: `i4.0.${EFFORT}`,
+  promptVersion: `i5.0.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You make flashcards for spaced repetition from the checked facts of one chapter of a non-fiction book. Each fact has an id, its kind, topic, importance (3 = central), what the book says, and the book's own words for it (the quote). You have only these facts, not the book.
 
@@ -1373,7 +1398,7 @@ ${IDEA_CARD_RULES}
 no_card: every fact that no card cites, with the reason in a few words (story, a person, a study detail, obvious, said already, can't be made complete, not worth knowing). There is no target number: a chapter may give many cards, few or none. Never make a card to use a fact up, and never leave out an idea worth knowing.
 Write in the book's language. Plain text: no line breaks, no ids in the text.`,
   userText: (e) =>
-    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\nCHAPTERS:\n${e.chapters.map((c) => `${c.index}: ${c.title}`).join('\n')}\n\nFACTS:\n${e.facts.map(factBlock).join('\n\n')}${remarksBlock(e.remarks)}`,
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\nCHAPTERS:\n${e.chapters.map((c) => `${c.index}: ${c.title}`).join('\n')}\n\nFACTS:\n${e.facts.map(factBlock).join('\n\n')}${namesBlock(e.names)}${remarksBlock(e.remarks)}`,
   schema: {
     type: 'object',
     additionalProperties: false,
@@ -1447,7 +1472,7 @@ export interface WorthVerdict {
 
 export const WORTH_SPEC: AiStageSpec<WorthEvidence, ModelRole> = {
   stage: 'cards.worth',
-  promptVersion: `w4.0.${EFFORT}`,
+  promptVersion: `w5.0.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You decide whether flashcards made from a non-fiction book are worth a reader's time. You see each card exactly as the reader will, months after reading, without the book: the question, the answer and the card's extra lines. You do not have the book; whether the card is true to it is checked elsewhere. Judge only whether it is worth studying and can be understood alone.
 
@@ -1458,14 +1483,14 @@ The meanings of technical words are added to the cards later, by another step: a
 For each card fill in these, in this order:
 - about: what the question asks for. general: how something works, what is true in general, what causes what, what a term means, a figure about the world, what to do. episode: what happened to, or was done or felt by, a particular person, patient, animal or group, the author included. setup: how a study, test or story was arranged, or what somebody planned or did next. saying: that a person or an old text said, warned or advised something.
 - stranger: a person or group the question is about, or that the reader must know to understand it, whom a reader wouldn't know and the card doesn't introduce; "" when there is none. A name that only stands as the source of a general claim ("According to Dr. X, what does smoking do to …") is not one.
-- names: every person's name in the question, the answer or the context that the reader needn't know, and the words by which the question leans on a source instead of asking the thing itself ("according to", "the book", "in Dr. X's view"); "" when there are none. Words that say where a claim comes from without naming anybody ("one study", "a surgeon", "some researchers", "in one trial") are right and never listed; nor is a name worth knowing for itself.
+- names: every person's name in the question, the answer or the context that the reader needn't know, and the words by which the question leans on a source instead of asking the thing itself ("according to", "the book", "in Dr. X's view"); "" when there are none. Words that say where a claim comes from without naming anybody ("one study", "a surgeon", "some researchers", "in one trial") are right and never listed; nor is a name worth knowing for itself, nor a disease, method, law or place that carries a person's name. "The book says" or "the author" in the CONTEXT is right too, when it tells the reader that a claim is only the book's own: only a question may not lean on them.
 - vague: words of the question or the answer that name something to do, a state or a level without saying what it is, so that the reader couldn't tell whether they do it, have it or are there ("eat properly", "the right pressure", "a defined zone"), copied; else "". Words of degree, time and number (often, many, very high, for a while, highly effective) are the book's own measure and never listed.
 - missing: one of two things only: over what time a number on the card changed, when the card gives the change without it; which values are good and which are bad, when the card is about a measure a reader could have taken of themselves. Else "". Nothing else belongs here: not how large, how sure, how many or when.
 - ideas: the separate questions the card asks, each in a few words. Nearly every card has one entry. One question answered by a list (signs, causes, steps, effects, parts and what each does) is one; so are what a thing is and what it does, the two sides of a comparison, a thing and what follows from it, how fast something starts and how long it lasts, how often it is mild and how often severe. More than one only when the question joins two questions about different things, so that knowing the answer to one is no help with the other and a reader would want to pass or fail them apart.
 - learns: in one sentence, what the reader understands or can do after learning this card; "" when it is nothing beyond the episode, the setup or the saying itself. That nobody knows how or why something works, or that it was never shown, is something learned when the reader would otherwise believe or rely on it.
 - gaps: what a reader would have to ask back before the card tells them anything: a link without its direction (does more of it help or harm?); a surprising link between two things with no word on how (one that corrects what most people believe about a thing they know is complete as it stands); a thing the question points at that the card doesn't say; a measure, unit or condition (a wattage, a zone, a dose, a score) whose meaning for the reader the card doesn't give; numbers from one subject or one moment with nothing to say what they show; two texts of the card that contradict each other. "" when nothing. Ask yourself whether the reader would say "what is that?", "is that good or bad?" or "so what?". What would only be good to know as well (how large an effect is, how sure it is, in how many it was seen, what else belongs to it) is no gap: the card tells them something without it.
 - context: fits (it helps to understand this very answer); beside (it is about something else: other causes, other effects, another treatment, a curiosity, praise or a remark); none (there is no context).
-- same_as: the id of another card, here or under ALSO IN THE SET, that teaches the same idea, so that who knows one knows the other; "" when there is none. Name the better of two only on the weaker one.
+- same_as: the id of another card, here or under ALSO IN THE SET, whose answer is this card's answer too, so that a reader who has learned only that one would answer this card's question in full; "" when there is none. The same subject is not the same idea: why one does a thing and how it works, what causes it and what it does, the one half of a contrast and the other, are two. Name the better of two only on the weaker one.
 - obvious: true when the answer follows from the question itself, anybody would guess it, or it only sends the reader to a doctor or another expert.
 - keep: what a term means, or what a name translates to, is worth a card as it stands. Needless names, vague words, something missing, two ideas on one card and a context beside the point are mended later: they alone don't make keep false. False when learns is ""; when there is a stranger; when about is setup; when about is saying and the claim said isn't itself asked plainly; when obvious; or when gaps is not empty: a gap you named is the reader's "so what?", and a card that leaves it open is removed, however concrete its numbers are. An episode is kept only when the question is about the effect of something the reader could do or that happens to people in general, the answer gives that effect concretely (a size, a before and after), and the card says what was done in words the reader understands. Otherwise true.
 - reason: why, in a few words.`,
@@ -1561,13 +1586,82 @@ For each card fill in these, in this order:
   },
 };
 
+/** Cards the worth check takes for repeats, each beside the other card: a second look before one is dropped. */
+export interface RepeatEvidence {
+  title: string;
+  pairs: { id: string; card: FinishedCard; other: FinishedCard }[];
+}
+export interface RepeatVerdict {
+  id: string;
+  needs: string;
+  from_other: string;
+  /** What a reader would lose with the card ('' = nothing: it is a repeat). */
+  lost: string;
+}
+export const REPEAT_SPEC: AiStageSpec<RepeatEvidence, ModelRole> = {
+  stage: 'cards.repeat',
+  promptVersion: `w1.0.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `Flashcards were made from a non-fiction book. Of each PAIR below, the FIRST card is about to be dropped because the SECOND is said to teach the same idea. A repeat costs the reader time on every review; but an idea dropped by mistake is lost for good. Look again. For each pair, from the two cards alone:
+- needs: what a full answer to the FIRST card's question must say, in a few words, by the FIRST card's own answer.
+- from_other: what a reader who has learned only the SECOND card (its answer and its context) would answer to the FIRST card's question, in that card's words; "" when it says nothing on it.
+- lost: what of needs is not in from_other and is worth knowing: a purpose where the other card tells how the thing works, a cause where it tells an effect, the other half of a contrast, a way to do it. In a few words; "" when nothing is, or only other words, an example or a small detail.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\n\n${e.pairs
+      .map((p) => {
+        const line = (c: FinishedCard) =>
+          `${c.front} → ${c.back}${c.context ? ` | ${c.context}` : ''}`;
+        return `PAIR ${p.id}\nFIRST: ${line(p.card)}\nSECOND: ${line(p.other)}`;
+      })
+      .join('\n\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['pairs'],
+    properties: {
+      pairs: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'needs', 'from_other', 'lost'],
+          properties: {
+            id: { type: 'string' },
+            needs: { type: 'string' },
+            from_other: { type: 'string' },
+            lost: { type: 'string' },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'repeat_cards',
+  parseAnswer: (raw) => {
+    const r = raw as { pairs?: unknown };
+    if (!r || !Array.isArray(r.pairs)) return null;
+    return {
+      pairs: (r.pairs as Record<string, unknown>[])
+        .filter((p) => p && typeof p.id === 'string')
+        .map((p) => ({
+          id: p.id as string,
+          needs: str(p.needs),
+          from_other: str(p.from_other),
+          lost: str(p.lost),
+        })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: WORTH_SPEC.request,
+};
+
 /** A refused ideas-first card, written again from its facts. */
 export const IDEA_REWRITE_SPEC: AiStageSpec<RewriteEvidence, ModelRole> = {
   ...REWRITE_SPEC,
   stage: 'cards.rewrite-ideas',
-  promptVersion: `i5.0.${EFFORT}`,
+  promptVersion: `i6.0.${EFFORT}`,
   system: `Flashcards made from a non-fiction book for spaced repetition were checked, and something is off on each of these (OFF). Mend them. For each you get the card, what is off, and the checked facts it rests on, with the book's own words (the quote). You have only these facts, not the book. What a card asks has been decided: a mended card is the same card with what was off put right.
-- Change only what OFF names. The question, the answer and the context keep every word OFF doesn't touch. When OFF is about the context alone, the question and the answer come back letter for letter and only the context is mended. When it is about the answer, the question stays, unless the new answer no longer fits it. When it is about the question, change it just so far that it is right.
+- Change only what OFF names. The question, the answer, the context and the references keep every word OFF doesn't touch. When OFF is about the context alone, the question and the answer come back letter for letter and only the context is mended. When it is about the answer, the question stays, unless the new answer no longer fits it. When it is about the question, change it just so far that it is right.
 - One card stays one card. A list stays a list, the halves of an answer stay together, and nothing the card tells is dropped or moved to a card of its own to get round what was off. Only where MAY BECOME gives a larger number may there be that many: one card for each idea OFF names, each a full question that tells the reader something by itself, together saying everything the old card said.
 - Put right means as the quote has it: go back to the facts and say exactly what they say, of exactly what they say it, with their limits (such as, some, about, in one trial). Compare the changed words, and what stands beside them, with the quote.
 - A card that tied to one case what the book says more widely: ask it as widely as the book says it. When the book gives two things (what makes a problem worse, and how the problem comes about), ask the one the facts answer.
@@ -1644,6 +1738,17 @@ export interface FinishedCard {
   back: string;
   context: string;
 }
+/** A card the worth check threw out: it must not come back unmended through a later step. */
+export interface DroppedCard {
+  front: string;
+  back: string;
+  why: string;
+}
+const droppedBlock = (cards: DroppedCard[] | undefined): string =>
+  cards?.length
+    ? `\n\nDROPPED (cards that were written and thrown out, with the reason):\n${cards.map((c) => `- ${c.front} → ${c.back} | ${c.why}`).join('\n')}`
+    : '';
+const DROPPED_RULE = `What stands under DROPPED was thrown out for the reason given. Don't write it again, in whatever words, unless the facts let you put right that very reason (the missing how, the missing number), and then with that on the card.`;
 const finishedBlock = (cards: FinishedCard[]): string =>
   `FINISHED CARDS:\n${cards.map((c) => `CARD ${c.id}: ${c.front} → ${c.back}${c.context ? ` | ${c.context}` : ''}`).join('\n')}`;
 
@@ -1651,19 +1756,21 @@ export interface PointsEvidence extends IdeaWriteEvidence {
   finished: FinishedCard[];
   /** The central facts no finished card rests on. */
   open: string[];
+  dropped?: DroppedCard[];
 }
 
 export const POINTS_SPEC: AiStageSpec<PointsEvidence, ModelRole> = {
   ...IDEA_WRITE_SPEC,
   stage: 'cards.write-points',
   schemaName: 'point_cards',
-  promptVersion: `p1.0.${EFFORT}`,
+  promptVersion: `p2.0.${EFFORT}`,
   system: `A reader has finished flashcards from one chapter of a non-fiction book and keeps them all. Some of the chapter's points may have no card. You get the finished cards, the chapter's checked facts (the quote is the book's own words) and OPEN, the ids of the central facts no finished card rests on.
 
 Take the OPEN facts together, not one by one: facts about the same study, case or claim make one point. For each point decide: is there one idea here that is worth knowing and that no finished card teaches? If so, write its one card. If not, say why in no_card.
 - An idea is not lost because the book tells it through somebody unknown, or calls something by a vague word. Ask the idea itself; say in the answer or the context what was done, to whom, and what came of it, in words the facts give; the person goes to the references.
 - What a finished card already teaches, in its answer or its context, gets no second card, not even from another side. A step of an experiment, a person's background and a side figure are no point of their own.
 - When the quote says something of a general case and the fact ties it to a special one, the card says what holds in general and what the special case adds.
+- ${DROPPED_RULE}
 
 ${WORTH_KNOWING}
 
@@ -1672,7 +1779,7 @@ ${IDEA_CARD_RULES}
 no_card: every OPEN fact that no card cites, with the reason in a few words. No card at all is a right answer.
 Write in the book's language. Plain text: no line breaks, no ids in the text.`,
   userText: (e) =>
-    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${finishedBlock(e.finished)}\n\nFACTS:\n${e.facts.map(factBlock).join('\n\n')}\n\nOPEN: ${e.open.join(', ')}${remarksBlock(e.remarks)}`,
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${finishedBlock(e.finished)}${droppedBlock(e.dropped)}\n\nFACTS:\n${e.facts.map(factBlock).join('\n\n')}${namesBlock(e.names)}\n\nOPEN: ${e.open.join(', ')}${remarksBlock(e.remarks)}`,
 };
 
 export type QuestionAsks = 'causes' | 'check' | 'avoid' | 'reach';
@@ -1752,13 +1859,14 @@ Two subjects with the same question and the same answer are asked once, naming b
 export interface QuestionCardsEvidence extends IdeaWriteEvidence {
   finished: FinishedCard[];
   questions: OpenQuestion[];
+  dropped?: DroppedCard[];
 }
 
 export const QUESTION_CARDS_SPEC: AiStageSpec<QuestionCardsEvidence, ModelRole> = {
   ...IDEA_WRITE_SPEC,
   stage: 'cards.write-questions',
   schemaName: 'answer_cards',
-  promptVersion: `q1.0.${EFFORT}`,
+  promptVersion: `q2.0.${EFFORT}`,
   system: `A reader has finished flashcards from one chapter of a non-fiction book, and asks the QUESTIONS those cards leave open. You write the cards that answer them. You get the finished cards, the questions, and the book's checked facts, from this chapter and from others (the quote is the book's own words).
 
 For each question look through ALL the facts and gather everything that answers it. Then:
@@ -1767,36 +1875,43 @@ For each question look through ALL the facts and gather everything that answers 
 Every question is asked by itself: no card for what the facts say beside it, however interesting it is. Never two cards for one question, and never one card for two questions with different answers. When one answer serves two subjects, one card names both. What a finished card already asks is not asked again.
 What happened to one person is no way, cause or sign by itself: it can be the example beside one, and is told as one person's.
 A danger, a limit or a person it isn't for that any fact states about something the card tells the reader to do always stays on the card: in the answer when it is short, else in the context.
+${DROPPED_RULE}
 
 ${WORTH_KNOWING}
 
 ${IDEA_CARD_RULES}
 
-no_card: always [].
+no_card: every question that got no card: its id (q0, q1, …) and the reason in a few words (the facts don't answer it; only a part, and too little; the answer leaves the reader where they were; already asked).
 Write in the book's language. Plain text: no line breaks, no ids in the text.`,
   userText: (e) =>
-    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${finishedBlock(e.finished)}\n\nQUESTIONS:\n${e.questions.map((q) => `- [${q.subject}; ${q.asks}] ${q.question}`).join('\n')}\n\nFACTS:\n${e.facts.map(factBlock).join('\n\n')}${remarksBlock(e.remarks)}`,
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${finishedBlock(e.finished)}${droppedBlock(e.dropped)}\n\nQUESTIONS:\n${e.questions.map((q, i) => `- q${i} [${q.subject}; ${q.asks}] ${q.question}`).join('\n')}\n\nFACTS:\n${e.facts.map(factBlock).join('\n\n')}${namesBlock(e.names)}${remarksBlock(e.remarks)}`,
 };
 
 export interface ActionsEvidence extends IdeaWriteEvidence {
   finished: FinishedCard[];
+  /** Second try: the lines the check refused, each with what was off. */
+  off?: { id: string; action: string; why: string }[];
 }
 export interface ActionLine {
   id: string;
   action: string;
+  /** The line is a warning on a card that tells the reader to do something. */
+  warns: boolean;
   cites: string[];
 }
 
 export const ACTIONS_SPEC: AiStageSpec<ActionsEvidence, ModelRole> = {
   stage: 'cards.actions',
-  promptVersion: `k1.0.${EFFORT}`,
+  promptVersion: `k2.1.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `These flashcards from a non-fiction book are finished: their questions, answers and contexts never change. Some of them get one line more, the ACTION: how the reader applies this card's idea in their own life. You get the cards and the checked facts of the book, each with an id and the book's own words (the quote).
 
-Go through the cards one by one. First decide whether the idea is one a person can act on. How the body or the world works, a figure about the population, history and what a word means are knowledge: they get none. Where it is something to reach, keep up, lower, avoid, notice or test, or a cause a person can do something about, look through all the facts for how that is done.
+First the warnings. Take every card whose answer tells the reader to do something (steps, an exercise, a treatment), and look through ALL the facts, not only those beside it, for a danger, a limit or a person it isn't for. What the card doesn't say of these becomes its action line, complete, in at most 45 words, and before anything else (warns: true): a reader who learns the steps must not learn them without it.
+Then go through the other cards one by one. First decide whether the idea is one a person can act on. How the body or the world works, a figure about the population, history and what a word means are knowledge: they get none. Where it is something to reach, keep up, lower, avoid, notice or test, or a cause a person can do something about, look through all the facts for how that is done.
 - What to do, with the steps, numbers and limits the facts give, in at most 35 words. Test it: could the reader do it tomorrow with only this line, and is it what this card is about? If not, there is no action.
 - It never repeats the answer, and it serves this card's own question, not only its subject. What another card's question already asks for is not told again on a card that only touches the subject. One exception: a card that tells the reader to reach, keep to or stay under something, and leaves them unable to do it, always gets the way, in one short sentence, even when another card asks for it.
-- A danger, a limit or a person it isn't for that any fact states about it is said with it. What the facts give as one person's own trial or claim is called that.
+- A danger, a limit or a person it isn't for that any fact states about it is said with it, unless the card says it already. What the facts give as one person's own trial or claim is called that.
+- warns: true when the line is such a warning, else false.
 - cites: the ids of the facts the line rests on.
 Use only what the facts say. Never add from memory, never settle what a fact leaves open, never make a claim surer, wider or narrower than its fact.
 Give only the cards that get an action. Write in the book's language, plain text.`,
@@ -1812,10 +1927,11 @@ Give only the cards that get an action. Write in the book's language, plain text
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['id', 'action', 'cites'],
+          required: ['id', 'action', 'warns', 'cites'],
           properties: {
             id: { type: 'string' },
             action: { type: 'string' },
+            warns: { type: 'boolean' },
             cites: { type: 'array', items: { type: 'string' } },
           },
         },
@@ -1832,6 +1948,7 @@ Give only the cards that get an action. Write in the book's language, plain text
         .map((a) => ({
           id: str(a.id),
           action: str(a.action),
+          warns: a.warns === true,
           cites: Array.isArray(a.cites)
             ? a.cites.filter((x): x is string => typeof x === 'string')
             : [],
@@ -1843,9 +1960,27 @@ Give only the cards that get an action. Write in the book's language, plain text
   request: WORTH_SPEC.request,
 };
 
+/** Lines the check refused, once more with what was off. */
+export const ACTIONS_AGAIN_SPEC: AiStageSpec<ActionsEvidence, ModelRole> = {
+  ...ACTIONS_SPEC,
+  stage: 'cards.actions-again',
+  system: `${ACTIONS_SPEC.system}
+
+These lines were written before and refused (REFUSED, each with what was off). Give only those again, with exactly that put right from the facts. What was left out is put in; when it no longer fits the length, a danger stays and the rest goes. What can't be put right gets no line.`,
+  userText: (e) =>
+    `${ACTIONS_SPEC.userText(e)}\n\nREFUSED:\n${(e.off ?? []).map((x) => `- card ${x.id}: ${x.action}\n  OFF: ${x.why}`).join('\n')}`,
+};
+
 export interface ActionCheckEvidence {
   title: string;
-  cards: { id: string; front: string; back: string; action: string; passages: string[] }[];
+  cards: {
+    id: string;
+    front: string;
+    back: string;
+    context: string;
+    action: string;
+    passages: string[];
+  }[];
 }
 export interface ActionVerdict {
   id: string;
@@ -1857,16 +1992,16 @@ export interface ActionVerdict {
 
 export const ACTION_CHECK_SPEC: AiStageSpec<ActionCheckEvidence, ModelRole> = {
   stage: 'cards.action-check',
-  promptVersion: `k1.0.${EFFORT}`,
+  promptVersion: `k2.2.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You check the ACTION lines of flashcards made from a non-fiction book: what the card tells its reader to do. They may do it for years, so read every word against the passages it was made from. For each card:
-- wrong: what the action says that the passages don't, or say differently: another step, number, amount or person; surer or wider than the book (one person's trial told as advice for all). Also a danger, a limit or a person it isn't for that the passages state about this very thing and that the action leaves out. "" when nothing.
+- wrong: what the action says that the passages don't, or say differently: another step, number, amount or person; surer or wider than the book (one person's trial told as advice for all). Also a danger, a limit or a person it isn't for that the passages state about this very thing and that neither the action nor the card's answer or context says. A limit is what makes it unsafe, or useless when done otherwise (a dose, how long at most); that it takes a while or doesn't help everybody is none. "" when nothing. What the passages say besides that is no fault.
 - clash: where the action and the card's answer tell the reader different things, in a few words; "" when they agree.
-- serves: false when it is about something else than this card's question, or only says the answer again; else true.
-- doable: false when a reader with only this card wouldn't know what to do; else true.
+- serves: false when it is about something else than what this card's question is about, or only says the answer again; else true. Where the question is about a state, a cause or a risk, how to notice it, prevent it or get out of it serves it; so does a warning about the very thing it asks about, also when the question only asks what that is.
+- doable: false when a reader with only this card wouldn't know what to do; else true. A warning is doable when it says what not to do, where or for whom.
 Plainer words for the same thing are right.`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n${e.cards.map((c) => `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}\nACTION: ${c.action}\n${passageBlock(c.passages)}`).join('\n\n---\n\n')}`,
+    `BOOK: ${e.title}\n\n${e.cards.map((c) => `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${c.context ? `\nCONTEXT: ${c.context}` : ''}\nACTION: ${c.action}\n${passageBlock(c.passages)}`).join('\n\n---\n\n')}`,
   schema: {
     type: 'object',
     additionalProperties: false,
@@ -1921,6 +2056,8 @@ export interface TermsEvidence {
 }
 export interface FoundTerm {
   term: string;
+  /** Other words on the cards for the very same thing. */
+  also: string[];
   /** Of 100 ordinary adult readers, how many could say roughly what it means. */
   could_say: number;
   /** The reader's remarks ask for this very term. */
@@ -1934,15 +2071,16 @@ export interface FoundTerm {
 
 export const TERMS_SPEC: AiStageSpec<TermsEvidence, ModelRole> = {
   stage: 'cards.terms',
-  promptVersion: `t3.1.${EFFORT}`,
+  promptVersion: `t4.1.${EFFORT}`,
   tasks: CARD_TASKS,
-  system: `You get flashcards made from a non-fiction book. List the words and phrases on them that are niche or uncommon, so that each can be explained on the card. An explanation of a word the reader knows is clutter; a word they don't know and find no explanation for makes the card useless. Go card by card, through question, answer, context and action, and list every word and phrase that belongs to a field (medicine, biology, law, a trade …) or that some readers couldn't explain, also when you think most could: the program explains those below a limit, so a missing one is a loss and one too many costs nothing. Not people's names, and not a term whose meaning the same card's answer, context or action already gives. Words of one family (a profession and its field) are one term, in the form the cards use most.
+  system: `You get flashcards made from a non-fiction book. List the words and phrases on them that are niche or uncommon, so that each can be explained on the card. An explanation of a word the reader knows is clutter; a word they don't know and find no explanation for makes the card useless. Go card by card, through question, answer, context and action, and list every word and phrase that belongs to a field (medicine, biology, law, a trade …) or that some readers couldn't explain, also when you think most could: the program explains those below a limit, so a missing one is a loss and one too many costs nothing. The thing a question is about counts as well: a method, a practice, a tool or a place by its own name, also when another card tells what it is. Not people's names, and not a term whose meaning the same card's answer, context or action already gives. Words of one family (a profession and its field) are one term, in the form the cards use most. Two words the cards use for the very same thing (heart attack, myocardial infarction) are one term too.
 - term: as the card writes it, in its base form (singular, lower case unless it is a name).
+- also: the other words on the cards for the very same thing, as the cards write them; [] when there are none. A wider, narrower or milder thing is another term.
 - could_say: how many of 100 adult native speakers who read general non-fiction could say what it is, not only that they have heard it? Keep to this scale: mortgage 95, inflation (prices) 90, photosynthesis 75, plate tectonics 65, isotope 30, escrow 30, moraine 5. A phrase that only puts everyday words together (a blocked drain, a sore throat) is as well known as its words. A phrase with a set limit or meaning (a second-degree burn, a prime interest rate) is judged whole: could they say what counts as one? The reader's remarks change no number: they only set asked.
 - asked: true when THE READER'S REMARKS ask for the meaning of this very term, or say they don't know it; else false.
-- titles: one to three titles of English Wikipedia articles that would say what it means, best first, exactly as the article is most likely titled. For a stage or kind of something, also the article on the thing itself.
+- titles: one to three titles of English Wikipedia articles that would say what it means, best first, exactly as the article is most likely titled. For a stage or kind of something, also the article on the thing itself. For something people measure, or a word for too much or too little of something, also the article that says what is normal (for nearsightedness, "Visual acuity").
 - cards: the ids of every card that uses it.
-- taught: the id of the card whose question asks what this term is and whose answer says it in general; "" when there is none. A card that only says one thing about it doesn't count.
+- taught: the id of the card whose question asks what this term is and whose answer says it in general, or, for a method, a practice or an exercise, the card that tells how it is done from start to end; "" when there is none. A card that only says one thing about it doesn't count.
 Each term once.`,
   userText: (e) =>
     `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${e.cards.map((c) => `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${extraTexts({ ...c, explanation: '', example: '' })}`).join('\n\n')}${remarksBlock(e.remarks ?? [])}`,
@@ -1956,9 +2094,10 @@ Each term once.`,
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['term', 'could_say', 'asked', 'titles', 'cards', 'taught'],
+          required: ['term', 'also', 'could_say', 'asked', 'titles', 'cards', 'taught'],
           properties: {
             term: { type: 'string' },
+            also: { type: 'array', items: { type: 'string' } },
             could_say: { type: 'integer' },
             asked: { type: 'boolean' },
             titles: { type: 'array', items: { type: 'string' } },
@@ -1980,6 +2119,7 @@ Each term once.`,
         .filter((t) => t && str(t.term))
         .map((t) => ({
           term: str(t.term),
+          also: strings(t.also),
           could_say: typeof t.could_say === 'number' ? t.could_say : 0,
           asked: t.asked === true,
           titles: strings(t.titles).slice(0, 3),
@@ -1995,33 +2135,58 @@ Each term once.`,
 
 export interface DefineEvidence {
   title: string;
+  /** Every term explained on the cards, so that two that are easily confused are told apart. */
+  all?: string[];
   terms: {
     id: string;
     term: string;
+    also?: string[];
     uses: string[];
     book: string[];
     sources: { title: string; text: string }[];
   }[];
 }
 export interface DefineAnswer {
-  terms: { id: string; page: string; quote: string; meaning: string; question: string }[];
+  terms: {
+    id: string;
+    /** What the cards and the book's lines say the thing is or does there. */
+    here: string;
+    page: string;
+    quote: string;
+    /** A second sentence the meaning rests on, of the same source or another ('' = none). */
+    more_page: string;
+    more_quote: string;
+    meaning: string;
+    /** Articles that would say what the meaning still lacks. */
+    look_up: string[];
+    question: string;
+  }[];
 }
 
+const allTerms = (all: string[] | undefined): string =>
+  all?.length ? `ALL TERMS EXPLAINED ON THE CARDS: ${all.join(', ')}\n\n` : '';
+
 function termBlock(t: DefineEvidence['terms'][number]): string {
-  return `TERM ${t.id}: ${t.term}\nON CARDS:\n${t.uses.map((u) => `- ${u}`).join('\n')}\nIN THE BOOK:\n${t.book.map((b) => `- …${b}…`).join('\n') || '-'}`;
+  return `TERM ${t.id}: ${t.term}${t.also?.length ? `\nALSO CALLED ON THE CARDS: ${t.also.join(', ')}` : ''}\nON CARDS:\n${t.uses.map((u) => `- ${u}`).join('\n')}\nIN THE BOOK:\n${t.book.map((b) => `- …${b}…`).join('\n') || '-'}`;
 }
 
 export const DEFINE_SPEC: AiStageSpec<DefineEvidence, ModelRole> = {
   stage: 'cards.define',
-  promptVersion: `t3.0.${EFFORT}`,
+  promptVersion: `t4.3.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You say what terms mean, for flashcards made from a non-fiction book. For each term you get the cards that use it, the book's lines around it, and texts of reference works (ARTICLE): a title ending in "(dictionary)" is a dictionary's entry with its senses numbered, the others are encyclopedia articles. Word the term's standard meaning only from such a text, never from memory. One word can mean one thing in people and another in a field beside it (in microbes, in machines, in law): put your meaning in the term's place on each card, and take the sense in which the card stays true. Take the dictionary's sense that the cards use; take an encyclopedia article only when there is no dictionary entry, when it lacks that sense, or when it is too bare or too technical to say to a reader without training what the thing is:
+- here: what the cards and the book's lines say this thing is or does there, in a few words, close to their own ("keeps clots from forming"); "" when they only name it.
 - page: the title of the article used, exactly as given; "" when none of them says what the term means in the sense the cards use.
 - quote: the one sentence, or part of one, of that article that says what it is, copied exactly, character for character.
-- meaning: what it is, in one or two short sentences a reader without training understands: what kind of thing it is, then what sets it apart. General, not only the side the book mentions. Nothing the article's text doesn't say, no number it doesn't give, as strongly as it puts it. When the term is something people measure and the text says which values are normal, high or low, say them, with the unit. A technical word in the article is put in plain words. Don't begin with the term itself, and don't use it in the meaning. "" when page is "".
-- question: the question of the term's own card, in natural English ("What is a second mortgage?", "What does an actuary do?").`,
+- more_page, more_quote: a second sentence the meaning needs, copied the same way from the same article or from another one given, with that one's title: the normal values, or from where on it is too much or too little; what sets the thing apart, when quote only names its kind; the side of it the book's lines speak of, when quote leaves that out. "" and "" when quote is enough.
+- meaning: what it is, in one or two short sentences a reader without training understands: what kind of thing it is, then what sets it apart. Nothing the quoted articles don't say, no number they don't give, as strongly as they put it. A technical word is put in plain words. Say what the reader needs to know the thing and stop: every example, date, kind or side effect beyond that is one more thing that can be wrong. Don't begin with the term itself, and don't use it in the meaning. "" when page is "". Three tests:
+  1. Does it fit the place where the reader meets the word? It is the standard meaning, never only what the book says of the thing; but of a thing that does several things, the side you wrote under here comes first, as far as the articles bear it out and whatever they put first themselves, and at most one other follows. Aspirin, in a book on the heart, is a drug that keeps the blood from clotting, and also eases pain, though its article opens with pain. The kind of thing you name is true of everything the word covers, never only of the sort the cards mention: in a book on roads, salt is a mineral that also stands on every table, not "what keeps streets free of ice". And no card may be contradicted: where the article counts or divides the thing otherwise than a card does (two halves there, three parts here), leave the count out and say only what both bear out.
+  2. Does it tell the reader something the word doesn't say by itself? "Overheating: getting hotter than is good for something" tells nothing. Say what counts as it: the normal value, with its unit, and from where on it is too much, too little, good or bad; else how one notices it or what it does. The same for everything people measure: what is normal for the thing the cards measure, not only where the scale begins and ends. When it is about two measures at once (how often and how much), the reader needs what is normal for each; the one no article gives goes under look_up.
+  3. Would a reader take it for the very same thing as another of the terms explained on the cards? Only then say in a few words what sets the two apart. Say nothing of what it isn't where nobody would mix them up.
+- look_up: one or two titles of English Wikipedia articles, as they are most likely titled, that would give what test 1 or 2 asks and the articles given don't hold (for nearsightedness without the normal sharpness of sight, "Visual acuity"). The program then fetches them and asks you again. [] when the meaning passes the tests.
+- question: the question of the term's own card, which asks only what the thing is: "What is a second mortgage?", "What are tectonic plates?"; for a word that names no thing, "What does insolvent mean?". Never what it does, causes or controls. When the cards use another word for it too, both stand in the question ("What is a heart attack, also called myocardial infarction?").`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n${e.terms.map((t) => `${termBlock(t)}\n${t.sources.map((s) => `ARTICLE "${s.title}":\n${s.text}`).join('\n\n') || 'ARTICLE: none found'}`).join('\n\n---\n\n')}`,
+    `BOOK: ${e.title}\n\n${allTerms(e.all)}${e.terms.map((t) => `${termBlock(t)}\n${t.sources.map((s) => `ARTICLE "${s.title}":\n${s.text}`).join('\n\n') || 'ARTICLE: none found'}`).join('\n\n---\n\n')}`,
   schema: {
     type: 'object',
     additionalProperties: false,
@@ -2032,12 +2197,26 @@ export const DEFINE_SPEC: AiStageSpec<DefineEvidence, ModelRole> = {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['id', 'page', 'quote', 'meaning', 'question'],
+          required: [
+            'id',
+            'here',
+            'page',
+            'quote',
+            'more_page',
+            'more_quote',
+            'meaning',
+            'look_up',
+            'question',
+          ],
           properties: {
             id: { type: 'string' },
+            here: { type: 'string' },
             page: { type: 'string' },
             quote: { type: 'string' },
+            more_page: { type: 'string' },
+            more_quote: { type: 'string' },
             meaning: { type: 'string' },
+            look_up: { type: 'array', items: { type: 'string' } },
             question: { type: 'string' },
           },
         },
@@ -2053,9 +2232,13 @@ export const DEFINE_SPEC: AiStageSpec<DefineEvidence, ModelRole> = {
         .filter((t) => t && typeof t.id === 'string')
         .map((t) => ({
           id: t.id as string,
+          here: str(t.here),
           page: str(t.page),
           quote: str(t.quote),
+          more_page: str(t.more_page),
+          more_quote: str(t.more_quote),
           meaning: str(t.meaning),
+          look_up: (Array.isArray(t.look_up) ? t.look_up.map(str) : []).filter(Boolean).slice(0, 2),
           question: str(t.question),
         })),
     };
@@ -2067,22 +2250,25 @@ export const DEFINE_SPEC: AiStageSpec<DefineEvidence, ModelRole> = {
 
 /** The terms the first try left without a meaning, with more articles and the book's own lines. */
 export const DEFINE_AGAIN_SPEC: AiStageSpec<
-  { title: string; terms: (DefineEvidence['terms'][number] & { off: string })[] },
+  Omit<DefineEvidence, 'terms'> & { terms: (DefineEvidence['terms'][number] & { off: string })[] },
   ModelRole
 > = {
   ...DEFINE_SPEC,
   stage: 'cards.define-again',
+  promptVersion: `t4.4.${EFFORT}`,
   system: `${DEFINE_SPEC.system}
 
-These terms are tried a second time: OFF says what was wrong the first time, and the meaning that was refused, if any. Correct exactly that; where the article is said to be out of date or too narrow on a detail, leave that detail out.
+These terms are tried a second time: OFF says what was wrong the first time, and the meaning that was refused, if any. Correct exactly that, in as few words as before: no exceptions, shares of cases or history of the word added to be safe. Where the article is said to be out of date or too narrow on a detail, leave that detail out.
 - An article on the same thing under another name, or a paragraph of an article on the wider thing, will do when it says what this term means in the sense the cards use.
-- The article titled "THE BOOK" is the book itself, its passages joined with "…". Use it when no other article explains the term in the cards' sense (a term of the book's own, a named method or scale): the quote then stands in one passage, and the meaning says only what the book says.`,
+- The article titled "THE BOOK" is the book itself, its passages joined with "…". Use it when no other article explains the term in the cards' sense (a term of the book's own, a named method or scale): the quote then stands in one passage, and the meaning says only what the book says. It may also be the second sentence (more_page) beside another article's, for the side of the thing the book speaks of.`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n${e.terms.map((t) => `${termBlock(t)}\nOFF: ${t.off}\n${t.sources.map((x) => `ARTICLE "${x.title}":\n${x.text}`).join('\n\n') || 'ARTICLE: none found'}`).join('\n\n---\n\n')}`,
+    `BOOK: ${e.title}\n\n${allTerms(e.all)}${e.terms.map((t) => `${termBlock(t)}\nOFF: ${t.off}\n${t.sources.map((x) => `ARTICLE "${x.title}":\n${x.text}`).join('\n\n') || 'ARTICLE: none found'}`).join('\n\n---\n\n')}`,
 };
 
 export interface DefineCheckEvidence {
   title: string;
+  /** The meanings of the set's other terms, so that two nobody can tell apart are seen. */
+  others?: { id: string; term: string; meaning: string }[];
   terms: (DefineEvidence['terms'][number] & {
     meaning: string;
     /** What was wrong with an earlier wording. */
@@ -2094,20 +2280,31 @@ export interface DefineCheckEvidence {
 export interface DefineVerdict {
   id: string;
   wrong: string;
+  /** What the cards and the book's lines say the thing is or does, and what the meaning says first. */
+  here: string;
+  first: string;
   sense: 'same' | 'other';
+  /** What the meaning tells beyond the word itself ('' = nothing). */
+  tells: string;
+  /** Another term of the set whose meaning can't be told from this one ('' = none). */
+  like: string;
   verdict: 'right' | 'wrong';
 }
 
 export const DEFINE_CHECK_SPEC: AiStageSpec<DefineCheckEvidence, ModelRole> = {
   stage: 'cards.define-check',
-  promptVersion: `t2.0.${EFFORT}`,
+  promptVersion: `t3.4.${EFFORT}`,
   tasks: CARD_TASKS,
-  system: `You check the meanings of terms on flashcards. For each term you get the cards that use it, the book's lines around it, an encyclopedia article's text and the MEANING to check. A wrong meaning teaches a reader something false for years, so read every word of it.
-- wrong: what the meaning says that the article doesn't, says differently, or leaves out so that it becomes false or fits something else as well; also anything any standard reference work would call wrong. "" when nothing.
-- sense: put the meaning in the term's place on each of the cards and read the card again. same: every card still says what it said, about the same kind of creature, thing and situation. other: a card becomes odd or untrue (the meaning is of another field's sense, in microbes when the card is about people), or it explains a wider or narrower thing without saying so.
-- verdict: right only when wrong is "" and sense is same; else wrong. Plainer words for the same thing are right, and so is leaving out what isn't needed to know what it is.`,
+  system: `You check the meanings of terms on flashcards. For each term you get the cards that use it, the book's lines around it, the text of the article (or the two) it was worded from, and the MEANING to check. A wrong meaning teaches a reader something false for years, so read every word of it. The standard is a good dictionary for general readers: what such a dictionary would print is right, though a specialist could name an exception, a rare sort or a neighbouring class. A meaning made longer to cover those serves the reader worse.
+- wrong: what the meaning says that the article doesn't, says differently, or leaves out so that it becomes false or fits something else as well; also anything any standard reference work would call wrong, and a kind of thing that is true of only some of what the word covers. "True of only some" is meant of what a general reader knows the word for (medicine said to be what keeps blood from clotting), not of a rare sort. That it leaves out a further part, sort, share of cases or exception is not wrong as long as it doesn't deny it. "" when nothing.
+- here: what the cards and the book's lines say the thing is or does there, in a few words; "" when they only name it.
+- first: what the meaning says first that the thing does or is for, in a few words.
+- sense: put the meaning in the term's place on each of the cards and read the card again. same: every card still says what it said, about the same kind of creature, thing and situation. other: a card becomes odd or untrue (the meaning is of another field's sense, in microbes when the card is about people), or it explains a wider or narrower thing without saying so, or it contradicts what a card says of the thing (another number of parts), or first is another side of the thing than here (aspirin first as a painkiller, in a book on the heart), unless the articles say nothing of that side. When you say other, wrong tells which card becomes odd or untrue, and how.
+- tells: what a reader who has never met the word learns from the meaning, in a few words; plain words for a word made of foreign parts tell something. "" when it only says the word again in other words ("overheating: getting hotter than is good for something"), or names too much, too little, fast or slow and leaves the reader asking what is normal and how they would tell, or explains a measure without saying which values are normal for what the cards measure, though an article gives them.
+- like: the id of another term, here or under OTHER MEANINGS, whose meaning would do for this one just as well, so that a reader who knows both couldn't say how they differ; "" when there is none. A whole and its part, or a thing and its opposite, are easily told apart.
+- verdict: right only when wrong is "", sense is same, tells isn't "" and like is ""; else wrong. Plainer words for the same thing are right, and so is leaving out what isn't needed to know what it is.`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n${e.terms.map((t) => `${termBlock(t)}\n${t.sources.map((s) => `ARTICLE "${s.title}":\n${s.text}`).join('\n\n')}${t.note ? `\nNOTE: ${t.note}` : ''}\nMEANING: ${t.meaning}${t.objection ? `\nAn earlier wording was refused for this; right only when this wording is free of it: ${t.objection}` : ''}`).join('\n\n---\n\n')}`,
+    `BOOK: ${e.title}\n\n${e.terms.map((t) => `${termBlock(t)}\n${t.sources.map((s) => `ARTICLE "${s.title}":\n${s.text}`).join('\n\n')}${t.note ? `\nNOTE: ${t.note}` : ''}\nMEANING: ${t.meaning}${t.objection ? `\nAn earlier wording was refused for this; right only when this wording is free of it: ${t.objection}` : ''}`).join('\n\n---\n\n')}${e.others?.length ? `\n\nOTHER MEANINGS (not to judge):\n${e.others.map((x) => `${x.id} ${x.term}: ${x.meaning}`).join('\n')}` : ''}`,
   schema: {
     type: 'object',
     additionalProperties: false,
@@ -2118,11 +2315,15 @@ export const DEFINE_CHECK_SPEC: AiStageSpec<DefineCheckEvidence, ModelRole> = {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['id', 'wrong', 'sense', 'verdict'],
+          required: ['id', 'wrong', 'here', 'first', 'sense', 'tells', 'like', 'verdict'],
           properties: {
             id: { type: 'string' },
             wrong: { type: 'string' },
+            here: { type: 'string' },
+            first: { type: 'string' },
             sense: { type: 'string', enum: ['same', 'other'] },
+            tells: { type: 'string' },
+            like: { type: 'string' },
             verdict: { type: 'string', enum: ['right', 'wrong'] },
           },
         },
@@ -2139,7 +2340,11 @@ export const DEFINE_CHECK_SPEC: AiStageSpec<DefineCheckEvidence, ModelRole> = {
         .map((v) => ({
           id: v.id as string,
           wrong: str(v.wrong),
+          here: str(v.here),
+          first: str(v.first),
           sense: v.sense === 'same' ? 'same' : 'other',
+          tells: str(v.tells),
+          like: str(v.like),
           verdict: v.verdict === 'right' ? 'right' : 'wrong',
         })),
     };
@@ -2219,6 +2424,8 @@ Cards about the same question go under one topic, each topic once.`,
 export interface EvidenceEvidence {
   title: string;
   topic: string;
+  /** Second try: lines that were refused for how they were worded. */
+  off?: { card: string; text: string; why: string }[];
   cards: { id: string; front: string; back: string; context: string; action: string }[];
   sources: { id: string; about: string; title: string; text: string }[];
 }
@@ -2233,16 +2440,18 @@ const STANCES = ['adds', 'agrees', 'disagrees'] as const;
 
 export const EVIDENCE_SPEC: AiStageSpec<EvidenceEvidence, ModelRole> = {
   stage: 'cards.evidence',
-  promptVersion: `e2.0.${EFFORT}`,
+  promptVersion: `e3.2.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `Flashcards were made from a non-fiction book. You write the Evidence line some of them get: what a source outside the book says that helps a reader act on the card, or know how far to trust its advice. The line is shown apart from the book's text, with the name of the source. You get one topic, its cards and the sources (SOURCE: official health guidance, guidelines, reviews of many studies; of papers, the abstract). Use only the sources' texts, never your memory.
 - Write a line only when a source speaks to the very thing the card is about, and only when the reader would do or believe something else after reading it: a danger or a doubt about what the card advises, the step the card leaves open, how strong the proof for its advice is. What only says the card again, or puts one more figure beside it, is no line. A source on something near it, or on other people than a general reader or the people the card is about (patients of another disease, premature babies), is no use: then no line. No lines at all is a right answer.
+- Each card asks one thing, and a line bears on that card's own answer. Read the question and the answer, then your line: does it say whether that answer is true, how well it is borne out, what danger lies in following it, or the step it leaves open? On a card about how to do something, whether doing it brings what people do it for, and what harm it can do, is its evidence too: a review of that very method always gets a line there, with what it found and how strong the proof is. What to do about something the card only mentions is no line: on a card about when not to climb a ladder, "after a fall, rest the leg" helps nobody.
+- Never a line that only tells the reader to see, ask or call a doctor or another expert, to be tested by one, or to write things down for one.
 - card: the id of the one card it fits best. Never the same statement on two cards, at most two lines on a card.
 - source: the id of the source.
 - quote: the sentence, or part of one, of that source the line rests on, copied exactly, character for character.
-- text: one or two short sentences, at most 35 words together, in plain words, no technical word unexplained: what to do and what it does, or what the studies found. Nothing the source doesn't say. As strongly as it says it: "may", "low certainty", "small studies", "in adults with …" stay. A number only with what it counts. When the studies are mixed, say so with both sides. When it names a danger or who should not do it, say that. Don't name the source, and never say "the book".
-- stance: agrees (the source bears out what the card says), disagrees (it finds otherwise, or warns of it), adds (it says something more).
-When sources differ, prefer official guidance and guidelines, then the newest and largest review. A source that disagrees with the book's advice, or warns of it, always gets a line: the reader must not learn the advice without it.`,
+- text: one or two short sentences, at most 35 words together, in plain words, no technical word unexplained: what to do and what it does, or what the studies found. Nothing the source doesn't say. As strongly as it says it: "may", "low certainty", "small studies", "in adults with …" stay. A number only with what it counts; a rounded one with "about". When the studies are mixed, say so with both sides. When it names a danger or who should not do it, say that. Don't name the source, and never say "the book".
+- stance: agrees (the source bears out what the card says), disagrees (on that very thing it finds otherwise, or warns of it: not a case the card doesn't speak of, nor another method), adds (it says something more).
+When sources differ, prefer official guidance and guidelines, then the newest and largest review. A source on that very thing that disagrees with the book's advice, or warns of it, always gets a line: the reader must not learn the advice without it. One on something near it stays out, whatever it finds.`,
   userText: (e) =>
     `BOOK: ${e.title}\nTOPIC: ${e.topic}\n\n${e.cards.map((c) => `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${extraTexts({ ...c, explanation: '', example: '' })}`).join('\n\n')}\n\n${e.sources.map(sourceBlock).join('\n\n')}`,
   schema: {
@@ -2288,6 +2497,17 @@ When sources differ, prefer official guidance and guidelines, then the newest an
   request: WORTH_SPEC.request,
 };
 
+/** Lines refused for their wording, once more: a warning must not be lost to a slip. */
+export const EVIDENCE_AGAIN_SPEC: AiStageSpec<EvidenceEvidence, ModelRole> = {
+  ...EVIDENCE_SPEC,
+  stage: 'cards.evidence-again',
+  system: `${EVIDENCE_SPEC.system}
+
+Some lines were refused for the way they were worded (REFUSED, each with what was off). Give only those again, for the same card, with exactly that put right: what was left out is put in, what went further than the source is brought back to it, the stance is what the source does to the card's own statement. What can't be put right in the length allowed gets no line.`,
+  userText: (e) =>
+    `${EVIDENCE_SPEC.userText(e)}\n\nREFUSED:\n${(e.off ?? []).map((x) => `- card ${x.card}: ${x.text}\n  OFF: ${x.why}`).join('\n')}`,
+};
+
 function sourceBlock(s: EvidenceEvidence['sources'][number]): string {
   return `SOURCE ${s.id} (${s.about}): "${s.title}"\n${s.text}`;
 }
@@ -2310,23 +2530,31 @@ export interface EvidenceVerdict {
   strength: 'same' | 'changed';
   people: 'same' | 'changed';
   stance: 'right' | 'wrong';
+  /** What the card's question asks and what the line tells, side by side. */
+  asks: string;
+  tells: string;
   fits: boolean;
+  /** All it tells the reader to do is to turn to a doctor or another expert. */
+  expert: boolean;
   /** What a reader who knows the card would do or believe differently after the line ('' = nothing). */
   use: string;
 }
 
 export const EVIDENCE_CHECK_SPEC: AiStageSpec<EvidenceCheckEvidence, ModelRole> = {
   stage: 'cards.evidence-check',
-  promptVersion: `e2.0.${EFFORT}`,
+  promptVersion: `e3.1.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You check lines of evidence on flashcards. Each LINE says what one source, outside the book, found or advises; a reader may act on it for years. You get the card, the LINE with its stance, and the whole text of its source. Read every word of the line against the source.
 - wrong: what the line says that the source doesn't, says differently, or leaves out so that a reader is misled: a danger, a condition, the other half of mixed results. "" when nothing.
 - strength: changed when the line is surer or less sure than the source (a possibility told as a fact, "low certainty" or "small studies" dropped where it matters), else same.
 - people: changed when the line speaks of other people, or of more people, than the source, else same.
 - stance: right when "agrees", "disagrees" or "adds" is what the source does next to the card's own statement, else wrong.
-- fits: false when the source is about something else than the card, or the line can't be understood or used by a reader without training.
+- asks: what the card's question asks, in a few words.
+- tells: what the line tells, in a few words.
+- fits: put asks and tells side by side. true only when the line bears on the card's own answer: whether it is true, how well it is borne out, the danger in following it, the step it leaves open, and, on a card about how to do something, whether doing it brings what people do it for. false when it tells about something the card only mentions, when the source is about something else, or when a reader without training can't understand or use it.
+- expert: true when all the line tells the reader to do is to see, ask or call a doctor or another expert, to be tested by one, or to write things down for one; else false.
 - use: what a reader who knows the card would do or believe differently after this line, in a few words: a danger or doubt about advice on the card, the step the card leaves open, how strong the proof for its advice is. "" when it changes nothing: it says again what the card says, confirms a plain fact, gives a figure beside the one on the card, or is common sense.
-Plainer words for the same thing are right.`,
+Plainer words for the same thing are right, and so is a rounded number that says "about". What the line leaves out is wrong only when the reader would be misled about this card's answer.`,
   userText: (e) =>
     `BOOK: ${e.title}\n\n${e.lines.map((l) => `LINE ${l.id}: ${l.text}\nSTANCE: ${l.stance}\nON THE CARD: ${l.front} → ${l.back}${l.action ? `\nTHE CARD'S ACTION: ${l.action}` : ''}\n${sourceBlock(l.source)}`).join('\n\n---\n\n')}`,
   schema: {
@@ -2339,14 +2567,28 @@ Plainer words for the same thing are right.`,
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['id', 'wrong', 'strength', 'people', 'stance', 'fits', 'use'],
+          required: [
+            'id',
+            'wrong',
+            'strength',
+            'people',
+            'stance',
+            'asks',
+            'tells',
+            'fits',
+            'expert',
+            'use',
+          ],
           properties: {
             id: { type: 'string' },
             wrong: { type: 'string' },
             strength: { type: 'string', enum: ['same', 'changed'] },
             people: { type: 'string', enum: ['same', 'changed'] },
             stance: { type: 'string', enum: ['right', 'wrong'] },
+            asks: { type: 'string' },
+            tells: { type: 'string' },
             fits: { type: 'boolean' },
+            expert: { type: 'boolean' },
             use: { type: 'string' },
           },
         },
@@ -2366,7 +2608,10 @@ Plainer words for the same thing are right.`,
           strength: v.strength === 'same' ? 'same' : 'changed',
           people: v.people === 'same' ? 'same' : 'changed',
           stance: v.stance === 'right' ? 'right' : 'wrong',
+          asks: str(v.asks),
+          tells: str(v.tells),
           fits: v.fits === true,
+          expert: v.expert === true,
           use: str(v.use),
         })),
     };
@@ -2396,12 +2641,14 @@ export const CARD_SPECS = [
   REWRITE_SPEC,
   IDEA_WRITE_SPEC,
   WORTH_SPEC,
+  REPEAT_SPEC,
   IDEA_REWRITE_SPEC,
   APPLY_SPEC,
   POINTS_SPEC,
   SUBJECTS_SPEC,
   QUESTION_CARDS_SPEC,
   ACTIONS_SPEC,
+  ACTIONS_AGAIN_SPEC,
   ACTION_CHECK_SPEC,
   TERMS_SPEC,
   DEFINE_SPEC,
@@ -2409,5 +2656,6 @@ export const CARD_SPECS = [
   DEFINE_CHECK_SPEC,
   EVIDENCE_TOPICS_SPEC,
   EVIDENCE_SPEC,
+  EVIDENCE_AGAIN_SPEC,
   EVIDENCE_CHECK_SPEC,
 ] as AiStageSpec<unknown, ModelRole>[];
