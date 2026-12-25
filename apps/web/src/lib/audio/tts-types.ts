@@ -146,6 +146,8 @@ export interface VoiceList {
 
 export interface BookChapters {
   characters: number;
+  /** The titles of what an audiobook leaves out (an English book's index); absent: nothing. */
+  leftOut?: string[];
   chapters: { index: number; title: string; characters: number; sentences: number }[];
 }
 

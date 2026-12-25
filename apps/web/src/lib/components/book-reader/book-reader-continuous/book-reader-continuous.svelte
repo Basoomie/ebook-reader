@@ -919,6 +919,7 @@
   bind:this={contentEl}
   style:color={fontColor}
   style:font-size="{fontSize}px"
+  style:--ttu-text-size="{fontSize}px"
   style:line-height={lineHeight}
   style:max-width={!verticalMode && secondDimensionMaxValue
     ? `${secondDimensionMaxValue}px`

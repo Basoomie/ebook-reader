@@ -8,6 +8,7 @@ import type { BooksDbBookData } from '$lib/data/database/books-db/versions/books
 import parseCss from '../css-parser/css-parser';
 import stringifyCss from '../css-parser/css-stringify';
 import type { Declaration, Rule } from '../css-parser/types';
+import { followingFontSize } from './book-text-size';
 
 const htmlRegex = /\s?html\s?/gi;
 const bodyRegex = /\s?body\s?/gi;
@@ -34,6 +35,11 @@ export default function formatStyleSheet(bookData: BooksDbBookData, parentSelect
       assignKeyValToObj(newDeclarations, lineBreakFormatter.convert(declaration));
       // Might also want to handle margin conversion
     });
+
+    // Of the rule's size declarations only the last counts.
+    const size = rule.declarations.filter((d) => /^font(-size)?$/i.test(d.property)).pop();
+    const following = size && followingFontSize(size.property, size.value);
+    if (following) newDeclarations['font-size'] = following;
 
     Object.entries(newDeclarations).forEach(([property, value]) => {
       rule.declarations.push({
