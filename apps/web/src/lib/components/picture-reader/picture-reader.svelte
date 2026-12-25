@@ -498,6 +498,7 @@
     if (!by) return;
     if (mode === 'strip') {
       // The strip is scrolled, most of a screen at a time; the page read follows the scroll.
+      releaseStrip();
       stage?.scrollBy({
         top: by * stage.clientHeight * 0.85,
         behavior: $einkMode$ ? 'auto' : 'smooth'
@@ -765,11 +766,17 @@
   }
 
   /**
-   * The page the reader put at the top of the strip, until the user scrolls: boxes above it
-   * get their real heights as the sizes arrive, and the page is put back at the top then.
+   * The page the reader put at the top of the strip, until the user moves the strip: boxes above
+   * it get their real heights as the sizes arrive, and the page is put back at the top then.
+   * Only the user's own input ends it (`releaseStrip`: the wheel, a touch, the mouse, a key or a
+   * tap that scrolls), never a scroll event: the browser sends those for its own corrections
+   * too, and one of them used to end the hold early, so a link to a page could land a page off.
    */
   let stripHold: number | null = null;
-  $: if (mode === 'strip' && sizes && stripHold !== null) {
+  const releaseStrip = () => {
+    stripHold = null;
+  };
+  $: if (mode === 'strip' && sizes && stageSize && stripHold !== null) {
     void tick().then(() => {
       if (stripHold !== null && mode === 'strip') scrollStripTo(stripHold);
     });
@@ -795,7 +802,6 @@
 
   function onStageScroll() {
     if (mode !== 'strip') return;
-    if (!stripJump) stripHold = null;
     if (stripFrame) return;
     stripFrame = requestAnimationFrame(() => {
       stripFrame = 0;
@@ -862,6 +868,7 @@
     Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
 
   function onTouchStart(event: TouchEvent) {
+    releaseStrip();
     if (event.touches.length === 2) pinch = { distance: touchDistance(event.touches) || 1, zoom };
   }
 
@@ -908,6 +915,7 @@
   let lastDrag = 0;
 
   function onPointerDown(event: PointerEvent) {
+    releaseStrip();
     if (event.pointerType !== 'mouse' || event.button !== 0 || !stage || textShown) return;
     if (event.target instanceof Element && event.target.closest('article')) return;
     const scrollable =
@@ -1038,6 +1046,7 @@
   let lastWheel = 0;
 
   function onWheel(event: WheelEvent) {
+    releaseStrip();
     if ($disableWheelNavigation$ || $skipKeyDownListener$ || event.ctrlKey) return;
     // Where the page itself moves under the wheel, the wheel is left to it.
     if (scrolls.wheel || textShown) return;
@@ -1077,6 +1086,8 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
+    // Any key may scroll the strip (the browser's own keys too): the held page is let go.
+    releaseStrip();
     if (zoomKey(event)) return;
     if (
       $skipKeyDownListener$ ||
