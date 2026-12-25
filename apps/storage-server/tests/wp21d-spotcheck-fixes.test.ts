@@ -487,6 +487,18 @@ describe('1. positions two recordings of one Audible series share', () => {
     expect(goat.size).toBe(0);
   });
 
+  it('two copies of one store record under two titles are one book (十二国記, run 57)', () => {
+    const r = { record: 'audible:B0DQ3PMSVC' };
+    const both = [
+      u('old', '魔性の子', '十二国記', 1, r),
+      u('new', '魔性の子 十二国記', '十二国記', 1, r),
+    ];
+    expect(sharedPositions(both).size).toBe(0);
+    // Another record at the same number is still a collision, for every recording there.
+    const other = u('o', '別の本', '十二国記', 1, { record: 'audible:B000000000' });
+    expect([...sharedPositions([...both, other]).keys()].sort()).toEqual(['new', 'o', 'old']);
+  });
+
   it('is evaluated again on every pass, so a later recording makes the collision', () => {
     const base = [u('a', 'Book A', 'S', 4), u('b', 'Book B', 'S', 5)];
     expect(sharedPositions(base).size).toBe(0);

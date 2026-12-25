@@ -90,6 +90,26 @@ describe('telling the server what is being read', () => {
     expect(sent[2]).toMatchObject({ seconds: 204, paused: false });
   });
 
+  it('ends when an e-reader’s cover closes with the page still visible, until it is used', async () => {
+    const { reporter, sent, run } = setup();
+    await run(3);
+    reporter.coverClosed();
+    reporter.coverClosed();
+    await run(200);
+    expect(sent.slice(1)).toEqual([{ visit: 'v1', ended: true }]);
+    reporter.used();
+    await run(1);
+    expect(sent).toHaveLength(3);
+    // The cover may hide the page as well: still one end, and back with the page.
+    reporter.coverClosed();
+    reporter.setHidden(true);
+    await run(5);
+    expect(sent).toHaveLength(4);
+    reporter.setHidden(false);
+    await run(1);
+    expect(sent.at(-1)?.paused).toBe(false);
+  });
+
   it('starts again at once after a report that failed while the page was away', async () => {
     let fail = () => {};
     const sent: NowReading[] = [];

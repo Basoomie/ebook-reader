@@ -5,7 +5,9 @@
  *
  * Phases (resumable; each saves before the next starts):
  *   units    one lookup per recording: the copies stage 3 proved the same recording share one,
- *            every other copy (review groups, unsure pairs, different recordings) has its own.
+ *            every other copy (review groups, unsure pairs, different recordings) has its own,
+ *            except that byte-identical copies in a review group share one: a new unproven copy
+ *            joining a book's group leaves the book's own unit, its answers and values alone.
  *            AI books and the radio clips have no store record by nature: no requests.
  *   lookups  each unit, in the decided order, until a step gives an automatic match:
  *              1. the ASINs in the torrent names (Audible's product API),
@@ -691,11 +693,21 @@ export class AudioStage4 {
       )
       .all(s3.analysisId) as { gid: number; best_copy_id: number | null }[])
       if (r.best_copy_id !== null) keepOf.set(r.gid, r.best_copy_id);
+    // Byte-identical copies in a review group (stage 3's `identicalTo`) share the kept one's unit.
+    const repeatOf = new Map<number, number>();
+    for (const r of db
+      .prepare(
+        `SELECT m.copy_id, json_extract(m.against_json, '$.identicalTo') AS kept
+         FROM audio_dup_members m JOIN audio_dup_groups g ON g.id = m.group_id
+         WHERE g.analysis_id = ? AND g.kind = 'group' AND g.outcome = 'review' AND m.role = 'drop'`,
+      )
+      .all(s3.analysisId) as { copy_id: number; kept: number | null }[])
+      if (r.kept !== null) repeatOf.set(r.copy_id, r.kept);
     const units = new Map<string, LoadedCopy[]>();
     for (const c of copies.values()) {
       if (c.excluded) continue;
       const g = groupOf.get(c.id);
-      const key = g !== undefined ? `g${g}` : `c${c.id}`;
+      const key = g !== undefined ? `g${g}` : `c${repeatOf.get(c.id) ?? c.id}`;
       let l = units.get(key);
       if (!l) units.set(key, (l = []));
       l.push(c);
@@ -774,7 +786,9 @@ export class AudioStage4 {
       cs.sort((a, b) => a.key.localeCompare(b.key));
       const gid = gkey.startsWith('g') ? Number(gkey.slice(1)) : null;
       const rep =
-        (gid !== null ? cs.find((c) => c.id === keepOf.get(gid)) : undefined) ??
+        (gid !== null
+          ? cs.find((c) => c.id === keepOf.get(gid))
+          : cs.find((c) => gkey === `c${c.id}`)) ??
         cs.find((c) => c.kind !== 'library_only') ??
         cs[0];
       const paths = cs.flatMap((c) => c.files.map((f) => `${f.root}:${f.rel}`));

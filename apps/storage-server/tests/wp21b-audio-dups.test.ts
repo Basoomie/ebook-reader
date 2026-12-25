@@ -36,7 +36,13 @@ import {
 import { toolArgs, wavFormat } from '../src/cleanup/audio/probe';
 import { compareFrames, FrameCollector, type FrameList } from '../src/cleanup/audio/dup-frames';
 import { folderBooks } from '../src/cleanup/audio/book-units';
-import { pairVerdict, spansOf, stage3Counts, windowKey } from '../src/cleanup/audio/stage3-dups';
+import {
+  identicalRepeats,
+  pairVerdict,
+  spansOf,
+  stage3Counts,
+  windowKey,
+} from '../src/cleanup/audio/stage3-dups';
 import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { DISK_OWNERS } from '../src/cleanup/disk-lock';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
@@ -390,6 +396,48 @@ describe('groups', () => {
 });
 
 // ---------------------------------------------------------------------------------------
+describe('byte-identical copies of an unproven group', () => {
+  const copy = (key: string, sha: string | null, asins: string[] = []) => ({
+    key,
+    asins,
+    files: [{ rel: key, sha256: sha }],
+  });
+  const names = (m: Map<{ key: string }, { key: string }>) =>
+    [...m].map(([a, b]) => `${a.key}>${b.key}`).sort();
+
+  it('each content stays once; the library’s copy stands for it; two library books both stay', () => {
+    const old = copy('moved/old', 'A');
+    const tmw = copy('TMW/old', 'A', ['B0']);
+    const zip = copy('zip/new', 'B');
+    const folder = copy('folder/new', 'B');
+    const all = [old, tmw, zip, folder];
+    expect(names(identicalRepeats(all, (c) => c === old))).toEqual([
+      'TMW/old>moved/old',
+      'zip/new>folder/new',
+    ]);
+    // Both are books of the library since long ago: neither goes.
+    expect(names(identicalRepeats(all, (c) => c === old || c === tmw))).toEqual([
+      'zip/new>folder/new',
+    ]);
+  });
+
+  it('a copy proven against the library’s own stays with it, whatever joined the group (白銀の墟 二)', () => {
+    const own = copy('moved/own', 'A');
+    const branded = copy('moved/branded', 'B');
+    const branded2 = copy('zip/branded', 'B');
+    const late = copy('zip/new', 'C');
+    const all = [branded, branded2, late, own];
+    expect(names(identicalRepeats(all, (c) => c === own, [own, branded]))).toEqual([
+      'moved/branded>moved/own',
+      'zip/branded>moved/own',
+    ]);
+  });
+
+  it('copies that were not hashed are never taken as identical', () => {
+    expect(identicalRepeats([copy('a', null), copy('b', null)], () => false).size).toBe(0);
+  });
+});
+
 describe('the gate on the labeled pairs', () => {
   const labels = {
     pairs: [

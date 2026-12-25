@@ -59,6 +59,7 @@
   import { randomId } from '$lib/functions/secure-context';
   import type { NowReadingReporter } from '$lib/discord-status/now-reading';
   import { reporterForBook } from '$lib/discord-status/reporter-for-book';
+  import { watchCover } from '$lib/discord-status/watch-cover';
   import { getDateKey } from '$lib/functions/statistic-util';
   import { PageTimer, pagesLeft, turnCount } from '$lib/picture-reader/page-timer';
   import { resolveBottomBar } from '$lib/reader-toolbar/toolbar-layout';
@@ -1265,7 +1266,12 @@
     window.addEventListener('pointermove', onTimerActivity, { passive: true });
     window.addEventListener('blur', onTimerBlur);
     window.addEventListener('focus', onTimerFocus);
+    const stopCover = watchCover(
+      () => nowReading,
+      () => $einkMode$
+    );
     return () => {
+      stopCover();
       document.removeEventListener('visibilitychange', onHidden);
       document.removeEventListener('visibilitychange', onTimerVisibility);
       document.removeEventListener('selectionchange', onTimerActivity);

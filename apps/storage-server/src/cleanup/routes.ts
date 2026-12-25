@@ -1113,6 +1113,17 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
     res.json({ ok: true });
   });
 
+  // A daily run whose changes to books already in the library stopped half-way: what it did is
+  // put back and the run finishes (LibraryChanges.undo).
+  router.post('/cleanup/audio/arrivals/undo-changes', (req, res) => {
+    const audio = audioOr503(options, req);
+    try {
+      res.json(audio.arrivalsUndoChanges());
+    } catch (err) {
+      throw new ApiError(409, 'not_available', (err as Error).message);
+    }
+  });
+
   // WP21f-2: a review choice for a book of the library changes: a field 'mine' | 'ours' (your
   // ABS edit or the cleanup's value), or 'rename' 'now' (rename its links although someone is
   // listening: the place moves). Applied at the next run.

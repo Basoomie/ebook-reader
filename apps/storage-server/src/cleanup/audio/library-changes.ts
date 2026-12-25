@@ -46,8 +46,10 @@ import {
   libraryFolder,
   orderMoves,
   planLibraryChanges,
+  sha256,
   type AbsBookState,
   type LedgerBook,
+  type LibraryPlanInput,
   type PlannedChange,
 } from './library-plan';
 import type { SwitchReader } from './stage6-switch';
@@ -99,6 +101,8 @@ export interface ChangesProgress {
   done: number;
   total: number;
   ledger: number;
+  /** Set when the run's changes were put back (`undo`): the operations made to do so. */
+  undone?: { metadata: number; renames: number; moves: number };
   /** Books whose plan differs from what was built (read before deciding). */
   candidates: number;
   /**
@@ -916,7 +920,7 @@ export class LibraryChanges {
     );
     const rels = this.db.prepare('SELECT rel_path FROM audio_files WHERE id = ?');
     const tagsOf = this.db.prepare('SELECT tags_json FROM audio_file_health WHERE file_id = ?');
-    const changes = planLibraryChanges({
+    const input: LibraryPlanInput = {
       areaDirs: this.lib.liveFolders,
       fileTags: (b) => {
         const r = b.files[0]
@@ -946,7 +950,29 @@ export class LibraryChanges {
             r.choice,
           ]),
         ),
-    });
+    };
+    // A name the disk has although the walk didn't list it (made since, by anyone) is taken: the
+    // plan is made again around it, before anything is held or moved.
+    let changes = planLibraryChanges(input);
+    for (let round = 0; ; round++) {
+      const sources = new Set(changes.map((ch) => (ch.folderTo ? ch.folderFrom : '')));
+      const taken: string[] = [];
+      for (const ch of changes)
+        if (
+          ch.folderTo &&
+          !sources.has(ch.folderTo) &&
+          (await lstatEntry(insideRoot(media, ch.folderTo)))
+        )
+          taken.push(ch.folderTo);
+      if (!taken.length) break;
+      if (round >= 20)
+        throw new Error(`Library changes: ${taken[0]} is there, and no other name was found`);
+      for (const t of taken) {
+        w.tree.dirs.add(t);
+        w.tree.bookDirs.add(t);
+      }
+      changes = planLibraryChanges(input);
+    }
     await this.record(runId, c, changes, w.candidates, w.abs);
     // Every user's progress and bookmarks before anything changes (GET only), compared after
     // ABS's scan: nothing may be lost (B0 proved a library scan keeps them).
@@ -1920,8 +1946,10 @@ export class LibraryChanges {
         .get(runId) as { n: number }
     ).n;
     const a = this.deps.abs();
-    if (!applied || !a) {
-      if (applied && !a)
+    // After an undo Audiobookshelf looks again too: it may have read the half-done state.
+    const look = applied > 0 || !!c.undone;
+    if (!look || !a) {
+      if (look && !a)
         c.abs.error =
           'Audiobookshelf is not set up (address and API key): scan the library in ABS once';
       this.setPhase(c, 'done');
@@ -2210,6 +2238,107 @@ export class LibraryChanges {
         `UPDATE audio_library_ops SET state = 'planned', batch_id = NULL WHERE run_id = ? AND state = 'failed'`,
       )
       .run(runId);
+  }
+
+  /**
+   * Puts back what a run's library changes did before they stopped half-way: the inverse of every
+   * finished operation, made by the same sidecar with the same guards (metadata.json only over
+   * the bytes this run wrote, a folder only by its inode, never over a name). The rest of the
+   * plan is dropped, the ledger stays as before the run, and the run goes on from its check
+   * (release of the reader, one Audiobookshelf scan). Only before the reader's links were moved.
+   */
+  undo(runId: number, c: ChangesProgress): { metadata: number; renames: number; moves: number } {
+    const db = this.db;
+    if (c.phase !== 'apply') throw new Error(`Nothing to put back in phase ${c.phase}`);
+    if (c.undone) throw new Error('This run is already being put back');
+    if (this.inFlight()) throw new Error('The sidecar is still working on a batch');
+    const out = { metadata: 0, renames: 0, moves: 0 };
+    db.transaction(() => {
+      const ops = db
+        .prepare(`SELECT * FROM audio_library_ops WHERE run_id = ? AND state = 'done' ORDER BY seq`)
+        .all(runId) as {
+        id: number;
+        change_id: number | null;
+        seq: number;
+        kind: string;
+        book: string | null;
+        src_rel: string | null;
+        dst: string;
+        ino: number | null;
+        bytes: Buffer | null;
+      }[];
+      const moves = ops.filter((o) => o.kind === 'move_book');
+      /** Where a book's folder is now, after the moves that were made. */
+      const nowAt = (folder: string) =>
+        moves.reduce((at, m) => (m.src_rel === at ? m.dst : at), folder);
+      const last = (
+        db.prepare('SELECT MAX(seq) AS n FROM audio_library_ops WHERE run_id = ?').get(runId) as {
+          n: number | null;
+        }
+      ).n;
+      let seq = last ?? 0;
+      const put = db.prepare(
+        `INSERT INTO audio_library_ops (run_id, change_id, seq, kind, book, src_rel, dst, ino, bytes, sha256)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      db.prepare(
+        `DELETE FROM audio_library_ops WHERE run_id = ? AND state IN ('planned', 'failed')`,
+      ).run(runId);
+      const readOf = db.prepare('SELECT metadata_read FROM audio_library_changes WHERE id = ?');
+      // The files inside the book folders first (where the folders are now), then the folders.
+      for (const o of [...ops].reverse()) {
+        if (o.kind === 'replace_metadata' && o.book && o.bytes) {
+          const read = (readOf.get(o.change_id) as { metadata_read: Buffer | null } | undefined)
+            ?.metadata_read;
+          if (!read) throw new Error(`The metadata.json before the change is not known: ${o.book}`);
+          const at = nowAt(o.book);
+          put.run(
+            runId,
+            o.change_id,
+            ++seq,
+            'replace_metadata',
+            at,
+            null,
+            `${at}/metadata.json`,
+            null,
+            read,
+            sha256(o.bytes),
+          );
+          out.metadata++;
+        } else if (o.kind === 'rename_file' && o.book && o.src_rel) {
+          put.run(
+            runId,
+            o.change_id,
+            ++seq,
+            'rename_file',
+            nowAt(o.book),
+            o.dst,
+            o.src_rel,
+            o.ino,
+            null,
+            null,
+          );
+          out.renames++;
+        }
+      }
+      for (const m of [...moves].reverse()) {
+        put.run(runId, m.change_id, ++seq, 'move_book', null, m.dst, m.src_rel, m.ino, null, null);
+        out.moves++;
+      }
+      // The ledger follows only applied changes; the reader's links never moved.
+      db.prepare(
+        `UPDATE audio_library_changes SET state = 'failed' WHERE run_id = ? AND state = 'planned'`,
+      ).run(runId);
+      db.prepare(
+        `UPDATE audio_library_links SET status = 'undone' WHERE run_id = ? AND status = 'planned'`,
+      ).run(runId);
+    })();
+    c.undone = out;
+    this.setPhase(c, 'preflight', 0);
+    this.log(
+      `library changes of run ${runId}: putting back ${out.moves} folders and ${out.metadata} metadata files`,
+    );
+    return out;
   }
 
   /** A review choice for a book: a field 'mine' | 'ours', or 'rename' 'now'. */

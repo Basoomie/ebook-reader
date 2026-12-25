@@ -58,6 +58,8 @@ export interface SameBookUnit {
   audibleSeries: boolean;
   /** Its store record is Audible's with series data (its series is never replaced). */
   audibleRecord: boolean;
+  /** The store record it was matched to (`audible:B0…`), or null. */
+  record?: string | null;
   title: string | null;
   authors: string[];
   series: { name: string; position: number | null; label?: string | null }[] | null;
@@ -71,14 +73,17 @@ export interface SameBookUnit {
  * A position two different recordings of one Audible series share is contradicted by Audible
  * itself (灼眼のシャナ X and XI both at 11; D県警's four stories at 1): every recording at it
  * keeps the series without a number (user, 2026-11-20). Recordings with equal titles are copies
- * of one book and don't count; a series with one recording is never touched. Evaluated over the
+ * of one book and don't count, and neither do recordings of one store record whatever their titles
+ * (a second download of 十二国記 titled "魔性の子" and "魔性の子 十二国記" took every volume's number
+ * away, 2026-12-19); a series with one recording is never touched. Evaluated over the
  * whole library on every pass, so new arrivals are covered. Returns the new series values.
  */
 export function sharedPositions(
   units: SameBookUnit[],
 ): Map<string, NonNullable<SameBookUnit['series']>> {
   const key = (name: string, pos: number) => `${titleKey(name)}#${pos}`;
-  const groups = new Map<string, { keys: Set<string>; titles: Set<string> }>();
+  // `books`: the different store records at the position (a recording without one counts itself).
+  const groups = new Map<string, { books: Set<string>; titles: Set<string> }>();
   const usable = (u: SameBookUnit) => u.audibleRecord && !u.user && !!u.title && !!u.series;
   for (const u of units) {
     if (!usable(u)) continue;
@@ -86,8 +91,8 @@ export function sharedPositions(
     for (const s of u.series!) {
       if (s.position === null || s.label === 'drama') continue;
       const k = key(s.name, s.position);
-      const g = groups.get(k) ?? { keys: new Set<string>(), titles: new Set<string>() };
-      g.keys.add(u.key);
+      const g = groups.get(k) ?? { books: new Set<string>(), titles: new Set<string>() };
+      g.books.add(u.record ?? u.key);
       g.titles.add(tk);
       groups.set(k, g);
     }
@@ -99,7 +104,7 @@ export function sharedPositions(
     const next = u.series!.map((s) => {
       if (s.position === null || s.label === 'drama') return s;
       const g = groups.get(key(s.name, s.position));
-      if (g && g.keys.size >= 2 && g.titles.size >= 2) {
+      if (g && g.books.size >= 2 && g.titles.size >= 2) {
         changed = true;
         return { ...s, position: null };
       }

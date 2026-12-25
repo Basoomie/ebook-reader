@@ -1113,6 +1113,57 @@ describe('stage 4 on stage-3 rows with a stand-in internet', () => {
     expect(stage4Counts(db, p.analysisId)).toMatchObject({ auto: 3, unknown: 1, none_expected: 2 });
   });
 
+  it('a new unproven copy leaves the book’s own unit alone (十二国記, run 57: every title was decided afresh)', async () => {
+    const keys = async (more: CopySpec[], outcome: 'auto' | 'review') => {
+      const db = freshDb();
+      const base = { seconds: 300 * 60, name: '本A', group: 'g1' };
+      seedStage3(db, [
+        { key: 'old', rel: 'Discord/moved/本A.m4b', ...base },
+        { key: 'twin', rel: 'TMW/本A.m4b', ...base },
+        ...more,
+      ]);
+      if (outcome === 'review') {
+        // As stage 3 writes it: nothing is proven but the byte-identical pairs.
+        const id = (k: string) =>
+          (
+            db.prepare('SELECT id FROM audio_dup_copies WHERE copy_key = ?').get(k) as {
+              id: number;
+            }
+          ).id;
+        db.exec(
+          `UPDATE audio_dup_groups SET outcome = 'review'; UPDATE audio_dup_members SET role = 'review'`,
+        );
+        const put = db.prepare(
+          `UPDATE audio_dup_members SET role = 'drop', against_json = ? WHERE copy_id = ?`,
+        );
+        put.run(JSON.stringify({ identicalTo: id('old') }), id('twin'));
+        put.run(JSON.stringify({ identicalTo: id('new1') }), id('new2'));
+      }
+      const { stage4, queue } = makeStage(db);
+      stage4.restart();
+      await runToEnd(db, stage4, queue, new Map(), []);
+      return (
+        db.prepare('SELECT unit_key, copy_keys FROM audio_online_units').all() as {
+          unit_key: string;
+          copy_keys: string;
+        }[]
+      ).map((r) => [r.unit_key, (JSON.parse(r.copy_keys) as string[]).sort()] as const);
+    };
+    const before = await keys([], 'auto');
+    expect(before).toHaveLength(1);
+    const late = { seconds: 300 * 60 + 14, name: '本A', group: 'g1' };
+    const after = await keys(
+      [
+        { key: 'new1', rel: 'Discord/本A/本A.m4b', ...late },
+        { key: 'new2', rel: 'zip/本A.m4b', ...late },
+      ],
+      'review',
+    );
+    expect(after).toHaveLength(2);
+    expect(after).toContainEqual(before[0]);
+    expect(after.map((x) => x[1])).toContainEqual(['new1', 'new2']);
+  });
+
   it('a restart asks nothing twice; a settings change decides again from the stored answers', async () => {
     const db = freshDb();
     seedStage3(db, [{ key: 'c1', rel: 'MAM/本E/本E.m4b', name: '本E', seconds: 103 * 60 }]);

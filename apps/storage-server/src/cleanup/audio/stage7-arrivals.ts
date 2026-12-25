@@ -1292,6 +1292,16 @@ export class AudioStage7 {
       )
       .all() as { rel_path: string }[])
       add(`${lib}/${r.rel_path}`, true);
+    // The books this run has added since stage 1's walk: a move planned without them took their
+    // names and failed half-way (run 57, 2026-12-19).
+    const run = this.row().currentRun;
+    if (run)
+      for (const r of this.db
+        .prepare(
+          `SELECT dst FROM audio_arrival_ops WHERE run_id = ? AND state = 'done' AND kind <> 'folder'`,
+        )
+        .all(run) as { dst: string }[])
+        add(r.dst, true);
     dirs.add(lib);
     const gen = await this.generatedInodes(() => false);
     const aiArea = this.lib.liveFolders.ai;
@@ -2620,6 +2630,23 @@ export class AudioStage7 {
       this.save(p);
     }
     resumeAudioStage(this.db, this.r(STAGE7));
+  }
+
+  /**
+   * Puts back the library changes of a run that stopped half-way (`LibraryChanges.undo`), then
+   * lets the run finish: `POST /cleanup/audio/arrivals/undo-changes`.
+   */
+  undoChanges(): { run: number; metadata: number; renames: number; moves: number } {
+    const p = this.current();
+    if (!p || p.phase !== 'changes' || !p.changes)
+      throw new Error('No run is stopped in its library changes');
+    if (!getAudioStage(this.db, this.r(STAGE7)).pauseReason)
+      throw new Error('The run is not paused: nothing is put back while it works');
+    const out = this.changes.undo(p.runId, p.changes);
+    p.changes.error = null;
+    this.save(p);
+    resumeAudioStage(this.db, this.r(STAGE7));
+    return { run: p.runId, ...out };
   }
 
   /** The page's lists. */

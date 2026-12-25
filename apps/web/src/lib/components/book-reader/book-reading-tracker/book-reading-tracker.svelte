@@ -36,9 +36,8 @@
   import { sharedPopupWatch } from '$lib/dictionary/popup-watch';
   import { lazyRecorderDeps, SessionRecorder } from '$lib/stats/session-recorder';
   import { randomId } from '$lib/functions/secure-context';
-  import { startCoverRecorder } from '$lib/discord-status/cover-recorder';
-  import { discordStatusOn$ } from '$lib/discord-status/settings';
   import { reporterForBook } from '$lib/discord-status/reporter-for-book';
+  import { watchCover } from '$lib/discord-status/watch-cover';
   import { parseStatSessionId } from '$lib/stats/stat-records';
   import type { StatsApi } from '$lib/sync/sync-service';
   import {
@@ -408,15 +407,12 @@
 
   onMount(init);
 
-  // Temporary, see cover-recorder.ts.
-  onMount(() => {
-    try {
-      return discordStatusOn$.getValue() ? startCoverRecorder() : undefined;
-    } catch ({ message }: any) {
-      logger.warn(`Cover recorder: ${message}`);
-      return undefined;
-    }
-  });
+  onMount(() =>
+    watchCover(
+      () => nowReading,
+      () => $einkMode$
+    )
+  );
 
   onDestroy(() => {
     stopPopupChanges?.();

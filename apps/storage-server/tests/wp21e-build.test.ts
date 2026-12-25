@@ -500,11 +500,11 @@ describe('metadata.json', () => {
 
 // ---------------------------------------------------------------------------------------------
 describe('the plan from stages 1-5', () => {
-  async function planned() {
+  async function planned(seed = scenario()) {
     const dir = makeTempDir('wp21e-plan');
     const s = initCleanupDatabase(dir);
     if (!s.ok) throw new Error(s.error);
-    const disk = seedBuild(s.db, dir, scenario());
+    const disk = seedBuild(s.db, dir, seed);
     const { ids } = stageIds(s.db);
     expect(ids).not.toBeNull();
     const inputs = await loadPlanInputs(s.db, ids!, {
@@ -550,6 +550,32 @@ describe('the plan from stages 1-5', () => {
     expect(plan.counts.books).toEqual({ main: 10, ai: 1, pending: 1 });
     expect(plan.counts.collisions).toEqual({ narrator: 3, number: 1 });
     expect(plan.counts.unknownAuthor).toBe(2);
+  });
+
+  it('an unproven group builds byte-identical copies once (十二国記, run 57)', async () => {
+    const seed = scenario();
+    const twin = 'Discord/again/シリーズX 2.m4b';
+    seed.files.push({ root: 'torrents', rel: twin, bytes: audio(22, 4100) });
+    seed.books.push({ rel: twin, kind: 'file', files: [twin] });
+    seed.copies.push({
+      key: 'c-x2e',
+      bookKey: `torrents:${twin}`,
+      kind: 'file',
+      files: [`torrents:${twin}`],
+      group: {
+        key: 'g2',
+        kind: 'group',
+        outcome: 'review',
+        role: 'drop',
+        rank: 2,
+        identicalTo: 'c-x2d',
+      },
+    });
+    seed.units.find((u) => u.key === 'u-x2d')!.copies.push('c-x2e');
+    const plain = (await planned()).plan;
+    const { plan } = await planned(seed);
+    const books = (p: typeof plan) => p.books.map((b) => [b.folder, b.copyKey]).sort();
+    expect(books(plan)).toEqual(books(plain));
   });
 
   it('keeps file order and Disc folders, links PDFs next to the audio, counts the rest', async () => {

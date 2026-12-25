@@ -46,8 +46,10 @@ import type { Format } from '../stage4/rules-v3';
  *   `arrivalsBooks`), from the answers that run got; before, a rules deploy never reached them.
  * 9 (2026-12-06): every re-decide walks the books for the catalogs again (`catalogsWalked` was set
  *   once), so the works of the books rules 8 took in are looked up (PandoraHearts had none).
+ * 10 (2026-12-24): 百合 inside a person's name is no genre (catalogs/rules.ts: 夜王 6 and 7, a host
+ *   club's manga, were to be tagged 百合 for a customer named 小百合).
  */
-export const STAGE5_RULES_VERSION = 9;
+export const STAGE5_RULES_VERSION = 10;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 

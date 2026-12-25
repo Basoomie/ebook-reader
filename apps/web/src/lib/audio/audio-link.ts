@@ -181,6 +181,17 @@ function percent(p: number | null): string {
   return p === null ? '' : ` ${Math.floor(Math.max(0, Math.min(1, p)) * 100)} %`;
 }
 
+/** The audiobook folders are being moved and this job needs them (null: it doesn't wait for that). */
+export function holdWaitText(
+  job: { kind?: string },
+  worker: GpuWorkerStatus,
+  now: number
+): string | null {
+  const hold = worker.hold;
+  if (!hold || !hold.kinds.includes(job.kind ?? 'sync_subtitles')) return null;
+  return `Waiting: the audiobook cleanup is moving audiobook folders (started ${timeAgo(hold.since, now)}).`;
+}
+
 /** Why a waiting job waits, from what the server last heard from the PC. */
 export function workerWaitText(
   job: SubtitleJob,
@@ -188,6 +199,8 @@ export function workerWaitText(
   now: number
 ): string {
   if (!worker || !worker.available) return 'Waiting for the PC…';
+  const held = holdWaitText(job, worker, now);
+  if (held) return held;
   if (worker.paused)
     return 'Waiting: making subtitles on the PC is paused (Settings > Audiobooks).';
   if (!worker.online) {

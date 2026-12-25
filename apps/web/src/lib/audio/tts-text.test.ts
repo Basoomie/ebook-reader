@@ -156,6 +156,20 @@ describe('audiobook texts', () => {
     }
   });
 
+  it('says when the audiobook folders are being moved, only for jobs that need them', () => {
+    const held: GpuWorkerStatus = {
+      ...online,
+      hold: { since: NOW - 5 * 60_000, kinds: ['sync_subtitles', 'generate_audiobook'] }
+    };
+    const queued = { state: 'queued' as const, stage: null, chaptersDone: 0 };
+    expect(audiobookJobText(job(queued), held, NOW)).toBe(
+      'Waiting: the audiobook cleanup is moving audiobook folders (started 5 min ago).'
+    );
+    expect(audiobookJobText(job({ ...queued, kind: 'preview_audiobook' }), held, NOW)).toBe(
+      'Waiting for the PC to start…'
+    );
+  });
+
   it('names jobs, lengths and voices', () => {
     expect(workerJobTitle(job())).toBe('羊と鋼の森');
     expect(workerJobTitle(job({ kind: 'preview_audiobook' }))).toBe('羊と鋼の森 (preview)');
