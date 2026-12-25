@@ -461,7 +461,7 @@
                 : `${chapters.chapters.length} chapters`}, {audioLengthText(
                 chapters.characters,
                 language
-              )}.
+              )}.{chapters.leftOut?.length ? ' The index is left out.' : ''}
             </p>
             <label class="grid gap-1 text-sm">
               <span class="text-c-muted">Preview from</span>
