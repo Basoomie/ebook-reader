@@ -933,7 +933,9 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     audiobookMetaPercent: 95,
     genreLabelsFile: '',
     mangaLabelsFile: '',
-    stage5: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 70 },
+    // Tags found 68 since stage 5's rules 11 (the user, 2026-12-24: "You may lower the bar to 68";
+    // 68.6 % on the labeled novels without the lead tags of books given both).
+    stage5: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 68 },
     stage5Manga: { genresRight: 95, tagsRight: 95, genresFound: 0, tagsFound: 0 },
     stage5En: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 70 },
   },

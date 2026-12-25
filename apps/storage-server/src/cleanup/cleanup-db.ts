@@ -4642,6 +4642,19 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       ) WITHOUT ROWID;
     `,
   },
+  {
+    version: 83,
+    name: "Stage 5's tags-found bar: 70 becomes 68, with rules 11",
+    // The user, 2026-12-24: "You may lower the bar to 68". Rules 11 (decide.ts) gives no lead tag
+    // to a book the models give both leads, which leaves 68.6 % of the labeled novels' tags found;
+    // at 70 the first decide after the deploy would pause the tags. Only a bar still at the old
+    // starting value moves: one the user set otherwise stays.
+    sql: `
+      UPDATE settings
+      SET value_json = json_set(value_json, '$.stage5.tagsFound', 68)
+      WHERE key = 'gate' AND json_extract(value_json, '$.stage5.tagsFound') = 70;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

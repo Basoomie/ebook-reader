@@ -7,6 +7,7 @@
 import type { BlurMode } from '$lib/data/blur-mode';
 import type { BooksDbBookData } from '$lib/data/database/books-db/versions/books-db';
 import formatBookDataHtml from './format-book-data-html';
+import parseCss from '../css-parser/css-parser';
 import formatStyleSheet from './format-style-sheet';
 import { bookTextScale } from './book-text-size';
 import { ownParagraphRules } from '$lib/reader-language/own-paragraphs';
@@ -22,7 +23,9 @@ export default function loadBookData(
   return formatBookDataHtml(bookData, document, isPaginated, blurMode).pipe(
     map((htmlContent) => {
       // The second part applies only to a book shown with another language's settings.
-      const styleSheet = `${formatStyleSheet(bookData, parentSelector)}\n${ownParagraphRules(bookData.styleSheet, parentSelector)}`;
+      // Read once for both: some books have megabytes of it.
+      const cssTree = parseCss(bookData.styleSheet);
+      const styleSheet = `${formatStyleSheet(bookData, parentSelector, cssTree)}\n${ownParagraphRules(bookData.styleSheet, parentSelector, cssTree)}`;
       return {
         htmlContent,
         styleSheet,

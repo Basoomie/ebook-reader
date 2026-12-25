@@ -7,18 +7,22 @@
 import type { BooksDbBookData } from '$lib/data/database/books-db/versions/books-db';
 import parseCss from '../css-parser/css-parser';
 import stringifyCss from '../css-parser/css-stringify';
-import type { Declaration, Rule } from '../css-parser/types';
+import type { CssTree, Declaration, Rule } from '../css-parser/types';
 import { followingFontSize } from './book-text-size';
 
 const htmlRegex = /\s?html\s?/gi;
 const bodyRegex = /\s?body\s?/gi;
 
-export default function formatStyleSheet(bookData: BooksDbBookData, parentSelector: string) {
-  const cssTree = parseCss(bookData.styleSheet);
-
+/** `cssTree` is the book's style sheet already read; it is left as it is. */
+export default function formatStyleSheet(
+  bookData: BooksDbBookData,
+  parentSelector: string,
+  cssTree: CssTree = parseCss(bookData.styleSheet)
+) {
   const newRules = cssTree.stylesheet.rules
     .filter((r) => r.type === 'rule')
-    .filter((r) => !r.selectors.some((s) => htmlRegex.test(s) || bodyRegex.test(s)));
+    .filter((r) => !r.selectors.some((s) => htmlRegex.test(s) || bodyRegex.test(s)))
+    .map((r) => ({ ...r }));
 
   newRules.forEach((rule) => {
     const newDeclarations: Record<string, string> = {};
