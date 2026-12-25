@@ -913,6 +913,14 @@ export class LibraryChanges {
     }
     c.done += slice.length;
     if (c.done < w.candidates.length) return 'more';
+    // A book whose folder is gone (a copy taken out of the library, or removed by hand) has
+    // nothing to change: a move of it would stop the run ("the folder to move is missing").
+    const gone = w.candidates.filter((b) => w.inos!.get(b.id) === null);
+    if (gone.length) {
+      this.log(`library changes: ${gone.length} books have no folder in the library: left alone`);
+      w.candidates = w.candidates.filter((b) => w.inos!.get(b.id) !== null);
+      c.candidates = c.done = c.total = w.candidates.length;
+    }
     // What ABS has for them (GET only), for the books whose links would be renamed.
     w.abs = await this.absStates(w.candidates, c);
     const choices = this.db.prepare(
@@ -1070,7 +1078,8 @@ export class LibraryChanges {
       onProgress(i, candidates.length, null);
       await new Promise((r) => setImmediate(r));
     }
-    const abs = await this.absStates(candidates, this.start('analyse'));
+    const there = candidates.filter((b) => b.folderIno !== null);
+    const abs = await this.absStates(there, this.start('analyse'));
     const choices = this.db.prepare(
       'SELECT field, choice FROM audio_library_choices WHERE book_id = ?',
     );
@@ -1088,7 +1097,7 @@ export class LibraryChanges {
           return null;
         }
       },
-      books: candidates,
+      books: there,
       current: (b) => planOf.get(b.id) ?? null,
       disk: (b) => disk.get(b.id) ?? null,
       abs: (b) => abs.get(b.id) ?? null,

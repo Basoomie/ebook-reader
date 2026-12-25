@@ -620,6 +620,7 @@ describe('stage 5 through the service', () => {
       ...liveCases(),
       volume('u:new-jo', '上', 'B0DQ3MNKMR'),
       volume('u:new-ge', '下', 'B0DQ3BM8KW'),
+      volume('u:new-j', '別', 'B0DQ3LQXS8'),
     ]);
     // Both were built from answers without the series in the title; the second book's title was
     // changed since.
@@ -635,6 +636,7 @@ describe('stage 5 through the service', () => {
     for (const [n, asin, now] of [
       ['上', 'B0DQ3MNKMR', '月の影 影の海（上）'],
       ['下', 'B0DQ3BM8KW', '月の影 影の海（下） 十二国記'],
+      ['別', 'B0DQ3LQXS8', '月の影 影の海（別） 十二国記'],
     ]) {
       const decided = JSON.stringify({
         title: now,
@@ -660,7 +662,41 @@ describe('stage 5 through the service', () => {
         answer,
       );
       ask.run(`u:old-${n}`, 'secondary', 'openai', 'gpt-6-luna', META_PROMPT_VERSION, answer);
+      if (n !== '別') continue;
+      // This one was a new arrival: the stronger pair (design J) decided its title.
+      const strong = answer.replace('（別）', '（別） 十二国記');
+      for (const role of ['upgradePrimary', 'upgradeSecondary'])
+        ask.run(`u:old-${n}`, role, 'openai', `strong-${role}`, META_PROMPT_VERSION, strong);
+      const id = db
+        .prepare(
+          `INSERT INTO audio_arrival_books (library, run_id, unit_key, copy_key, area, state, folder, base_folder, author, title, notes_json, files, pdfs, metadata, design)
+           VALUES ('japanese', 1, 'u:old-別', 'c', 'main', 'built', 'japanese/別', 'japanese/別', '小野不由美', ?, '[]', 1, 0, '{}', 'J')`,
+        )
+        .run(now).lastInsertRowid;
+      db.prepare(`UPDATE audio_library_books SET origin_ref = ? WHERE folder = 'japanese/別'`).run(
+        `a:${id}`,
+      );
     }
+    // A twin of the first book, built from the same answers and taken out of the library since
+    // (十二国記, 2026-12-24): it speaks for nothing, so the kept book's answers still stand.
+    const file = db.prepare(
+      `INSERT INTO audio_files (root, rel_path, ext, kind, size, mtime_ms, dev, ino, nlink, first_seen_at, seen_at, gone_at)
+       SELECT 'library', ?, ext, kind, size, mtime_ms, dev, COALESCE(?, ino), 2, 1, 1, ?
+       FROM audio_files WHERE root = 'torrents' AND rel_path LIKE ?`,
+    );
+    file.run('上/a.m4b', null, null, '%B0DQ3MNKMR%');
+    file.run('下/a.m4b', null, null, '%B0DQ3BM8KW%');
+    file.run('別/a.m4b', null, null, '%B0DQ3LQXS8%');
+    const jo = db
+      .prepare(`SELECT rel_path FROM audio_files WHERE root = 'torrents' AND rel_path LIKE ?`)
+      .pluck()
+      .get('%B0DQ3MNKMR%') as string;
+    const twin = file.run(jo, 987654, 5, '%B0DQ3MNKMR%').lastInsertRowid;
+    db.prepare(
+      `INSERT INTO audio_library_books (library, folder, base_folder, area, origin_ref, unit_key, files_json, metadata, decided, updated_at)
+       SELECT library, 'japanese/上 (2)', base_folder, area, 'twin', unit_key, json_array(json_object('fileId', ?, 'name', 'a.m4b')), metadata, decided, 1
+       FROM audio_library_books WHERE folder = 'japanese/上'`,
+    ).run(twin);
     e.service.aiCore.updateSettings({
       modes: { 'claude-haiku-5-5': 'direct', 'gpt-6-luna': 'direct' },
       spendLimitUsd: 1,
@@ -677,6 +713,8 @@ describe('stage 5 through the service', () => {
     expect(asked('u:new-jo')).toBe(0);
     expect(value(db, 'u:new-ge', 'title').value).toBe('月の影 影の海（下） 十二国記');
     expect(asked('u:new-ge')).toBe(2);
+    expect(value(db, 'u:new-j', 'title').value).toBe('月の影 影の海（別） 十二国記');
+    expect(asked('u:new-j')).toBe(0);
   });
 
   it('pauses on the page when the spending limit is reached and goes on when it is raised', async () => {
