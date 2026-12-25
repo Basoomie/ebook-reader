@@ -113,8 +113,9 @@
     addToCollection: hasBookState,
     zen: true,
     library: true,
-    // Picture reader, decision 16: a library book with pictures can be read there.
-    otherReader: hasBookState && $readerImageGalleryPictures$.length > 0
+    // Picture reader, decision 16. Every library book, whatever its file holds (the user,
+    // 2026-12-25: "Show means show"); the picture reader only reads library books.
+    otherReader: hasBookState
   };
 
   $: visible = visibleTopBar(resolveTopBar($readerToolbar$), (id) => availability[id]);

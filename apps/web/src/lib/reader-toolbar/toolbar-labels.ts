@@ -137,7 +137,7 @@ export const TOP_LABELS: Record<TopId, ToolbarLabel> = {
   otherReader: {
     name: 'Open in the other reader',
     description:
-      'Opens the book in the picture reader, or back in the text reader, and remembers it for that book. Library books only; in the text reader, books with pictures.'
+      'Opens the book in the picture reader, or back in the text reader, and remembers it for that book. Library books only.'
   }
 };
 
