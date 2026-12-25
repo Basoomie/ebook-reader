@@ -57,6 +57,10 @@ export function lineWait(line: string | null | undefined): ProgressWait | null {
   if (!line) return null;
   if (!WAIT_LINE.test(line)) return null;
   if (/^Paused/.test(line)) return { reason: 'paused', text: line };
+  // Stage 5's labels-only write (cleanup-service apply5) says what Preview still writes, then
+  // why it waits: the wait is the second sentence's (a batch being applied is no wait on you).
+  const labels = /^Preview: only the label of .+? is written\. (.+)$/.exec(line);
+  if (labels) return { reason: lineWait(labels[1])?.reason ?? 'recorded', text: line };
   if (/^Preview/.test(line)) return { reason: 'user', text: line };
   if (/the disk|uses the disk/i.test(line)) return { reason: 'disk_lock', text: line };
   if (/sidecar|container|helper/i.test(line)) return { reason: 'helper', text: line };

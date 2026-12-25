@@ -10,6 +10,7 @@
 import type Database from 'better-sqlite3';
 import { plain, type SeriesRef, type StoreRecord } from './online-pages';
 import { ungzRecord, type UnitInputs } from './stage4-online';
+import { readableTags } from './mojibake';
 import { sameProduction } from './en/match';
 import { seriesNameEn, withoutNarratorMark } from './en/names';
 
@@ -322,7 +323,8 @@ export class EvidenceBuilder {
       // the evidence (and every stored answer for it) stays as it was.
       tagNarrators: f.narratorsFromArtist ? [] : f.narrators,
       paths,
-      tags,
+      // Shift-JIS tags read as Latin-1 are decoded (run 58; the English evidence stays as it was).
+      tags: inputs.en ? tags : readableTags(tags),
       record,
       candidates,
       // Only for the English library: a Japanese evidence record stays byte for byte as it was.
