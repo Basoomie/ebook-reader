@@ -61,6 +61,7 @@
   import { reporterForBook } from '$lib/discord-status/reporter-for-book';
   import { watchCover } from '$lib/discord-status/watch-cover';
   import { getDateKey } from '$lib/functions/statistic-util';
+  import { FirstTurn } from '$lib/picture-reader/first-turn';
   import { PageTimer, pagesLeft, turnCount } from '$lib/picture-reader/page-timer';
   import { resolveBottomBar } from '$lib/reader-toolbar/toolbar-layout';
   import { lazyRecorderDeps, SessionRecorder } from '$lib/stats/session-recorder';
@@ -114,7 +115,7 @@
     type Turn
   } from '$lib/picture-reader/turning';
   import type { HeaderEvent } from '$lib/reader-toolbar/toolbar-entries';
-  import { positionPromptEnabled$ } from '$lib/sync/settings';
+  import { positionPromptEnabled$, readingStatusSettleSeconds$ } from '$lib/sync/settings';
   import { onKeydownReader } from '../../../routes/b/on-keydown-reader';
   import BookmarkNameDialog from '$lib/components/book-reader/bookmark-name-dialog.svelte';
   import {
@@ -358,7 +359,10 @@
     if (next === page && shown?.page === next && !problem) return;
     const from = page;
     page = next;
-    if (next !== from) notePageChange(from, next, byItself);
+    if (next !== from) {
+      noteStatusChange(byItself);
+      notePageChange(from, next, byItself);
+    }
     notice = '';
     downloads.focus(bookId, page);
     void show(page);
@@ -728,6 +732,31 @@
       }
     } catch (error) {
       timerWarn(error);
+    }
+  }
+
+  /** Unread becomes Reading on the first real page turn, as in the text reader. */
+  let firstTurn: FirstTurn | null = null;
+
+  function watchFirstTurn() {
+    try {
+      const entryTitle = title;
+      firstTurn = new FirstTurn(Number(readingStatusSettleSeconds$.getValue()) || 0, () => {
+        import('$lib/sync/sync-service')
+          .then(({ noteReaderFirstPageTurn }) => noteReaderFirstPageTurn(localId, entryTitle))
+          .catch(() => undefined);
+      });
+      firstTurn.opened(Date.now());
+    } catch (error) {
+      logger.warn(`Book state: ${(error as Error)?.message ?? error}`);
+    }
+  }
+
+  function noteStatusChange(byItself: boolean) {
+    try {
+      firstTurn?.changed(Date.now(), byItself);
+    } catch (error) {
+      logger.warn(`Book state: ${(error as Error)?.message ?? error}`);
     }
   }
 
@@ -1219,6 +1248,7 @@
 
     page = clampPage(start ?? 0, pages.length);
     startTimer();
+    watchFirstTurn();
     void downloads.refresh(bookId);
     void loadBookmarks();
     if (!record.complete && record.stoppedBy !== 'user') void downloads.start(bookId, page);
