@@ -14,6 +14,7 @@ paths:
   - 'apps/web/src/lib/components/book-reader/language-picker.svelte'
   - 'apps/storage-server/src/reader-language/**'
   - 'apps/web/src/lib/functions/book-data-loader/**'
+  - 'apps/web/src/lib/functions/css-parser/**'
   - 'apps/web/src/lib/library/count-unit.ts'
   - 'apps/web/src/lib/library/word-books.ts'
   - 'apps/storage-server/src/counts/book-languages.ts'
@@ -38,6 +39,7 @@ Built in steps (all 7 done: Japanese, English and any language the user adds hav
 - **Japanese keeps the old settings keys. Every other language lives in the one device setting `languageLooks`** (`{ en: { own: { fontSize: 22 } }, de: { same: 'en' } }`), which holds only what was changed; the rest is `startingLook()`. Opening a book never writes a setting.
 - "Show with" (`show-with.ts`, synced record `book-show-with`, or the device's own note for a book the server doesn't know) changes only the look: never the book's language, never Calibre.
 - **`own-paragraphs.ts`: a book shown with another language's settings has paragraph rules of its own**, under `.ttu-own-paragraphs` on `.book-content`. The reader's old rules were made for Japanese novels: they drop a book's indents, indent centred titles, let a book's `justify` win and see only `<p>` (3 of 60 random English books have none, 2026-12-22). Never change the old rules for another language's sake: Japanese is laid out by them. Known: a scene break made only by a paragraph's own margin is not shown.
+- **Size is the size of a book's main text**, in every language (the user, 2026-12-24; `functions/book-data-loader/book-text-size.ts`): a book's fixed sizes (`small`, px, pt, rem) are rewritten to follow `--ttu-text-size`, and the whole book is scaled by the size most of its letters have, measured when it opens (under 500 letters: no scaling). Before this 18 of 165 English books sampled ignored Size.
 - The bundled "Source Serif" is Source Serif 4: a font name ending in a lone number isn't valid unquoted in CSS.
 - **A language in use always has settings** (the user, 2026-12-23: a removed language in use broke books). `listedLanguages` always holds the one of "Books with no known language": that setting is shared, the list is per device. Remove goes only through `remove-language-dialog.svelte` (asks, says what uses it, another language picked for unknown books) and `removeLanguage`. "Show with" a language this device lacks gives the book its own language's settings (`usableShowWith`, `lookOfBook`).
 - Only Japanese and English are built in; nothing else about a language is written in code. Google fonts are matched to a language by its writing system, and the sample is the language's name and a date, both from the browser (`lib/fonts/font-languages.ts`). `/fonts/google` answers Japanese fonts only without `?languages=all`, for readers from before 2026-12-23.
@@ -56,5 +58,7 @@ Built in steps (all 7 done: Japanese, English and any language the user adds hav
 - `BookLanguages.refresh` looks at every book in slices of 100 and at none when no figure, mark or setting changed.
 - A pass that writes tens of thousands of books pauses the server for the database's own checkpoints (75 ms on the PC) however small the slice: migration 47 fills in the books tagged Japanese itself, and the first pass then writes 165 books (longest pause 4 ms).
 - A counted book read again only for its language or words keeps its count when that read fails (`keepCount`; tried again after a restart). Without it _Designing Data-Intensive Applications_ lost its length to a slow disk (2026-12-23).
+- Every figure of a book on the reader's screen is in the book's own unit, the chapter's too (`chapterPlace`: footer and table of contents; the chapter one stayed in characters until the user saw "33351 / 61552 C" beside words, 2026-12-24).
 - In a series' length, books without one never add a unit of their own (`formatGroupLength`).
 - The English store links still follow the library (`englishLibrary` in the answers), on purpose: they were left as they were.
+- **A book's broken CSS never stops it opening** (2026-12-25; `functions/css-parser/css-parser.ts`). The parser used to throw, and the book stayed blank. It now leaves out what a browser leaves out (a bad declaration alone; after an extra `}` the next rule too) and keeps the rest; the messages are in `stylesheet.errors`. A book's CSS files are stored joined, so an extra `}` right before `@charset` ended the file before it and costs no rule. The recovery runs only where it used to throw: a style sheet that was read before is read to exactly the same tree (compared on every English book and a random sample of the Japanese ones). Keep it that way.

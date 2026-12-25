@@ -23,6 +23,7 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import { languageName, modelsForVoices, quoteMarks, voiceLanguage } from '$lib/audio/tts-text';
   import type { BookVoiceChoices, TtsModel, VoiceChoice, VoicePreset } from '$lib/audio/tts-types';
+  import NoVoiceModel from '$lib/components/audio/no-voice-model.svelte';
   import { LibraryApiError, type LibraryApi } from '$lib/library/api';
 
   export let api: LibraryApi;
@@ -33,7 +34,7 @@
   export let testid = 'pc-voice-choice';
 
   const dispatch = createEventDispatcher<{ changed: BookVoiceChoices | null }>();
-  const selectClasses = 'c-input mt-1 block min-h-[3rem] w-full max-w-[18rem] text-base';
+  const selectClasses = 'c-input mt-1 block min-h-[3rem] w-full max-w-[20rem] text-base';
 
   let loaded = false;
   let available = true;
@@ -68,11 +69,16 @@
   // The clips of other languages' voices need their words before they can be copied.
   $: chosen = voices.filter((v) => v.id === voiceId || v.id === dialogueVoiceId);
   $: wordless = language === 'ja' ? undefined : chosen.find((v) => !v.words);
-  $: sameText = global
-    ? `From Settings: ${global.voiceName ?? 'a deleted voice'}${
-        global.dialogueVoiceId ? `, dialogue ${global.dialogueVoiceName ?? 'a deleted voice'}` : ''
-      }, ${global.modelLabel ?? 'a removed model'}`
-    : 'From Settings: off';
+  $: sameText =
+    language !== 'ja'
+      ? `Same as Settings (${global ? (global.voiceName ?? 'a deleted voice') : 'off'})`
+      : global
+        ? `From Settings: ${global.voiceName ?? 'a deleted voice'}${
+            global.dialogueVoiceId
+              ? `, dialogue ${global.dialogueVoiceName ?? 'a deleted voice'}`
+              : ''
+          }, ${global.modelLabel ?? 'a removed model'}`
+        : 'From Settings: off';
 
   function describe(err: unknown): string {
     if (err instanceof LibraryApiError && (err.kind === 'unreachable' || err.kind === 'timeout')) {
@@ -180,6 +186,8 @@
     <p class="mt-2 text-sm text-c-muted" data-testid="{testid}-unavailable">
       Text-to-speech isn't set up on the library server (no voices or models there).
     </p>
+  {:else if !usable.length}
+    <NoVoiceModel language={languageName(language)} />
   {:else}
     <label class="mt-2 block text-sm text-c-muted">
       TTS voice
@@ -259,6 +267,11 @@
             <option value={String(modelId)}>A removed model</option>
           {/if}
         </select>
+        {#if language !== 'ja'}
+          <span class="mt-1 block text-xs"
+            >Only models that speak {languageName(language)} are listed.</span
+          >
+        {/if}
       </label>
     {/if}
     {#if !voices.length}

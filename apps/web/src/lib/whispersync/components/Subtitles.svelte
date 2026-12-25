@@ -36,7 +36,8 @@
 				overscan: 10,
 				estimateSize: () => 150,
 				getScrollElement: () => virtualListElement,
-				getItemKey: (index) => subtitles[index].id,
+				// A filter shortens the list before the virtualizer is told its new length.
+				getItemKey: (index) => subtitles[index]?.id ?? index,
 			});
 
 			// Svelte's $virtualizer auto-subscription uses reference equality, and
@@ -294,7 +295,7 @@
 					displayedSubtitles[0]?.start || 0
 				}px); font-family: "${font}", "Lora", "Noto Serif JP", serif; font-size: ${fontSize}px; line-height: ${lineHeight};`}
 			>
-				{#each displayedSubtitles as displayedSubtitle, idx (displayedSubtitle.key)}
+				{#each displayedSubtitles.filter(({ index }) => index < subtitles.length) as displayedSubtitle, idx (displayedSubtitle.key)}
 					<div
 						class="flex items-center sub"
 						class:active={$activeSubtitle$.current === displayedSubtitle.key}

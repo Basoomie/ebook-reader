@@ -1,4 +1,7 @@
 // vendored from ttu-whispersync — MIT License — https://github.com/Renji-XD/ttu-whispersync
+import { openBookLanguage } from '$lib/reader-language/open-book-language';
+import { spacedLineText } from '$lib/word-pairing/line-text';
+import { matchedByWords } from '$lib/word-pairing/match-book';
 import { exportToAnki, openGUIForNote } from './anki';
 import InteractiveEditSubtitleDialog from '../components/InteractiveEditSubtitleDialog.svelte';
 import ManualEditSubtitleDialog from '../components/ManualEditSubtitleDialog.svelte';
@@ -15,6 +18,7 @@ import {
 	dialogs$,
 	lastError$,
 	currentAudioLoaded$,
+	currentAudioFile$,
 	paused$,
 	subtitleChange$,
 	bookData$,
@@ -42,7 +46,8 @@ function dispatchSkipKeyEvent(document: Document, value: boolean) {
 }
 
 function executeFilterAction(filterStore: Writable<Set<string>>, id: string) {
-	const storeSet = get(filterStore);
+	// A new set: the app's components only notice a new object (svelte.config.js, immutable).
+	const storeSet = new Set(get(filterStore));
 
 	if (storeSet.has(id)) {
 		storeSet.delete(id);
@@ -56,8 +61,12 @@ function executeFilterAction(filterStore: Writable<Set<string>>, id: string) {
 async function executeEditSubtitle(activeSubtitle: Subtitle) {
 	paused$.set(true);
 
+	// The waveform editor needs the whole recording: only for a file opened by hand, never for the
+	// linked audiobook (hours of audio, played as it comes in).
 	const openAdvancedEditor =
-		get(currentAudioLoaded$) && get(settings$.exportAudioProcessor$) === AudioProcessor.FFMPEG;
+		get(currentAudioLoaded$) &&
+		get(settings$.exportAudioProcessor$) === AudioProcessor.FFMPEG &&
+		!!get(currentAudioFile$);
 	const component = openAdvancedEditor ? InteractiveEditSubtitleDialog : ManualEditSubtitleDialog;
 	const currentSubtitles = get(currentSubtitles$);
 	const subtitles = [...currentSubtitles.values()];
@@ -98,7 +107,7 @@ async function executeEditSubtitle(activeSubtitle: Subtitle) {
 	}
 
 	currentSubtitles.set(activeSubtitle.id, result.subtitle);
-	currentSubtitles$.set(currentSubtitles);
+	currentSubtitles$.set(new Map(currentSubtitles));
 	subtitleChange$.set({ subtitles: [result.subtitle] });
 
 	if (!get(settings$.subtitlesEnablePersist$)) {
@@ -120,6 +129,8 @@ async function executeAlignSubtitle(subtitles: Subtitle[], persistAlignment: boo
 
 		await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
 
+		// ttsu: a line of an English book keeps the spaces between its pieces (italics, two paragraphs).
+		const spaced = matchedByWords((await openBookLanguage(get(bookData$))).language);
 		const book = parseHTML(new DOMParser(), get(bookData$).elementHtml);
 		const currentSubtitles = get(currentSubtitles$);
 
@@ -129,21 +140,15 @@ async function executeAlignSubtitle(subtitles: Subtitle[], persistAlignment: boo
 			const subtitle = currentSubtitles.get(subtitles[index].id)!;
 			const elements = book.querySelectorAll<HTMLSpanElement>(getLineCSSSelectorForId(subtitle.id));
 
-			let text = '';
-
-			for (let index2 = 0, { length: length2 } = elements; index2 < length2; index2 += 1) {
-				const element = elements[index2];
-				const parentTag = (element.parentElement?.tagName || '').toLowerCase();
-
-				if (!allIgnoredElements.has(parentTag)) {
-					text += element.innerText.trim();
-				}
-			}
+			const parts = [...elements].filter(
+				(element) => !allIgnoredElements.has((element.parentElement?.tagName || '').toLowerCase()),
+			);
+			const text = spaced
+				? spacedLineText(parts)
+				: parts.map((element) => (element.innerText ?? element.textContent).trim()).join('');
 
 			if (text !== subtitle.originalText) {
-				subtitle.text = text;
-
-				currentSubtitles.set(subtitle.id, subtitle);
+				currentSubtitles.set(subtitle.id, { ...subtitle, text });
 
 				hadChange = true;
 			}
@@ -153,7 +158,7 @@ async function executeAlignSubtitle(subtitles: Subtitle[], persistAlignment: boo
 			return;
 		}
 
-		currentSubtitles$.set(currentSubtitles);
+		currentSubtitles$.set(new Map(currentSubtitles));
 
 		if (!persistAlignment || !get(settings$.subtitlesEnablePersist$)) {
 			return;
@@ -217,7 +222,7 @@ async function executeRestoreSubtitle(subtitles: Subtitle[]) {
 		return;
 	}
 
-	currentSubtitles$.set(currentSubtitles);
+	currentSubtitles$.set(new Map(currentSubtitles));
 	subtitleChange$.set({ subtitles: changedSubtitles });
 
 	if (!get(settings$.subtitlesEnablePersist$)) {

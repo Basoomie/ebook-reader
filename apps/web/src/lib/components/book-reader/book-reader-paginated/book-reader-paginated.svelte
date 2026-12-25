@@ -1066,6 +1066,7 @@
   bind:this={scrollEl}
   style:color={fontColor}
   style:font-size="{fontSize}px"
+  style:--ttu-text-size="{fontSize}px"
   style:line-height={lineHeight}
   style:padding-top={!verticalMode && firstDimensionMargin
     ? `${firstDimensionMargin}px`

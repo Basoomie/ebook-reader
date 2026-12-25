@@ -11,7 +11,7 @@
 
 import { holdWaitText, timeAgo } from './audio-link';
 import type { GpuWorkerStatus, SubtitleJob } from './audio-types';
-import type { AudiobookJob, LanguageVoice, TtsModel, VoicePreset } from './tts-types';
+import type { AudiobookJob, LanguageVoice, TtsModel, VoiceChoice, VoicePreset } from './tts-types';
 
 /** Speech is about this many counted characters per second (measured, WP17 samples). */
 export const CHARS_PER_SECOND = 4.8;
@@ -210,6 +210,15 @@ export const modelDefaultFor = (m: Pick<TtsModel, 'defaultFor' | 'isDefault'>) =
  */
 export function languagesInUse(all: LanguageVoice[], voices: VoicePreset[]): LanguageVoice[] {
   return all.filter((l) => l.choice || voices.some((v) => voiceLanguage(v) === l.language));
+}
+
+/** The dialogue voice of a language's line in Settings; "—" when the language has no voice. */
+export function dialogueVoiceText(
+  choice: Pick<VoiceChoice, 'dialogueVoiceId' | 'dialogueVoiceName'> | null
+): string {
+  if (!choice) return '—';
+  if (!choice.dialogueVoiceId) return 'Same as the voice';
+  return choice.dialogueVoiceName ?? 'A deleted voice';
 }
 
 /** The quote marks the dialogue voice reads, as the book prints them. */

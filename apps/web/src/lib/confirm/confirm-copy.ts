@@ -1201,7 +1201,7 @@ export function switchCopy(): ConfirmCopy {
     title: 'Switch to the new audiobook library now?',
     message: [
       'japanese is renamed japanese-old and japanese-new becomes japanese (and japanese-generated-new japanese-generated). The five library-only files get their name under the torrents’ _from-library first; the reader’s links are rewritten to the new folders (a copy of ttsu.db is made first).',
-      'While it runs the reader holds its audiobooks: no scans, merges, PC jobs or link changes. Downloaded copies on your devices will need downloading again.',
+      'While it runs the reader holds its audiobooks: no scans, merges, link changes, or PC jobs that use those folders. Downloaded copies on your devices will need downloading again.',
       'Audiobookshelf must have no library on these folders (delete the old one first). Undo renames everything back until japanese-old is deleted.'
     ],
     confirmLabel: 'Switch',

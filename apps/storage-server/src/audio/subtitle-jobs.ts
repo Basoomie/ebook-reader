@@ -59,7 +59,7 @@ import { getLibrary } from '../calibre/libraries';
 import { getBookFileFor } from '../catalog/queries';
 import type { BookTextRead, BookWordsPut } from './subtitle-text';
 import type { WorkerConfig } from '../config';
-import { assertNotHeld, getHold, isHeld } from './audio-hold';
+import { assertNotHeld, AUDIO_FOLDER_JOBS, getHold, isHeld } from './audio-hold';
 import { getAudioFolderByRelPath, listSubtitleFiles, type AudioFolder } from './audio-index';
 import { getLink, resolveLink, saveLink } from './audio-links';
 import { type AudioWriter, subtitleNameCandidates } from './audio-write';
@@ -801,7 +801,7 @@ export class SubtitleJobService {
       image: s.image,
       ttsImage: s.tts_image,
       problem: s.problem,
-      hold: hold ? { since: hold.since, kinds: [...ALL_KINDS] } : null,
+      hold: hold ? { since: hold.since, kinds: [...AUDIO_FOLDER_JOBS] } : null,
       jobs,
       keepLoadedMinutes: this.keepLoadedMinutes(),
       engine: this.engine(),
@@ -1133,8 +1133,9 @@ export class SubtitleJobService {
     this.recordEngine(engine);
     this.expireLeases();
     if (this.isPaused()) return null;
-    // WP21e-2: no job while the audiobook cleanup's switch moves the audiobooks.
-    if (isHeld(this.db, 'switch')) return null;
+    // WP21e-2: no job on the audiobook folders while the audiobook cleanup moves them.
+    if (isHeld(this.db, 'switch'))
+      kinds = (kinds ?? ALL_KINDS).filter((k) => !AUDIO_FOLDER_JOBS.includes(k));
     // Read-aloud uses the PC now; while the voice is kept loaded only clips are read.
     if (this.live()) return null;
     if (this.warm()) kinds = (kinds ?? ALL_KINDS).filter((k) => k === 'sentence_audio');

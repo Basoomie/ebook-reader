@@ -146,6 +146,8 @@ export interface VoiceList {
 
 export interface BookChapters {
   characters: number;
+  /** The titles of what an audiobook leaves out (an English book's index); absent: nothing. */
+  leftOut?: string[];
   chapters: { index: number; title: string; characters: number; sentences: number }[];
 }
 
@@ -186,6 +188,8 @@ export interface BookVoiceChoices {
     noSubtitles: string | null;
     noTts: string | null;
     noSpeakers?: string | null;
+    /** The PC can read the language, but no model in Settings > Audiobooks does. */
+    noModel?: true;
   };
 }
 

@@ -83,6 +83,22 @@ export function charsToWords(chars: number, ratio: number) {
   return Math.floor(chars * ratio);
 }
 
+/**
+ * The place in a chapter: "1204 / 3310 words" with the book's ratio, "1204 / 3310" in characters
+ * without one. The chapter's last character is its last word, whatever the rounding.
+ */
+export function chapterPlace(
+  explored: number,
+  chapter: { startCharacter?: number; characters?: number },
+  ratio?: number
+) {
+  const end = chapter.characters ?? 0;
+  const at = Math.min(Math.max(explored - (chapter.startCharacter ?? 0), 0), end);
+  if (!ratio) return `${at} / ${end}`;
+  const words = Math.round(end * ratio);
+  return `${at === end ? words : Math.min(charsToWords(at, ratio), words)} / ${words} words`;
+}
+
 /** The unit's short and long names, for counts ("12,345 words"). */
 export function unitLabel(unit: CountUnit, count = 2) {
   if (unit === 'words') return count === 1 ? 'word' : 'words';

@@ -305,7 +305,7 @@
   } from '$lib/audio/audiobook-hide';
   import { leavingForgetsLastBook } from '$lib/home/open-target';
   import { formatTimeLeft, secondsLeft, speedEstimate } from '$lib/stats/time-left';
-  import { charsToWords, wordCountLanguages$ } from '$lib/library/count-unit';
+  import { chapterPlace, charsToWords, wordCountLanguages$ } from '$lib/library/count-unit';
   import { countWordsOf } from '$lib/library/device-word-counts';
   import { needsWords, readerWordsOf, sameUnitAs } from '$lib/library/word-books';
   import OnTrackDot from '$lib/components/book-reader/on-track-dot.svelte';
@@ -948,7 +948,8 @@
 
   $: tapButtonTop = `${showHeader ? 3 : 2}rem`;
 
-  $: footerChapterProgress = getCurrentChapterProgress($sectionData$);
+  $: footerChapterProgress = getCurrentChapterProgress($sectionData$, readerWords?.ratio);
+  $: [chapterFigure, chapterRest] = footerChapterProgress.split(' words') as [string, string?];
 
   // WP12c: time left in the bottom bar (opt-in per device), redone after page changes only.
   let timeLeftText = '';
@@ -3335,7 +3336,7 @@
     }
   }
 
-  function getCurrentChapterProgress(sectionData: SectionWithProgress[]) {
+  function getCurrentChapterProgress(sectionData: SectionWithProgress[], wordRatio?: number) {
     if (
       (!$showFooterChapterCharacterCounter$ && !$showFooterChapterPercentage$) ||
       !sectionData?.length
@@ -3363,12 +3364,7 @@
       const currentChapter = mainChapters[chapterIndex];
 
       if (currentChapter) {
-        const endCharacter = currentChapter.characters as number;
-
-        chapterCharacters = `${Math.min(
-          Math.max(exploredCharCount - (currentChapter.startCharacter as number), 0),
-          endCharacter
-        )} / ${endCharacter}`;
+        chapterCharacters = chapterPlace(exploredCharCount, currentChapter, wordRatio);
       }
     }
 
@@ -4332,7 +4328,7 @@
       hintFuriganaShadowColor={$themeOption$?.hintFuriganaShadowColor}
       fontFamilyGroupOne={$fontFamilyGroupOne$}
       fontFamilyGroupTwo={$fontFamilyGroupTwo$}
-      fontSize={$fontSize$}
+      fontSize={$fontSize$ * $bookData$.textScale}
       lineHeight={$lineHeight$}
       textIndentation={$textIndentation$}
       textMarginValue={$textMarginValue$}
@@ -4564,6 +4560,7 @@
       sectionData={$sectionData$}
       verticalMode={$verticalMode$}
       {exploredCharCount}
+      wordRatio={readerWords?.ratio}
       {wasTrackerPaused}
     />
   </div>
@@ -4796,7 +4793,9 @@
       {#if timeLeftText}
         <span class="mr-4" data-testid="footer-time-left">{timeLeftText}</span>
       {/if}
-      <span class="mr-4" class:invisible={!footerChapterProgress}>{footerChapterProgress}</span>
+      <!-- On a phone the unit is said once, by the whole book's figure: twice runs over the buttons. -->
+      <!-- prettier-ignore -->
+      <span class="mr-4" class:invisible={!footerChapterProgress} data-testid="footer-chapter">{chapterFigure}{#if chapterRest !== undefined}<span class={$showCharacterCounter$ ? 'hidden sm:inline' : ''}>{' words'}</span>{chapterRest}{/if}</span>
       <span class:invisible={!$showCharacterCounter$ && !$showPercentage$}>{currentProgress}</span>
     </div>
   {/if}

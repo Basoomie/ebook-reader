@@ -42,7 +42,9 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     1: '655ecdf9f94baf0d',
     // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
     // for the spot check (pipeline/empty-look.ts); no decision changes.
-    2: '810c4eb3b35f783b',
+    // Re-pinned 2026-12-25: a title that prints its own count of a list that starts again is held
+    // (countsAnew). Hold only: over all 55,896 books of japanese-library no decision changes.
+    2: 'ce98087654b3b60a',
   };
   const BL_PINS: Record<number, string> = {
     1: '12b8197f03c99084',
