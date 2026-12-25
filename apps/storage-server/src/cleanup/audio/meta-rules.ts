@@ -29,6 +29,7 @@ import { NA, normalizeName, lightNormalize, cleanTitle, looksLikeMojibake } from
 import type { RulesValue } from '../ai-decide/types';
 import { artistIsNarrator } from './online-names';
 import type { MetaEvidence, RecordBrief } from './meta-evidence';
+import { readableTags } from './mojibake';
 
 export interface SeriesEntry {
   name: string;
@@ -130,6 +131,11 @@ export function realSubtitle(r: RecordBrief): string | null {
 // people
 
 const KEEP_ROLES = /^(著|作|著者|作者|原作|原案|文|作・文|編著)$/u;
+/** The writer of a drama's script: its author only where no other writer is listed. */
+const SCRIPT_ROLES = /^(脚本|シナリオ)$/u;
+/** Roles written together ("原案・監修") count when one of them does. */
+const roleIn = (role: string, roles: RegExp) =>
+  roles.test(role) || role.split(/[・、,&＆]/u).some((r) => roles.test(r.trim()));
 
 /**
  * Stores and production labels that stores list as an author, never one. でじじ (digigi) is
@@ -156,7 +162,7 @@ const COMPANY = /株式会社|\(株\)|有限会社|出版|書房|書店|スタ�
 export function isNotPerson(listed: string, publisher: string | null): boolean {
   const n = compact(nameRole(listed).name);
   if (!n) return false;
-  if (NOT_PEOPLE.test(n)) return true;
+  if (NOT_PEOPLE.test(n) || CHANNEL.test(n)) return true;
   return (
     !!publisher &&
     COMPANY.test(nfkc(publisher)) &&
@@ -164,14 +170,18 @@ export function isNotPerson(listed: string, publisher: string | null): boolean {
   );
 }
 
+/** A listed name that is a video or podcast channel (KADOKAWAオフィシャルチャンネル; run 58). */
+const CHANNEL = /(チャンネル|ちゃんねる|channel)$/iu;
+
 /** A narrator or author list without the stores and companies. */
 export function peopleOnly(list: string[], publisher: string | null): string[] {
   return list.filter((x) => !isNotPerson(x, publisher));
 }
-const ROLE_PREFIX =
-  /^\s*(著|作|著者|作者|原作|原案|文|作・文|訳|翻訳|監修|監訳|編|編集|編著|イラスト|絵|画|朗読|解説)\s*[/／:：]\s*/u;
-const ROLE_SUFFIX =
-  /\s*[（(]\s*(著|作|著者|原作|原案|文|訳|翻訳|監修|監訳|編|編集|編著|イラスト|絵|画|朗読|解説)\s*[)）]\s*$/u;
+const ROLE =
+  '(?:著|作|著者|作者|原作|原案|文|作・文|脚本|シナリオ|訳|翻訳|監修|監訳|編|編集|編著|イラスト|絵|画|朗読|解説)';
+const ROLE_LIST = `(${ROLE}(?:\\s*[・、,&＆]\\s*${ROLE})*)`;
+const ROLE_PREFIX = new RegExp(`^\\s*${ROLE_LIST}\\s*[/／:：]\\s*`, 'u');
+const ROLE_SUFFIX = new RegExp(`\\s*[（(]\\s*${ROLE_LIST}\\s*[)）]\\s*$`, 'u');
 
 /** A listed name and the role written with it (null = none written). */
 export function nameRole(listed: string): { name: string; role: string | null } {
@@ -217,11 +227,14 @@ export function names(list: string[]): string[] {
 export function recordAuthors(r: RecordBrief): RulesValue<string[]> {
   if (!r.authors.length) return { value: null, auto: false, reason: 'The record lists no authors' };
   const kept: { name: string; role: string | null }[] = [];
+  const scripts: { name: string; role: string | null }[] = [];
   let dropped = 0;
   for (const listed of r.authors) {
     const { name, role } = nameRole(listed);
     if (!name) continue;
-    if (role && !KEEP_ROLES.test(role)) {
+    if (role && !roleIn(role, KEEP_ROLES)) {
+      if (roleIn(role, SCRIPT_ROLES) && !isNotPerson(name, r.publisher))
+        scripts.push({ name, role });
       dropped++;
       continue;
     }
@@ -239,6 +252,7 @@ export function recordAuthors(r: RecordBrief): RulesValue<string[]> {
     }
     kept.push({ name, role });
   }
+  if (!kept.length) kept.push(...scripts);
   const value = names(kept.map((k) => k.name));
   if (!value.length)
     return {
@@ -459,6 +473,14 @@ export function isDramaEvidence(ev: MetaEvidence, r: RecordBrief | null): boolea
   );
 }
 
+/** Writers named in a tag, without their roles ("脚本：渡 航"); a script writer when no other is. */
+function tagAuthors(tag: string | undefined): string[] {
+  const listed = tagPeople(tag).map(nameRole);
+  const writers = listed.filter((x) => !x.role || roleIn(x.role, KEEP_ROLES));
+  const scripts = listed.filter((x) => x.role && roleIn(x.role, SCRIPT_ROLES));
+  return names((writers.length ? writers : scripts).map((x) => x.name));
+}
+
 /** A tag's people ("A, B; C"), without "ほか" and the stores and companies. */
 function tagPeople(tag: string | undefined): string[] {
   if (!tag) return [];
@@ -481,12 +503,18 @@ function tagPeople(tag: string | undefined): string[] {
  * downloads with genre "オーディオブック" 15 of 15, Audible's form 229 of 229).
  */
 export function tagPeopleOf(ev: MetaEvidence): { authors: string[]; narrators: string[] } {
-  const artist = tagPeople(ev.tags?.artist);
-  const composer = tagPeople(ev.tags?.composer);
+  // Evidence stored before run 58 may still hold garbled tags.
+  const tags = readableTags(ev.tags);
+  const artist = tagPeople(tags?.artist);
+  const authors = tagAuthors(tags?.artist);
+  const composer = tagPeople(tags?.composer);
   if (composer.length)
-    return { authors: artist.length ? artist : names(ev.nameAuthors), narrators: composer };
-  if (artist.length && !artistIsNarrator(ev.tags))
-    return { authors: artist, narrators: names(ev.tagNarrators) };
+    return { authors: authors.length ? authors : names(ev.nameAuthors), narrators: composer };
+  if (artist.length && !artistIsNarrator(tags))
+    return {
+      authors: authors.length ? authors : names(ev.nameAuthors),
+      narrators: names(ev.tagNarrators),
+    };
   return {
     authors: names(ev.nameAuthors),
     narrators: artist.length ? artist : names(ev.tagNarrators),
@@ -498,9 +526,10 @@ export { artistIsNarrator };
 
 /** The title of a recording with no store record: the file's own (stage 4's cleaned name). */
 function fileTitle(ev: MetaEvidence): string | null {
-  const tag = ev.tags?.title;
+  const tag = readableTags(ev.tags)?.title;
   const t = tag && !looksLikeMojibake(tag) && NA(tag).length >= 1 ? tag : ev.title;
-  const c = cleanStoreTitle(t || ev.name);
+  // The category the shared files put first: "(一般小説) やはり俺の…" (run 58).
+  const c = cleanStoreTitle((t || ev.name).replace(/^\s*[(（]一般小説[)）]\s*/u, ''));
   return c || null;
 }
 
