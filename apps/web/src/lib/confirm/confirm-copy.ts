@@ -602,6 +602,14 @@ export function stopAudiobookJobCopy(bookTitle: string, chaptersDone: number): C
   };
 }
 
+export function removePreviewCopy(chapterTitle: string): ConfirmCopy {
+  return {
+    title: 'Remove this preview?',
+    message: [`The preview of ${quoted(String(chapterTitle))} is deleted.`],
+    confirmLabel: 'Remove preview'
+  };
+}
+
 export function deleteVoiceCopy(name: string): ConfirmCopy {
   return {
     title: 'Delete this voice?',

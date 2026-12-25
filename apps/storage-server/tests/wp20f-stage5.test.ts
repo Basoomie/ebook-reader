@@ -19,7 +19,7 @@ import { Worker } from '../../cleanup-apply/src/worker';
 import { AnthropicProvider, OpenAiProvider, type ProviderClient } from '../src/ai/providers';
 import { cleanupRunner, makeAiCore } from './helpers/ai-env';
 import type { Provider } from '../src/ai/types';
-import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
+import { CLEANUP_MIGRATIONS, initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { attachMarks, recordMarks } from '../src/cleanup/marks';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { isProcessed } from '../src/cleanup/stage2-rules';
@@ -146,7 +146,60 @@ describe('the vocabulary and the answers', () => {
   });
 });
 
+describe("the tags-found bar moves with rules 11 (the user's 68)", () => {
+  const run = (gate: unknown) => {
+    const db = new Database(':memory:');
+    db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL)');
+    db.prepare('INSERT INTO settings VALUES (?, ?)').run('gate', JSON.stringify(gate));
+    db.exec(CLEANUP_MIGRATIONS.find((m) => m.version === 83)!.sql);
+    const v = db.prepare("SELECT value_json v FROM settings WHERE key = 'gate'").get() as {
+      v: string;
+    };
+    db.close();
+    return JSON.parse(v.v) as unknown;
+  };
+  it('a bar at the old 70 becomes 68; nothing else changes', () => {
+    const gate = {
+      defaultPercent: 95,
+      stage5: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 70 },
+      stage5En: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 70 },
+    };
+    expect(run(gate)).toEqual({ ...gate, stage5: { ...gate.stage5, tagsFound: 68 } });
+  });
+  it("a bar the user set otherwise stays, and a gate without the stage's bars", () => {
+    const own = { stage5: { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 75 } };
+    expect(run(own)).toEqual(own);
+    expect(run({ defaultPercent: 95 })).toEqual({ defaultPercent: 95 });
+  });
+});
+
 describe('the decisions', () => {
+  it('a book the models give both leads gets neither from them (rules 11)', () => {
+    const terms = (p: string[], s: string[], rdb: { name: string }[] | null = null) =>
+      Object.entries(
+        ownTerms({
+          primary: answer({ tags: p }),
+          secondary: answer({ tags: s }),
+          ranobedbTags: rdb,
+          storeCategories: [],
+          adaptationText: '',
+        }).terms,
+      )
+        .map(([id, src]) => `${id}:${src.join('+')}`)
+        .sort();
+    const both = ['male_lead', 'female_lead', 'magic'];
+    // スレイヤーズ6 (the lead is Lina) was to get 男性主人公; まよチキ！5 女性主人公.
+    expect(terms(both, both)).toEqual(['magic:models']);
+    // One lead from both models, or the second lead from one model only: as before.
+    expect(terms(['male_lead', 'magic'], ['male_lead'])).toEqual(['male_lead:models']);
+    expect(terms(both, ['female_lead', 'magic'])).toEqual(['female_lead:models', 'magic:models']);
+    // A lead RanobeDB states stays, from RanobeDB alone.
+    expect(terms(both, both, [{ name: 'Male Protagonist' }])).toEqual([
+      'magic:models',
+      'male_lead:ranobedb',
+    ]);
+  });
+
   it('applies a term only when both models give it, adaptation only when stated', () => {
     const own = ownTerms({
       primary: answer({ genres: ['fantasy', 'comedy'], tags: ['magic'], anime_adaptation: true }),

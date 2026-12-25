@@ -16,6 +16,9 @@
    * 2026-11-20 (Audiobook section redesign, decided with the user): it reads with the book's
    * TTS voice (`choice`, chosen once in the Text-to-speech row) and has no voice or model
    * choice of its own. `compact` (the row closed) shows only a running job's status.
+   *
+   * 2026-12-25 (the user): previews are a list. Each stays until it is removed, and new ones
+   * can be asked for meanwhile, to compare voices and chapters.
    */
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { linkedFolderName } from '$lib/audio/audio-link';
@@ -32,6 +35,7 @@
   import { confirmDestructive } from '$lib/confirm/confirm';
   import {
     audiobookWithoutSpeakersCopy,
+    removePreviewCopy,
     replaceAudiobookWithMadeCopy,
     stopAudiobookJobCopy
   } from '$lib/confirm/confirm-copy';
@@ -40,6 +44,7 @@
   import { unsureBelow } from '$lib/audio/tts-settings';
   import { pagePath } from '$lib/data/env';
   import { logger } from '$lib/data/logger';
+  import InlineConfirm from '$lib/components/confirm/inline-confirm.svelte';
   import { LibraryApiError, type LibraryApi } from '$lib/library/api';
   import { settingsTabHref } from '$lib/settings/settings-tab';
 
@@ -64,8 +69,14 @@
 
   let worker: GpuWorkerStatus | null = null;
   let job: AudiobookJob | null = null;
-  let preview: AudiobookJob | null = null;
-  let previewUrl = '';
+  let previews: AudiobookJob[] = [];
+  /** Counts the changes made here: a list asked for before one is out of date. */
+  let previewEdits = 0;
+  let playingId = 0;
+  let playUrl = '';
+  let removingId = 0;
+  let removeBusy = false;
+  let rowError = { id: 0, text: '' };
   let chapters: BookChapters | null = null;
   let chaptersError = '';
   let open = false;
@@ -86,7 +97,9 @@
       }, ${usableChoice.modelLabel ?? 'a removed model'}`
     : '';
   $: active = ttsJobActive(job);
-  $: previewActive = ttsJobActive(preview);
+  $: activePreviews = previews.filter(ttsJobActive);
+  $: currentPreview =
+    activePreviews.find((p) => p.state === 'running') ?? activePreviews[activePreviews.length - 1];
   $: fixesUsed = jobFixesText(job?.params?.fixes);
   $: barValue =
     job && active && job.progress !== null && !job.cancelRequested
@@ -98,7 +111,7 @@
   onDestroy(() => {
     destroyed = true;
     clearTimeout(timer);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (playUrl) URL.revokeObjectURL(playUrl);
   });
 
   function describe(err: unknown): string {
@@ -108,27 +121,34 @@
     return (err as Error).message;
   }
 
-  function setPreviewUrl(url: string) {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    previewUrl = url;
+  function setPlaying(id: number, url: string) {
+    if (playUrl) URL.revokeObjectURL(playUrl);
+    playingId = id;
+    playUrl = url;
+  }
+
+  function chapterOf(p: AudiobookJob): string {
+    return (p.params as { chapterTitle?: string } | null)?.chapterTitle || 'Preview';
   }
 
   async function load(id: string) {
     loadedFor = id;
     job = null;
-    preview = null;
+    previews = [];
     chapters = null;
     open = false;
     message = '';
-    setPreviewUrl('');
+    removingId = 0;
+    rowError = { id: 0, text: '' };
+    setPlaying(0, '');
     clearTimeout(timer);
     try {
-      const [status, modelList, voiceList, latest, latestPreview] = await Promise.all([
+      const [status, modelList, voiceList, latest, previewList] = await Promise.all([
         api.gpuWorker().catch(() => null),
         api.ttsModels().catch(() => ({ available: false, models: [] })),
         api.voices().catch(() => ({ available: false, voices: [], limits: null })),
         api.audiobookJob(id).catch(() => null),
-        api.audiobookPreview(id).catch(() => null)
+        api.audiobookPreviews(id).catch(() => [])
       ]);
       if (destroyed || loadedFor !== id) return;
       worker = status;
@@ -141,12 +161,9 @@
       ) {
         job = latest;
       }
-      if (latestPreview && ttsJobActive(latestPreview)) {
-        preview = latestPreview;
-        open = true;
-      }
-      // Not `active`/`previewActive`: reactive values update only after this function.
-      if (ttsJobActive(job) || ttsJobActive(preview)) schedulePoll();
+      previews = previewList;
+      // Not `active`/`activePreviews`: reactive values update only after this function.
+      if (ttsJobActive(job) || previews.some(ttsJobActive)) schedulePoll();
     } catch (err) {
       logger.warn(`Details: audiobook job: ${describe(err)}`);
     }
@@ -195,10 +212,11 @@
 
   async function poll() {
     const id = bookId;
+    const edits = previewEdits;
     try {
-      const [latest, latestPreview, status] = await Promise.all([
+      const [latest, previewList, status] = await Promise.all([
         job ? api.audiobookJob(id) : Promise.resolve(null),
-        preview ? api.audiobookPreview(id) : Promise.resolve(null),
+        previews.some(ttsJobActive) ? api.audiobookPreviews(id) : Promise.resolve(null),
         api.gpuWorker().catch(() => worker)
       ]);
       if (destroyed || id !== bookId) return;
@@ -208,25 +226,46 @@
         job = latest;
         if (latest.state === 'done' && latest.linked) dispatch('linked', latest);
       }
-      if (latestPreview && preview && latestPreview.id === preview.id) {
-        const wasActive = ttsJobActive(preview);
-        preview = latestPreview;
-        if (wasActive && latestPreview.state === 'done') void loadPreviewAudio(latestPreview);
-      }
+      if (previewList && edits === previewEdits) previews = previewList;
     } catch {
       // Offline for a moment: ask again later.
     }
-    if (!destroyed && id === bookId && (ttsJobActive(job) || ttsJobActive(preview))) {
+    if (!destroyed && id === bookId && (ttsJobActive(job) || previews.some(ttsJobActive))) {
       schedulePoll();
     }
   }
 
-  async function loadPreviewAudio(p: AudiobookJob) {
+  /** Opens a preview's player (one at a time), or closes it. */
+  async function togglePlay(p: AudiobookJob) {
+    rowError = { id: 0, text: '' };
+    if (playingId === p.id) {
+      setPlaying(0, '');
+      return;
+    }
+    setPlaying(p.id, '');
     try {
       const blob = await api.ttsJobAudio(p.id);
-      if (!destroyed && preview?.id === p.id) setPreviewUrl(URL.createObjectURL(blob));
+      if (!destroyed && playingId === p.id) setPlaying(p.id, URL.createObjectURL(blob));
     } catch (err) {
-      message = describe(err);
+      if (playingId !== p.id) return;
+      setPlaying(0, '');
+      rowError = { id: p.id, text: describe(err) };
+    }
+  }
+
+  async function removePreview(p: AudiobookJob) {
+    removeBusy = true;
+    rowError = { id: 0, text: '' };
+    try {
+      await api.removeAudiobookPreview(p.id);
+      previewEdits += 1;
+      previews = previews.filter((x) => x.id !== p.id);
+      if (playingId === p.id) setPlaying(0, '');
+    } catch (err) {
+      rowError = { id: p.id, text: describe(err) };
+    } finally {
+      removeBusy = false;
+      removingId = 0;
     }
   }
 
@@ -244,10 +283,12 @@
     if (starting || !usableChoice) return;
     starting = true;
     message = '';
-    setPreviewUrl('');
     const id = bookId;
     try {
-      preview = await api.startAudiobookPreview(id, request(true));
+      const made = await api.startAudiobookPreview(id, request(true));
+      if (destroyed || id !== bookId) return;
+      previewEdits += 1;
+      previews = [made, ...previews];
       worker = await api.gpuWorker().catch(() => worker);
       now = Date.now();
       schedulePoll();
@@ -314,18 +355,22 @@
     }
   }
 
-  async function stopPreview() {
-    if (!preview) return;
+  async function stopPreview(p: AudiobookJob) {
+    const id = bookId;
+    rowError = { id: 0, text: '' };
     try {
-      await api.cancelSubtitleJob(preview.id);
-      preview = await api.audiobookPreview(bookId);
+      await api.cancelSubtitleJob(p.id);
+      const list = await api.audiobookPreviews(id);
+      if (destroyed || id !== bookId) return;
+      previewEdits += 1;
+      previews = list;
     } catch (err) {
-      message = describe(err);
+      rowError = { id: p.id, text: describe(err) };
     }
   }
 </script>
 
-{#if available && audioEnabled && (!compact || job || previewActive)}
+{#if available && audioEnabled && (!compact || job || currentPreview)}
   <div
     class={compact ? 'mt-2' : 'c-sub mt-4 pt-3'}
     data-testid="audiobook-job"
@@ -425,9 +470,11 @@
         {/if}
       {/if}
     {:else if compact}
-      {#if preview}
+      {#if currentPreview}
         <p class="mt-1 text-sm" role="status" data-testid="audiobook-preview-text">
-          Preview on the PC: {audiobookJobText(preview, worker, now)}
+          {activePreviews.length > 1
+            ? `${activePreviews.length} previews on the PC`
+            : 'Preview on the PC'}: {audiobookJobText(currentPreview, worker, now)}
         </p>
       {/if}
     {:else if open}
@@ -484,44 +531,14 @@
           {/if}
         </div>
 
-        {#if preview}
-          <div class="mt-3" data-testid="audiobook-preview" data-state={preview.state}>
-            <p
-              class="text-sm"
-              role="status"
-              aria-live="polite"
-              data-testid="audiobook-preview-text"
-            >
-              {audiobookJobText(preview, worker, now)}
-            </p>
-            {#if previewActive}
-              <button
-                class="c-link mt-1 min-h-[2.75rem] text-sm"
-                data-testid="audiobook-preview-stop"
-                disabled={preview.cancelRequested}
-                on:click={stopPreview}>Stop the preview</button
-              >
-            {/if}
-            {#if previewUrl}
-              <!-- svelte-ignore a11y-media-has-caption -->
-              <audio
-                class="mt-2 w-full"
-                controls
-                src={previewUrl}
-                data-testid="audiobook-preview-audio"
-              />
-            {/if}
-          </div>
-        {/if}
-
         <div class="mt-4 flex flex-wrap gap-2">
           <button
             class="c-btn c-btn-secondary"
             data-testid="audiobook-preview-start"
-            disabled={starting || busy || previewActive || !usableChoice}
+            disabled={starting || busy || !usableChoice}
             on:click={startPreview}
           >
-            {preview?.state === 'done' ? 'Another preview' : 'Preview a minute'}
+            Preview a minute
           </button>
           <button
             class="c-btn c-btn-secondary"
@@ -533,14 +550,109 @@
           </button>
         </div>
         <p class="mt-2 text-sm text-c-muted">
-          A preview reads about a minute of the chapter, with the same voice and model.
+          A preview reads about a minute of the chapter, with the same voice and model. It stays
+          here until you remove it.
         </p>
       {/if}
+    {/if}
+
+    {#if !compact && previews.length}
+      <h5 class="mt-4 text-sm font-medium">Previews</h5>
+      <ul data-testid="audiobook-previews">
+        {#each previews as p (p.id)}
+          <li class="c-prow py-2" data-testid="audiobook-preview" data-state={p.state}>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <div class="min-w-0 grow basis-60">
+                <div class="break-words text-[15px]" data-testid="audiobook-preview-chapter">
+                  {chapterOf(p)}
+                </div>
+                <div class="break-words text-sm text-c-muted" data-testid="audiobook-preview-voice">
+                  {jobVoicesText(p.params)}{p.params ? `, ${p.params.model.label}` : ''}
+                </div>
+                {#if p.state !== 'done'}
+                  <p
+                    class="text-sm"
+                    role="status"
+                    aria-live="polite"
+                    data-testid="audiobook-preview-text"
+                  >
+                    {audiobookJobText(p, worker, now)}
+                  </p>
+                {/if}
+              </div>
+              <div class="flex shrink-0 gap-2">
+                {#if ttsJobActive(p)}
+                  <button
+                    class="c-btn c-btn-secondary"
+                    data-testid="audiobook-preview-stop"
+                    aria-label="Stop the preview of {chapterOf(p)}"
+                    disabled={p.cancelRequested}
+                    on:click={() => stopPreview(p)}
+                  >
+                    Stop
+                  </button>
+                {:else}
+                  {#if p.state === 'done'}
+                    <button
+                      class="c-btn c-btn-secondary"
+                      data-testid="audiobook-preview-play"
+                      aria-label="{playingId === p.id ? 'Close' : 'Play'} the preview of {chapterOf(
+                        p
+                      )}"
+                      aria-expanded={playingId === p.id}
+                      on:click={() => togglePlay(p)}
+                    >
+                      {playingId === p.id ? 'Close' : 'Play'}
+                    </button>
+                  {/if}
+                  <button
+                    class="c-btn c-btn-secondary"
+                    data-testid="audiobook-preview-remove"
+                    aria-label="Remove the preview of {chapterOf(p)}"
+                    on:click={() => (removingId = p.id)}
+                  >
+                    Remove
+                  </button>
+                {/if}
+              </div>
+            </div>
+            {#if playingId === p.id && playUrl}
+              <!-- svelte-ignore a11y-media-has-caption -->
+              <audio
+                class="mt-2 w-full"
+                controls
+                autoplay
+                src={playUrl}
+                data-testid="audiobook-preview-audio"
+              />
+            {/if}
+            {#if rowError.id === p.id}
+              <p class="c-notice mt-2 text-sm" role="alert">{rowError.text}</p>
+            {/if}
+            {#if removingId === p.id}
+              <div class="mt-2">
+                <InlineConfirm
+                  {...removePreviewCopy(chapterOf(p))}
+                  busy={removeBusy}
+                  testid="audiobook-preview-remove-confirm"
+                  confirmTestid="audiobook-preview-remove-confirm-button"
+                  on:confirm={() => removePreview(p)}
+                  on:cancel={() => (removingId = 0)}
+                />
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
     {/if}
   </div>
 {/if}
 
 <style>
+  .c-prow + .c-prow {
+    border-top: 1px dashed var(--c-line);
+  }
+
   .c-sub {
     border-top: var(--c-border-width) dashed var(--c-line);
   }

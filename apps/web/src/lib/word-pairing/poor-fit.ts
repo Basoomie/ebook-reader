@@ -6,4 +6,4 @@
 
 /** The warning before Save, on the book page and in the reader (the setting "Warn below %"). */
 export const poorFitText = (percent: number) =>
-  `Only ${percent}% of the lines were found in this book. The recording is probably of another translation, edition or book, so text would light up in the wrong places.`;
+  `This recording doesn't read this book's text. Only ${percent}% of its lines were found in the book: it is probably another translation, edition or book. Nothing was changed in your book.`;

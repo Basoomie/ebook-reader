@@ -16,18 +16,29 @@
 {#if $$slots.footer}
 	<Modal {size} {dirty} surface="inherit" zIndex={70} on:close={() => dispatch('close')}>
 		<svelte:fragment slot="title"><slot name="header" /></svelte:fragment>
-		<div class="slot-content pt-3">
-			<slot name="content" />
-			<slot />
+		<div class="ttu-whispersync-container ws-dialog-body">
+			<div class="slot-content pt-3">
+				<slot name="content" />
+				<slot />
+			</div>
 		</div>
 		<svelte:fragment slot="footer"><slot name="footer" /></svelte:fragment>
 	</Modal>
 {:else}
 	<Modal {size} {dirty} surface="inherit" zIndex={70} on:close={() => dispatch('close')}>
 		<svelte:fragment slot="title"><slot name="header" /></svelte:fragment>
-		<div class="slot-content pt-3">
-			<slot name="content" />
-			<slot />
+		<div class="ttu-whispersync-container ws-dialog-body">
+			<div class="slot-content pt-3">
+				<slot name="content" />
+				<slot />
+			</div>
 		</div>
 	</Modal>
 {/if}
+
+<style>
+	/* whispersync's own styles reach its dialogs; the frame gives the background. */
+	.ws-dialog-body {
+		background-color: transparent;
+	}
+</style>

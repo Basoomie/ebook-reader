@@ -12,7 +12,7 @@
  * only such a book has, so Japanese is laid out by exactly the rules it always was.
  */
 
-import type { Rule } from '$lib/functions/css-parser/types';
+import type { CssTree, Rule } from '$lib/functions/css-parser/types';
 import parseCss from '$lib/functions/css-parser/css-parser';
 import stringifyCss from '$lib/functions/css-parser/css-stringify';
 
@@ -41,8 +41,15 @@ const lastValue = (r: Rule, property: RegExp) =>
     ?.value.replace(/!\s*important/i, '')
     .trim();
 
-/** The rules for the book's style sheet, to add after the ones Japanese uses. */
-export function ownParagraphRules(styleSheet: string, parentSelector: string): string {
+/**
+ * The rules for the book's style sheet, to add after the ones Japanese uses. `cssTree` is that
+ * style sheet already read; it is left as it is.
+ */
+export function ownParagraphRules(
+  styleSheet: string,
+  parentSelector: string,
+  cssTree: CssTree = parseCss(styleSheet)
+): string {
   // Repeated to come before the reader's own rules for `p`, which are longer.
   const root = `${parentSelector}${`.${OWN_PARAGRAPHS_CLASS}`.repeat(4)}`;
   const inside = (selectors: string[]) => selectors.map((s) => `${root} ${s}`);
@@ -66,7 +73,7 @@ export function ownParagraphRules(styleSheet: string, parentSelector: string): s
     })
   ];
 
-  for (const r of parseCss(styleSheet).stylesheet.rules) {
+  for (const r of cssTree.stylesheet.rules) {
     if (r.type !== 'rule') continue;
     const selectors = r.selectors.filter((s) => !/(^|[\s>+~])(html|body)(?![\w-])/i.test(s));
     if (!selectors.length) continue;

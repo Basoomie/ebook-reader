@@ -104,11 +104,8 @@ export function createDialogsStore() {
 		subscribe,
 		set,
 		add: (dialog: Dialog) => {
-			update((oldDialogs) => {
-				oldDialogs.push(dialog);
-
-				return oldDialogs;
-			});
+			// A new list: the app's components only notice a new object (svelte.config.js, immutable).
+			update((oldDialogs) => [...oldDialogs, dialog]);
 		},
 	};
 }

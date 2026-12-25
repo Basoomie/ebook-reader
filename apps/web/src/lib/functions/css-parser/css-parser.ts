@@ -3,6 +3,9 @@
 /**
  * Based on css parser/compiler by NxChg
  * https://github.com/NxtChg/pieces/tree/master/js/css_parser
+ *
+ * Changed here: broken CSS never throws. What can't be read is left out the way a browser
+ * leaves it out, the rest is kept, and the messages are in `stylesheet.errors`.
  */
 
 // Dependencies
@@ -63,6 +66,72 @@ function parseCss(css: string, options = {}): CssTree {
     match(/^\s*/);
   }
 
+  // Recovery
+  // -------------------------------------------------------------------------
+  /**
+   * Goes over `css` as a browser does over a part it can't read: brackets in pairs, strings and
+   * comments whole. Returns where that part ends, and whether everything opened in it was closed.
+   *
+   * @param {string}  css
+   * @param {object}  stop What ends the part at its own level, besides the end of the file:
+   *                  `block` a `{…}`, `semicolon` a `;` (both belong to it), `close` a `}` (doesn't)
+   */
+  function scan(css, stop) {
+    const closers = { '(': ')', '[': ']', '{': '}' };
+    const open = [];
+    let whole = true;
+
+    for (let i = 0; i < css.length; i++) {
+      const c = css[i];
+
+      if (c === '\\') {
+        i++;
+      } else if (c === '/' && css[i + 1] === '*') {
+        const end = css.indexOf('*/', i + 2);
+
+        if (end < 0) {
+          return { end: css.length, whole: false };
+        }
+
+        i = end + 1;
+      } else if (c === '"' || c === "'") {
+        // A string ends at its quote, or broken at the end of the line
+        for (i++; i < css.length && css[i] !== c; i++) {
+          if (css[i] === '\n') {
+            break;
+          }
+          if (css[i] === '\\') {
+            i++;
+          }
+        }
+
+        if (css[i] !== c) {
+          whole = false;
+        }
+      } else if (closers[c]) {
+        open.push(closers[c]);
+      } else if (open.length) {
+        if (c === open[open.length - 1]) {
+          open.pop();
+
+          if (!open.length && c === '}' && stop.block) {
+            return { end: i + 1, whole };
+          }
+        }
+      } else if (c === ';' && stop.semicolon) {
+        return { end: i + 1, whole };
+      } else if (c === '}' && stop.close) {
+        return { end: i, whole };
+      }
+    }
+
+    return { end: css.length, whole: whole && !open.length };
+  }
+
+  function skip(stop) {
+    css = css.slice(scan(css, stop).end);
+  }
+
   // Comments
   // -------------------------------------------------------------------------
   function comment() {
@@ -79,7 +148,11 @@ function parseCss(css: string, options = {}): CssTree {
     }
 
     if (!css[i]) {
-      return error('end of comment is missing');
+      // The rest of the file is in the comment
+      errors.push('end of comment is missing');
+      css = '';
+
+      return;
     }
 
     const str = css.slice(2, i);
@@ -117,7 +190,7 @@ function parseCss(css: string, options = {}): CssTree {
     if (m) {
       return m[0]
         .trim() // remove all comments from selectors
-        .replace(/\/\*([^*]|[\r\n]|(\*+([^*/]|[\r\n])))*\*\/+/g, '')
+        .replace(/\/\*([^*]|\*+[^*/])*\*\/+/g, '')
         .replace(/"(?:\\"|[^"])*"|'(?:\\'|[^'])*'/g, function (m) {
           return m.replace(/,/g, '\u200C');
         })
@@ -171,16 +244,36 @@ function parseCss(css: string, options = {}): CssTree {
       return error("missing '{'");
     }
 
-    let d;
-    let decls = comments();
+    const decls = comments();
 
-    while ((d = declaration())) {
-      decls.push(d);
-      decls = decls.concat(comments());
+    while (css.length && css[0] !== '}') {
+      const start = css;
+      let d;
+      let message;
+
+      try {
+        d = declaration();
+      } catch (e) {
+        message = e.message;
+      }
+
+      if (d) {
+        decls.push(d);
+      } else if (message || (css.length && css[0] !== '}')) {
+        errors.push(message || 'unreadable declaration');
+        css = start.replace(/^[;\s]+/, '');
+
+        if (!css.startsWith('/*')) {
+          skip({ block: true, semicolon: true, close: true });
+        }
+      }
+
+      decls.push(...comments());
     }
 
     if (!close()) {
-      return error("missing '}'");
+      // The end of the file closes what is open
+      errors.push("missing '}'");
     }
 
     return decls;
@@ -230,11 +323,11 @@ function parseCss(css: string, options = {}): CssTree {
     }
 
     let frame;
-    let frames = comments();
+    const frames = comments();
 
     while ((frame = keyframe())) {
       frames.push(frame);
-      frames = frames.concat(comments());
+      frames.push(...comments());
     }
 
     if (!close()) {
@@ -400,28 +493,69 @@ function parseCss(css: string, options = {}): CssTree {
       return error("missing '{'");
     }
 
-    let node;
-    let rules = comments();
+    const rules = comments();
 
-    while (css.length && (core || css[0] !== '}') && (node = at_rule() || rule())) {
-      if (node.type) {
-        rules.push(node);
+    while (css.length && (core || css[0] !== '}')) {
+      const start = css;
+
+      try {
+        const node = at_rule() || rule();
+
+        if (node.type) {
+          rules.push(node);
+        }
+      } catch (e) {
+        errors.push(e.message);
+        // A book's style files are joined into one: '@charset' starts the next file, so an extra
+        // '}' before it ended the last one
+        css = start.replace(/^[}\s]+(?=@charset)/, '');
+
+        if (css === start) {
+          // An extra '}' belongs to the rule after it, which a browser leaves out too
+          skip({ block: true, semicolon: css[0] === '@', close: !core });
+        }
       }
 
-      rules = rules.concat(comments());
+      // Added to the list, never a copy of it: some books have 60,000 rules
+      rules.push(...comments());
     }
 
     if (!core && !close()) {
-      return error("missing '}'");
+      // The end of the file closes what is open
+      errors.push("missing '}'");
     }
 
     return rules;
   }
 
+  // In a broken style sheet, a value or selector with an open quote or bracket is left out: written
+  // out again it would take the rules after it with it.
+  function wholeOnly(nodes) {
+    const whole = (text) => scan(text, {}).whole;
+
+    return nodes
+      .filter(
+        (n) => (n.type !== 'declaration' || whole(n.value)) && (n.selectors || []).every(whole)
+      )
+      .map((n) => {
+        const kept = { ...n };
+
+        for (const key of ['rules', 'declarations', 'keyframes']) {
+          if (n[key]) {
+            kept[key] = wholeOnly(n[key]);
+          }
+        }
+
+        return kept;
+      });
+  }
+
+  const allRules = rules(true);
+
   return {
     type: 'stylesheet',
     stylesheet: {
-      rules: rules(true),
+      rules: errors.length ? wholeOnly(allRules) : allRules,
       errors: errors
     }
   };

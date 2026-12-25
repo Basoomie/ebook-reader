@@ -14,6 +14,7 @@ paths:
   - 'apps/web/src/lib/components/book-reader/language-picker.svelte'
   - 'apps/storage-server/src/reader-language/**'
   - 'apps/web/src/lib/functions/book-data-loader/**'
+  - 'apps/web/src/lib/functions/css-parser/**'
   - 'apps/web/src/lib/library/count-unit.ts'
   - 'apps/web/src/lib/library/word-books.ts'
   - 'apps/storage-server/src/counts/book-languages.ts'
@@ -60,3 +61,5 @@ Built in steps (all 7 done: Japanese, English and any language the user adds hav
 - Every figure of a book on the reader's screen is in the book's own unit, the chapter's too (`chapterPlace`: footer and table of contents; the chapter one stayed in characters until the user saw "33351 / 61552 C" beside words, 2026-12-24).
 - In a series' length, books without one never add a unit of their own (`formatGroupLength`).
 - The English store links still follow the library (`englishLibrary` in the answers), on purpose: they were left as they were.
+- **A book's broken CSS never stops it opening** (2026-12-25; `functions/css-parser/css-parser.ts`). The parser used to throw, and the book stayed blank. It now leaves out what a browser leaves out (a bad declaration alone; after an extra `}` the next rule too) and keeps the rest; the messages are in `stylesheet.errors`. A book's CSS files are stored joined, so an extra `}` right before `@charset` ended the file before it and costs no rule. The recovery runs only where it used to throw: a style sheet that was read before is read to exactly the same tree (compared on every English book and a random sample of the Japanese ones). Keep it that way.
+- **A book's CSS is read once per opening, and the parser adds to its lists, never copies them** (2026-12-25; `load-book-data.ts` hands one tree to `formatStyleSheet` and `ownParagraphRules`, which both leave it as it is). Some Japanese books have 4 to 5 MB of CSS, up to 60,000 rules: copying the list after every rule made them take 4 to 8 s to open in the built app on the PC, now about 1 s.

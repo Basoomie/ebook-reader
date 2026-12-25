@@ -440,11 +440,74 @@ describe.skipIf(!HAS_FFMPEG)('previews and described voices', () => {
     expect(audio.headers['content-type']).toBe('audio/flac');
     const latest = (
       await request(t.app)
-        .get(`/api/v1/books/${t.bookId(HITSUJI)}/audiobook-preview`)
+        .get(`/api/v1/books/${t.bookId(HITSUJI)}/audiobook-previews`)
         .set(t.auth)
-    ).body.job;
-    expect(latest).toMatchObject({ id, state: 'done' });
+    ).body.jobs;
+    expect(latest).toMatchObject([{ id, state: 'done' }]);
     expect(treeDiff(t.before, t.tree())).toEqual({ added: [], removed: [], changed: [] });
+  });
+
+  it('keeps every preview until it is removed, while others are made', async () => {
+    const t = await ttsEnv();
+    const voice = await t.addVoice();
+    const book = `/api/v1/books/${t.bookId(HITSUJI)}`;
+    const start = async (chapterIndex: number) =>
+      (
+        await request(t.app)
+          .post(`${book}/audiobook-preview`)
+          .set(t.auth)
+          .send({ voiceId: voice.id, chapterIndex })
+      ).body.job.id as number;
+    const list = async () =>
+      (
+        (await request(t.app).get(`${book}/audiobook-previews`).set(t.auth)).body.jobs as {
+          id: number;
+          state: string;
+        }[]
+      ).map((j) => [j.id, j.state]);
+    const remove = async (id: number) =>
+      (await request(t.app).delete(`/api/v1/audio/previews/${id}`).set(t.auth)).status;
+    const audio = async (id: number) =>
+      (await request(t.app).get(`/api/v1/audio/tts-jobs/${id}/audio`).set(t.auth)).status;
+    const make = async (id: number, cues: number[][]) => {
+      expect((await t.claim()).id).toBe(id);
+      await t.uploadChapter(id, 0, flac('kept', 2));
+      const done = await t.doneChapter(id, 0, { durationMs: 2000, cues });
+      expect(done.body.state, JSON.stringify(done.body)).toBe('done');
+    };
+
+    const a = await start(0);
+    const b = await start(1);
+    const c = await start(0);
+    expect(await list()).toEqual([
+      [c, 'queued'],
+      [b, 'queued'],
+      [a, 'queued'],
+    ]);
+    await make(a, [
+      [0, 900],
+      [1000, 1500],
+    ]);
+    await make(b, [[0, 1500]]);
+    await request(t.app).post(`/api/v1/audio/subtitle-jobs/${c}/cancel`).set(t.auth);
+    await t.tts.sweep();
+    expect(await list()).toEqual([
+      [b, 'done'],
+      [a, 'done'],
+    ]);
+    expect([await audio(a), await audio(b)]).toEqual([200, 200]);
+
+    const d = await start(1);
+    expect(await remove(d)).toBe(409); // still being made: stopped, not removed
+    expect(await remove(a)).toBe(204);
+    expect(await audio(a)).toBe(404);
+    expect(await list()).toEqual([
+      [d, 'queued'],
+      [b, 'done'],
+    ]);
+    // Nothing but a preview can be removed this way.
+    const whole = (await t.startBook(HITSUJI, { voiceId: voice.id })).body.job.id as number;
+    expect(await remove(whole)).toBe(404);
   });
 
   it('makes a described voice in one call and keeps it as a preset', async () => {

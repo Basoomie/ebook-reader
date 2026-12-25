@@ -427,7 +427,7 @@
 			{/if}
 		</div>
 		<div class="flex flex-col">
-			<div class="flex items-center time-edit m-b-s">
+			<div class="flex flex-wrap items-center time-edit m-b-s">
 				<div class="flex">
 					<TimeEditInput
 						defaultValue={originalStartHours}

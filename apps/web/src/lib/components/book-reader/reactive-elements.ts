@@ -43,7 +43,10 @@ export function reactiveElements(
 
 function anchorTagListener(document: Document) {
   return (contentEl: HTMLElement) => {
-    const anchorTags = Array.from(contentEl.getElementsByTagName('a'));
+    // Only real links. An <a> without an address is a marker, and English publishers mark each
+    // printed page with <a id="page_12"/>, which HTML reads as open: most of the book's text is
+    // then inside one, and a tap there must reach whispersync and the page as any other text.
+    const anchorTags = Array.from(contentEl.querySelectorAll<HTMLAnchorElement>('a[href]'));
     anchorTags.forEach((el) => {
       el.href = document.location.pathname + el.hash;
     });
