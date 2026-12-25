@@ -237,7 +237,7 @@
         >
           <ul data-testid="gpu-worker-jobs">
             {#each rows as job (job.id)}
-              <li class="s-item" data-testid="gpu-worker-job">
+              <li class="s-item c-hover-row" data-testid="gpu-worker-job">
                 <div class="s-item-main flex flex-col gap-0.5">
                   {#if job.bookId}
                     <a

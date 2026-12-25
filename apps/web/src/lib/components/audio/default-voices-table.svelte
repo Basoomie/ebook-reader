@@ -32,7 +32,11 @@
     <span>Dialogue voice</span>
   </div>
   {#each languages as l (l.language)}
-    <section class="dv-language" aria-label={l.name} data-testid="default-voice-{l.language}">
+    <section
+      class="dv-language c-hover-row"
+      aria-label={l.name}
+      data-testid="default-voice-{l.language}"
+    >
       <div class="dv-line">
         <span class="dv-name">{l.name}</span>
         <span class="dv-cell" class:text-c-muted={!l.choice} data-testid="default-voice-name">

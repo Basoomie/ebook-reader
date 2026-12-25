@@ -150,7 +150,7 @@
       <!-- Focusable so Alt+Up/Down can move the row (the buttons do the same). -->
       <!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
       <li
-        class="s-row lk-row"
+        class="s-row lk-row c-hover-row"
         class:lk-hidden={entry.place === 'hidden'}
         id={settingDomId(`book-link-${entry.id}`)}
         tabindex="0"

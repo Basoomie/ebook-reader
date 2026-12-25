@@ -365,6 +365,27 @@ html.catalogue .mdc-elevation--z24 button.border-current.bg-gray-700 {
   color: var(--c-sel-ink);
 }
 
+/* Settings: the row, list item or card under the mouse (class c-hover-row) is tinted: half
+   of the buttons' hover colour, so the buttons, tags and choices on it still stand out. Not
+   on touch or E-ink, nor one that holds rows of its own (those tint one by one). */
+@media (hover: hover) {
+  html:not(.eink) .c-hover-row:not(:has(.c-hover-row)):hover {
+    background-color: color-mix(in srgb, var(--c-sec-hover) 50%, var(--c-raised));
+  }
+
+  /* The dark look's hover colour is so close to the card's that half of it can't be seen:
+     the row takes all of it, and what is on the row goes one step lighter. */
+  html.catalogue-dark:not(.eink) .c-hover-row:not(:has(.c-hover-row)):hover {
+    background-color: var(--c-sec-hover);
+
+    > * {
+      --c-sec-hover: var(--c-sec-active);
+      --c-tint: var(--c-sec-active);
+      --setup-tint: var(--c-sec-active);
+    }
+  }
+}
+
 @media (hover: hover) {
   html.catalogue:not(.eink)
     .mdc-elevation--z24
@@ -895,7 +916,7 @@ html.catalogue.eink .mdc-elevation--z24 button.border-current:not(:disabled):act
   }
 
   /* Rows of the Settings page's lists (settings/paged-list.svelte and the short lists):
-     <li class="s-item"> with .s-item-main (text) and .s-item-actions (buttons). */
+     <li class="s-item c-hover-row"> with .s-item-main (text) and .s-item-actions (buttons). */
   .s-item {
     @apply flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5;
   }

@@ -306,7 +306,7 @@
           {#if bookFilter === 'none'}
             <ul data-testid="audiobooks-none-list">
               {#each rows as l (l.bookId)}
-                <li class="s-item">
+                <li class="s-item c-hover-row">
                   <div class="s-item-main">
                     <a class="c-link font-mincho text-[15px]" href={bookHref(l.bookId)}
                       >{titleOf(l)}</a
@@ -318,7 +318,7 @@
           {:else}
             <ul>
               {#each rows as l (l.bookId)}
-                <li class="s-item" data-testid="audiobooks-linked-row">
+                <li class="s-item c-hover-row" data-testid="audiobooks-linked-row">
                   <div class="s-item-main flex flex-col gap-0.5">
                     <a
                       class="c-link self-start font-mincho text-[15px] font-bold"
