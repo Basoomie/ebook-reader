@@ -4332,7 +4332,7 @@
       hintFuriganaShadowColor={$themeOption$?.hintFuriganaShadowColor}
       fontFamilyGroupOne={$fontFamilyGroupOne$}
       fontFamilyGroupTwo={$fontFamilyGroupTwo$}
-      fontSize={$fontSize$}
+      fontSize={$fontSize$ * $bookData$.textScale}
       lineHeight={$lineHeight$}
       textIndentation={$textIndentation$}
       textMarginValue={$textMarginValue$}

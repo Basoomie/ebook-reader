@@ -12,6 +12,7 @@ import buildDummyBookImage from '$lib/functions/file-loaders/utils/build-dummy-b
 import { markDivParagraphs } from '$lib/reader-language/own-paragraphs';
 import { isElementGaiji } from '$lib/functions/is-element-gaiji';
 import { map } from 'rxjs/operators';
+import { followingStyle } from './book-text-size';
 import {
   readerImageGalleryPictures$,
   type ReaderImageGalleryPicture
@@ -34,10 +35,18 @@ export default function formatBookDataHtml(
       addSpoilerTags(element, document, blurMode);
       removeOldBrTagSolution(element);
       markDivParagraphs(element);
+      followInlineSizes(element);
 
       return element.innerHTML;
     })
   );
+}
+
+function followInlineSizes(el: HTMLElement) {
+  el.querySelectorAll('[style*="font" i]').forEach((tag) => {
+    const style = followingStyle(tag.getAttribute('style') ?? '');
+    if (style) tag.setAttribute('style', style);
+  });
 }
 
 function getHtmlWithImageSource(bookData: BooksDbBookData, isPaginated: boolean) {
