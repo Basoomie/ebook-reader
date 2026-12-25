@@ -27,7 +27,8 @@ const arg = (n: string) => {
   return i > 0 ? process.argv[i + 1] : undefined;
 };
 const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);
-// The two libraries stage 5 has decided (manga-library has no stage-5 analysis of its own).
+// The two libraries this stage has decided: japanese-library and manga-library (the English
+// library's stage is stage5/en; it has no analysis here and the catalogs' walk never ends on it).
 const LIBS = ['6efee4ba-c851-4f7b-9804-998f52a5d024', 'd14fd244-7ce4-4406-8e72-96f0477e1091'];
 
 interface Row {
