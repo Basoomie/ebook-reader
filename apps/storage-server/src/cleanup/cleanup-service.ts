@@ -63,6 +63,7 @@ import { En4Write } from './stage4/en/write';
 import { listOtherGuesses, listSeriesGuesses } from './stage4/series-order-store';
 import { listTitleFits } from './title-fits';
 import { Stage4Ai } from './stage4/ai-step';
+import { openCheckedLabelChanges } from './stage5/checked-pictures';
 import { Stage5, type Stage5Progress } from './stage5/step';
 import { BY_ID as STAGE5_TERMS } from './stage5/vocab';
 import { STAGE4_WRITTEN_FIELDS, EVERY_FIELD_PAUSED } from './stage2-batches';
@@ -3684,23 +3685,42 @@ export class CleanupService {
     })();
   }
 
+  /**
+   * On writes the stage's automatic changes. Preview writes nothing of them, with one exception
+   * (the user's "Build a labels-only write", 2026-12-24; stage5/checked-pictures.ts): the label
+   * of a picture book checked page by page, through the same gates and the same planner.
+   */
   private async apply5(target: string, mode: StageMode): Promise<void> {
     const P = this.lp(target);
-    if (mode !== 'on') {
-      P.waiting5 = 'Preview: nothing is changed in Calibre';
-      return;
+    const preview = mode !== 'on';
+    let labelsKey: string | null = null;
+    let say = (m: string) => m;
+    if (preview) {
+      const left = openCheckedLabelChanges(this.db, target, currentAnalysisId(this.db, target, 5));
+      if (left > 0)
+        labelsKey = [
+          currentAnalysisId(this.db, target, 5),
+          left,
+          ...listFieldPauses(this.db, target, 5).map((x) => `${x.field}:${x.reason}`),
+        ].join('|');
+      if (labelsKey === null || labelsKey === P.labelsOnlyIdle) {
+        P.waiting5 = 'Preview: nothing is changed in Calibre';
+        return;
+      }
+      const what = `Preview: only the label of ${left} picture ${left === 1 ? 'book' : 'books'} checked page by page is written`;
+      say = (m) => `${what}. ${m}`;
     }
     if (getStage(this.db, target, 5).pauseReason) {
-      P.waiting5 = null;
+      P.waiting5 = preview ? say('Stage 5 is paused') : null;
       return;
     }
     const p = P.stage5?.progress();
     if (!p?.gate || (p.gate.books.genres === 0 && p.gate.books.tags === 0)) {
-      P.waiting5 = 'No labeled books for the gate: nothing is written';
+      P.waiting5 = say('No labeled books for the gate: nothing is written');
       return;
     }
     if (this.batches.open()) {
-      P.waiting5 = 'A batch is being applied';
+      P.waiting5 = say('A batch is being applied');
       return;
     }
     for (const [s, left] of [
@@ -3710,13 +3730,27 @@ export class CleanupService {
       [4, () => this.remaining4(target)],
     ] as [number, () => number][]) {
       if (getStage(this.db, target, s).mode === 'on' && left() > 0) {
-        P.waiting5 = `Waiting for stage ${s} to finish writing`;
+        P.waiting5 = say(`Waiting for stage ${s} to finish writing`);
         return;
       }
     }
     const checks = this.checksPass(target);
     if (!checks.ok) {
-      P.waiting5 = `Waiting for the safety checks: ${checks.failing.join('; ')}`;
+      P.waiting5 = say(`Waiting for the safety checks: ${checks.failing.join('; ')}`);
+      return;
+    }
+    if (preview) {
+      const { batch, reason } = await this.batches.stage5.plan(target, {
+        checkedLabelsOnly: true,
+      });
+      // Nothing to write as things are (held by a pause or a guard, or set aside by the plan's
+      // own checks): not planned again until the list, the analysis or the pauses change.
+      if (!batch && reason !== 'A batch is being applied') P.labelsOnlyIdle = labelsKey;
+      P.waiting5 = batch
+        ? say('A batch is being applied')
+        : reason
+          ? say(reason)
+          : 'Preview: nothing is changed in Calibre';
       return;
     }
     const { batch, reason } = await this.batches.stage5.plan(target);

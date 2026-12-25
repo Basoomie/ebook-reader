@@ -161,6 +161,15 @@ describe('the progress registry', () => {
     expect(lineWait('Waiting for the disk: audio3 is reading')?.reason).toBe('disk_lock');
     expect(lineWait('A batch is being applied')?.reason).toBe('batch');
     expect(lineWait('Preview: nothing is changed in Calibre')?.reason).toBe('user');
+    // The labels-only write (2026-12-24): what Preview still writes, then the wait itself.
+    const labels = 'Preview: only the label of 69 picture books checked page by page is written. ';
+    expect(lineWait(`${labels}A batch is being applied`)?.reason).toBe('batch');
+    expect(
+      lineWait(`${labels}Waiting for the safety checks: Apply sidecar is running`)?.reason,
+    ).toBe('helper');
+    expect(lineWait(`${labels}No labeled books for the gate: nothing is written`)?.reason).toBe(
+      'gate',
+    );
     expect(lineWait("Waiting for the reader's index of the library")?.reason).toBe('index');
     expect(lineWait('Every field left to apply is paused')?.reason).toBe('gate');
     expect(lineWait('The fetch container is not running (or has no token yet)')?.reason).toBe(

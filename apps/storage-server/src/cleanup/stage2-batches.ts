@@ -36,7 +36,11 @@ import { listFieldPauses } from './stage2-gate';
 import { heldByGroup, isMangaLibrary } from './format-gate';
 import { stage5Holds } from './stage5/hold';
 import { ArrivalMangaCache } from './stage5/arrival-manga';
-import { checkedPictureLabels, type CheckedLabel } from './stage5/checked-pictures';
+import {
+  addsCheckedLabel,
+  checkedPictureLabels,
+  type CheckedLabel,
+} from './stage5/checked-pictures';
 import { FORMAT_TAGS } from './stage5/vocab';
 import { titleSort } from './title-rules';
 import { illustratorIsNames, plannerSnapshot, type Stage2Book } from './stage2-snapshot';
@@ -667,14 +671,22 @@ export class Stage2Batches {
   /**
    * `analysisId` (WP20g): plan the proposals of a new-arrivals run (arrivals:<run>) instead of the
    * stage's current analysis; then only that run's own proposals (no decided ones of the library).
+   * `checkedLabelsOnly` (stage 5 in Preview, the labels-only write of checked-pictures.ts): only
+   * the changes of checked picture books that add their label are looked at; every other proposal
+   * of the stage is left exactly as it is (not written, not held, not lifted, not set aside).
    */
   async plan(
     libraryId: string,
-    opts: { analysisId?: string } = {},
+    opts: { analysisId?: string; checkedLabelsOnly?: boolean } = {},
   ): Promise<{ batch: BatchRow | null; reason: string | null }> {
     if (this.batches.open()) return { batch: null, reason: 'A batch is being applied' };
-    this.reviewSplitNames(libraryId);
-    await this.liftNameHolds(libraryId);
+    const labelsOnly = opts.checkedLabelsOnly === true;
+    if (labelsOnly && (this.stage !== 5 || opts.analysisId || isMangaLibrary(this.db, libraryId)))
+      return { batch: null, reason: null };
+    if (!labelsOnly) {
+      this.reviewSplitNames(libraryId);
+      await this.liftNameHolds(libraryId);
+    }
     const settings = getSettings(this.db);
     const pauses = listFieldPauses(this.db, libraryId, this.stage);
     const expand = (f: string) => (this.stage === 4 ? (STAGE4_PAUSED_FIELDS[f] ?? [f]) : [f]);
@@ -742,6 +754,14 @@ export class Stage2Batches {
       analysis_id: string | null;
       decided_by: string | null;
     }[];
+    // The labels-only write: nothing but the checked books' own label changes goes further.
+    if (labelsOnly) {
+      rows = rows.filter(
+        (r) =>
+          r.decided_by === null && addsCheckedLabel(checkedLabels.get(r.calibre_uuid), r.new_json),
+      );
+      if (rows.length === 0) return { batch: null, reason: null };
+    }
     // Rules 28: one store record never goes to two books, also when a book was proposed again
     // after the series step's own hold (new arrivals).
     if (this.stage === 4) rows = this.holdCrossBook(rows, opts.analysisId);

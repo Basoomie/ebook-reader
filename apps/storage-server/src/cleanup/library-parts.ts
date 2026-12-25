@@ -44,6 +44,11 @@ export class LibraryParts {
   waiting3: string | null = null;
   waiting4: string | null = null;
   waiting5: string | null = null;
+  /**
+   * The labels-only write (stage5/checked-pictures.ts): what the last plan in Preview found
+   * nothing to write for (analysis, open label changes, pauses). No new plan while it is the same.
+   */
+  labelsOnlyIdle: string | null = null;
   bookmeterRunning: Promise<void> | null = null;
   /** More Bookmeter matches' daily pass (one pipeline P2): it lists, never writes. */
   bookmeterNew: BookmeterMore | null = null;

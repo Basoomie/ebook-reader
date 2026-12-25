@@ -12,7 +12,9 @@ import { migrateCleanup } from '../src/cleanup/cleanup-db';
 import { listFieldPauses } from '../src/cleanup/stage2-gate';
 import {
   addCheckedPictureLabels,
+  addsCheckedLabel,
   checkedPictureLabels,
+  openCheckedLabelChanges,
 } from '../src/cleanup/stage5/checked-pictures';
 import { stage5Holds } from '../src/cleanup/stage5/hold';
 import { DEFAULT_TAG_LIST } from '../src/cleanup/stage5/tag-list';
@@ -138,5 +140,56 @@ describe('picture books checked page by page: their label outside the manga libr
     // 画像のみ stays held in the manga library (とらドラ！ (8)); マンガ is written there as before.
     expect(ml('m1', change(['画像のみ']), ev('x'))).toBe(true);
     expect(ml('m1', change(['マンガ']), ev('x'))).toBe(false);
+  });
+
+  it('the labels-only write takes a listed book only the change that adds its label', () => {
+    expect(addsCheckedLabel('manga', change(['マンガ']))).toBe(true);
+    expect(addsCheckedLabel('manga', change(['コメディ', 'マンガ']))).toBe(true);
+    expect(addsCheckedLabel('image-only', change(['画像のみ']))).toBe(true);
+    // Another label than the one found right, a term beside 画像のみ, anything taken off, a book
+    // not listed, a change that cannot be read.
+    expect(addsCheckedLabel('manga', change(['画像のみ']))).toBe(false);
+    expect(addsCheckedLabel('manga', change(['マンガ', '画像のみ']))).toBe(false);
+    expect(addsCheckedLabel('manga', change(['コメディ']))).toBe(false);
+    expect(addsCheckedLabel('image-only', change(['マンガ']))).toBe(false);
+    expect(addsCheckedLabel('image-only', change(['画像のみ', 'コメディ']))).toBe(false);
+    expect(addsCheckedLabel('manga', change(['マンガ'], ['小説']))).toBe(false);
+    expect(addsCheckedLabel('image-only', change(['画像のみ'], ['ln']))).toBe(false);
+    expect(addsCheckedLabel(null, change(['マンガ']))).toBe(false);
+    expect(addsCheckedLabel('manga', 'not json')).toBe(false);
+    expect(addsCheckedLabel('manga', JSON.stringify({ add: 'マンガ' }))).toBe(false);
+  });
+
+  it("counts the open label changes of the stage's current analysis, per library", () => {
+    const { c } = setup();
+    const tags = (uuid: string, newJson: string, more: Record<string, unknown> = {}) => {
+      const r = { lib: JP, cls: 'auto', state: 'proposed', analysis: 'a5', decided: null, ...more };
+      c.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+           source, evidence_json, class, state, analysis_id, decided_by, created_at, updated_at)
+         VALUES (5, ?, 1, ?, 'tags', '[]', ?, 'stage5', '{}', ?, ?, ?, ?, 0, 0)`,
+      ).run(r.lib, uuid, newJson, r.cls, r.state, r.analysis, r.decided);
+    };
+    tags('u1', change(['マンガ']));
+    tags('u2', change(['画像のみ']));
+    tags('u3', change(['コメディ'])); // listed, but not its label
+    tags('u4', change(['マンガ'])); // not listed
+    tags('u5', change(['マンガ']), { cls: 'review' });
+    tags('u6', change(['マンガ']), { state: 'applied' });
+    tags('u7', change(['マンガ']), { analysis: 'arrivals:9' });
+    tags('u8', change(['マンガ']), { decided: 'user' });
+    tags('u9', change(['マンガ']), { lib: 'other' });
+    expect(openCheckedLabelChanges(c, JP, 'a5')).toBe(0);
+    addCheckedPictureLabels(c, [
+      `${JP} u1 manga`,
+      `${JP} u2 image-only`,
+      `${JP} u3 manga`,
+      ...['u5', 'u6', 'u7', 'u8'].map((u) => `${JP} ${u} manga`),
+      `other u9 manga`,
+    ]);
+    expect(openCheckedLabelChanges(c, JP, 'a5')).toBe(2);
+    expect(openCheckedLabelChanges(c, JP, 'older')).toBe(0);
+    expect(openCheckedLabelChanges(c, JP, null)).toBe(0);
+    expect(openCheckedLabelChanges(c, 'other', 'a5')).toBe(1);
   });
 });
