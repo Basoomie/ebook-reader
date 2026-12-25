@@ -11,6 +11,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  chapterPlace,
   charsPerHourFromWpm,
   charsToWords,
   normalizeWordLanguages,
@@ -51,6 +52,23 @@ describe('count units', () => {
     expect(wordsPerMinute(15_000, 0.2)).toBe(50);
     expect(charsPerHourFromWpm(50, 0.2)).toBe(15_000);
     expect(charsPerHourFromWpm(50, 0)).toBe(0);
+  });
+});
+
+describe('chapterPlace', () => {
+  const chapter = { startCharacter: 1000, characters: 500 };
+
+  it('is in characters without a ratio, as Japanese books always were', () => {
+    expect(chapterPlace(1100, chapter)).toBe('100 / 500');
+    expect(chapterPlace(900, chapter)).toBe('0 / 500');
+    expect(chapterPlace(1700, chapter)).toBe('500 / 500');
+  });
+
+  it('is in words for a word book, and ends on the last word', () => {
+    expect(chapterPlace(1100, chapter, 0.2)).toBe('20 / 100 words');
+    expect(chapterPlace(1500, { startCharacter: 1000, characters: 500 }, 0.1779)).toBe(
+      '89 / 89 words'
+    );
   });
 });
 

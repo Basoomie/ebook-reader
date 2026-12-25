@@ -56,5 +56,6 @@ Built in steps (all 7 done: Japanese, English and any language the user adds hav
 - `BookLanguages.refresh` looks at every book in slices of 100 and at none when no figure, mark or setting changed.
 - A pass that writes tens of thousands of books pauses the server for the database's own checkpoints (75 ms on the PC) however small the slice: migration 47 fills in the books tagged Japanese itself, and the first pass then writes 165 books (longest pause 4 ms).
 - A counted book read again only for its language or words keeps its count when that read fails (`keepCount`; tried again after a restart). Without it _Designing Data-Intensive Applications_ lost its length to a slow disk (2026-12-23).
+- Every figure of a book on the reader's screen is in the book's own unit, the chapter's too (`chapterPlace`: footer and table of contents; the chapter one stayed in characters until the user saw "33351 / 61552 C" beside words, 2026-12-24).
 - In a series' length, books without one never add a unit of their own (`formatGroupLength`).
 - The English store links still follow the library (`englishLibrary` in the answers), on purpose: they were left as they were.
