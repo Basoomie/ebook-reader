@@ -9,7 +9,7 @@ A small program for the PC with the GPU. It asks the reader's server for jobs an
 - **Narration and dialogue voices** (Season 2 Phase 12 session 4, worker 1.3.0, TTS image 3): when a book's PC voice has a dialogue voice, the server sends a sentence with dialogue in runs, each naming its voice; the TTS program reads each run with that voice's clip and seed (both voices in the same batches, the model loaded once) and joins a sentence's runs with a short pause, keeping one timing per sentence. The server gives two-voice work only to 1.3.0 or later; an older worker keeps reading one-voice work. Updating needs `install-local` and `build-tts` (step 8) in each Windows account.
 - **Per-character voices** (Season 2 Phase 12 session 5, worker 1.4.0): "Find who speaks each quote" on a book's page runs a speaker model (a GGUF file from the reader's list in **Settings > Audiobooks**; Gemma 4 26B A4B to start) in llama.cpp's server, in Docker with the GPU, listening on 127.0.0.1 only. The server sends the requests one at a time and keeps each answer, so a job that makes way (Pause, read-aloud, sentence audio) continues later where it was. Updating needs `install-local` and `pull-speakers` (step 10) in each Windows account; an older worker never asks for speaker jobs.
 
-- **Voices for other languages** (worker 1.8.0): books in English are read by a second program (audio.cpp, image `ttsu-voices:1`; see [Voices for other languages](#voices-for-other-languages-180)); Japanese books keep the program above, unchanged. The server gives a book in another language only to 1.8.0 or later. It also writes down what is said in a new voice clip in such a language (SubPlz's recognition).
+- **Voices for other languages** (worker 1.8.0): books in English are read by a second program (audio.cpp, image `ttsu-voices:2`; see [Voices for other languages](#voices-for-other-languages-180)); Japanese books keep the program above, unchanged. The server gives a book in another language only to 1.8.0 or later. It also writes down what is said in a new voice clip in such a language (SubPlz's recognition).
 
 The worker only asks for the kinds of job whose program is on this PC: without the TTS program it still makes subtitles, and the other way round.
 
@@ -132,6 +132,9 @@ It copies Qwen3-VL-8B (only when the volume has none), PaddleOCR-VL, manga-ocr a
 
 1.5.4 (measured on 6 real manga, every page's text the same): each manga's pages are read by two manga-ocr readers at once (`ocrMokuroReaders`), and while a manga is read the server may hand out a book of text pages to read beside it on the processor (the reader's OCR settings, `scansBesideManga`).
 
+1.10.0: voices described in words for other languages than Japanese, and voice models added in Settings > Audiobooks (each
+is downloaded and tested with one sentence first). Needs the image `ttsu-voices:2`: run `build-voices` once.
+
 1.9.0: the Discord status can show the book's cover (**Show the book's cover** there, off until switched on).
 
 1.7.0: the worker also hands the Discord status to Discord's app on this PC (the reader's **Settings > Notifications > Discord status**, off until switched on there). Nothing to set here; it runs beside the jobs and never holds one.
@@ -153,7 +156,7 @@ It copies Qwen3-VL-8B (only when the volume has none), PaddleOCR-VL, manga-ocr a
 | ttsImage                 | `ttsu-irodori:3`                          | The TTS program's image (built by `build-tts`)                   |
 | ttsModelsDir             | `C:\Data\LLM\Models\ttsu-reader-tts`      | TTS models, shared by every Windows account                      |
 | ttsBatchSize             | 8                                         | Sentences per model call (more is faster, needs more GPU memory) |
-| voicesImage              | `ttsu-voices:1`                           | The program for other languages' voices (`build-voices`)         |
+| voicesImage              | `ttsu-voices:2`                           | The program for other languages' voices (`build-voices`)         |
 | voicesFastVolume         | `ttsu-voice-models`                       | Docker volume with those models' copies                          |
 | ocrModelsDir             | `C:\Data\LLM\Models\ttsu-reader-ocr`      | Page reading models, shared by every Windows account             |
 | ocrFastVolume            | `ttsu-ocr-models`                         | Docker volume with the models' copies (`ocr-models`)             |

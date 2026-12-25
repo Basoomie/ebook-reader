@@ -11,7 +11,15 @@
 
 import { holdWaitText, timeAgo } from './audio-link';
 import type { GpuWorkerStatus, SubtitleJob } from './audio-types';
-import type { AudiobookJob, LanguageVoice, TtsModel, VoiceChoice, VoicePreset } from './tts-types';
+import type { ListFilter } from '$lib/settings/paged-list';
+import type {
+  AudiobookJob,
+  LanguageVoice,
+  TtsModel,
+  TtsModelTest,
+  VoiceChoice,
+  VoicePreset
+} from './tts-types';
 
 /** Speech is about this many counted characters per second (measured, WP17 samples). */
 export const CHARS_PER_SECOND = 4.8;
@@ -165,6 +173,8 @@ export function jobVoicesText(params: AudiobookJob['params']): string {
 /** The name of a job in Settings' list of waiting and running jobs. */
 export function workerJobTitle(job: SubtitleJob | AudiobookJob): string {
   if (job.kind === 'voice_sample') {
+    const { params } = job as AudiobookJob;
+    if (params?.mapVersion === 2 && params.test) return `Trying the model “${params.model.label}”`;
     return `Voice sample “${jobVoices((job as AudiobookJob).params)?.narration ?? ''}”`;
   }
   const title = job.bookTitle ?? ('audioFileName' in job ? job.audioFileName : '') ?? '';
@@ -187,6 +197,9 @@ export function voiceDetails(v: VoicePreset, language = ''): string {
   const made = `${v.kind === 'clip' ? 'Your recording' : 'Described'} · ${Math.round(v.clipSeconds)} s`;
   return language ? `${language} · ${made}` : made;
 }
+
+/** The filter that shows every language. */
+export const ALL = 'all';
 
 const JAPANESE = ['ja'];
 
@@ -237,8 +250,49 @@ export const modelsForVoices = (models: TtsModel[], language = 'ja') => {
 };
 
 /** Models that can make a voice from a description (unknown counts as yes). */
-export const modelsForDescriptions = (models: TtsModel[]) =>
-  models.filter((m) => m.supportsDescription !== false);
+export const modelsForDescriptions = (models: TtsModel[], language = 'ja') =>
+  models.filter((m) => m.supportsDescription !== false && modelLanguages(m).includes(language));
+
+/** A language filter's chips: "All", then Japanese, English and the others by name. */
+export function languageFilters<T>(
+  languages: Iterable<string>,
+  of: (item: T) => string[]
+): ListFilter<T>[] {
+  const first = ['en', 'ja'];
+  const codes = [...new Set(languages)].sort(
+    (a, b) => first.indexOf(b) - first.indexOf(a) || languageName(a).localeCompare(languageName(b))
+  );
+  return [
+    { id: ALL, label: 'All', test: () => true },
+    ...codes.map((code) => ({
+      id: code,
+      label: languageName(code),
+      test: (item: T) => of(item).includes(code)
+    }))
+  ];
+}
+
+/** "English", "Japanese, English", "9 languages". */
+export const shortLanguages = (codes: string[]) =>
+  codes.length > 2 ? `${codes.length} languages` : codes.map(languageName).join(', ');
+
+/** "2.7 GB", "128 MB". */
+export const downloadText = (bytes: number) =>
+  bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+
+/** How the test of a model being added stands. */
+export function modelTestText(
+  test: TtsModelTest,
+  worker: GpuWorkerStatus | null,
+  now: number
+): string {
+  const { job } = test;
+  if (test.failed) return `Not added: ${(test.error ?? 'the test failed').replace(/\.$/, '')}.`;
+  if (!job) return 'Waiting for the PC…';
+  if (job.state === 'queued') return audiobookJobText(job, worker, now);
+  const doing = job.message ? ` ${job.message.replace(/[.…]$/, '')}…` : '';
+  return `Your PC is trying it with a sentence in ${languageName(test.language)}.${doing}`;
+}
 
 /** "Aratako/Irodori-TTS-v4.1-Small · 2b28324d" */
 export function modelSourceText(m: TtsModel): string {

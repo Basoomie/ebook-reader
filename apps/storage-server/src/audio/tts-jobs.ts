@@ -27,7 +27,7 @@
  * when a job is queued, and the job records which ones it used (`params.fixes`); the PC
  * reads the fixed readings and converts what is left to kana as before.
  */
-import { audioFolderLibrary, audioLanguage, languageLabel, whyNot } from './book-language';
+import { audioFolderLibrary, audioLanguage, canDo, languageLabel, whyNot } from './book-language';
 import type Database from 'better-sqlite3';
 import { createHash, randomInt } from 'crypto';
 import fs from 'fs/promises';
@@ -83,7 +83,8 @@ import {
   type WorkerJobKind,
 } from './subtitle-jobs';
 import { probeFile, runTool } from './tool-run';
-import type { TtsModel, TtsModelService } from './tts-models';
+import type { ModelSpec, ModelTest, TtsModel, TtsModelService } from './tts-models';
+import { TEST_SENTENCES, VOICE_SAMPLE_TEXTS } from './voice-sentences';
 import { TooLargeError, TtsWorkdir } from './tts-workdir';
 import type { SpeakerVoices } from './speakers/speaker-voices';
 
@@ -105,13 +106,6 @@ export interface SentenceJobHooks {
   keepJobs(): Set<number>;
 }
 
-/** What "Describe a voice" reads (neutral narration, ~20 s). */
-export const VOICE_SAMPLE_TEXT =
-  'こんばんは。今夜も、一冊の本をゆっくりと読んでいきます。' +
-  '静かな部屋で、温かいお茶でも飲みながら、どうぞ楽な姿勢でお聴きください。' +
-  '物語の中の人たちが、それぞれの思いを抱えて、少しずつ動き出します。' +
-  'それでは、最初のページを開きましょう。';
-
 export { DEFAULT_PAUSES, type Pauses, type VoiceMapV1, type VoiceMapV2 };
 
 /** The first worker version that reads a job's sentences in runs with several voices. */
@@ -120,11 +114,16 @@ export const VOICES_WORKER_VERSION = '1.3.0';
 export const TWO_VOICES_UPDATE =
   'Waiting for the program on the PC to be updated: two voices need version 1.3.0';
 
+/** Other languages' described voices and models the user added need the PC's program 1.10.0. */
+export const needsNewerProgram = (map: VoiceMapV2, kind?: WorkerJobKind): boolean =>
+  !!map.model.engine &&
+  (!!map.model.spec || (kind === 'voice_sample' && !narrationVoice(map).voiceId));
+
 /** What the worker gets for a TTS job when it claims it. */
 export interface TtsClaim {
   kind: WorkerJobKind;
   /** `engine` 'audiocpp' (1.8.0): the program for other languages' voices; absent: Irodori. */
-  model: { source: string; revision: string; engine?: 'audiocpp' };
+  model: { source: string; revision: string; engine?: 'audiocpp'; spec?: ModelSpec };
   /** The language to read (engine 'audiocpp' only). */
   language?: string;
   /** The reference clip to copy (GET …/voice), or null (a described voice sample). */
@@ -302,7 +301,14 @@ export function voiceRef(
 export function buildVoiceMap(
   narration: VoiceRef,
   dialogue: VoiceRef | null,
-  model: { id: number; source: string; revision: string; label: string; engine?: string },
+  model: {
+    id: number;
+    source: string;
+    revision: string;
+    label: string;
+    engine?: string;
+    spec?: ModelSpec | null;
+  },
   pauses: Pauses,
   language = 'ja',
 ): VoiceMapV2 {
@@ -318,6 +324,7 @@ export function buildVoiceMap(
       revision: model.revision,
       label: model.label,
       ...(model.engine === 'audiocpp' ? { engine: 'audiocpp' as const } : {}),
+      ...(model.engine === 'audiocpp' && model.spec ? { spec: model.spec } : {}),
     },
     pauses,
     ...(language === 'ja' ? {} : { language }),
@@ -481,7 +488,8 @@ export class TtsJobService {
     const keep = new Set<number>();
     const rows = this.db
       .prepare(
-        `SELECT id, user_id, kind, state, finished_at FROM worker_jobs
+        `SELECT id, user_id, kind, state, finished_at, json_extract(params, '$.test') AS test
+         FROM worker_jobs
          WHERE kind IN ('generate_audiobook', 'preview_audiobook', 'voice_sample')`,
       )
       .all() as {
@@ -490,12 +498,13 @@ export class TtsJobService {
       kind: WorkerJobKind;
       state: string;
       finished_at: number | null;
+      test: number | null;
     }[];
     const newestSample = new Map<string, number>();
     for (const r of rows) {
       if (r.state === 'queued' || r.state === 'running') keep.add(r.id);
       if (r.kind === 'preview_audiobook' && r.state !== 'cancelled') keep.add(r.id);
-      if (r.kind === 'voice_sample' && r.state === 'done') {
+      if (r.kind === 'voice_sample' && r.state === 'done' && r.test === null) {
         newestSample.set(r.user_id, Math.max(newestSample.get(r.user_id) ?? 0, r.id));
       }
     }
@@ -1017,56 +1026,109 @@ export class TtsJobService {
   /** "Describe a voice": a ~20 s sample from a description, in one model call. */
   async startVoiceSample(
     userId: string,
-    input: { name?: unknown; description?: unknown; modelId?: unknown },
+    input: { name?: unknown; description?: unknown; modelId?: unknown; language?: unknown },
   ): Promise<WorkerJob> {
     const name = typeof input.name === 'string' ? input.name.trim().slice(0, 60) : '';
     const description =
       typeof input.description === 'string' ? input.description.trim().slice(0, 300) : '';
+    const language = input.language === undefined ? 'ja' : String(input.language);
     if (!name) throw new JobRequestError(400, 'invalid_name', 'Give the voice a name');
     if (!description) throw new JobRequestError(400, 'invalid_description', 'Describe the voice');
-    // Only Japanese models take a description.
-    let model = this.chooseModel(input.modelId, 'ja');
-    if (model.supportsDescription === false) {
-      const other = this.models.list('ja').find((m) => m.supportsDescription !== false);
-      if (!other)
-        throw new JobRequestError(
-          409,
-          'model_no_description',
-          'No model in the list can describe a voice',
-        );
-      model = other;
-    }
+    const text = canDo(language, 'tts') ? VOICE_SAMPLE_TEXTS[language] : undefined;
+    if (!text)
+      throw new JobRequestError(400, 'invalid_language', 'Choose the language the voice speaks');
+    const able = this.models.list(language).filter((m) => m.supportsDescription !== false);
+    const model = able.find((m) => m.id === input.modelId) ?? able[0];
+    if (!model)
+      throw new JobRequestError(
+        409,
+        'model_no_description',
+        `No model in the list can describe a voice in ${languageLabel(language)}`,
+      );
     const params: VoiceMapV2 = buildVoiceMap(
-      {
-        voiceId: null,
-        name,
-        kind: 'description',
-        sha256: null,
-        description,
-        seed: randomInt(1, 2_000_000_000),
-      },
+      this.describedVoice(name, description),
       null,
       model,
       { ...DEFAULT_PAUSES, chapterMs: 0 },
+      language,
     );
+    const id = await this.queueSample(userId, params, name, text, language);
+    this.log(`GPU worker: voice sample queued (job ${id})`);
+    return this.jobs.get(id)!;
+  }
+
+  private describedVoice(name: string, description: string): VoiceRef {
+    return {
+      voiceId: null,
+      name,
+      kind: 'description',
+      sha256: null,
+      description,
+      seed: randomInt(1, 2_000_000_000),
+    };
+  }
+
+  /**
+   * One sentence read with a model being added, by one of the user's voices: of the language, of
+   * another (its words written down) or, for Japanese without a voice, a described one.
+   */
+  async startModelTest(userId: string, test: ModelTest): Promise<number> {
+    const voices = this.voices?.list(userId) ?? [];
+    const words = test.engine === 'audiocpp';
+    const voice =
+      voices.find((v) => v.language === test.language && (!words || v.words)) ??
+      voices.find((v) => v.language !== 'ja' && v.words) ??
+      voices.find((v) => v.language === test.language) ??
+      voices[0];
+    if (!voice && words)
+      throw new JobRequestError(
+        409,
+        'no_voice',
+        'Add a voice first, under Voices above: the test reads a sentence with it',
+      );
+    const params = buildVoiceMap(
+      voice
+        ? voiceRef(voice, `test-${test.id}`)
+        : this.describedVoice(test.label, '落ち着いた声の大人の女性が、丁寧に本を朗読している。'),
+      null,
+      { ...test, id: 0 },
+      { ...DEFAULT_PAUSES, chapterMs: 0 },
+      test.language,
+    );
+    params.test = test.id;
+    const id = await this.queueSample(
+      userId,
+      params,
+      test.label,
+      TEST_SENTENCES[test.language],
+      test.language,
+    );
+    this.log(`GPU worker: test of the model ${test.source} queued (job ${id})`);
+    return id;
+  }
+
+  private async queueSample(
+    userId: string,
+    params: VoiceMapV2,
+    title: string,
+    text: string,
+    language: string,
+  ): Promise<number> {
     // The global pronunciation fixes apply here too (everything the PC voices read).
-    const fixed = await this.applyFixes(userId, null, [
-      {
-        index: 0,
-        title: name,
-        startCharacter: 0,
-        characters: VOICE_SAMPLE_TEXT.length,
-        sentences: [
-          {
-            text: VOICE_SAMPLE_TEXT,
-            reading: VOICE_SAMPLE_TEXT,
-            ruby: [],
-            position: 0,
-            paragraphEnd: true,
-          },
-        ],
-      },
-    ]);
+    const fixed = await this.applyFixes(
+      userId,
+      null,
+      [
+        {
+          index: 0,
+          title,
+          startCharacter: 0,
+          characters: text.length,
+          sentences: [{ text, reading: text, ruby: [], position: 0, paragraphEnd: true }],
+        },
+      ],
+      language,
+    );
     if (fixed.summary) params.fixes = fixed.summary;
     const id = this.insertJob({
       userId,
@@ -1079,8 +1141,7 @@ export class TtsJobService {
       chaptersTotal: 1,
     });
     await this.writeScript(id, fixed.chapters);
-    this.log(`GPU worker: voice sample queued (job ${id})`);
-    return this.jobs.get(id)!;
+    return id;
   }
 
   /** Keeps a finished voice sample as a preset. */
@@ -1094,18 +1155,24 @@ export class TtsJobService {
     if (job.state !== 'done')
       throw new JobRequestError(409, 'not_ready', 'The sample is not ready');
     const params = normalizeVoiceMap(job.params);
-    if (!params) throw new JobRequestError(409, 'not_ready', 'The sample has no settings');
+    if (!params || params.test)
+      throw new JobRequestError(409, 'not_ready', 'The sample has no settings');
     const voice = narrationVoice(params);
     const sample = this.file(jobId, 'part-0000.flac');
     if (!(await statFile(sample)))
       throw new JobRequestError(410, 'gone', 'The sample is no longer there; make a new one');
     try {
-      return await this.voices.addDesign(userId, sample, {
+      const kept = await this.voices.addDesign(userId, sample, {
         name: voice.name,
         description: voice.description ?? '',
         modelSource: params.model.source,
         seed: voice.seed,
+        language: params.language ?? 'ja',
+        // Exactly what the sample says, so the PC needn't listen to it.
+        words: VOICE_SAMPLE_TEXTS[params.language ?? 'ja'] ?? null,
       });
+      this.jobs.update(jobId, { params: JSON.stringify({ ...params, kept: true }) });
+      return kept;
     } catch (err) {
       const e = err as { status?: number; code?: string; message: string };
       if (e.status && e.code) throw new JobRequestError(e.status, e.code, e.message);
@@ -1152,13 +1219,26 @@ export class TtsJobService {
     return this.jobs.latestForBook(userId, bookId, [kind]);
   }
 
+  /** The job of a model's test (whoever added it: the list of models is everyone's). */
+  testJob(id: number): WorkerJob | null {
+    return this.jobs.get(id);
+  }
+
+  stopTest(id: number): void {
+    const job = this.jobs.get(id);
+    if (job) this.jobs.cancel(job.userId, id);
+  }
+
+  /** The newest described voice's sample; null once it was kept. */
   latestSample(userId: string): WorkerJob | null {
     const row = this.db
       .prepare(
-        `SELECT id FROM worker_jobs WHERE user_id = ? AND kind = 'voice_sample' ORDER BY id DESC LIMIT 1`,
+        `SELECT id, json_extract(params, '$.kept') AS kept FROM worker_jobs
+         WHERE user_id = ? AND kind = 'voice_sample'
+           AND json_extract(params, '$.test') IS NULL ORDER BY id DESC LIMIT 1`,
       )
-      .get(userId) as { id: number } | undefined;
-    return row ? this.jobs.get(row.id) : null;
+      .get(userId) as { id: number; kept: number | null } | undefined;
+    return row && !row.kept ? this.jobs.get(row.id) : null;
   }
 
   // ---------------------------------------------------------------- the worker
@@ -1174,7 +1254,11 @@ export class TtsJobService {
     ) {
       return { wait: TWO_VOICES_UPDATE };
     }
-    const wait = this.jobs.voiceWait(params.model.engine, params.language);
+    const wait = this.jobs.voiceWait(
+      params.model.engine,
+      params.language,
+      needsNewerProgram(params, job.kind),
+    );
     if (wait) return { wait };
     const words = (voiceId: string) => this.voices?.byId(voiceId)?.words ?? null;
     let voice: TtsClaim['voice'] = null;
@@ -1212,11 +1296,12 @@ export class TtsJobService {
           source: params.model.source,
           revision: params.model.revision,
           ...(params.model.engine ? { engine: params.model.engine } : {}),
+          ...(params.model.spec ? { spec: params.model.spec } : {}),
         },
         ...(params.model.engine ? { language: params.language } : {}),
         voice,
         voices: workerVoices(params, words),
-        caption: job.kind === 'voice_sample' ? narration.description : null,
+        caption: job.kind === 'voice_sample' && !narration.voiceId ? narration.description : null,
         seed: narration.seed,
         // A sentence clip ends where its last sentence ends (the server cuts it there).
         pauses: job.kind === 'sentence_audio' ? { ...params.pauses, chapterMs: 0 } : params.pauses,

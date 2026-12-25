@@ -7,13 +7,22 @@
  * already made keep their record of the model and revision they were made with.
  *
  * Each model has the languages it reads and the program that runs it (migration 49): Irodori's, or
- * the one for other languages ('audiocpp'). Each language has its own default.
+ * the one for other languages ('audiocpp'). Each language has its own default. A new model joins
+ * the list only after the PC has read a sentence with it (model-adding.ts, tts_model_tests).
  *
- * Only `model.safetensors` and tokenizer files are ever downloaded by the PC (no code).
+ * Only `model.safetensors`, tokenizer files and .gguf files are ever downloaded by the PC (no code).
  */
 import type Database from 'better-sqlite3';
 
 export type VoiceEngine = 'irodori' | 'audiocpp';
+
+/** How the PC's program for other languages runs a model it doesn't know itself. */
+export interface ModelSpec {
+  family: string;
+  file: string;
+  /** The model is told the language. */
+  language: boolean;
+}
 
 export interface TtsModel {
   id: number;
@@ -22,6 +31,13 @@ export interface TtsModel {
   revision: string;
   label: string;
   note: string | null;
+  /** A few words for its line in Settings. */
+  summary: string | null;
+  licence: string | null;
+  size: number | null;
+  spec: ModelSpec | null;
+  /** The languages the PC has read with it; the others come from its makers' list. */
+  tested: string[];
   /** null = not known yet (the PC reports it on first use). */
   supportsDescription: boolean | null;
   supportsClip: boolean | null;
@@ -40,6 +56,11 @@ interface ModelRow {
   revision: string;
   label: string;
   note: string | null;
+  summary: string | null;
+  licence: string | null;
+  size: number | null;
+  spec: string | null;
+  tested: string;
   supports_description: number | null;
   supports_clip: number | null;
   engine: VoiceEngine;
@@ -58,6 +79,11 @@ function toModel(r: ModelRow): TtsModel {
     revision: r.revision,
     label: r.label,
     note: r.note,
+    summary: r.summary,
+    licence: r.licence,
+    size: r.size,
+    spec: r.spec ? (JSON.parse(r.spec) as ModelSpec) : null,
+    tested: JSON.parse(r.tested) as string[],
     supportsDescription: flag(r.supports_description),
     supportsClip: flag(r.supports_clip),
     engine: r.engine,
@@ -136,15 +162,55 @@ export const huggingFaceRevision: RevisionLookup = async (repo) => {
   return body.sha;
 };
 
+/** A model being added: the PC reads a sentence with it first (tts_model_tests). */
+export interface ModelTest {
+  id: number;
+  source: string;
+  revision: string;
+  label: string;
+  engine: VoiceEngine;
+  languages: string[];
+  /** The language of the sentence read. */
+  language: string;
+  spec: ModelSpec | null;
+  licence: string | null;
+  size: number | null;
+  jobId: number | null;
+  state: 'testing' | 'failed' | 'done';
+  error: string | null;
+}
+
+interface TestRow extends Omit<ModelTest, 'languages' | 'spec' | 'jobId'> {
+  languages: string;
+  spec: string | null;
+  job_id: number | null;
+}
+
+const toTest = (r: TestRow): ModelTest => ({
+  id: r.id,
+  source: r.source,
+  revision: r.revision,
+  label: r.label,
+  engine: r.engine,
+  languages: JSON.parse(r.languages) as string[],
+  language: r.language,
+  spec: r.spec ? (JSON.parse(r.spec) as ModelSpec) : null,
+  licence: r.licence,
+  size: r.size,
+  jobId: r.job_id,
+  state: r.state,
+  error: r.error,
+});
+
 export class TtsModelService {
   constructor(
     private readonly db: Database.Database,
-    private readonly lookup: RevisionLookup = huggingFaceRevision,
     private readonly now: () => number = Date.now,
   ) {}
 
   /** The models offered (for one language, or all: Japanese's first), the defaults first. */
   list(language?: string): TtsModel[] {
+    this.settleTests();
     const place = (m: TtsModel) =>
       (language || m.languages.includes('ja') ? 0 : 2) +
       ((language ? m.defaultFor.includes(language) : m.defaultFor.length > 0) ? 0 : 1);
@@ -159,16 +225,19 @@ export class TtsModelService {
   }
 
   /** Models removed from the list (the PC deletes their files). */
-  removed(): TtsModel[] {
-    return (
-      this.db
-        .prepare(
-          `SELECT * FROM tts_models m WHERE removed_at IS NOT NULL AND NOT EXISTS (
-             SELECT 1 FROM tts_models k WHERE k.removed_at IS NULL
-               AND k.source = m.source AND k.revision = m.revision)`,
-        )
-        .all() as ModelRow[]
-    ).map(toModel);
+  removed(): Pick<TtsModel, 'source' | 'revision'>[] {
+    this.settleTests();
+    return this.db
+      .prepare(
+        `SELECT DISTINCT source, revision FROM (
+           SELECT source, revision FROM tts_models WHERE removed_at IS NOT NULL
+           UNION ALL SELECT source, revision FROM tts_model_tests WHERE state = 'failed') m
+         WHERE NOT EXISTS (SELECT 1 FROM tts_models k WHERE k.removed_at IS NULL
+             AND k.source = m.source AND k.revision = m.revision)
+           AND NOT EXISTS (SELECT 1 FROM tts_model_tests t WHERE t.state = 'testing'
+             AND t.source = m.source AND t.revision = m.revision)`,
+      )
+      .all() as Pick<TtsModel, 'source' | 'revision'>[];
   }
 
   get(id: number): TtsModel | null {
@@ -178,43 +247,169 @@ export class TtsModelService {
     return row ? toModel(row) : null;
   }
 
-  /** The model to use for a language when none is chosen. */
+  /** The model to use for a language when none is chosen (one that copies a voice). */
   defaultModel(language: string): TtsModel | null {
-    return this.list(language)[0] ?? null;
+    return this.list(language).find((m) => m.supportsClip !== false) ?? null;
   }
 
-  async add(input: { source?: unknown; label?: unknown }): Promise<TtsModel> {
-    const source = parseSource(input.source);
-    const exists = this.db
-      .prepare('SELECT 1 FROM tts_models WHERE source = ? AND removed_at IS NULL')
-      .get(source);
-    if (exists) throw new ModelRequestError(409, 'exists', 'This model is in the list already');
-    // One that was in the list before keeps what is known of it: the program that runs it, its
-    // languages and the revision that was tested.
-    const before = this.db
+  /** The one in the list with this name, if any. */
+  bySource(source: string): TtsModel | null {
+    return this.list().find((m) => m.source === source) ?? null;
+  }
+
+  /** One that was in the list before and works: back as it was, without another test. */
+  restore(source: string, language: string): TtsModel | null {
+    const row = this.db
       .prepare(
-        `SELECT * FROM tts_models WHERE source = ? AND engine <> 'irodori' ORDER BY id DESC LIMIT 1`,
+        `SELECT * FROM tts_models WHERE source = ? AND removed_at IS NOT NULL ORDER BY id DESC LIMIT 1`,
       )
       .get(source) as ModelRow | undefined;
-    if (before) {
-      this.db.prepare('UPDATE tts_models SET removed_at = NULL WHERE id = ?').run(before.id);
-      for (const l of toModel(before).languages) {
-        if (this.list(l).length === 1) this.setDefault(before.id, l);
-      }
-      return this.get(before.id)!;
-    }
-    const revision = await this.lookup(repoOf(source));
-    const label =
-      typeof input.label === 'string' && input.label.trim() !== ''
-        ? input.label.trim().slice(0, 80)
-        : source.split('/').slice(1).join(' ');
-    const id = Number(
+    if (!row || !toModel(row).tested.includes(language)) return null;
+    this.db.prepare('UPDATE tts_models SET removed_at = NULL WHERE id = ?').run(row.id);
+    this.fillDefaults(row.id);
+    return this.get(row.id);
+  }
+
+  /** Those taken off the list that work: they can be added again without another test. */
+  formerly(): TtsModel[] {
+    return (
       this.db
-        .prepare(`INSERT INTO tts_models (source, revision, label, added_at) VALUES (?, ?, ?, ?)`)
-        .run(source, revision, label, this.now()).lastInsertRowid,
+        .prepare('SELECT * FROM tts_models WHERE removed_at IS NOT NULL ORDER BY id DESC')
+        .all() as ModelRow[]
+    )
+      .map(toModel)
+      .filter((m) => m.tested.length > 0 && m.supportsClip !== false);
+  }
+
+  // ---------------------------------------------------------------- models being added
+
+  startTest(t: Omit<ModelTest, 'id' | 'jobId' | 'state' | 'error'>): number {
+    return Number(
+      this.db
+        .prepare(
+          `INSERT INTO tts_model_tests (source, revision, label, engine, languages, language, spec,
+             licence, size, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'testing', ?)`,
+        )
+        .run(
+          t.source,
+          t.revision,
+          t.label,
+          t.engine,
+          JSON.stringify(t.languages),
+          t.language,
+          t.spec ? JSON.stringify(t.spec) : null,
+          t.licence,
+          t.size,
+          this.now(),
+        ).lastInsertRowid,
     );
-    if (this.list('ja').length === 1) this.setDefault(id);
-    return this.get(id)!;
+  }
+
+  setTestJob(id: number, jobId: number): void {
+    this.db.prepare('UPDATE tts_model_tests SET job_id = ? WHERE id = ?').run(jobId, id);
+  }
+
+  dropTest(id: number): void {
+    this.db.prepare('DELETE FROM tts_model_tests WHERE id = ?').run(id);
+  }
+
+  /** The user has seen a failed test, or stopped one: it is gone from Settings. */
+  closeTest(id: number): void {
+    this.db
+      .prepare(
+        `UPDATE tts_model_tests SET closed = 1, state = 'failed' WHERE id = ? AND state <> 'done'`,
+      )
+      .run(id);
+  }
+
+  /** The models being tested, and the failed ones the user hasn't seen off. */
+  tests(): ModelTest[] {
+    this.settleTests();
+    return (
+      this.db
+        .prepare(`SELECT * FROM tts_model_tests WHERE closed = 0 AND state <> 'done' ORDER BY id`)
+        .all() as TestRow[]
+    ).map(toTest);
+  }
+
+  /** Tests whose job has ended: the model joins the list, or the reason is kept. */
+  private settleTests(): void {
+    const ended = this.db
+      .prepare(
+        `SELECT t.*, j.state AS job_state, j.error AS job_error FROM tts_model_tests t
+         LEFT JOIN worker_jobs j ON j.id = t.job_id
+         WHERE t.state = 'testing' AND t.job_id IS NOT NULL
+           AND (j.id IS NULL OR j.state NOT IN ('queued', 'running'))`,
+      )
+      .all() as (TestRow & { job_state: string | null; job_error: string | null })[];
+    for (const row of ended) {
+      this.db.transaction(() => {
+        if (row.job_state === 'done') this.join(toTest(row));
+        this.db
+          .prepare('UPDATE tts_model_tests SET state = ?, error = ?, closed = ? WHERE id = ?')
+          .run(
+            row.job_state === 'done' ? 'done' : 'failed',
+            row.job_state === 'done' ? null : (row.job_error ?? 'The test was stopped'),
+            row.job_state === 'cancelled' ? 1 : 0,
+            row.id,
+          );
+      })();
+    }
+  }
+
+  /** A tested model joins the list, or the one there gains the language. */
+  private join(t: ModelTest): void {
+    const union = (a: string[], b: string[]) => JSON.stringify([...new Set([...a, ...b])]);
+    const row = this.db
+      .prepare(
+        'SELECT * FROM tts_models WHERE source = ? ORDER BY removed_at IS NULL DESC, id DESC',
+      )
+      .get(t.source) as ModelRow | undefined;
+    const same = row && (row.removed_at === null || row.revision === t.revision) ? row : null;
+    let id: number;
+    if (same) {
+      id = same.id;
+      const had = toModel(same);
+      this.db
+        .prepare('UPDATE tts_models SET removed_at = NULL, languages = ?, tested = ? WHERE id = ?')
+        .run(union(had.languages, t.languages), union(had.tested, [t.language]), id);
+    } else {
+      id = Number(
+        this.db
+          .prepare(
+            `INSERT INTO tts_models (source, revision, label, added_at, engine, languages, tested,
+               spec, licence, size, supports_clip, supports_description)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            t.source,
+            t.revision,
+            t.label,
+            this.now(),
+            t.engine,
+            JSON.stringify(t.languages),
+            JSON.stringify([t.language]),
+            t.spec ? JSON.stringify(t.spec) : null,
+            t.licence,
+            t.size,
+            t.engine === 'audiocpp' ? 1 : null,
+            t.engine === 'audiocpp' ? 0 : null,
+          ).lastInsertRowid,
+      );
+    }
+    this.fillDefaults(id);
+  }
+
+  /** Makes a model the default of its languages that have none. */
+  private fillDefaults(id: number): void {
+    const model = this.get(id)!;
+    if (model.supportsClip === false) return;
+    const taken = new Set(
+      (
+        this.db.prepare('SELECT * FROM tts_models WHERE removed_at IS NULL').all() as ModelRow[]
+      ).flatMap((m) => toModel(m).defaultFor),
+    );
+    for (const l of model.languages) if (!taken.has(l)) this.setDefault(id, l);
   }
 
   remove(id: number): boolean {
@@ -225,7 +420,7 @@ export class TtsModelService {
         .prepare(`UPDATE tts_models SET removed_at = ?, default_for = '[]' WHERE id = ?`)
         .run(this.now(), id);
       for (const l of model.defaultFor) {
-        const next = this.list(l)[0];
+        const next = this.defaultModel(l);
         if (next) this.setDefault(next.id, l);
       }
     })();
@@ -235,12 +430,13 @@ export class TtsModelService {
   /** Makes it the default of a language it reads (none named: of every one). */
   setDefault(id: number, language?: string): boolean {
     const model = this.get(id);
-    if (!model || model.removedAt !== null) return false;
+    if (!model || model.removedAt !== null || model.supportsClip === false) return false;
     const taken = language ? [language] : model.languages;
     if (!taken.every((l) => model.languages.includes(l))) return false;
     const save = this.db.prepare('UPDATE tts_models SET default_for = ? WHERE id = ?');
     this.db.transaction(() => {
-      for (const m of this.list()) {
+      const present = this.db.prepare('SELECT * FROM tts_models WHERE removed_at IS NULL');
+      for (const m of (present.all() as ModelRow[]).map(toModel)) {
         const others = m.defaultFor.filter((l) => !taken.includes(l));
         save.run(JSON.stringify(m.id === id ? [...others, ...taken] : others), m.id);
       }

@@ -15,7 +15,7 @@ import type Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import type { TtsConfig } from '../config';
-import { canDo } from '../audio/book-language';
+import { canDo, languageLabel } from '../audio/book-language';
 import { probeFile, runTool } from '../audio/tool-run';
 import { VoiceStore } from './voice-store';
 
@@ -172,10 +172,10 @@ export class VoiceService {
     return row ? toVoice(row) : null;
   }
 
-  private checkNameFree(userId: string, name: string): void {
+  private checkNameFree(userId: string, name: string, except = ''): void {
     const taken = this.db
-      .prepare('SELECT 1 FROM tts_voices WHERE user_id = ? AND lower(name) = lower(?)')
-      .get(userId, name);
+      .prepare('SELECT 1 FROM tts_voices WHERE user_id = ? AND lower(name) = lower(?) AND id <> ?')
+      .get(userId, name, except);
     if (taken)
       throw new VoiceRequestError(409, 'name_taken', 'A voice with this name exists already');
   }
@@ -331,12 +331,19 @@ export class VoiceService {
   async addDesign(
     userId: string,
     sample: string,
-    input: { name: string; description: string; modelSource: string; seed: number },
+    input: {
+      name: string;
+      description: string;
+      modelSource: string;
+      seed: number;
+      language: string;
+      words: string | null;
+    },
   ): Promise<Voice> {
     const name = parseVoiceName(input.name);
     this.checkNameFree(userId, name);
     const { wav, seconds } = await this.convert(sample);
-    return this.insert(
+    const voice = await this.insert(
       userId,
       {
         name,
@@ -345,11 +352,63 @@ export class VoiceService {
         modelSource: input.modelSource,
         seed: input.seed,
         consentAt: null,
-        language: 'ja',
+        language: input.language,
       },
       wav,
       seconds,
     );
+    return input.language !== 'ja' && input.words
+      ? this.setWords(userId, voice.id, input.words)!
+      : voice;
+  }
+
+  /**
+   * Edits a voice: its name, its language and its clip's words, all or none. A new language
+   * without new words has them written down again (the PC listened for another language).
+   * A default voice keeps its language: another default is chosen first.
+   */
+  edit(
+    userId: string,
+    id: string,
+    input: { name?: unknown; language?: unknown; words?: unknown },
+  ): Voice | null {
+    const voice = this.get(userId, id);
+    if (!voice) return null;
+    const name = input.name === undefined ? voice.name : parseVoiceName(input.name);
+    const language =
+      input.language === undefined ? voice.language : parseVoiceLanguage(input.language);
+    if (name !== voice.name) this.checkNameFree(userId, name, id);
+    const moved = language !== voice.language;
+    if (moved && this.isDefault(userId, id, voice.language)) {
+      const was = languageLabel(voice.language);
+      throw new VoiceRequestError(
+        409,
+        'default_voice',
+        `"${voice.name}" is a default voice for ${was}: choose another one under Default voice per language first`,
+      );
+    }
+    return this.db.transaction(() => {
+      this.db
+        .prepare('UPDATE tts_voices SET name = ?, language = ? WHERE id = ?')
+        .run(name, language, id);
+      if (input.words !== undefined) return this.setWords(userId, id, input.words);
+      if (moved)
+        this.db
+          .prepare(
+            'UPDATE tts_voices SET words = NULL, words_error = NULL, words_wanted = ? WHERE id = ?',
+          )
+          .run(language === 'ja' ? 0 : 1, id);
+      return this.get(userId, id);
+    })();
+  }
+
+  private isDefault(userId: string, id: string, language: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM tts_voice_choices WHERE user_id = ? AND book_id IS NULL AND language = ?
+           AND ? IN (voice_id, dialogue_voice_id)`,
+      )
+      .get(userId, language, id);
   }
 
   /** Corrects a clip's words, or (null) asks the PC to write them down again. */

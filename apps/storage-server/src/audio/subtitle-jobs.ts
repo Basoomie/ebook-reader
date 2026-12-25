@@ -50,6 +50,7 @@ import {
   audioLanguage,
   LANGUAGE_WORKER_VERSION,
   VOICE_LANGUAGE_WORKER_VERSION,
+  VOICE_MODELS_WORKER_VERSION,
   languageLabel,
   whyNot,
 } from './book-language';
@@ -587,12 +588,14 @@ export class SubtitleJobService {
    * Why the PC can't run a voice program now ('audiocpp': other languages' voices, 1.8.0; none:
    * Irodori's), or null. A PC never seen, or one that doesn't say (before 1.8.0): Irodori only.
    */
-  voiceWait(engine: 'audiocpp' | undefined, language = 'ja'): string | null {
+  voiceWait(engine: 'audiocpp' | undefined, language = 'ja', newer = false): string | null {
     const raw = this.db
       .prepare('SELECT voice_engines FROM worker_status WHERE id = 1')
       .pluck()
       .get();
     const has = typeof raw === 'string' ? (JSON.parse(raw) as string[]) : ['irodori'];
+    if (newer && !versionAtLeast(this.workerVersion(), VOICE_MODELS_WORKER_VERSION))
+      return `Waiting for the program on the PC to be updated: this needs version ${VOICE_MODELS_WORKER_VERSION}`;
     if (has.includes(engine ?? 'irodori')) return null;
     if (!engine) return 'Waiting for the TTS program on the PC (build-tts)';
     const name = languageLabel(language);

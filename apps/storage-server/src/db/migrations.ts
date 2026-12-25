@@ -2368,6 +2368,61 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 51,
+    name: 'voice models of any language',
+    // Voices and models in Settings (the user, 2026-12-25; design audiobook-languages.md 7c).
+    // tts_models: summary: a few words for its line in Settings; spec: how the PC's program runs a
+    //   model it doesn't know itself (JSON: family, file, language); licence and size (bytes) as
+    //   shown before adding; tested: the languages the PC has read with it (JSON).
+    // The described English voices' model, and the other languages Qwen3 reads. Japanese is left
+    //   out of an 'audiocpp' model's languages: Japanese books are read by Irodori only.
+    // tts_model_tests: a model being added. The PC reads one sentence with it (job_id); it joins
+    //   the list only when that worked. closed: the user has seen a failed one off.
+    sql: `
+      ALTER TABLE tts_models ADD COLUMN summary TEXT;
+      ALTER TABLE tts_models ADD COLUMN spec TEXT CHECK (spec IS NULL OR json_valid(spec));
+      ALTER TABLE tts_models ADD COLUMN licence TEXT;
+      ALTER TABLE tts_models ADD COLUMN size INTEGER;
+      ALTER TABLE tts_models ADD COLUMN tested TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tested));
+      UPDATE tts_models SET tested = languages WHERE added_at = 0;
+      UPDATE tts_models SET summary = 'Recommended', licence = 'MIT' WHERE source = 'Aratako/Irodori-TTS-v4.1-Small';
+      UPDATE tts_models SET summary = 'Fastest', licence = 'MIT' WHERE source = 'Aratako/Irodori-TTS-v4.1-Small-MF';
+      UPDATE tts_models SET summary = 'Older', licence = 'MIT' WHERE source = 'Aratako/Irodori-TTS-500M-v3';
+      UPDATE tts_models SET summary = 'Very slow', licence = 'Gemma Terms of Use'
+        WHERE source = 'Aratako/Irodori-TTS-v4-Large-Quantized/float8-weight-only';
+      UPDATE tts_models SET summary = 'Recommended', licence = 'Apache-2.0', size = 2695186240,
+          languages = '["en","zh","ko","de","fr","ru","pt","es","it"]'
+        WHERE source = 'audio-cpp/audio.cpp-gguf/Qwen3-TTS-12Hz-1.7B-Base-GGUF';
+      UPDATE tts_models SET default_for = '["en","zh","ko","de","fr","ru","pt","es","it"]'
+        WHERE source = 'audio-cpp/audio.cpp-gguf/Qwen3-TTS-12Hz-1.7B-Base-GGUF' AND default_for = '["en"]';
+      UPDATE tts_models SET summary = 'Fastest, more mistakes', licence = 'CC-BY-NC', size = 1350296096
+        WHERE source = 'audio-cpp/audio.cpp-gguf/OmniVoice-GGUF';
+      UPDATE tts_models SET summary = 'Slowest', size = 5095359136,
+          licence = 'Boson Higgs TTS 3 Research and Non-Commercial License'
+        WHERE source = 'audio-cpp/audio.cpp-gguf/Higgs-Audio-v3-TTS-4B-GGUF';
+      INSERT INTO tts_models (source, revision, label, summary, note, supports_description, supports_clip, added_at, engine, languages, default_for, tested, licence, size) VALUES
+        ('audio-cpp/audio.cpp-gguf/Qwen3-TTS-12Hz-1.7B-VoiceDesign-GGUF', '11e3c47bb075d56ca5ecce2a71efd10a912188a9', 'Qwen3 VoiceDesign', 'Only for describing a voice', 'Makes the sample of a described voice. Books are then read with that voice by the other models. Free to use for anything.', 1, 0, 0, 'audiocpp', '["en","zh","ko","de","fr","ru","pt","es","it"]', '[]', '["en"]', 'Apache-2.0', 2817000064);
+
+      CREATE TABLE tts_model_tests (
+        id          INTEGER PRIMARY KEY,
+        source      TEXT NOT NULL,
+        revision    TEXT NOT NULL,
+        label       TEXT NOT NULL,
+        engine      TEXT NOT NULL CHECK (engine IN ('irodori', 'audiocpp')),
+        languages   TEXT NOT NULL CHECK (json_valid(languages)),
+        language    TEXT NOT NULL,
+        spec        TEXT CHECK (spec IS NULL OR json_valid(spec)),
+        licence     TEXT,
+        size        INTEGER,
+        job_id      INTEGER,
+        state       TEXT NOT NULL CHECK (state IN ('testing', 'failed', 'done')),
+        error       TEXT,
+        created_at  INTEGER NOT NULL,
+        closed      INTEGER NOT NULL DEFAULT 0
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

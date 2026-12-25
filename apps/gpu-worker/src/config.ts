@@ -27,7 +27,7 @@ export const TTS_IMAGE = 'ttsu-irodori:3';
  * built on this PC from apps/gpu-worker/voices (main.js build-voices). Bump the tag whenever that
  * folder changes.
  */
-export const VOICES_IMAGE = 'ttsu-voices:1';
+export const VOICES_IMAGE = 'ttsu-voices:2';
 
 /**
  * Season 2 Phase 12 session 5: the speaker model's runtime, llama.cpp's server with CUDA,

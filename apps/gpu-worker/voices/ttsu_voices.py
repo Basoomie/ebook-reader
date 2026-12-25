@@ -36,6 +36,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 from pathlib import Path
@@ -55,7 +56,24 @@ MODELS = {
         "omnivoice", "clon", "omnivoice-q8_0.gguf", True, None),
     "audio-cpp/audio.cpp-gguf/Higgs-Audio-v3-TTS-4B-GGUF": (
         "higgs_audio_tts", "clon", "higgs-audio-v3-tts-4b-q8_0.gguf", False, 25.0),
+    "audio-cpp/audio.cpp-gguf/Qwen3-TTS-12Hz-1.7B-VoiceDesign-GGUF": (
+        "qwen3_tts", "tts", "qwen3-tts-12hz-1.7b-voicedesign-q8_0.gguf", True, 12.5),
 }
+# Those that make a voice from a description; they can't copy a clip.
+DESIGNERS = {"audio-cpp/audio.cpp-gguf/Qwen3-TTS-12Hz-1.7B-VoiceDesign-GGUF"}
+
+
+def spec_of(model: dict) -> tuple:
+    """How to run a model: this program's own list, or what the server says of one the user added
+    (`spec`: family, file, whether it takes a language)."""
+    known = MODELS.get(model["source"])
+    if known:
+        return known
+    spec = model.get("spec") or {}
+    family, name = str(spec.get("family") or ""), str(spec.get("file") or "")
+    if not re.fullmatch(r"[a-z0-9_]+", family) or not re.fullmatch(r"[\w. ()+-]+\.gguf", name):
+        raise ValueError(f"This program doesn't know the model {model['source']}")
+    return (family, "clon", name, spec.get("language") is True, None)
 
 # A sentence whose sound can't be right is read again with the next seed. In 3,311 sentences read
 # by these models none took longer than 3 s + letters / 8, and none was faster than 20 letters a
@@ -108,18 +126,15 @@ def _expected(url: str) -> tuple[int | None, str | None]:
     return (int(size) if size else None, etag if re.fullmatch(r"[0-9a-f]{64}", etag) else None)
 
 
-def ensure_model(source: str, revision: str, models_dir: str) -> Path:
+def ensure_model(source: str, revision: str, name: str, models_dir: str) -> Path:
     """The model's file, downloaded on first use and checked against the hub's SHA-256."""
-    if source not in MODELS:
-        raise ValueError(f"This program doesn't know the model {source}")
-    name = MODELS[source][2]
     folder = model_dir(models_dir, source, revision)
     target = folder / name
     if target.is_file():
         return target
     folder.mkdir(parents=True, exist_ok=True)
     parts = source.split("/")
-    url = f"{HUB}/{'/'.join(parts[:2])}/resolve/{revision}/{'/'.join(parts[2:] + [name])}"
+    url = f"{HUB}/{'/'.join(parts[:2])}/resolve/{revision}/{urllib.parse.quote('/'.join(parts[2:] + [name]))}"
     size, sha = _expected(url)
     tmp = folder / f".{name}.part"
     digest = hashlib.sha256()
@@ -175,6 +190,7 @@ class Voices:
         self.takes_language = False
         self.steps: float | None = None
         self.language = "en"
+        self.designer = False
 
     def stop(self) -> None:
         child, self.child, self.key = self.child, None, None
@@ -187,15 +203,18 @@ class Voices:
             child.kill()
             child.wait()
 
-    def load(self, source: str, revision: str, models_dir: str) -> dict:
+    def load(self, model: dict, models_dir: str) -> dict:
         self.stop()
+        source, revision = model["source"], model["revision"]
+        family, task, name, takes_language, steps = spec_of(model)
         log("stage downloading")
         t0 = time.monotonic()
-        file = ensure_model(source, revision, models_dir)
+        file = ensure_model(source, revision, name, models_dir)
         t1 = time.monotonic()
         log("stage loading")
         file = fast_copy(file, models_dir)
-        family, task, _, self.takes_language, self.steps = MODELS[source]
+        self.takes_language, self.steps = takes_language, steps
+        self.designer = source in DESIGNERS
         config = {
             "host": "127.0.0.1", "port": PORT, "backend": "cuda", "lazy_load": False,
             "max_loaded_models": 1, "ui": False,
@@ -224,13 +243,14 @@ class Voices:
                 log("stage loading")
             time.sleep(0.25)
         self.key = (source, revision)
-        return {"description": False, "clip": True, "downloadSeconds": round(t1 - t0, 2),
+        return {"description": self.designer, "clip": not self.designer, "downloadSeconds": round(t1 - t0, 2),
                 "loadSeconds": round(time.monotonic() - t1, 2)}
 
-    def say(self, text: str, clip: str, words: str, seed: int) -> tuple[array.array, int]:
+    def say(self, text: str, clip: str | None, words: str | None, seed: int,
+            caption: str | None = None) -> tuple[array.array, int]:
         """One sentence: its samples (16-bit, one channel) and their rate."""
         for n in range(TRIES):
-            got = self.ask(text, clip, words, seed + n)
+            got = self.ask(text, clip, words, seed + n, caption)
             if got is not None:
                 seconds = len(got[0]) / got[1]
                 if shortest_seconds(text) <= seconds < longest_seconds(text) - 0.2:
@@ -238,14 +258,20 @@ class Voices:
             print(f"length wrong, try {n + 1}: {'no end' if got is None else round(seconds, 1)} "
                   f"for {len(text)} letters", file=sys.stderr, flush=True)
         raise RuntimeError(
-            f"The voice could not read “{text[:60]}{'…' if len(text) > 60 else ''}” in {TRIES} "
+            "This description gave no usable voice: try again, or describe it differently"
+            if caption else f"The voice could not read “{text[:60]}{'…' if len(text) > 60 else ''}” in {TRIES} "
             "tries. Check that its words (Settings > Audiobooks > Voices) are everything said in "
             "its clip")
 
-    def ask(self, text: str, clip: str, words: str, seed: int) -> tuple[array.array, int] | None:
+    def ask(self, text: str, clip: str | None, words: str | None, seed: int,
+            caption: str | None = None) -> tuple[array.array, int] | None:
         """One try; None: the model reached the longest length without an end."""
-        body = {"model": "voice", "input": text, "seed": seed,
-                "voice_ref": {"type": "path", "path": clip}, "reference_text": words}
+        body = {"model": "voice", "input": text, "seed": seed}
+        if caption:
+            body["instruct"] = caption
+        else:
+            body["voice_ref"] = {"type": "path", "path": clip}
+            body["reference_text"] = words
         if self.takes_language:
             body["language"] = self.language
         if self.steps:
@@ -301,11 +327,15 @@ def sentence_units(sentences, *, clip, words, seed: int, voices: dict | None):
 
 
 def read_sentences(model, sentences, *, clip, words, seed, pauses, last_gap_ms, voices=None,
-                   on_progress=None):
+                   on_progress=None, caption=None):
     """One chapter (or read-aloud batch): (samples, rate, cues [[startMs, endMs]] and the words
     said, one per sentence), joined with the same pauses as the Japanese program."""
     units = sentence_units(sentences, clip=clip, words=words, seed=seed, voices=voices)
-    for _, _, c, w, _ in units:
+    if caption and not model.designer:
+        raise ValueError("This model can't make a voice from a description")
+    if not caption and model.designer:
+        raise ValueError("This model only makes voices from a description")
+    for _, _, c, w, _ in units if not caption else ():
         if not c:
             raise ValueError("Choose a voice: this model can only copy one")
         if not (w or "").strip():
@@ -317,7 +347,7 @@ def read_sentences(model, sentences, *, clip, words, seed, pauses, last_gap_ms, 
     sounds, done = {}, 0
     for k, (_, text, c, w, sd) in sorted(enumerate(units), key=lambda x: order.index(x[1][2])):
         if text:
-            sounds[k] = model.say(text, c, w, sd)
+            sounds[k] = model.say(text, c, w, sd, caption)
         done += 1
         if on_progress:
             on_progress(done, len(units))
@@ -384,13 +414,10 @@ def cmd_run(job_path: str) -> int:
     job = json.loads(Path(job_path).read_text(encoding="utf-8"))
     out = Path(job["out"])
     out.mkdir(parents=True, exist_ok=True)
-    if job.get("caption"):
-        log("error This model can't make a voice from a description")
-        return 3
     model = Voices()
     model.language = job.get("language") or "en"
     try:
-        caps = model.load(job["model"]["source"], job["model"]["revision"], job["modelsDir"])
+        caps = model.load(job["model"], job["modelsDir"])
         log("model " + json.dumps(caps))
         log("stage generating")
         chapters = job["chapters"]
@@ -405,7 +432,8 @@ def cmd_run(job_path: str) -> int:
             result = read_sentences(
                 model, chapter["sentences"], clip=job.get("voice"), words=job.get("words"),
                 seed=int(job.get("seed", 1234)), pauses=pauses, voices=job.get("voices"),
-                last_gap_ms=pauses.get("chapterMs", 0), on_progress=progress)
+                last_gap_ms=pauses.get("chapterMs", 0), on_progress=progress,
+                caption=job.get("caption"))
             ms = write_part(out, f"part-{int(chapter['index']):04d}", *result)
             log("chapter-done " + json.dumps({"index": chapter["index"], "durationMs": ms}))
     finally:
@@ -435,7 +463,7 @@ def cmd_serve() -> int:
                     log("loaded " + json.dumps({"already": True}))
                     continue
                 try:
-                    log("loaded " + json.dumps(model.load(*key, req["modelsDir"])))
+                    log("loaded " + json.dumps(model.load(req["model"], req["modelsDir"])))
                 except Exception as exc:  # noqa: BLE001 - the worker shows the reason
                     model.stop()
                     log("load-error " + json.dumps({"error": reason(exc)}))
@@ -451,6 +479,7 @@ def cmd_serve() -> int:
                         model, req["sentences"], clip=req.get("voice"), words=req.get("words"),
                         seed=int(req.get("seed", 1234)), pauses=req.get("pauses", {}),
                         voices=req.get("voices"), last_gap_ms=int(req.get("lastGapMs", 0)),
+                        caption=req.get("caption"),
                         on_progress=lambda d, t: log(
                             "progress " + json.dumps({"id": rid, "done": d, "total": t})))
                     ms = write_part(out, req["name"], *result)

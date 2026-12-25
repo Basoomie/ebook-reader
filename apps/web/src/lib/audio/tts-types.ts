@@ -53,6 +53,10 @@ export interface VoiceMapV2 {
   fixes?: FixSummary;
   /** Session 5: the character voices the job reads with (keys 'character:<no>'). */
   speakers?: { characters: number; quotes: number; narrator: boolean };
+  /** The language read; absent: Japanese. */
+  language?: string;
+  /** A model being tried before it is added. */
+  test?: number;
 }
 
 /** The voice map, v1: one narrator (jobs made before session 4). */
@@ -116,7 +120,49 @@ export interface TtsModel {
   /** The languages it reads, and those it is chosen first for (absent: an older server, Japanese). */
   languages?: string[];
   defaultFor?: string[];
+  /** The languages the PC has read with it; the others are its makers' word. */
+  tested?: string[];
+  /** A few words for its line ("Fastest"). */
+  summary?: string | null;
+  licence?: string | null;
+  /** The download, in bytes. */
+  size?: number | null;
   addedAt: number;
+}
+
+/** A model being added: it joins the list once the PC has read a sentence with it. */
+export interface TtsModelTest {
+  id: number;
+  source: string;
+  label: string;
+  language: string;
+  size: number | null;
+  failed: boolean;
+  error: string | null;
+  job: AudiobookJob | null;
+}
+
+export interface TtsModelOffer {
+  source: string;
+  label: string;
+  /** null: its makers don't say. */
+  languages: string[] | null;
+  licence: string | null;
+  size: number | null;
+  /** In the list already: nothing to download. */
+  present?: boolean;
+}
+
+export interface TtsModelOffers {
+  languages: { code: string; name: string }[];
+  offers: TtsModelOffer[];
+}
+
+export interface TtsModelList {
+  available: boolean;
+  models: TtsModel[];
+  /** Absent: an older server. */
+  tests?: TtsModelTest[];
 }
 
 export interface VoicePreset {

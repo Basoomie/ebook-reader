@@ -60,7 +60,10 @@
 
   // One list of the books (linked, and marked "No audiobook"), searched, filtered and
   // sorted in pages: the server sends them problems first, then by title.
-  let bookFilter = 'linked';
+  let bookFilter = '';
+  // Opens on the problems (the user, 2026-12-25), on all of them when there are none.
+  $: if (!bookFilter && links.length)
+    bookFilter = links.some(bookFilters[1].test) ? 'problems' : 'linked';
   $: linked = links.filter((l) => l.state === 'linked');
   $: none = links.filter((l) => l.state === 'none');
   $: listed = [...linked, ...none];

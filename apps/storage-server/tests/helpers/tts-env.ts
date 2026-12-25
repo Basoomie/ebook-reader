@@ -162,11 +162,7 @@ export async function ttsEnv(
   const t = await jobEnv(track, { leaseSeconds: opts.leaseSeconds ?? 60 });
   let clock = Date.now();
   const cacheDir = makeTempDir('wp17-cache');
-  const models = new TtsModelService(
-    t.e.db,
-    async () => 'f'.repeat(40),
-    () => clock,
-  );
+  const models = new TtsModelService(t.e.db, () => clock);
   const voices = new VoiceService({
     db: t.e.db,
     store: new VoiceStore(t.e.config.dataRoot),
