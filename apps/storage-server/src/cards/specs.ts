@@ -259,12 +259,12 @@ export interface ReadPartEvidence extends ReadAgainEvidence {
 
 export const READ_PART_SPEC: AiStageSpec<ReadPartEvidence, ModelRole> = {
   stage: 'cards.read-part',
-  promptVersion: `c1.6.${EFFORT}`,
+  promptVersion: `c1.7.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `${READ_AGAIN_SPEC.system}
 - This time you look at one PART of the chapter only. Go through that part sentence by sentence, from its first to its last. The whole chapter is given so that you know who and what the part speaks of, and whether the book takes back later what the part says; the list covers the whole chapter. Every quote comes from the part.
 - What the book tells as what was taught, believed, assumed or claimed, and what it goes on to correct, is stated as that ("he had been taught that …", "it was held that …"), never as what the book holds.
-- Easy to miss, so look for each: what the part says is not the case ("the fault is not in the muscle itself"); the aim or target of a step ("at least half of …", "until the lungs are empty"); and the caveat that limits a point the list already states ("… helps little unless …").`,
+- Easy to miss, so look for each: what the part says is not the case ("the crack does not come from the frost"); the aim or target of a step ("at least half of …", "until the dough has doubled"); and the caveat that limits a point the list already states ("… helps little unless …").`,
   userText: (e) =>
     `${READ_AGAIN_SPEC.userText(e)}\n\nTHE PART TO LOOK AT NOW (part ${e.part.n} of ${e.part.of} of chapter ${e.chapter.index}):\n\n${e.part.text}`,
   schema: READ_CHAPTER_SPEC.schema,
@@ -905,11 +905,11 @@ export interface CoverAnswer {
 
 export const COVER_SPEC: AiStageSpec<CoverEvidence, ModelRole> = {
   stage: 'cards.cover',
-  promptVersion: `c1.6.${EFFORT}`,
+  promptVersion: `c1.7.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `Statements from a non-fiction book were turned into flashcards. For each statement you get its cards (question → answer), numbered. Find what the statement says that no card asks, as far as it matters: a learner who knows every card should know what the statement teaches.
 For each statement fill in, in this order:
-- parts: the separate things the statement teaches. A part is: a result or figure; a reason or cause; what the statement denies or rules out ("not genetics, diet or exercise", "not just the inhale"); a caution, limit or condition ("but that doesn't mean it is good for us", "he warns it is only a theory"); a step or piece of advice; where or when, if that is the point. A list ("such as A, B and C", "A, B and C") is ONE part, all its items together. These are no parts: who said it; the name, place, job, year or number that only says who or what the statement is about; an example that only illustrates ("such as …") a point a card already asks; a describing word; anything the cards' questions already contain. For each part: says (the part, in the statement's words) and card (the number of the card whose answer gives it or whose question contains it; 0 when no card does).
+- parts: the separate things the statement teaches. A part is: a result or figure; a reason or cause; what the statement denies or rules out ("not the soil, the seed or the weather", "not just the price"); a caution, limit or condition ("but that doesn't mean it is good for us", "he warns it is only a theory"); a step or piece of advice; where or when, if that is the point. A list ("such as A, B and C", "A, B and C") is ONE part, all its items together. These are no parts: who said it; the name, place, job, year or number that only says who or what the statement is about; an example that only illustrates ("such as …") a point a card already asks; a describing word; anything the cards' questions already contain. For each part: says (the part, in the statement's words) and card (the number of the card whose answer gives it or whose question contains it; 0 when no card does).
 - missing: the parts with card 0, each as one full sentence that reads on its own (it names what it is about) and says only what the statement says; a list stays one sentence with all its items. An empty list when every part is asked: for most statements that is the right answer.
 Give every id you got exactly once, as it is written.`,
   userText: (e) =>
@@ -1934,11 +1934,11 @@ export interface FoundTerm {
 
 export const TERMS_SPEC: AiStageSpec<TermsEvidence, ModelRole> = {
   stage: 'cards.terms',
-  promptVersion: `t3.0.${EFFORT}`,
+  promptVersion: `t3.1.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You get flashcards made from a non-fiction book. List the words and phrases on them that are niche or uncommon, so that each can be explained on the card. An explanation of a word the reader knows is clutter; a word they don't know and find no explanation for makes the card useless. Go card by card, through question, answer, context and action, and list every word and phrase that belongs to a field (medicine, biology, law, a trade …) or that some readers couldn't explain, also when you think most could: the program explains those below a limit, so a missing one is a loss and one too many costs nothing. Not people's names, and not a term whose meaning the same card's answer, context or action already gives. Words of one family (a profession and its field) are one term, in the form the cards use most.
 - term: as the card writes it, in its base form (singular, lower case unless it is a name).
-- could_say: how many of 100 adult native speakers who read general non-fiction could say what it is, not only that they have heard it? Keep to this scale: vaccine 98, cholesterol 90, kidney stone 85, osteoporosis 65, cortisol 35, mitochondria 35, sarcopenia 2. A phrase that only puts everyday words together (a blocked drain, a sore throat) is as well known as its words. A phrase with a set limit or meaning (a second-degree burn, moderate drinking, resting metabolic rate) is judged whole: could they say what counts as one? The reader's remarks change no number: they only set asked.
+- could_say: how many of 100 adult native speakers who read general non-fiction could say what it is, not only that they have heard it? Keep to this scale: mortgage 95, inflation (prices) 90, photosynthesis 75, plate tectonics 65, isotope 30, escrow 30, moraine 5. A phrase that only puts everyday words together (a blocked drain, a sore throat) is as well known as its words. A phrase with a set limit or meaning (a second-degree burn, a prime interest rate) is judged whole: could they say what counts as one? The reader's remarks change no number: they only set asked.
 - asked: true when THE READER'S REMARKS ask for the meaning of this very term, or say they don't know it; else false.
 - titles: one to three titles of English Wikipedia articles that would say what it means, best first, exactly as the article is most likely titled. For a stage or kind of something, also the article on the thing itself.
 - cards: the ids of every card that uses it.
