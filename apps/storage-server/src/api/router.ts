@@ -78,6 +78,7 @@ import type { BookmeterSync } from '../bookmeter/service';
 import { createHardcoverRouter } from '../hardcover/routes';
 import { createReadinessRouter } from '../readiness/routes';
 import { createDiscordStatusRouter, createDiscordWorkerRouter } from '../discord-status/routes';
+import { DiscordCovers } from '../discord-status/covers';
 import { DiscordStatus } from '../discord-status/service';
 import type { HardcoverSync } from '../hardcover/service';
 import type { AiCore } from '../ai/core';
@@ -281,7 +282,10 @@ export function createApiRouter({
     // The GPU worker (WP16): its own token, only /worker/*, only its job's files.
     // WP17's worker routes first (the WP16 router answers 404 for any other /worker path).
     // The Discord status (2026-12-24): the PC worker's side of it.
-    const discordStatus = new DiscordStatus(db);
+    const discordCovers = cleanup.service
+      ? new DiscordCovers(db, cleanup.service.storeCovers)
+      : null;
+    const discordStatus = new DiscordStatus(db, Date.now, () => discordCovers);
     router.use(createDiscordWorkerRouter(db, discordStatus));
     router.use(createTtsWorkerRouter(db, audio));
     router.use(createReadAloudWorkerRouter(db, audio));

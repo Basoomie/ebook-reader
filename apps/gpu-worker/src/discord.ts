@@ -27,6 +27,8 @@ export class RefusedError extends Error {}
 export interface DiscordActivityInput {
   details: string;
   state?: string;
+  /** A picture's public address (Discord makes its own copy); none: the application's icon. */
+  cover?: string;
   /** By this PC's clock, in whole seconds: the unit Discord documents. */
   startSeconds: number;
 }
@@ -92,6 +94,7 @@ export class DiscordConnection {
             details: activity.details,
             ...(activity.state ? { state: activity.state } : {}),
             timestamps: { start: activity.startSeconds },
+            ...(activity.cover ? { assets: { large_image: activity.cover } } : {}),
             // The short line (member list) shows the title, not the app's name.
             status_display_type: 2,
           },
@@ -201,6 +204,7 @@ export class DiscordPresence {
           // Discord closed or just gone: the same status is asked for and tried again.
           known: retrying || lost ? null : known,
           state: this.state,
+          covers: true,
           wait: retrying || lost ? 0 : (this.d.waitSeconds ?? WAIT_SECONDS),
         });
         if (this.stopping) break;
@@ -259,11 +263,16 @@ export class DiscordPresence {
       ) {
         this.clock = { details: a.activity.details, startSeconds: Math.floor(start / 1000) };
       }
-      await this.connection.set({
-        details: a.activity.details,
-        state: a.activity.state,
-        startSeconds: this.clock!.startSeconds,
-      });
+      const { details, state, cover } = a.activity;
+      const status = { details, state, startSeconds: this.clock!.startSeconds };
+      try {
+        await this.connection.set({ ...status, cover });
+      } catch (err) {
+        // Never lose the status over its picture.
+        if (!cover || !(err instanceof RefusedError)) throw err;
+        this.d.log.info(`Discord status: shown without the cover: ${err.message}`);
+        await this.connection.set(status);
+      }
       this.state = 'shown';
       this.lastProblem = '';
     } catch (err) {

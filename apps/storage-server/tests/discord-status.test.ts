@@ -110,6 +110,45 @@ describe('what shows', () => {
     expect(await titles('always', { hidden: true })).toContain('夢');
   });
 
+  it('shows a cover once it is found, and never the cover of a hidden title', async () => {
+    const { db, user } = database();
+    const set = (over: object) =>
+      writeDiscordStatusSettings(db, {
+        ...DEFAULT_DISCORD_STATUS_SETTINGS,
+        enabled: true,
+        applicationId: ID,
+        ownerId: user,
+        showCover: true,
+        ...over,
+      });
+    set({});
+    let found: string | null = null;
+    let tell = () => {};
+    const covers = {
+      get: (_id: string, wake: () => void) => {
+        tell = wake;
+        return found;
+      },
+    };
+    const status = new DiscordStatus(db, Date.now, () => covers);
+    status.report('d1', user, reading());
+    const first = await status.next(null, 'idle', 0);
+    expect(first.activity).not.toHaveProperty('cover');
+    const held = status.next(first.rev, 'shown', 60);
+    found = 'https://m.media-amazon.com/images/I/1.jpg';
+    tell();
+    expect((await held).activity?.cover).toBe(found);
+
+    const cover = async () => (await status.next(null, 'shown', 0)).activity?.cover;
+    status.report('d1', user, reading({ hidden: true }));
+    expect(await cover()).toBeUndefined();
+    status.report('d1', user, reading());
+    set({ title: 'never' });
+    expect(await cover()).toBeUndefined();
+    set({ showCover: false });
+    expect(await cover()).toBeUndefined();
+  });
+
   it('gives every title a line Discord takes', () => {
     expect(titleLine('雪')).toBe('「雪」');
     expect(titleLine('  ')).toBe('Reading');
@@ -238,6 +277,14 @@ describe('switching it on', () => {
     const discord = await fakeDiscord();
     cleanups.push(discord.close);
     startWorker(discord.pipe);
+    // Covers come from the library cleanup's saved answers; this server has no cleanup.
+    await until(
+      'the PC worker in touch',
+      async () => (await as('get', '/discord-status')).body.helper.covers,
+    );
+    const noCovers = await as('put', '/discord-status', { showCover: true });
+    expect(noCovers.status).toBe(409);
+    expect(noCovers.body.error.missing).toEqual([expect.stringContaining('library cleanup')]);
     // Every device hears of the switch with its next sync.
     await as('post', '/devices/register', {});
     expect((await as('get', '/sync')).body.discordStatus).toBe(false);
@@ -314,6 +361,35 @@ describe('the PC worker', () => {
     const restarted = await fakeDiscord('normal', gone.pipe);
     cleanups.push(restarted.close);
     await until('the status in Discord', () => restarted.now() !== null);
+  });
+
+  it('shows the cover, and keeps the status when Discord refuses the picture', async () => {
+    const cover = 'https://m.media-amazon.com/images/I/1.jpg';
+    for (const mode of ['normal', 'no pictures'] as const) {
+      const discord = await fakeDiscord(mode);
+      cleanups.push(discord.close);
+      const api = {
+        discordNext: async ({ known }: { known: string | null }) => {
+          // The server holds the question while nothing changes.
+          if (known) await new Promise((r) => setTimeout(r, 20));
+          return {
+            rev: 'r1',
+            applicationId: ID,
+            activity: { details: 'また、同じ夢を見ていた', cover, startedAt: 0 },
+            serverNow: Date.now(),
+            expireSeconds: 180,
+            check: null,
+          };
+        },
+        discordChecked: async () => {},
+      };
+      const presence = new DiscordPresence({ api, log: memoryLogger(), pipe: discord.pipe });
+      const done = presence.run();
+      await until('the status in Discord', () => discord.now() !== null);
+      expect(discord.now()?.assets).toEqual(mode === 'normal' ? { large_image: cover } : undefined);
+      presence.stop();
+      await done;
+    }
   });
 
   it('outlives a Discord that answers garbage', async () => {

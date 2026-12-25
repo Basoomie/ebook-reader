@@ -5,6 +5,7 @@
  */
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
+import type { CoverSource } from './covers';
 import {
   discordHelperEverSeen,
   noteDiscordHelperSeen,
@@ -40,6 +41,8 @@ export interface ReadingReport {
 export interface DiscordActivity {
   details: string;
   state?: string;
+  /** The cover's public address; left out, Discord shows the application's icon. */
+  cover?: string;
   /** By this server's clock (ms). */
   startedAt: number;
 }
@@ -102,13 +105,15 @@ export class DiscordStatus {
   private readonly boot = randomUUID().slice(0, 8);
   private revision = 0;
   private shown: { key: string; startedAt: number } = { key: '', startedAt: 0 };
-  private helper: { at: number; state: HelperState } | null = null;
+  private helper: { at: number; state: HelperState; covers: boolean } | null = null;
   private helperNoted = false;
   private check: { id: string; done: (r: { ok: boolean; message: string }) => void } | null = null;
 
   constructor(
     private readonly db: Database.Database,
     private readonly now: () => number = Date.now,
+    /** Finds the books' covers; null: the library cleanup, which knows them, isn't there. */
+    private readonly covers: () => CoverSource | null = () => null,
   ) {}
 
   settings(): DiscordStatusSettings {
@@ -128,6 +133,7 @@ export class DiscordStatus {
         online,
         everSeen: discordHelperEverSeen(this.db),
         state: online ? (this.helper?.state ?? null) : null,
+        covers: online && this.helper?.covers === true,
       },
     };
   }
@@ -142,6 +148,17 @@ export class DiscordStatus {
           ? 'The PC worker isn’t in touch: start it on the PC.'
           : 'The PC worker isn’t in touch, or is too old for this: update and start it on the PC.',
       );
+    return out;
+  }
+
+  /** What is missing before covers can be switched on (plain words). */
+  missingForCovers(): string[] {
+    const out: string[] = [];
+    if (!this.helperOnline()) out.push('The PC worker isn’t in touch: start it on the PC.');
+    else if (!this.helper?.covers)
+      out.push('The PC worker is too old to show covers: update it on the PC.');
+    if (!this.covers())
+      out.push('The library cleanup isn’t running on the server: it knows the stores’ covers.');
     return out;
   }
 
@@ -190,6 +207,7 @@ export class DiscordStatus {
     state: unknown,
     waitSeconds: number,
     closed: () => boolean = () => false,
+    covers = false,
   ): Promise<HelperAnswer> {
     const until = this.now() + waitSeconds * 1000;
     if (!this.helperNoted) {
@@ -200,6 +218,7 @@ export class DiscordStatus {
       this.helper = {
         at: this.now(),
         state: HELPER_STATES.includes(state as HelperState) ? (state as HelperState) : 'idle',
+        covers,
       };
       const { answer, changesAt } = this.current();
       const left = Math.min(until, changesAt) - this.now();
@@ -277,14 +296,23 @@ export class DiscordStatus {
     let activity: DiscordActivity | null = null;
     if (s.enabled && newest) {
       const state = figuresLine(newest, s);
+      const title = this.titleOf(newest, s);
+      // A hidden title hides the cover too: it would give the book away.
+      const cover = title !== null && s.showCover ? this.coverOf(newest.bookId!) : null;
       activity = {
-        details: this.titleOf(newest, s),
+        details: title ?? 'Reading',
         ...(state ? { state } : {}),
+        ...(cover ? { cover } : {}),
         startedAt: Math.round(newest.at - newest.seconds * 1000),
       };
     }
     const key = activity
-      ? JSON.stringify([s.applicationId, activity.details, activity.state ?? ''])
+      ? JSON.stringify([
+          s.applicationId,
+          activity.details,
+          activity.state ?? '',
+          activity.cover ?? '',
+        ])
       : '';
     // Discord's clock runs by itself; during a pause it isn't touched.
     const moved =
@@ -309,11 +337,22 @@ export class DiscordStatus {
     };
   }
 
-  private titleOf(r: Kept, s: DiscordStatusSettings): string {
-    if (s.title === 'never' || (s.title === 'unblurred' && r.hidden) || !r.bookId) return 'Reading';
+  /** What is known now; a cover still being looked for shows once it is found. */
+  private coverOf(bookId: string): string | null {
+    try {
+      return this.covers()?.get(bookId, () => this.wake()) ?? null;
+    } catch (err) {
+      console.error(`Discord status: no cover: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  /** The title's line, or null when it isn't to be shown. */
+  private titleOf(r: Kept, s: DiscordStatusSettings): string | null {
+    if (s.title === 'never' || (s.title === 'unblurred' && r.hidden) || !r.bookId) return null;
     const row = this.db.prepare('SELECT title FROM books WHERE id = ?').get(r.bookId) as
       | { title: string }
       | undefined;
-    return row ? titleLine(row.title) : 'Reading';
+    return row ? titleLine(row.title) : null;
   }
 }

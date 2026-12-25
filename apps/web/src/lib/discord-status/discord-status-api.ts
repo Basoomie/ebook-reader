@@ -14,6 +14,7 @@ export interface DiscordStatusSettings {
   enabled: boolean;
   applicationId: string;
   title: DiscordTitleMode;
+  showCover: boolean;
   showSpeed: boolean;
   speedAfterMinutes: number;
   hideAfterPauseMinutes: number;
