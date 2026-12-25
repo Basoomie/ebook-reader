@@ -745,7 +745,7 @@ describe('the reader’s audiobook hold', () => {
     await scan.stop();
   });
 
-  it('the PC gets no job and links can’t change while the switch holds', async () => {
+  it('the PC gets only jobs that leave the audiobook folders alone while the switch holds', async () => {
     const { env, setup } = await makeCleanupEnv();
     close = () => env.close();
     await setup();
@@ -764,16 +764,34 @@ describe('the reader’s audiobook hold', () => {
       config: DEFAULT_AUDIO.worker,
     });
     const user = listUsers(env.db)[0].id;
-    env.db
-      .prepare(
-        `INSERT INTO worker_jobs (user_id, book_id, kind, library_id, state, created_at, updated_at)
-         VALUES (?, 'b1', 'preview_audiobook', ?, 'queued', 0, 0)`,
-      )
-      .run(user, env.libraryId());
-    setHold(env.db, 'switch', 'test');
-    expect(jobs.claim(['preview_audiobook'])).toBeNull();
+    const claimed: string[] = [];
+    jobs.registerKind(['generate_audiobook', 'preview_audiobook'], {
+      claim: (job: { kind: string }) => {
+        claimed.push(job.kind);
+        return { wait: 'asked' };
+      },
+    } as never);
+    const put = env.db.prepare(
+      `INSERT INTO worker_jobs (user_id, book_id, kind, library_id, state, created_at, updated_at)
+       VALUES (?, 'b1', ?, ?, 'queued', 0, 0)`,
+    );
+    for (const kind of ['generate_audiobook', 'preview_audiobook'])
+      put.run(user, kind, env.libraryId());
+    expect(jobs.status(user).hold).toBeNull();
+    setHold(env.db, 'switch', 'test', 1000);
+    jobs.claim();
+    expect(claimed).toEqual(['preview_audiobook']);
+    expect(jobs.status(user).hold).toEqual({
+      since: 1000,
+      kinds: ['sync_subtitles', 'generate_audiobook'],
+    });
     expect(readerBusy(env.db)).toEqual([]);
     clearHold(env.db, 'switch');
+    jobs.claim();
+    expect(claimed).toContain('generate_audiobook');
+    // The folders wait for a running job that uses them, not for one that doesn't.
+    env.db.prepare(`UPDATE worker_jobs SET state = 'running' WHERE kind LIKE 'preview%'`).run();
+    expect(readerBusy(env.db)).toEqual([]);
     env.db.prepare(`UPDATE worker_jobs SET state = 'running'`).run();
     expect(readerBusy(env.db)).toEqual([expect.stringMatching(/1 job\(s\) running on the PC/)]);
   });

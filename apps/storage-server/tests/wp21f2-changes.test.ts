@@ -1420,6 +1420,16 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
     expect(t.reader.held('switch')).toBe(false);
   });
 
+  it('a book whose folder was taken out of the library is left alone: the run doesn’t stop on its move', async () => {
+    const t = await setup();
+    fs.rmSync(path.join(t.roots.library, '作者', 'シリーズ', 'Vol 3 - 本A'), { recursive: true });
+    const c = await drive(t, 'on', 1);
+    expect(c.error).toBeNull();
+    expect(c.phase).toBe('done');
+    expect(c.counts.moves).toBe(0);
+    expect(fs.existsSync(path.join(t.roots.library, '作者', '本A'))).toBe(false);
+  });
+
   it('undo: a run stopped half-way is put back exactly, the reader is released, the ledger stays', async () => {
     const t = await setup({ aMovesTo: '作者/シリーズ/Vol 3 - 本A' });
     const before = tree(t.roots.library);

@@ -6,7 +6,7 @@
  */
 import type Database from 'better-sqlite3';
 import path from 'path';
-import { clearHold, isHeld, setHold } from '../../audio/audio-hold';
+import { AUDIO_FOLDER_JOBS, clearHold, isHeld, setHold } from '../../audio/audio-hold';
 import type { AudioScanService } from '../../audio/scan-service';
 import { snapshotDir, writeVerifiedCopy } from '../../snapshot';
 import type { SwitchReader } from './stage6-switch';
@@ -18,7 +18,7 @@ const HOLD_REASON = {
 
 /**
  * What keeps the switch from starting: a merge or a PC job (subtitles queued with an
- * audiobook's path; any job running) or a write that hasn't finished.
+ * audiobook's path; a job on the audiobook folders running) or a write that hasn't finished.
  */
 export function readerBusy(db: Database.Database, folder = 'japanese'): string[] {
   const out: string[] = [];
@@ -41,7 +41,14 @@ export function readerBusy(db: Database.Database, folder = 'japanese'): string[]
     `SELECT COUNT(*) AS n FROM audio_merge_jobs WHERE state IN ('queued', 'running', 'saving')`,
   );
   if (merges) out.push(`${merges} merge(s) waiting or running: let them finish or cancel them`);
-  const running = n(`SELECT COUNT(*) AS n FROM worker_jobs WHERE state = 'running'`);
+  const running = (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM worker_jobs WHERE state = 'running'
+         AND kind IN (SELECT value FROM json_each(?))`,
+      )
+      .get(JSON.stringify(AUDIO_FOLDER_JOBS)) as { n: number }
+  ).n;
   if (running) out.push(`${running} job(s) running on the PC: let them finish or pause the PC`);
   const subtitles = n(
     `SELECT COUNT(*) AS n FROM worker_jobs WHERE state = 'queued' AND kind = 'sync_subtitles'`,

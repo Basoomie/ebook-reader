@@ -278,6 +278,15 @@ export function stage5AskKey(db: Database.Database, prof: MetaProfile = JAPANESE
 /** One step's outcome: done, more work now, or waiting (sleep before the next step). */
 export type Stage5Step = 'done' | 'more' | 'wait';
 
+/** The models' answers a library book was built from, and the design it was decided with. */
+interface BuiltAnswers {
+  primary: unknown;
+  secondary: unknown;
+  design: 'E' | 'F' | 'J';
+  /** F and J: the stronger pair's answers (null when nothing was left for it). */
+  upgrade?: { design: 'F' | 'J'; primary: unknown; secondary: unknown };
+}
+
 export class AudioStage5 {
   private labelsCache: {
     at: number;
@@ -733,10 +742,7 @@ export class AudioStage5 {
   }
 
   /** `builtAnswers` of the analysis being decided. */
-  private built: {
-    analysisId: string;
-    answers: Map<string, { primary: unknown; secondary: unknown }>;
-  } | null = null;
+  private built: { analysisId: string; answers: Map<string, BuiltAnswers> } | null = null;
 
   private unitKeys(p: AudioStage5Progress): string[] {
     return (
@@ -812,25 +818,35 @@ export class AudioStage5 {
    * answer was applied since) the new recording is asked about as any other.
    * New recording's key -> the answers.
    */
-  private builtAnswers(
-    p: AudioStage5Progress,
-  ): Map<string, { primary: unknown; secondary: unknown }> {
-    const out = new Map<string, { primary: unknown; secondary: unknown }>();
+  private builtAnswers(p: AudioStage5Progress): Map<string, BuiltAnswers> {
+    const out = new Map<string, BuiltAnswers>();
     const books = this.db
       .prepare(
-        `SELECT b.unit_key, b.decided, f.rel_path FROM audio_library_books b
+        `SELECT b.unit_key, b.decided, b.area, f.rel_path, f.ino, a.design FROM audio_library_books b
          JOIN audio_files f ON f.id = json_extract(b.files_json, '$[0].fileId')
+         LEFT JOIN audio_arrival_books a ON b.origin_ref = 'a:' || a.id
          WHERE b.library = ? AND b.unit_key IS NOT NULL
            AND b.unit_key NOT IN (SELECT unit_key FROM audio_meta_units WHERE analysis_id = ?)`,
       )
       .all(this.library.key, p.analysisId) as {
       unit_key: string;
       decided: Buffer | string | null;
+      area: string;
       rel_path: string;
+      ino: number;
+      design: 'E' | 'F' | 'J' | null;
     }[];
     if (!books.length) return out;
+    // The files in the library now (stage 1's walk of it): a book taken out speaks for nothing.
+    const there = new Set(
+      this.db
+        .prepare(
+          `SELECT ino FROM audio_files WHERE library = ? AND root = 'library' AND gone_at IS NULL`,
+        )
+        .pluck()
+        .all(this.library.key) as number[],
+    );
     const find = this.unitFinder(p);
-    const designs = itemDesigns(this.db, this.prof.stage);
     const answer = this.db.prepare(
       `SELECT answer_json FROM ai_requests
        WHERE stage = ? AND item_key = ? AND role = ? AND prompt_version = ? AND state = 'answered'
@@ -842,9 +858,12 @@ export class AudioStage5 {
       rules: this.prof.rules,
     };
     for (const b of books) {
+      if (there.size && b.area === 'main' && !there.has(b.ino)) continue;
       const u = find(b.rel_path);
-      if (!u?.record || (designs.get(u.unitKey) ?? 'E') !== 'E') continue;
-      const [primary, secondary] = (['primary', 'secondary'] as const).map((role) => {
+      if (!u?.record) continue;
+      const [primary, secondary, upPrimary, upSecondary] = (
+        ['primary', 'secondary', 'upgradePrimary', 'upgradeSecondary'] as const
+      ).map((role) => {
         const r = answer.get(this.prof.stage, b.unit_key, role, this.prof.spec.promptVersion) as
           | { answer_json: string | null }
           | undefined;
@@ -853,12 +872,17 @@ export class AudioStage5 {
       if (primary?.record !== u.record || secondary?.record !== u.record) continue;
       const ev = this.deps.runner.evidenceOf(this.prof.spec, u.unitKey);
       if (!ev || !b.decided) continue;
+      // The design it was built with (a new arrival's stronger pair, F or J; else E).
+      const design = b.design ?? 'E';
+      const upgrade =
+        design === 'E' ? undefined : { design, primary: upPrimary, secondary: upSecondary };
       const now = JSON.parse(b.decided.toString()) as Record<string, unknown>;
       const d = decideUnit(
         ev.evidence,
         { primary, secondary } as Parameters<typeof decideUnit>[1],
         this.prof.evidenceText(ev.evidence),
         opts,
+        upgrade as Parameters<typeof decideUnit>[4],
       );
       const same = (['title', 'authors', 'narrators'] as const).every(
         (f) =>
@@ -867,7 +891,7 @@ export class AudioStage5 {
       if (!same) continue;
       // Two library books in one recording: neither's answers speak for both.
       if (out.has(u.unitKey)) several.add(u.unitKey);
-      out.set(u.unitKey, { primary, secondary });
+      out.set(u.unitKey, { primary, secondary, design, upgrade });
     }
     for (const k of several) out.delete(k);
     return out;
@@ -936,8 +960,9 @@ export class AudioStage5 {
     const opts = { multiNarratorMin: s.audiobooks.multiNarratorMin, rules: this.prof.rules };
     const live = new Set(this.unitKeys(p));
     const keys: string[] = [];
+    const built = this.builtAnswers(p);
     for (const [key, design] of designs) {
-      if ((design !== 'F' && design !== 'J') || !live.has(key)) continue;
+      if ((design !== 'F' && design !== 'J') || !live.has(key) || built.has(key)) continue;
       const ev = runner.evidenceOf(this.prof.spec, key);
       if (!ev) continue;
       const a = runner.answerOf(this.prof.spec, 'primary', key);
@@ -998,9 +1023,12 @@ export class AudioStage5 {
       }
       const a = runner.answerOf(this.prof.spec, 'primary', unit_key);
       const b = runner.answerOf(this.prof.spec, 'secondary', unit_key);
-      const design = designs.get(unit_key) ?? 'E';
-      let upgrade: Parameters<typeof decideUnit>[4];
-      if (design === 'F' || design === 'J') {
+      const built = this.built.answers.get(unit_key);
+      const design = built?.design ?? designs.get(unit_key) ?? 'E';
+      let upgrade = built?.upgrade as Parameters<typeof decideUnit>[4];
+      if (built) {
+        // Its own answers, decided below as they were when it was built.
+      } else if (design === 'F' || design === 'J') {
         const sa = runner.answerOf(this.prof.spec, 'upgradePrimary', unit_key);
         const sb = runner.answerOf(this.prof.spec, 'upgradeSecondary', unit_key);
         upgrade = {
@@ -1015,7 +1043,7 @@ export class AudioStage5 {
       };
       const out = decideUnit(
         ev.evidence,
-        (this.built.answers.get(unit_key) as typeof fresh | undefined) ?? fresh,
+        (built as typeof fresh | undefined) ?? fresh,
         this.prof.evidenceText(ev.evidence),
         opts,
         upgrade,

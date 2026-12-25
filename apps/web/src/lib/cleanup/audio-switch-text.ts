@@ -22,7 +22,8 @@ const ACTION_LABEL: Record<SwitchAction, string> = {
 };
 
 const PHASE_LABEL: Record<string, string> = {
-  'switch:hold': 'Holding the reader’s audiobooks (scans, merges, the PC and link changes wait)',
+  'switch:hold':
+    'Holding the reader’s audiobooks (scans, merges, link changes and the PC jobs on those folders wait)',
   'switch:late': 'Looking for audio files that arrived after stage 1',
   'switch:from_library':
     'The library-only files: read again, then linked under _from-library and into the new library',

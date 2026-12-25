@@ -5,8 +5,8 @@
  *
  * - `switch`: held by the switch (renames, link remap, rescan; Undo; deleting
  *   japanese-old). While it is held: the scanner's passes scan nothing (the switch runs its
- *   own scan), merges wait, the PC worker gets no job, the link routes refuse a change and
- *   AudioWriter refuses every write.
+ *   own scan), merges wait, the PC worker gets no job that reads or writes the audiobook folders
+ *   (AUDIO_FOLDER_JOBS), the link routes refuse a change and AudioWriter refuses every write.
  * - `merge_wait`: from the deploy of WP21e-2 until the switch is done, merging into one
  *   file is refused (decided with the user 2026-11-20): a merged file goes to
  *   `<audio folder>-merged/<book path>/`, and before the switch that path is the old one.
@@ -24,6 +24,14 @@ export interface AudioHold {
   reason: string;
   since: number;
 }
+
+/**
+ * The PC jobs that read or write the audiobook folders: they wait while `switch` is held. The
+ * others (previews, voice samples, sentences for Anki, who speaks, page text) keep their files
+ * in the server's own folders and go on (a stopped cleanup kept them all waiting for five days,
+ * 2026-12-19 to 12-24).
+ */
+export const AUDIO_FOLDER_JOBS: readonly string[] = ['sync_subtitles', 'generate_audiobook'];
 
 export const HOLD_TEXT: Record<AudioHoldKind, string> = {
   switch: 'The audiobooks are being moved to their new folders. Try again when that has finished.',
