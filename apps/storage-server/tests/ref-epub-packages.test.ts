@@ -96,6 +96,7 @@ describe('the re-read pass runs to its end (2026-12-02, live)', () => {
       textPages: { phase: 'done', version: a.TEXT_PAGES_VERSION },
       ndlRoles: { phase: 'done', version: a.NDL_ROLES_VERSION, cursor: '', asked: 0 },
       convertedLookups: { phase: 'done', version: a.CONVERTED_LOOKUPS_VERSION, listed: 0 },
+      movedBooks: { phase: 'done', version: a.MOVED_BOOKS_VERSION, taken: 0 },
     } as unknown as import('../src/cleanup/stage4/analysis').Stage4Progress;
     expect(a.oneTimePassesDone(done)).toBe(true);
     const running = {

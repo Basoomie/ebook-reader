@@ -478,6 +478,20 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     checked: true,
   },
   {
+    id: 'one-time:moved-books',
+    name: 'Stage 4: books moved from another library, after a rules change',
+    fixes:
+      'A moved book kept the old library’s analysis id, so the new library’s re-decides left it out (371 in manga-library).',
+    files: ['stage4/analysis.ts', 'move/rekey.ts'],
+    oneTime: 'movedBooks',
+    daily: {
+      kind: 'in-step',
+      how: 'a move gives the book’s stage-4 record the new library’s analysis id (rekeyCleanupState), a move back the old one’s',
+    },
+    whole: 'MOVED_BOOKS_VERSION',
+    checked: true,
+  },
+  {
     id: 'gap:hand-pictures',
     name: 'Stage 3: picture books added by hand',
     fixes: 'A picture book added in Calibre is compared by its pages.',

@@ -28,6 +28,7 @@ import {
   setMoveMode,
 } from '../src/cleanup/move/state';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
+import { updateStage } from '../src/cleanup/stages';
 import type { LibraryFixture } from './helpers/calibre-fixture';
 import { type CleanupEnv, healthyHeartbeat, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeZip } from './helpers/epub-fixture';
@@ -1105,6 +1106,37 @@ describe('moving books to the manga library', () => {
     ).toEqual({
       n: CALIBRE_AI_STAGES.length,
     });
+  });
+
+  it('a moved book joins the new library’s stage 4, and goes back to the old one’s', () => {
+    const db = env.cleanupDb;
+    const put = (uuid: string, id: number, analysis: string) =>
+      db
+        .prepare(
+          `INSERT INTO stage4_books (library_id, calibre_uuid, calibre_id, analysis_id, labeled, state, updated_at)
+           VALUES ('L1', ?, ?, ?, 0, 'proposed', 1)`,
+        )
+        .run(uuid, id, analysis);
+    const now = (uuid: string) =>
+      db
+        .prepare('SELECT library_id l, analysis_id a FROM stage4_books WHERE calibre_uuid = ?')
+        .get(uuid);
+    const old = (uuid: string, calibreId: number) => ({ libraryId: 'L1', calibreId, uuid });
+    const moved = (uuid: string, calibreId: number) => ({ libraryId: 'L2', calibreId, uuid });
+    // The new library's stage 4 has not run yet: its first analysis takes every book.
+    put('a0', 1, 'one');
+    rekeyCleanupState(db, old('a0', 1), moved('b0', 11));
+    expect(now('b0')).toEqual({ l: 'L2', a: 'one' });
+    updateStage(db, 'L1', 4, { progress: { analysisId: 'one' } });
+    updateStage(db, 'L2', 4, { progress: { analysisId: 'two' } });
+    put('a1', 2, 'one');
+    put('a2', 3, 'arrivals:7'); // every re-decide takes a run's books by their run's id
+    rekeyCleanupState(db, old('a1', 2), moved('b1', 12));
+    rekeyCleanupState(db, old('a2', 3), moved('b2', 13));
+    expect(now('b1')).toEqual({ l: 'L2', a: 'two' });
+    expect(now('b2')).toEqual({ l: 'L2', a: 'arrivals:7' });
+    rekeyCleanupState(db, moved('b1', 12), old('a1', 2));
+    expect(now('a1')).toEqual({ l: 'L1', a: 'one' });
   });
 
   it('the re-key and the move queries use their indexes (no full scan of a big table)', () => {

@@ -12,6 +12,7 @@ import { ArrivalStage5 } from '../src/cleanup/arrivals/stage5-pass';
 import { openCleanupDatabase } from '../src/cleanup/cleanup-db';
 import {
   emptyStage4Progress,
+  oneTimePassesDone,
   REF_KIND,
   Stage4Analysis,
   type Stage4Progress,
@@ -138,6 +139,25 @@ describe('a finished run’s books left before their proposals are taken into th
     expect(state('u-ready')).toEqual({ a: 'arrivals:7', s: 'ready' });
     expect(adopt(p)).toBe(true);
     expect(state('u-lost')).toEqual({ a: 'lib-analysis', s: 'ready' });
+  });
+
+  // 2026-12-24: 371 manga-library books carried japanese-library's analysis id after their move.
+  it('books moved here under another library’s analysis are taken in once and decided again', async () => {
+    const { analysis, row, state, p } = make();
+    row('u-moved', 'other-analysis', 'proposed');
+    row('u-run', 'arrivals:7', 'proposed');
+    row('u-lib', 'lib-analysis', 'proposed');
+    row('u-there', 'other-analysis', 'proposed', 'other');
+    const q = Object.assign(p, { movedBooks: undefined, ai: { rulesKey: 'k' } }) as Stage4Progress;
+    Object.assign(analysis, { progress: () => q, save: () => undefined });
+    expect(oneTimePassesDone(q)).toBe(false);
+    await analysis.step(() => false);
+    expect(oneTimePassesDone(q)).toBe(true);
+    expect(q.movedBooks?.taken).toBe(1);
+    expect(state('u-moved')).toEqual({ a: 'lib-analysis', s: 'proposed' });
+    expect(state('u-run')).toEqual({ a: 'arrivals:7', s: 'proposed' });
+    expect(state('u-there', 'other')).toEqual({ a: 'other-analysis', s: 'proposed' });
+    expect((q as unknown as { ai: { rulesKey: string | null } }).ai.rulesKey).toBeNull();
   });
 });
 

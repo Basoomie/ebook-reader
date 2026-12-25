@@ -701,7 +701,7 @@ export class Stage5 {
   private books(
     p4: Stage4Progress,
   ): { calibre_uuid: string; calibre_id: number; labeled: number }[] {
-    const key = `${p4.analysisId}|${p4.finishedAt}`;
+    const key = `${p4.analysisId}|${p4.finishedAt}|${p4.movedBooks?.taken}`;
     if (this.list?.key !== key) {
       const relooked = convertedRelooked(this.db, p4.libraryId);
       const rows = (

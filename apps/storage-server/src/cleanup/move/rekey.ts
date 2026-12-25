@@ -11,6 +11,8 @@
  * - applied_values (which value the cleanup wrote), user_fields (your fields stay yours),
  *   calibre_marks, evidence_records, stage4_books, stage4_series_order, calibre_title_fits,
  *   calibre_seen_changes, the More Bookmeter pass's rows, the More direct links pass's picks and spot check;
+ *   The stage-4 record also takes the new library's analysis id (a new-arrivals run's id stays):
+ *   under the old library's id no re-decide of the new library reached the book;
  * - the AI layer's items, requests, values and designs of the Calibre stages (item key
  *   "<library>:<uuid>"), so no answer is asked or paid for again and your values still win.
  *
@@ -22,6 +24,7 @@
  * calibre_arrival_* (the arrivals' own records) and audio_ebook_* (manga never pair).
  */
 import type Database from 'better-sqlite3';
+import { currentAnalysisId } from '../stages';
 
 export interface BookIdentity {
   libraryId: string;
@@ -102,6 +105,12 @@ export function rekeyCleanupState(
           )
           .run(to.libraryId, to.uuid, to.calibreId, from.libraryId, from.uuid).changes,
       );
+    const analysis = currentAnalysisId(db, to.libraryId, 4);
+    if (analysis)
+      db.prepare(
+        `UPDATE stage4_books SET analysis_id = ?
+         WHERE library_id = ? AND calibre_uuid = ? AND analysis_id NOT LIKE 'arrivals:%'`,
+      ).run(analysis, to.libraryId, to.uuid);
     for (const table of WITHOUT_ID)
       add(
         table,
