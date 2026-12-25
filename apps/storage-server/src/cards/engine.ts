@@ -83,6 +83,7 @@ import {
   openFacts,
   openQuestions,
   withActions,
+  lineKey,
   type ActionReport,
 } from './follow-up';
 import { planWorth, repeatPairs, settleMended, type WorthPlan } from './worth';
@@ -1900,6 +1901,10 @@ async function addActions(
         action: x.left.back ?? '',
         why: x.left.why,
         ...(x.warns ? { warns: true } : {}),
+        // What the check read: the writer needs it to put in what the check found missing.
+        passages:
+          checked.evidence.find((e) => e.id === lineKey({ id: x.id, warns: !!x.warns }))
+            ?.passages ?? [],
       }));
   }
   return { cards: out, leftOut };
@@ -2825,11 +2830,17 @@ export async function finishRun(
           conf.writer,
           conf.checker,
           `${at}|note|${c.id}`,
-          { ...o, rewriteRounds: Math.max(1, o.rewriteRounds) },
+          { ...o, rewriteRounds: Math.max(2, o.rewriteRounds) },
           refusals,
           progress,
         );
-        const n = mended.cards[0];
+        const got = mended.cards[0];
+        // A context the check took away is no mend: the reader kept the old one, and only a note
+        // that wants a warning out of it may leave it empty.
+        const n =
+          got && !got.context.trim() && c.context.trim() && !wants(k, 'caution')
+            ? { ...got, context: c.context }
+            : got;
         if (!n || (n.front === c.front && n.back === c.back && n.context === c.context)) return;
         k.got.add('wording');
         k.now = {
