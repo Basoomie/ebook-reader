@@ -21,7 +21,7 @@ export const PICTURE_VIEW_LABELS: Record<PictureViewChoice, string> = {
   auto: 'Automatic',
   single: 'One page',
   double: 'Two pages',
-  strip: 'Continuous'
+  strip: 'Strip'
 };
 
 export function viewChoiceOf(value: unknown): PictureViewChoice {

@@ -1385,7 +1385,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'reader-pictures',
     title: 'View',
     description:
-      'One page, two pages side by side, or every page in one strip you scroll. Automatic: two pages on a screen wider than tall, one page on a tall one, and a long-strip book (a webtoon) as a strip. A book can keep its own view: the reader’s Appearance button.',
+      'One page, two pages side by side, or Strip: every page in one strip you scroll. Automatic: two pages on a screen wider than tall, one page on a tall one, and a long-strip book (a webtoon) as a strip. A book can keep its own view: the reader’s Appearance button.',
     keywords: 'single double two pages spread continuous strip webtoon scroll view'
   },
   {
