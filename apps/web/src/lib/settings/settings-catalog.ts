@@ -2231,6 +2231,13 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     description: 'A book whose cover is blurred shows “Reading” in place of its title.'
   },
   {
+    id: 'discord-status-cover',
+    section: 'discord-status',
+    title: 'Show the book’s cover',
+    description:
+      'From Amazon or BOOK☆WALKER, in place of your application’s icon. A book without a store cover keeps the icon; one whose title is hidden never shows its cover.'
+  },
+  {
     id: 'discord-status-speed',
     section: 'discord-status',
     title: 'Show the speed',

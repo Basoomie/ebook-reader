@@ -4,7 +4,10 @@ import os from 'os';
 import path from 'path';
 
 /** A stand-in for Discord's app on its local connection, with the limits the real one has. */
-export async function fakeDiscord(mode: 'normal' | 'garbage' = 'normal', at?: string) {
+export async function fakeDiscord(
+  mode: 'normal' | 'garbage' | 'no pictures' = 'normal',
+  at?: string,
+) {
   const pipe =
     at ??
     (process.platform === 'win32'
@@ -21,6 +24,7 @@ export async function fakeDiscord(mode: 'normal' | 'garbage' = 'normal', at?: st
       state?: string;
       timestamps: { start: number };
       status_display_type: number;
+      assets?: { large_image: string };
     })[],
     now: () => state.statuses.at(-1) ?? null,
     close: async () => {},
@@ -61,7 +65,10 @@ export async function fakeDiscord(mode: 'normal' | 'garbage' = 'normal', at?: st
           const a = m.args.activity ?? null;
           const bad =
             a &&
-            [a.details, a.state].some((v) => v !== undefined && (v.length < 2 || v.length > 128));
+            ([a.details, a.state].some(
+              (v) => v !== undefined && (v.length < 2 || v.length > 128),
+            ) ||
+              (mode === 'no pictures' && a.assets));
           if (!bad) {
             shown = a !== null;
             state.statuses.push(a);

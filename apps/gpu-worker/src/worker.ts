@@ -60,8 +60,9 @@ const TTS_KINDS: JobKind[] = [
  * 1.7.0: the Discord status (discord.ts).
  * 1.8.0: voices of other languages (voices/, image built by `main.js build-voices`), and the
  * words of their clips written down while idle (voice-words.ts).
+ * 1.9.0: the Discord status can show the book's cover.
  */
-export const WORKER_VERSION = '1.8.0';
+export const WORKER_VERSION = '1.9.0';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 

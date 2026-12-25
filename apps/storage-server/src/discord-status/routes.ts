@@ -50,6 +50,7 @@ export function createDiscordWorkerRouter(db: Database.Database, status: Discord
         b.state,
         Math.min(HELD_MAX_SECONDS, amount(b.wait)),
         () => closed,
+        b.covers === true,
       );
       if (!closed) res.json(answer);
     }),
@@ -94,6 +95,10 @@ export function createDiscordStatusRouter(status: DiscordStatus): Router {
       const missing = status.missing(next);
       if (missing.length) throw new ApiError(409, 'not_set_up', missing.join(' '), { missing });
       next.ownerId = getAuth(res).user.id;
+    }
+    if (body.showCover === true) {
+      const missing = status.missingForCovers();
+      if (missing.length) throw new ApiError(409, 'not_set_up', missing.join(' '), { missing });
     }
     status.save(next);
     res.json(status.view());

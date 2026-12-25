@@ -201,7 +201,7 @@ export interface ServerApiOptions {
 export interface DiscordAnswer {
   rev: string;
   applicationId: string;
-  activity: { details: string; state?: string; startedAt: number } | null;
+  activity: { details: string; state?: string; cover?: string; startedAt: number } | null;
   serverNow: number;
   expireSeconds: number;
   check: { id: string; applicationId: string } | null;
@@ -301,6 +301,8 @@ export class ServerApi {
     known: string | null;
     state: string;
     wait: number;
+    /** 1.9.0: this worker can show a cover. */
+    covers: true;
   }): Promise<DiscordAnswer> {
     return (await (
       await this.request('POST', '/worker/discord/next', input, {
