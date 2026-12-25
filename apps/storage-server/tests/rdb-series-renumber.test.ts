@@ -35,6 +35,44 @@ const run = (books: RdbBook[], who: RdbBook) => {
 const jo = mk('a', `${S} 上 ─生き残った者─`, 1);
 const ge = mk('b', `${S} 下 ──還って行く者──`, 2);
 
+describe('rule A: a second count inside the list', () => {
+  const M = 'マージナル・オペレーション';
+  const entries = [
+    `${M} 01`,
+    `${M} 02`,
+    `${M} 06`,
+    `${M} [F]`,
+    `${M}改 01`,
+    `${M}改 02`,
+    `${M}改 06`,
+  ];
+  const list: RdbList = {
+    sid: '15251',
+    title: M,
+    books: entries.map((title, i) => ({ id: String(i + 1), title, sort: i + 1 })),
+  };
+  const index = buildIndex([list]);
+  const book = (title: string, series: string | null, i: number | null): RdbBook => ({
+    uuid: title,
+    title,
+    series,
+    index: i,
+    hit: matchTitle(index, title),
+  });
+  const join = (title: string) => {
+    const who = book(title, null, null);
+    const t = new RdbTally();
+    for (const b of [book(`${M} 01`, M, 1), who]) t.add(b);
+    return decide(who, t.library(), list);
+  };
+  it('改 06, the sixth of 改, never joins on 6', () => {
+    expect(join(`${M}改 06`)).toMatchObject({ outcome: 'review', index: 6 });
+  });
+  it('the series’ own volume joins at the number it prints', () => {
+    expect(join(`${M} 02`)).toMatchObject({ outcome: 'join', index: 2 });
+  });
+});
+
 describe('rule A: a number left from books no longer in the series', () => {
   it('水底の橋 on 5 goes to its list place 3', () => {
     const m = mk('c', `${S} 水底の橋`, 5);

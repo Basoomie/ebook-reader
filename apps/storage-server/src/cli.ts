@@ -1256,7 +1256,10 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         let plans: import('./cleanup/data-repair').RepairPlan[];
         try {
           const book = snap.prepare(
-            'SELECT id, uuid, title, sort, author_sort FROM books WHERE id = ?',
+            'SELECT id, uuid, title, sort, author_sort, series_index FROM books WHERE id = ?',
+          );
+          const series = snap.prepare(
+            'SELECT s.name FROM series s JOIN books_series_link l ON l.series = s.id WHERE l.book = ?',
           );
           const names = snap.prepare(
             'SELECT a.name FROM books_authors_link l JOIN authors a ON a.id = l.author WHERE l.book = ? ORDER BY l.id',
@@ -1278,9 +1281,11 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
                     title: string;
                     sort: string | null;
                     author_sort: string | null;
+                    series_index: number;
                   }
                 | undefined;
               if (!b) return null;
+              const held = series.get(id) as { name: string } | undefined;
               const idents: Record<string, string> = {};
               for (const r of ids.all(id) as { type: string; val: string }[])
                 idents[r.type] = r.val;
@@ -1289,6 +1294,7 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
                 calibreId: b.id,
                 identifiers: idents,
                 publisher: (pub.get(id) as { name: string } | undefined)?.name ?? null,
+                series: held ? { name: held.name, index: b.series_index } : null,
                 epub: epub.get(id) !== undefined,
                 title: b.title,
                 titleSort: b.sort,

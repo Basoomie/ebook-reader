@@ -22,12 +22,31 @@ import { isReading, kanaInOrder, numbersAgree } from './sort-readings';
  * current title (sort) or its authors joined by " & " (author_sort), `value` the default Calibre
  * holds now and `new` the reading; the book must still hold that title or those authors, and the
  * reading must still read them (sort-readings.ts), else it is left as changed.
+ *
+ * Series (2026-12-24): a wrong series or number is replaced whole. Both values are written
+ * 「<name> #<number>」 (「マージナル・オペレーション #6」), and the book must still hold the first.
  */
 export const SORT_KEYS = ['sort', 'author_sort'] as const;
-export type RepairField = 'identifiers' | 'publisher' | 'sort' | 'author_sort';
+export type RepairField = 'identifiers' | 'publisher' | 'series' | 'sort' | 'author_sort';
 const fieldOfKey = (key: string): RepairField =>
-  key === 'publisher' || key === 'sort' || key === 'author_sort' ? key : 'identifiers';
-/** A scalar field: the value is the whole field (publisher, the sorts). */
+  key === 'publisher' || key === 'series' || key === 'sort' || key === 'author_sort'
+    ? key
+    : 'identifiers';
+export interface RepairSeries {
+  name: string;
+  index: number;
+}
+/** 「<name> #<number>」 of a series row, or null. */
+function seriesOf(value: string): RepairSeries | null {
+  const m = /^(\S.*?) #(\d+(?:\.\d+)?)$/u.exec(value);
+  return m ? { name: m[1], index: Number(m[2]) } : null;
+}
+/** A field's stored value as the list writes it (a series as 「<name> #<number>」). */
+const listed = (v: unknown): unknown => {
+  const s = v as Partial<RepairSeries> | null;
+  return s && typeof s === 'object' && s.name ? `${s.name} #${s.index}` : v;
+};
+/** A scalar field: the value is the whole field (publisher, series, the sorts). */
 const scalar = (f: RepairField): boolean => f !== 'identifiers';
 /** The field a write of the other one rewrites too (fieldsWritten in stage2-batches.ts). */
 const PARTNER: Partial<Record<RepairField, string>> = { sort: 'title', author_sort: 'authors' };
@@ -44,7 +63,7 @@ export const REPAIR_NONE = '-';
 /** One value of the reviewed list: taken off the book, `next` put in its place, or added. */
 export interface RepairItem {
   calibreId: number;
-  /** An identifier type (isbn, natively, bookwalker…), 'publisher', 'sort' or 'author_sort'. */
+  /** An identifier type (isbn, natively, bookwalker…), 'publisher', 'series' or a sort. */
   key: string;
   /** The value the book holds now and must lose; REPAIR_NONE: it holds none, `next` is added. */
   value: string;
@@ -61,6 +80,7 @@ export interface RepairBook {
   calibreId: number;
   identifiers: Record<string, string>;
   publisher: string | null;
+  series?: RepairSeries | null;
   /** Calibre holds an EPUB of it (the write path writes no book without one). */
   epub: boolean;
   /** For sort rows: the title, its sort, the authors in order and their sort. */
@@ -124,6 +144,8 @@ export function parseRepairList(text: string, libKey: string): RepairItem[] {
     const sortKey = (SORT_KEYS as readonly string[]).includes(c[3]);
     if ((c[3] === 'publisher' || sortKey) && !c[5])
       throw new Error(`Row ${n + 2}: a ${c[3]} is replaced`);
+    if (c[3] === 'series' && (!seriesOf(c[4]) || !seriesOf(c[5])))
+      throw new Error(`Row ${n + 2}: a series row reads "<name> #<number>" in both columns`);
     if (c[4] === REPAIR_NONE && (scalar(fieldOfKey(c[3])) || !c[5]))
       throw new Error(`Row ${n + 2}: only an identifier is added, and it needs its value`);
     if (sortKey && !c[2]) throw new Error(`Row ${n + 2}: a sort row names the title or authors`);
@@ -174,7 +196,7 @@ export function planRepairs(
       const n = JSON.parse(r.new_json ?? 'null') as unknown;
       return its.some((it) =>
         scalar(field as RepairField)
-          ? o === it.value && n !== it.value
+          ? listed(o) === it.value && listed(n) !== it.value
           : it.value === REPAIR_NONE
             ? (o as Record<string, string> | null)?.[it.key] === undefined &&
               (n as Record<string, string> | null)?.[it.key] === it.next
@@ -242,6 +264,13 @@ export function planRepairs(
       ).push(...its);
       plan.old = now;
       plan.next = plan.items[0]?.next ?? null;
+    } else if (field === 'series') {
+      const it = its[0];
+      (its.length === 1 && listed(book.series ?? null) === it.value ? plan.items : plan.stale).push(
+        ...its,
+      );
+      plan.old = book.series ?? null;
+      plan.next = plan.items.length ? seriesOf(it.next) : null;
     } else {
       for (const it of its) (book.publisher === it.value ? plan.items : plan.stale).push(it);
       plan.old = book.publisher;
@@ -362,7 +391,7 @@ export function repairCounts(
   for (const r of db
     .prepare(
       `SELECT state, COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts
-       WHERE stage = 2 AND library_id = ? AND field IN ('identifiers', 'publisher', 'sort', 'author_sort')
+       WHERE stage = 2 AND library_id = ? AND field IN ('identifiers', 'publisher', 'series', 'sort', 'author_sort')
          AND analysis_id = ?
        GROUP BY state`,
     )
@@ -393,7 +422,7 @@ export interface RepairWriteDeps {
  */
 export function openRepairAnalyses(db: Database.Database, libraryId: string): string[] {
   const out = new Set<string>();
-  for (const field of ['identifiers', 'publisher', ...SORT_KEYS])
+  for (const field of ['identifiers', 'publisher', 'series', ...SORT_KEYS])
     for (const r of db
       .prepare(
         `SELECT DISTINCT analysis_id FROM proposed_changes INDEXED BY proposed_changes_counts

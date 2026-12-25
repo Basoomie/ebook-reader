@@ -31,6 +31,7 @@ import {
   setMangaPause,
 } from '../format-gate';
 import type Database from 'better-sqlite3';
+import { DATA_REPAIR_PREFIX } from '../data-repair';
 import { repairRemoved } from '../taken-off';
 import { calibreAsFound, type Stage4Write } from './as-found';
 import { randomUUID } from 'crypto';
@@ -2986,6 +2987,7 @@ export class Stage4Analysis {
     // written with no number were kept by the rules-9 guard on written values).
     const appliedGuess = new Set<string>();
     // The fields Series from RanobeDB wrote (rule A): the book matched to its own RanobeDB entry.
+    // A series the reviewed repair list wrote (data-repair.ts) counts the same: proven by hand.
     const appliedRdb = new Set<string>();
     for (const a of this.db
       .prepare(
@@ -3004,7 +3006,8 @@ export class Stage4Analysis {
       applied.set(a.field, JSON.parse(a.value_json));
       appliedLastModified.set(a.field, a.last_modified_after);
       if (a.guess) appliedGuess.add(a.field);
-      if (a.by?.startsWith('rdb-series:')) appliedRdb.add(a.field);
+      if (a.by?.startsWith('rdb-series:') || a.by?.startsWith(DATA_REPAIR_PREFIX))
+        appliedRdb.add(a.field);
     }
     // Every name the proposals ask for: the final authors too, which may be the models' (a book
     // whose authors stage 4 changed got no reading: 487 books, among them 西尾維新's whose Calibre
