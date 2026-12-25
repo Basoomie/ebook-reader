@@ -4624,6 +4624,24 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX bookmeter_listing_queue_state ON bookmeter_listing_queue (library_id, state, calibre_uuid);
     `,
   },
+  {
+    version: 82,
+    name: 'Picture books checked page by page: the label each may get outside the manga library',
+    // Stage 5 adds マンガ and 画像のみ only in the manga library (stage5/hold.ts): in another
+    // library stage 4's format alone can be a novel's scan called manga, or a manga called
+    // image-only. A book listed here was looked at page by page (2026-12-24, the picture reader's
+    // unlabelled picture books), so its format label is written where it is. Small: one row per
+    // checked book, read by its library.
+    sql: `
+      CREATE TABLE checked_picture_labels (
+        library_id    TEXT NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        label         TEXT NOT NULL CHECK (label IN ('manga', 'image-only')),
+        checked_at    INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

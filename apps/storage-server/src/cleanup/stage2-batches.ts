@@ -36,6 +36,7 @@ import { listFieldPauses } from './stage2-gate';
 import { heldByGroup, isMangaLibrary } from './format-gate';
 import { stage5Holds } from './stage5/hold';
 import { ArrivalMangaCache } from './stage5/arrival-manga';
+import { checkedPictureLabels, type CheckedLabel } from './stage5/checked-pictures';
 import { FORMAT_TAGS } from './stage5/vocab';
 import { titleSort } from './title-rules';
 import { illustratorIsNames, plannerSnapshot, type Stage2Book } from './stage2-snapshot';
@@ -686,11 +687,21 @@ export class Stage2Batches {
     // New arrivals' manga outside the manga library (stage5/arrival-manga.ts): read once the rows
     // are known, for their books only.
     let arrivalManga: ReadonlySet<string> = new Set();
+    // Picture books checked page by page (stage5/checked-pictures.ts): a small table, read whole.
+    const checkedLabels: ReadonlyMap<string, CheckedLabel> =
+      this.stage === 5 && !isMangaLibrary(this.db, libraryId)
+        ? checkedPictureLabels(this.db, libraryId)
+        : new Map();
     const MANGA_TAG = FORMAT_TAGS.manga.ja;
     const holds5 =
       this.stage === 5
-        ? stage5Holds(this.db, libraryId, pauses, settings.tagList, (uuid) =>
-            arrivalManga.has(uuid),
+        ? stage5Holds(
+            this.db,
+            libraryId,
+            pauses,
+            settings.tagList,
+            (uuid) => arrivalManga.has(uuid),
+            (uuid) => checkedLabels.get(uuid) ?? null,
           )
         : null;
     const isHeld =
