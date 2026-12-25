@@ -5,12 +5,14 @@
  *
  *   cli cards test-run <epub> --title <t> --author <a> --out <folder>
  *                      [--lang en] [--setup two|mixed|opus|best] [--chapters 2,4] [--budget <usd>] [--look]
- *                      [--until facts|cards]
+ *                      [--until facts|cards] [--passage <characters>]
  *                      [--batch <a,b,…> --full-after <minutes> --full-budget <dollars>]
  *   … --setup ideas --finish <run json>
  *   … --compare read|facts|check|write|rewrite --models <a,b,…> [--chapters 2,4] [--input <json>]
  *
  * --chapters makes cards from those chapters only (a sample of the measuring step).
+ * --passage makes cards from one passage only, of at least that many characters, drawn from the
+ * --chapters by the file's own hash (passage.ts): the smallest test of a new book.
  * --until stops after the checked facts, or after the written cards: a step tried alone.
  * --batch asks those models at half the price: in batches (an answer within a day), or OpenAI's
  * Flex where the model has it. A step that takes longer than --full-after minutes ends that: its
@@ -62,6 +64,7 @@ import {
   type CardRun,
   type CardSetup,
 } from './engine';
+import { cutPassage } from './passage';
 import { DEFAULT_CARD_OPTIONS, type CardOptions } from './pipeline';
 import type { Remark, WorthCard, WorthVerdict } from './specs';
 import { CARD_MODELS, cardModelForTask, CARD_SPECS } from './specs';
@@ -230,11 +233,25 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
   // --finish <json>: only the steps after the cards, on a finished run's cards.
   const finishFile = option(rest, '--finish');
   const warnings: string[] = [];
-  const script = await readBookScript(file, {
+  let script = await readBookScript(file, {
     importOptions: countImportOptions(parseCountsConfig(env, warnings)),
     maxSentence: CARD_SCRIPT_MAX_SENTENCE,
     timeoutMs: 300_000,
   });
+  const passage = option(rest, '--passage');
+  if (passage !== null) {
+    if (!(Number(passage) > 0) || !input.chapters?.length || job || finishFile || worthFile) {
+      console.error('--passage needs a number of characters and --chapters to draw from.');
+      return 1;
+    }
+    const draw = createHash('sha256').update(readFileSync(file)).digest('hex').slice(8, 16);
+    const cut = cutPassage(script, input.chapters, parseInt(draw, 16), Number(passage));
+    script = cut.script;
+    input.chapters = [cut.index];
+    console.log(
+      `Passage drawn by ${draw}: ${cut.paragraphs} paragraphs, ${cut.characters} characters of chapter ${cut.from}, "${cut.title}" (chapter ${cut.index} of this run).`,
+    );
+  }
   const book = new CardBook(script, lang);
   const windows = chapterWindows(book, o.windowChars);
   console.log(
