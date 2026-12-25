@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import parseCss from './css-parser';
 import stringifyCss from './css-stringify';
 import formatStyleSheet from '../book-data-loader/format-style-sheet';
+import { ownParagraphRules } from '$lib/reader-language/own-paragraphs';
 
 const read = (css: string) => stringifyCss(parseCss(css));
 
@@ -56,5 +57,17 @@ describe('a book’s style sheet', () => {
     );
     expect(css).toContain('.book .a{color:red;}');
     expect(css).toContain('.book .c{color:green;}');
+  });
+
+  it('read once gives the reader the same rules as read for each use', () => {
+    const styleSheet =
+      'p{text-align:center;margin:1em;line-height:2;font-size:12pt} body{x:1} .b{text-align:left;-epub-writing-mode:vertical-rl;font-family:x}';
+    const tree = parseCss(styleSheet);
+    const book = { styleSheet } as never;
+    expect(formatStyleSheet(book, '.book', tree)).toBe(formatStyleSheet(book, '.book'));
+    expect(ownParagraphRules(styleSheet, '.book', tree)).toBe(
+      ownParagraphRules(styleSheet, '.book')
+    );
+    expect(tree).toEqual(parseCss(styleSheet));
   });
 });
