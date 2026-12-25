@@ -50,12 +50,15 @@
   // What the controls show: the server's values, or what was picked while it is being saved.
   let enabled = false;
   let title: DiscordStatusSettings['title'] = 'unblurred';
+  let showCover = false;
   let showSpeed = true;
   let applicationId = '';
   /** Typed numbers that aren't saved (they stay in their box), and why. */
   let unsaved: Partial<Record<StatusNumberKey, { typed: string; why: string }>> = {};
   let savedNumbers: StatusNumberKey[] = [];
   let error = '';
+  /** Why covers couldn't be switched on (shown under their switch). */
+  let coverWhy = '';
   let saved = false;
   let checking = false;
   let checkResult: { ok: boolean; message: string } | null = null;
@@ -84,7 +87,7 @@
 
   function adopt(next: DiscordStatusView) {
     view = next;
-    ({ enabled, title, showSpeed, applicationId } = next.settings);
+    ({ enabled, title, showCover, showSpeed, applicationId } = next.settings);
     noteDiscordStatus(next.settings.enabled);
   }
 
@@ -114,6 +117,12 @@
     savedNumbers = [];
     error = await send(patch);
     saved = !error;
+  }
+
+  async function saveCover(on: boolean) {
+    savedNumbers = [];
+    coverWhy = await send({ showCover: on });
+    saved = !coverWhy;
   }
 
   async function saveId() {
@@ -230,6 +239,17 @@
         on:change={(e) => save({ title: e.detail })}
       />
     </SettingRow>
+    <SettingRow id="discord-status-cover" layout="inline" shared let:labelId>
+      <SettingSwitch
+        bind:checked={showCover}
+        labelledby={labelId}
+        testid="discord-status-cover"
+        on:change={(e) => saveCover(e.detail)}
+      />
+    </SettingRow>
+    {#if coverWhy}
+      <p class="s-why" role="alert" data-testid="discord-status-cover-why">{coverWhy}</p>
+    {/if}
     <SettingRow id="discord-status-speed" layout="inline" shared let:labelId>
       <SettingSwitch
         bind:checked={showSpeed}

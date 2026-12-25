@@ -12,6 +12,8 @@ export interface DiscordStatusSettings {
   applicationId: string;
   /** unblurred: a book the cover rules blur shows "Reading" in place of its title. */
   title: TitleMode;
+  /** The book's cover (a store's public address) in place of the application's icon. */
+  showCover: boolean;
   showSpeed: boolean;
   speedAfterMinutes: number;
   hideAfterPauseMinutes: number;
@@ -25,6 +27,7 @@ export const DEFAULT_DISCORD_STATUS_SETTINGS: DiscordStatusSettings = {
   enabled: false,
   applicationId: '',
   title: 'unblurred',
+  showCover: false,
   showSpeed: true,
   speedAfterMinutes: 5,
   hideAfterPauseMinutes: 5,
@@ -49,7 +52,7 @@ export function mergeDiscordStatusSettings(
 ): DiscordStatusSettings {
   const out = { ...base };
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
-  for (const key of ['enabled', 'showSpeed'] as const) {
+  for (const key of ['enabled', 'showCover', 'showSpeed'] as const) {
     if (i[key] === undefined) continue;
     if (typeof i[key] !== 'boolean') throw new DiscordSettingsError('A switch must be on or off');
     out[key] = i[key] as boolean;

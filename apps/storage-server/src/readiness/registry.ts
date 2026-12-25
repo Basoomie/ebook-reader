@@ -906,6 +906,15 @@ const DISCORD_STATUS: SettingEntry[] = [
     href: row('notifications', 'discord-status-title'),
   },
   {
+    key: 'discordStatus.showCover',
+    label: 'Show the book’s cover',
+    role: 'optional',
+    startsAs: 'Off',
+    why: 'Anyone who can see your Discord activity sees the cover; off until you want it.',
+    href: row('notifications', 'discord-status-cover'),
+    features: ['discord-status'],
+  },
+  {
     key: 'discordStatus.showSpeed',
     label: 'Show the speed',
     role: 'works',

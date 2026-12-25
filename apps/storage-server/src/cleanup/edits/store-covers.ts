@@ -10,6 +10,7 @@
  * again every few seconds while a store is still waiting.
  */
 import type Database from 'better-sqlite3';
+import { gunzipSync } from 'zlib';
 import { imageFacts } from '../file-metadata';
 import { getSettings } from '../settings';
 import { parseBwDetail } from '../stage4/parse';
@@ -114,6 +115,52 @@ export class StoreCovers {
     const bw = ids.get('bookwalker');
     if (bw && /^[0-9a-f-]{20,}$/i.test(bw)) out.push({ store: 'bookwalker', id: bw.toLowerCase() });
     return out;
+  }
+
+  /**
+   * The covers' public addresses the cleanup's saved answers name, Amazon's first; asks no store.
+   * Only an answer about the book's own id counts (a search's answer can be another book's).
+   */
+  savedAddresses(bookId: string): string[] {
+    const own = new Map(this.stores(bookId).map((s) => [s.store, s.id]));
+    if (!own.size) return [];
+    const src = this.deps.main
+      .prepare(
+        `SELECT library_id, calibre_uuid FROM book_sources
+         WHERE book_id = ? AND kind = 'calibre' AND missing_at IS NULL LIMIT 1`,
+      )
+      .get(bookId) as { library_id: string; calibre_uuid: string } | undefined;
+    const row =
+      src &&
+      (this.deps.cleanup
+        .prepare(
+          `SELECT data FROM evidence_records
+           WHERE library_id = ? AND calibre_uuid = ? AND kind = 'online'`,
+        )
+        .get(src.library_id, src.calibre_uuid) as { data: Buffer } | undefined);
+    if (!row) return [];
+    const { amazon, bookwalker } = JSON.parse(gunzipSync(row.data).toString('utf8')) as {
+      amazon?: { product?: { asin?: string | null; cover_url?: string | null } | null };
+      bookwalker?: { detail?: { url?: string; image?: string | string[] | null } | null };
+    };
+    const out: string[] = [];
+    const product = amazon?.product;
+    if (product?.cover_url && product.asin && product.asin === own.get('amazon'))
+      out.push(product.cover_url);
+    const detail = bookwalker?.detail;
+    const image = Array.isArray(detail?.image) ? detail.image[0] : detail?.image;
+    const bw = own.get('bookwalker');
+    if (image && bw && detail?.url?.toLowerCase().includes(bw)) out.push(image);
+    return out;
+  }
+
+  /** Whether a picture is the book's own cover (stage 4's picture rule and setting). */
+  async looksLikeOwn(bookId: string, picture: Buffer): Promise<boolean> {
+    const own = this.deps.currentCover(bookId);
+    if (!own) return false;
+    const [a, b] = [await imageFacts(picture), await imageFacts(own)];
+    const max = getSettings(this.deps.cleanup).covers.sameDistance;
+    return samePicture(a?.dhash ?? null, b?.dhash ?? null, max);
   }
 
   /** Whether the fetch container has been heard from lately. */
