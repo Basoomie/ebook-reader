@@ -25,6 +25,10 @@ import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { isProcessed } from '../src/cleanup/stage2-rules';
 import type { Stage2Book } from '../src/cleanup/stage2-snapshot';
 import { getStage, setStageMode, updateStage } from '../src/cleanup/stages';
+import {
+  addCheckedPictureLabels,
+  openCheckedLabelChanges,
+} from '../src/cleanup/stage5/checked-pictures';
 import type { Stage4Ai } from '../src/cleanup/stage4/ai-step';
 import type { Stage4Analysis } from '../src/cleanup/stage4/analysis';
 import {
@@ -915,6 +919,135 @@ describe('stage 5 On: the tags written through the field-write path', () => {
       ].sort(),
     );
     expect(tagsOf(ids.B)).toEqual(['ln']);
+  });
+
+  describe('Preview: the labels-only write (2026-12-24)', () => {
+    // Stage 5 of japanese-library could not go On (7 of its 156 other open changes were wrong),
+    // so only the label of a picture book checked page by page is written while it is in Preview.
+    const uuidOf = (id: number) =>
+      (
+        new Database(path.join(env.lib.dir, 'metadata.db'), { readonly: true })
+          .prepare('SELECT uuid FROM books WHERE id = ?')
+          .get(id) as { uuid: string }
+      ).uuid;
+    const row = (id: number) =>
+      env.cleanupDb
+        .prepare(
+          `SELECT class, state, review_reason FROM proposed_changes WHERE stage = 5 AND calibre_id = ?`,
+        )
+        .get(id);
+    const untouched = { class: 'auto', state: 'proposed', review_reason: null };
+    const labelsOnly = () =>
+      env.service.batches.stage5.plan(env.libraryId(), { checkedLabelsOnly: true });
+    const list = (id: number, label: string) =>
+      addCheckedPictureLabels(env.cleanupDb, [`${env.libraryId()} ${uuidOf(id)} ${label}`]);
+    /** Book B is a manga by stage 4's format; its stage-5 change adds what is given. */
+    function mangaB(add: string[], remove: string[] = []) {
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+             source, evidence_json, class, state, analysis_id, created_at, updated_at)
+           VALUES (4, ?, ?, ?, 'format', 'null', '"manga"', 'rules', '{}', 'auto', 'proposed', 'a4', 1, 1)`,
+        )
+        .run(env.libraryId(), ids.B, uuidOf(ids.B));
+      env.cleanupDb
+        .prepare(`UPDATE proposed_changes SET new_json = ? WHERE stage = 5 AND calibre_id = ?`)
+        .run(JSON.stringify({ add, remove }), ids.B);
+    }
+
+    it('writes the checked book its label and nothing else of the stage', async () => {
+      mangaB(['コメディ', 'マンガ']);
+      // Not listed: nothing is planned, nothing is touched.
+      expect(openCheckedLabelChanges(env.cleanupDb, env.libraryId(), 'a5')).toBe(0);
+      expect((await labelsOnly()).batch).toBeNull();
+      expect(row(ids.A)).toEqual(untouched);
+      expect(row(ids.B)).toEqual(untouched);
+
+      expect(list(ids.B, 'manga')).toMatchObject({ added: 1 });
+      expect(openCheckedLabelChanges(env.cleanupDb, env.libraryId(), 'a5')).toBe(1);
+      const plan = await labelsOnly();
+      expect(plan.batch).not.toBeNull();
+      await runBatch(worker());
+      expect(tagsOf(ids.B)).toEqual(['ln', 'コメディ', 'マンガ'].sort());
+      expect(row(ids.B)).toMatchObject({ state: 'applied' });
+      // The stage's other change (a text book's genres and removals) was not written, held,
+      // set aside or decided: it waits for On exactly as it did.
+      expect(tagsOf(ids.A)).toEqual(
+        ['PeepoHappyBooks', 'Young Adult Fiction', 'metadata-processed'].sort(),
+      );
+      expect(row(ids.A)).toEqual(untouched);
+      expect(openCheckedLabelChanges(env.cleanupDb, env.libraryId(), 'a5')).toBe(0);
+      expect((await labelsOnly()).batch).toBeNull();
+    });
+
+    it('never writes a listed book another change than its label', async () => {
+      // Listed image-only, proposed manga; listed manga, but the change takes a tag off; a text
+      // book listed by mistake.
+      mangaB(['マンガ']);
+      list(ids.B, 'image-only');
+      expect((await labelsOnly()).batch).toBeNull();
+      list(ids.B, 'manga');
+      env.cleanupDb
+        .prepare(`UPDATE proposed_changes SET new_json = ? WHERE stage = 5 AND calibre_id = ?`)
+        .run(JSON.stringify({ add: ['マンガ'], remove: ['ln'] }), ids.B);
+      expect((await labelsOnly()).batch).toBeNull();
+      list(ids.A, 'manga');
+      expect((await labelsOnly()).batch).toBeNull();
+      expect(openCheckedLabelChanges(env.cleanupDb, env.libraryId(), 'a5')).toBe(0);
+      expect(row(ids.A)).toEqual(untouched);
+      expect(row(ids.B)).toEqual(untouched);
+      expect(tagsOf(ids.B)).toEqual(['ln']);
+    });
+
+    it('the stage in Preview plans it by itself, through the gates of On, and says so', async () => {
+      const lib = env.libraryId();
+      const svc = env.service as unknown as {
+        apply5(t: string, mode: string): Promise<void>;
+        lp(t: string): { waiting5: string | null };
+      };
+      mangaB(['マンガ']);
+      await svc.apply5(lib, 'analyse');
+      expect(svc.lp(lib).waiting5).toBe('Preview: nothing is changed in Calibre');
+      expect(env.service.batches.open()).toBeFalsy();
+
+      // Listed, but the gate has no labeled books: held as On would be, and it says which wait.
+      list(ids.B, 'manga');
+      await svc.apply5(lib, 'analyse');
+      expect(svc.lp(lib).waiting5).toBe(
+        'Preview: only the label of 1 picture book checked page by page is written. ' +
+          'No labeled books for the gate: nothing is written',
+      );
+      expect(env.service.batches.open()).toBeFalsy();
+      expect(tagsOf(ids.B)).toEqual(['ln']);
+
+      updateStage(env.cleanupDb, lib, 5, {
+        progress: {
+          analysisId: 'a5',
+          stage4AnalysisId: 'a4',
+          phase: 'done',
+          gate: { books: { genres: 1, tags: 1 } },
+        } as Record<string, unknown>,
+      });
+      // The safety checks of On too: nothing is planned before the sidecar reported them.
+      await svc.apply5(lib, 'analyse');
+      expect(svc.lp(lib).waiting5).toContain('Waiting for the safety checks');
+      expect(env.service.batches.open()).toBeFalsy();
+      const w = worker();
+      await w.cycle(); // heartbeat and safety checks
+      await svc.apply5(lib, 'analyse');
+      expect(svc.lp(lib).waiting5).toBe(
+        'Preview: only the label of 1 picture book checked page by page is written. ' +
+          'A batch is being applied',
+      );
+      await runBatch(w);
+      expect(tagsOf(ids.B)).toEqual(['ln', 'マンガ'].sort());
+      expect(row(ids.A)).toEqual(untouched);
+      expect(tagsOf(ids.A)).toEqual(
+        ['PeepoHappyBooks', 'Young Adult Fiction', 'metadata-processed'].sort(),
+      );
+      await svc.apply5(lib, 'analyse');
+      expect(svc.lp(lib).waiting5).toBe('Preview: nothing is changed in Calibre');
+    });
   });
 
   describe("titles too long for Calibre's names (2026-11-22)", () => {
