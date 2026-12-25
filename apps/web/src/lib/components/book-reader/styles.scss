@@ -20,7 +20,7 @@
     opacity: 0.8;
   }
 
-  :global(a):hover {
+  :global(a:link):hover {
     opacity: 0.95;
   }
 
