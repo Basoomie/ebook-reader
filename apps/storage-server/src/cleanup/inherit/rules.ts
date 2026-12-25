@@ -21,7 +21,10 @@
  */
 import { isCustomTag } from '../settings';
 
-/** A change to these rules that changes what is given bumps it (the pass then looks again). */
+/**
+ * A change to these rules that gives more bumps it (the pass then looks again). The Google
+ * check (google.ts, 2026-12-24) only gives less: nothing to look again for.
+ */
 export const INHERIT_RULES_VERSION = 2;
 
 /** The values of a book the pass reads (the reader's index of Calibre). */

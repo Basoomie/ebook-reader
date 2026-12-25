@@ -20,7 +20,7 @@
  * name, else the entry's place in RanobeDB's list; kept as it is for "one name". A number another
  * book of the series holds under another title is review, never written.
  */
-import { isSideTitle, kanjiNumber, printedNumber } from '../stage4/series-order';
+import { afterName, isSideTitle, kanjiNumber, printedNumber } from '../stage4/series-order';
 import { seriesKey } from '../stage4/series-spelling';
 import { unwrapSeries } from '../stage4/series-wrap';
 import { bookKey } from '../shared-ids/rules';
@@ -187,6 +187,30 @@ export interface RdbBook {
     fromName: string | null;
     fromIndex: number | null;
   } | null;
+}
+
+/** The words between the series' name and the number a title prints (「改」 of 「…改 06」), or null. */
+function countWords(title: string, name: string): string | null {
+  const rest = printedNumber(title, name) === null ? null : afterName(title, name);
+  const words = rest === null ? null : /^[^\dIVX]*/u.exec(rest.normalize('NFKC'))![0];
+  return words === null ? null : words.replace(/[^\p{L}]/gu, '');
+}
+
+/**
+ * Whether the list counts the entry's volumes anew: under words of their own they print a number
+ * an earlier entry prints under other words.
+ */
+export function countsAnew(list: RdbList, bid: string, title: string, name: string): boolean {
+  const own = countWords(title, name);
+  if (!own) return false;
+  const counted = list.books.flatMap((e) => {
+    const words = countWords(e.title, name);
+    return words === null
+      ? []
+      : [{ words, n: printedNumber(e.title, name), place: entryPlace(list, e.id)! }];
+  });
+  const mine = counted.filter((e) => e.words === own);
+  return mine.some((m) => counted.some((e) => e.words !== own && e.n === m.n && e.place < m.place));
 }
 
 /** The series name of an Amazon record's series line (「全6冊中4番目の本 左遷先は女性都市!」). */
@@ -543,6 +567,10 @@ function decideBook(
       const p = printedIn(x.title, name);
       return p === null || p > n || p === x.index;
     });
+  // マージナル・オペレーション改 06 is the sixth of 改, a second count RanobeDB lists after 01-05 of
+  // the series' own: number 6 is the series' next volume, not this one (2026-12-24).
+  const secondCount = (n: number): boolean =>
+    entryPlace(list, b.hit!.bid) !== n && countsAnew(list, b.hit!.bid, b.title, listName);
   let fromPlace = false;
   let fromPrinted = false;
   const numberIn = (name: string): number | null => {
@@ -558,13 +586,17 @@ function decideBook(
     'Its number is only its place in RanobeDB’s list, and the series’ numbers don’t follow the list';
   const printedWhy =
     'Its number is the one its title prints, and the series’ books don’t sit at the numbers their titles print';
+  const secondWhy =
+    'Its title prints its own count, which the series’ list starts again after earlier volumes';
   /** The review a number from the list place or the title gets where the series' numbers differ. */
   const numberDoubt = (name: string, n: number | null): RdbDecision | null =>
     fromPlace && !placesHold
       ? { outcome: 'review', name, index: n, why: placeWhy }
       : fromPrinted && n !== null && !printedHold(name, n)
         ? { outcome: 'review', name, index: n, why: printedWhy }
-        : null;
+        : fromPrinted && n !== null && secondCount(n)
+          ? { outcome: 'review', name, index: n, why: secondWhy }
+          : null;
   // A title that is only the series' name, printing no number, carried by more than one book of the
   // work: any volume may carry it (five scans 「今日から俺はロリのヒモ!」, one with volume 5's text,
   // beside volume 1 of that title), so the place of the entry that reads so is no number for them

@@ -850,8 +850,12 @@ export class Stage2Batches {
     // Read a slice at a time (whole, 1.3 s and 0.7 s on the loaded NAS for every batch planned:
     // the server's stalls, part 4).
     const { byUuid } = await plannerSnapshot(snapFile);
-    // Stage 4 also checks series, number and description against Calibre now.
-    const extras = this.stage === 4 ? await readStage4ExtrasAsync(snapFile) : null;
+    // Stage 4 also checks series, number and description against Calibre now, as does a repaired
+    // series (data-repair.ts, written as stage 2's).
+    const extras =
+      this.stage === 4 || [...byBook.values()].some((x) => x.some((r) => r.field === 'series'))
+        ? await readStage4ExtrasAsync(snapFile)
+        : null;
     // Every write makes Calibre rebuild the folder and file names (lessons 2): a title too long
     // for them is fitted now, with Calibre's current values, in every stage's batch.
     const needsTitle = this.fitLongNames(

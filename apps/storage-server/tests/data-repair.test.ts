@@ -23,6 +23,7 @@ import {
   type RepairBook,
   writeNextRepair,
 } from '../src/cleanup/data-repair';
+import { ChangeAttribution } from '../src/cleanup/edits/attribution';
 import { updateStage } from '../src/cleanup/stages';
 import { TAKEN_OFF_REASON, putsBack, repairRemoved } from '../src/cleanup/taken-off';
 import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
@@ -166,6 +167,21 @@ describe('wrong values repaired', () => {
     }
   }
 
+  const seriesOf = (calibreId: number) => {
+    const meta = new Database(path.join(env.lib.dir, 'metadata.db'), { readonly: true });
+    try {
+      return (
+        (meta
+          .prepare(
+            `SELECT s.name, b.series_index AS "index" FROM books b
+             JOIN books_series_link l ON l.book = b.id JOIN series s ON s.id = l.series WHERE b.id = ?`,
+          )
+          .get(calibreId) as { name: string; index: number } | undefined) ?? null
+      );
+    } finally {
+      meta.close();
+    }
+  };
   const bookOf = (calibreId: number): RepairBook | null => {
     const r = calibreRecord(env.lib, calibreId);
     if (!r) return null;
@@ -174,6 +190,7 @@ describe('wrong values repaired', () => {
       calibreId,
       identifiers: r.identifiers,
       publisher: r.publisher,
+      series: seriesOf(calibreId),
       epub: true,
     };
   };
@@ -675,6 +692,44 @@ describe('wrong values repaired', () => {
     expect(calibreRecord(env.lib, id)).toMatchObject({ title: `漫画の本${W}１` });
     expect(sorts(id)).toEqual({ sort: 'マンガノホン001', author_sort: 'サクシャ' });
     expect(sorts(b)).toEqual({ sort: 'タナノホン000', author_sort: 'タナノサクシャ' });
+  });
+
+  it('puts a book on its own number of its series through stage 2, with Undo', async () => {
+    const row = (value: string, next: string) =>
+      parseRepairList(list([['jl', String(id), '漫画の本 1', 'series', value, next, 'BW']]), 'jl');
+    expect(() => row('本 6', '本 #16')).toThrow('a series row reads');
+    const meta = new Database(path.join(env.lib.dir, 'metadata.db'));
+    meta.prepare("INSERT INTO series (id, name, sort) VALUES (900, '漫画の本', '漫画の本')").run();
+    meta.prepare('INSERT INTO books_series_link (book, series) VALUES (?, 900)').run(id);
+    meta.prepare('UPDATE books SET series_index = 6 WHERE id = ?').run(id);
+    meta.close();
+    await env.index();
+    // The series put in by hand here is an edit made in Calibre: yours. The library's is not.
+    new ChangeAttribution({ cleanup: env.cleanupDb, main: env.db }).drain();
+    env.cleanupDb.prepare('DELETE FROM user_fields').run();
+    const plan = (value: string, next: string) =>
+      planRepairs(env.cleanupDb, env.libraryId(), row(value, next), bookOf, AID);
+    expect(plan('漫画の本 #5', '漫画の本 #16')[0].outcome).toBe('changed');
+    proposeRepairs(env.cleanupDb, env.libraryId(), plan('漫画の本 #6', '漫画の本 #16'), AID);
+    const first = await writeNextRepair(deps(), env.libraryId());
+    expect(first.batch).not.toBeNull();
+    await runBatch();
+    expect(seriesOf(id)).toEqual({ name: '漫画の本', index: 16 });
+    await env.index();
+    await env.service.batches.undo(first.batch!);
+    await runBatch();
+    expect(seriesOf(id)).toEqual({ name: '漫画の本', index: 6 });
+    // A later run never does an undone repair again.
+    const again = dataRepairAnalysisId(2);
+    expect(
+      planRepairs(
+        env.cleanupDb,
+        env.libraryId(),
+        row('漫画の本 #6', '漫画の本 #16'),
+        bookOf,
+        again,
+      )[0].outcome,
+    ).toBe('done');
   });
 
   it('reads only a list with its header and whole rows', () => {
