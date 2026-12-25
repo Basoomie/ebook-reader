@@ -1190,6 +1190,19 @@ export async function rewriteRefused(
         for (const x of (a as unknown as RewriteAnswer).cards) {
           const from = open.find((y) => y.card.id === x.id);
           if (!from || became.has(x.id)) continue;
+          const most = from.ideas ?? 1;
+          if (o.ideas && x.cards.length > most) {
+            // Taken apart: the card it was is better than its pieces.
+            became.set(x.id, [
+              {
+                card: null,
+                front: '',
+                back: '',
+                why: `written as ${x.cards.length} cards where ${most} was asked for`,
+              },
+            ]);
+            continue;
+          }
           const own = facts.filter((f) => from.card.cites.includes(f.id));
           const code = checkWritten([{ cards: x.cards, no_card: [] }], own, book, b, o);
           became.set(x.id, [

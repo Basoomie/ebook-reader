@@ -1093,6 +1093,8 @@ export interface RefusedCard {
   off: string;
   /** What stays when writing it again fails: the card without the lines that were off. */
   fallback?: Card;
+  /** How many separate ideas it asks, when it is to be split (else one card stays one card). */
+  ideas?: number;
 }
 
 const factOf = (f: Fact): WriteEvidence['facts'][number] => ({
@@ -1169,7 +1171,7 @@ export function rewriteParts(
     evidence: {
       title: meta.title,
       author: meta.author,
-      cards: part.map(({ card: c, off }) => ({
+      cards: part.map(({ card: c, off, ideas }) => ({
         id: c.id,
         front: c.front,
         back: c.back,
@@ -1177,6 +1179,7 @@ export function rewriteParts(
         example: c.example,
         context: c.context,
         off,
+        ...(o.ideas ? { most: ideas ?? 1 } : {}),
         facts: c.cites.map((id) => factOf(byId.get(id)!)),
         asked: existing
           .filter((x) => x.id !== c.id && x.cites.some((id) => c.cites.includes(id)))

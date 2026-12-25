@@ -483,6 +483,8 @@ interface StandIn {
   secondLook?: boolean;
   /** The refused "all people" card is written again: first still so, then right. */
   rewrites?: boolean;
+  /** A card to be mended comes back taken apart into two. */
+  splits?: boolean;
   shortIds?: boolean;
   leavesOut?: boolean;
   /** The second check finds the nose fact and the plugged-nose fact off; only the first is worded right. */
@@ -556,7 +558,9 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
                     references: '',
                     reverse: '',
                   },
-                ],
+                ].flatMap((c) =>
+                  o.splits ? [c, { ...c, front: 'What does breathing do to the air?' }] : [c],
+                ),
               };
             const again = m[2].includes('once more');
             const front = again
@@ -1325,6 +1329,27 @@ describe('a run through the shared layer', () => {
       'What does breathing through the nose do to the air?',
     ]);
     expect(run.report.worth).toMatchObject({ judged: 2, faulted: 1, mended: 1, removed: 0 });
+  });
+
+  it('a card that comes back in pieces stays as it was', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log, { splits: true });
+    const run = await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'mend', title: 'Mending' },
+      { ...CARD_SETUPS.ideas, factChecker: 'opus', apply: undefined, terms: undefined },
+      'ideas',
+      { ...OPTIONS, rewriteRounds: 2, onlyChapters: [0] },
+      () => {},
+      null,
+      { guidance: async () => [], reviews: async () => [] },
+    );
+    expect(log.calls.find((c) => c.schema === 'rewritten_cards')!.user).toContain(
+      'MAY BECOME: one card',
+    );
+    expect(run.cards).toHaveLength(1);
+    expect(run.cards[0].front).toContain('the book say');
+    expect(run.report.worth).toMatchObject({ faulted: 1, mended: 0, removed: 0 });
   });
 
   it('the worth check: what stays, what is mended, what goes', () => {

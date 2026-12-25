@@ -821,6 +821,8 @@ export interface RewriteEvidence {
     example: string;
     context: string;
     off: string;
+    /** Into how many cards it may be written: the separate ideas the worth check named. */
+    most?: number;
     facts: WriteEvidence['facts'];
     /** The other cards that exist for the same facts: never asked again. */
     asked: { front: string; back: string }[];
@@ -852,7 +854,7 @@ A card cites only the facts given with it. Give every refused card's id exactly 
     `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${e.cards
       .map(
         (c) =>
-          `REFUSED ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${extraTexts(c)}\nOFF: ${c.off}\nFACTS:\n${c.facts.map(factBlock).join('\n\n')}\nALREADY ASKED:\n${c.asked.map((x) => `- ${x.front} → ${x.back}`).join('\n') || '(nothing)'}`,
+          `REFUSED ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${extraTexts(c)}\nOFF: ${c.off}${c.most ? `\nMAY BECOME: ${c.most === 1 ? 'one card' : `at most ${c.most} cards`}` : ''}\nFACTS:\n${c.facts.map(factBlock).join('\n\n')}\nALREADY ASKED:\n${c.asked.map((x) => `- ${x.front} → ${x.back}`).join('\n') || '(nothing)'}`,
       )
       .join('\n\n---\n\n')}`,
   schema: {
@@ -1445,7 +1447,7 @@ export interface WorthVerdict {
 
 export const WORTH_SPEC: AiStageSpec<WorthEvidence, ModelRole> = {
   stage: 'cards.worth',
-  promptVersion: `w3.0.${EFFORT}`,
+  promptVersion: `w4.0.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You decide whether flashcards made from a non-fiction book are worth a reader's time. You see each card exactly as the reader will, months after reading, without the book: the question, the answer and the card's extra lines. You do not have the book; whether the card is true to it is checked elsewhere. Judge only whether it is worth studying and can be understood alone.
 
@@ -1456,12 +1458,12 @@ The meanings of technical words are added to the cards later, by another step: a
 For each card fill in these, in this order:
 - about: what the question asks for. general: how something works, what is true in general, what causes what, what a term means, a figure about the world, what to do. episode: what happened to, or was done or felt by, a particular person, patient, animal or group, the author included. setup: how a study, test or story was arranged, or what somebody planned or did next. saying: that a person or an old text said, warned or advised something.
 - stranger: a person or group the question is about, or that the reader must know to understand it, whom a reader wouldn't know and the card doesn't introduce; "" when there is none. A name that only stands as the source of a general claim ("According to Dr. X, what does smoking do to …") is not one.
-- names: the words by which the question leans on a source instead of asking the thing itself (a researcher the reader needn't know, "the book", "several studies"), and every person's name in the question, the answer or the context that the reader needn't know; "" when there are none. A case that is asked as one case, and a name worth knowing for itself, are none.
-- vague: the words of the question, the answer or the context that leave open what is meant ("properly", "regularly", "a lot", "in a certain way"), copied, when the card doesn't say what they mean; else "".
-- missing: what the card doesn't give and its reader would want beside the answer: over what time a number changed; which values of a measure are good and which are bad; in how many people something was seen. "" when nothing. It is added when the book gives it.
-- ideas: what the reader has to recall, each separate idea in a few words: one entry for a card with one idea; more only when each would make a good card alone.
-- learns: in one sentence, what the reader understands or can do after learning this card; "" when it is nothing beyond the episode, the setup or the saying itself.
-- gaps: what a reader would have to ask back before the card tells them anything: a link without its direction (does more of it help or harm?), a surprising link with no how or why (one that corrects what most people believe about a thing they know is complete as it stands), a result with no size where everything hangs on the size, a vague word in place of what is meant, a thing the question points at that the card doesn't say, a measure, unit or condition (a wattage, a zone, a dose, a score) whose meaning for the reader the card doesn't give, numbers from one subject or one moment with nothing to say what they show; "" when nothing. Ask yourself what the reader would say back: "what is that?", "is that good or bad?", "so what?". Two texts of the card that contradict each other, or an answer that contradicts itself, is a gap too. Each such question the card leaves open is a gap.
+- names: every person's name in the question, the answer or the context that the reader needn't know, and the words by which the question leans on a source instead of asking the thing itself ("according to", "the book", "in Dr. X's view"); "" when there are none. Words that say where a claim comes from without naming anybody ("one study", "a surgeon", "some researchers", "in one trial") are right and never listed; nor is a name worth knowing for itself.
+- vague: words of the question or the answer that name something to do, a state or a level without saying what it is, so that the reader couldn't tell whether they do it, have it or are there ("eat properly", "the right pressure", "a defined zone"), copied; else "". Words of degree, time and number (often, many, very high, for a while, highly effective) are the book's own measure and never listed.
+- missing: one of two things only: over what time a number on the card changed, when the card gives the change without it; which values are good and which are bad, when the card is about a measure a reader could have taken of themselves. Else "". Nothing else belongs here: not how large, how sure, how many or when.
+- ideas: the separate questions the card asks, each in a few words. Nearly every card has one entry. One question answered by a list (signs, causes, steps, effects, parts and what each does) is one; so are what a thing is and what it does, the two sides of a comparison, a thing and what follows from it, how fast something starts and how long it lasts, how often it is mild and how often severe. More than one only when the question joins two questions about different things, so that knowing the answer to one is no help with the other and a reader would want to pass or fail them apart.
+- learns: in one sentence, what the reader understands or can do after learning this card; "" when it is nothing beyond the episode, the setup or the saying itself. That nobody knows how or why something works, or that it was never shown, is something learned when the reader would otherwise believe or rely on it.
+- gaps: what a reader would have to ask back before the card tells them anything: a link without its direction (does more of it help or harm?); a surprising link between two things with no word on how (one that corrects what most people believe about a thing they know is complete as it stands); a thing the question points at that the card doesn't say; a measure, unit or condition (a wattage, a zone, a dose, a score) whose meaning for the reader the card doesn't give; numbers from one subject or one moment with nothing to say what they show; two texts of the card that contradict each other. "" when nothing. Ask yourself whether the reader would say "what is that?", "is that good or bad?" or "so what?". What would only be good to know as well (how large an effect is, how sure it is, in how many it was seen, what else belongs to it) is no gap: the card tells them something without it.
 - context: fits (it helps to understand this very answer); beside (it is about something else: other causes, other effects, another treatment, a curiosity, praise or a remark); none (there is no context).
 - same_as: the id of another card, here or under ALSO IN THE SET, that teaches the same idea, so that who knows one knows the other; "" when there is none. Name the better of two only on the weaker one.
 - obvious: true when the answer follows from the question itself, anybody would guess it, or it only sends the reader to a doctor or another expert.
@@ -1563,20 +1565,18 @@ For each card fill in these, in this order:
 export const IDEA_REWRITE_SPEC: AiStageSpec<RewriteEvidence, ModelRole> = {
   ...REWRITE_SPEC,
   stage: 'cards.rewrite-ideas',
-  promptVersion: `i4.0.${EFFORT}`,
-  system: `Flashcards made from a non-fiction book for spaced repetition were checked, and these have to be written again. For each you get the card, what the check found off, and the checked facts it rests on, with the book's own words (the quote). Write each again so that nothing is off any more and it still teaches the idea the refused card was about. You have only these facts, not the book.
-- Go back to the facts and their quotes and say exactly what they say, of exactly what they say it. Compare every word with the quote yourself: the check may not name everything.
+  promptVersion: `i5.0.${EFFORT}`,
+  system: `Flashcards made from a non-fiction book for spaced repetition were checked, and something is off on each of these (OFF). Mend them. For each you get the card, what is off, and the checked facts it rests on, with the book's own words (the quote). You have only these facts, not the book. What a card asks has been decided: a mended card is the same card with what was off put right.
+- Change only what OFF names. The question, the answer and the context keep every word OFF doesn't touch. When OFF is about the context alone, the question and the answer come back letter for letter and only the context is mended. When it is about the answer, the question stays, unless the new answer no longer fits it. When it is about the question, change it just so far that it is right.
+- One card stays one card. A list stays a list, the halves of an answer stay together, and nothing the card tells is dropped or moved to a card of its own to get round what was off. Only where MAY BECOME gives a larger number may there be that many: one card for each idea OFF names, each a full question that tells the reader something by itself, together saying everything the old card said.
+- Put right means as the quote has it: go back to the facts and say exactly what they say, of exactly what they say it, with their limits (such as, some, about, in one trial). Compare the changed words, and what stands beside them, with the quote.
 - A card that tied to one case what the book says more widely: ask it as widely as the book says it. When the book gives two things (what makes a problem worse, and how the problem comes about), ask the one the facts answer.
 - A question that leans on a source, or a name nobody needs: ask the thing itself, say "one study" or "a surgeon", and leave the name to the references.
-- Vague words: put what the facts say is meant in their place, or leave them out.
-- Something missing (a time, good and bad values, how many people): add it when the facts give it; when they don't, leave the card as it was in that point.
-- Too long: keep what the question asks and leave the rest out; it needn't be on this card.
+- Vague words: put what the facts say is meant in their place.
+- Something missing or a question the card leaves open: add it from the facts, in the answer when the question needs it, else in the context.
+- Too long: say the same in fewer words; leave out only what the question doesn't ask.
 - Texts that tell different things: say in the answer how the book ranks or limits it, so that the answer, the context and the quote agree.
-- A card that asks several separate ideas: one new card for each, together saying everything the old one said.
-- A card that leaves the reader with a question: answer it from the facts; when they don't answer it, give no card.
-- ALREADY ASKED lists the cards that exist for the same facts: never ask again what one of them asks. When the facts can't carry a card with one clear answer, give none for it: leaving it out is right.
-
-${WORTH_KNOWING}
+- When the facts don't give one of the things OFF asks for, leave the card as it was in that point and mend the rest. When that leaves nothing to mend, or a card under ALREADY ASKED already asks what the mended one would, give no card for that id: the old one then stays, if it was good enough without the change, or goes.
 
 ${IDEA_CARD_RULES}
 
