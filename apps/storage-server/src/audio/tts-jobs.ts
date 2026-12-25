@@ -72,6 +72,7 @@ import {
   type ScriptReader,
 } from './book-script';
 import { sayEnglish } from './say-english';
+import { spokenChapters } from './spoken-chapters';
 import { buildConcatList, shortenPaths } from './merge-service';
 import type { AudioScanService } from './scan-service';
 import {
@@ -591,12 +592,14 @@ export class TtsJobService {
     return script;
   }
 
-  /** The book's chapters for the book page (title, characters). */
+  /** The chapters an audiobook of the book reads, for the book page (title, characters). */
   async chapters(userId: string, bookId: string) {
     const script = await this.bookScript(userId, bookId);
+    const spoken = spokenChapters(script.chapters, audioLanguage(this.db, userId, bookId));
     return {
-      characters: script.characters,
-      chapters: script.chapters.map((c) => ({
+      characters: spoken.leftOut.reduce((n, c) => n - c.characters, script.characters),
+      ...(spoken.leftOut.length ? { leftOut: spoken.leftOut.map((c) => c.title) } : {}),
+      chapters: spoken.chapters.map((c) => ({
         index: c.index,
         title: c.title,
         characters: c.characters,
@@ -915,7 +918,8 @@ export class TtsJobService {
       throw new JobRequestError(409, 'busy', 'An audiobook is being made for this book already');
     }
     const script = await this.bookScript(userId, bookId);
-    const fixed = await this.applyFixes(userId, bookId, script.chapters);
+    const { chapters } = spokenChapters(script.chapters, language);
+    const fixed = await this.applyFixes(userId, bookId, chapters);
     const link = getLink(this.db, userId, bookId);
     const map = this.withSpeakers(
       userId,
@@ -934,7 +938,7 @@ export class TtsJobService {
         ...(fixed.summary ? { fixes: fixed.summary } : {}),
       },
       version: this.nextVersion(userId, bookId),
-      chaptersTotal: script.chapters.length,
+      chaptersTotal: chapters.length,
     });
     try {
       await this.writeScript(id, fixed.chapters);
@@ -947,7 +951,7 @@ export class TtsJobService {
       throw err;
     }
     this.log(
-      `GPU worker: audiobook queued for book ${bookId} (job ${id}, ${script.chapters.length} chapters)`,
+      `GPU worker: audiobook queued for book ${bookId} (job ${id}, ${chapters.length} chapters)`,
     );
     return this.jobs.get(id)!;
   }
@@ -975,8 +979,9 @@ export class TtsJobService {
     // just before the chapter's first dialogue).
     this.speakers?.extend(userId, bookId, map);
     const script = await this.bookScript(userId, bookId);
+    const { chapters } = spokenChapters(script.chapters, language);
     const wanted = typeof input.chapterIndex === 'number' ? input.chapterIndex : 0;
-    const chapter = script.chapters.find((c) => c.index === wanted) ?? script.chapters[0];
+    const chapter = chapters.find((c) => c.index === wanted) ?? chapters[0];
     const fixed = await this.applyFixes(userId, bookId, [
       {
         ...chapter,

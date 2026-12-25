@@ -10,6 +10,7 @@
   import { dialogManager } from '$lib/data/dialog-manager';
   import { PAGE_CHANGE } from '$lib/data/events';
   import { skipKeyDownListener$, statisticsEnabled$ } from '$lib/data/store';
+  import { chapterPlace, charsToWords } from '$lib/library/count-unit';
   import { dummyFn, getWeightedAverage } from '$lib/functions/utils';
   import { debounceTime, fromEvent, merge, take } from 'rxjs';
   import { onMount } from 'svelte';
@@ -17,6 +18,8 @@
 
   export let sectionData: SectionWithProgress[] = [];
   export let exploredCharCount = 0;
+  /** The book's words ÷ characters when it counts in words. */
+  export let wordRatio: number | undefined = undefined;
   export let verticalMode: boolean;
   export let wasTrackerPaused: boolean;
 
@@ -51,12 +54,7 @@
   $: if (currentChapter) {
     scrollToChapterItem(document.getElementById(`for${currentChapter.reference}`));
 
-    const endCharacter = currentChapter.characters as number;
-
-    currentChapterCharacterProgress = `${Math.min(
-      Math.max(exploredCharCount - (currentChapter.startCharacter as number), 0),
-      endCharacter
-    )} / ${endCharacter}`;
+    currentChapterCharacterProgress = chapterPlace(exploredCharCount, currentChapter, wordRatio);
   }
 
   onMount(() => {
@@ -158,7 +156,7 @@
         {chapter.label}
       </div>
       <div class:opacity-30={chapter.progress === 100 && chapter !== currentChapter}>
-        {chapter.startCharacter}
+        {wordRatio ? charsToWords(chapter.startCharacter ?? 0, wordRatio) : chapter.startCharacter}
       </div>
     </div>
   {/each}
