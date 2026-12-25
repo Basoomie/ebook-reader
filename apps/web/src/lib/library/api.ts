@@ -1792,11 +1792,16 @@ export class LibraryApi {
     return ((await response.json()) as { job: AudiobookJob }).job;
   }
 
-  async audiobookPreview(bookId: string, options?: RequestOptions): Promise<AudiobookJob | null> {
-    const body: { job: AudiobookJob | null } = await (
-      await this.get(`/books/${encodeURIComponent(bookId)}/audiobook-preview`, options)
+  /** The book's previews that were not removed (being made, ready or failed), newest first. */
+  async audiobookPreviews(bookId: string, options?: RequestOptions): Promise<AudiobookJob[]> {
+    const body: { jobs: AudiobookJob[] } = await (
+      await this.get(`/books/${encodeURIComponent(bookId)}/audiobook-previews`, options)
     ).json();
-    return body.job;
+    return body.jobs;
+  }
+
+  async removeAudiobookPreview(jobId: number, options?: RequestOptions): Promise<void> {
+    await this.sendJson('DELETE', `/audio/previews/${jobId}`, undefined, options);
   }
 
   /** The audio of a finished preview or voice sample. */

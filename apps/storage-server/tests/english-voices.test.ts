@@ -155,7 +155,7 @@ describe.skipIf(!HAS_FFMPEG)('voices for English books', () => {
     expect(started.status, JSON.stringify(started.body)).toBe(202);
     const claim = async () =>
       (await t.pc('post', '/claim', { kinds: ['preview_audiobook'] })).body.job;
-    const message = async () => (await t.get(url)).job.message as string;
+    const message = async () => (await t.get(`${url}s`)).jobs[0].message as string;
 
     await t.alive(undefined, '1.6.0');
     expect(await claim()).toBeNull();

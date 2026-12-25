@@ -468,8 +468,9 @@ export class TtsJobService {
 
   /**
    * Removes work folders that are no longer needed: everything of a finished, failed or
-   * stopped audiobook job; previews and samples except the newest finished one per book
-   * (per user for samples) and samples not kept within a day.
+   * stopped audiobook job, stopped previews, and samples except the newest finished one per
+   * user, for a day. A finished or failed preview stays until the user removes it (the user,
+   * 2026-12-25): its folder is what keeps it in the book's list.
    */
   async sweep(): Promise<void> {
     // A sweep a timer or a finished job started can run after the server closed the database
@@ -480,33 +481,27 @@ export class TtsJobService {
     const keep = new Set<number>();
     const rows = this.db
       .prepare(
-        `SELECT id, user_id, book_id, kind, state, finished_at FROM worker_jobs
+        `SELECT id, user_id, kind, state, finished_at FROM worker_jobs
          WHERE kind IN ('generate_audiobook', 'preview_audiobook', 'voice_sample')`,
       )
       .all() as {
       id: number;
       user_id: string;
-      book_id: string | null;
       kind: WorkerJobKind;
       state: string;
       finished_at: number | null;
     }[];
-    const newest = new Map<string, number>();
+    const newestSample = new Map<string, number>();
     for (const r of rows) {
       if (r.state === 'queued' || r.state === 'running') keep.add(r.id);
-      if (r.state === 'done' && r.kind !== 'generate_audiobook') {
-        const key = `${r.kind}|${r.user_id}|${r.kind === 'voice_sample' ? '' : r.book_id}`;
-        if ((newest.get(key) ?? 0) < r.id) newest.set(key, r.id);
+      if (r.kind === 'preview_audiobook' && r.state !== 'cancelled') keep.add(r.id);
+      if (r.kind === 'voice_sample' && r.state === 'done') {
+        newestSample.set(r.user_id, Math.max(newestSample.get(r.user_id) ?? 0, r.id));
       }
     }
     for (const r of rows) {
-      if (
-        newest.get(`${r.kind}|${r.user_id}|${r.kind === 'voice_sample' ? '' : r.book_id}`) !== r.id
-      ) {
-        continue;
-      }
-      if (r.kind === 'voice_sample' && (r.finished_at ?? 0) < this.now() - 86_400_000) continue;
-      keep.add(r.id);
+      if (newestSample.get(r.user_id) !== r.id) continue;
+      if ((r.finished_at ?? 0) >= this.now() - 86_400_000) keep.add(r.id);
     }
     for (const id of this.sentence?.keepJobs() ?? []) keep.add(id);
     for (const id of ids) {
@@ -956,7 +951,10 @@ export class TtsJobService {
     return this.jobs.get(id)!;
   }
 
-  /** "Preview": about a minute of one chapter with the chosen voice and model. */
+  /**
+   * "Preview": about a minute of one chapter with the chosen voice and model. Each one is a
+   * job of its own beside the book's others, so voices and chapters can be compared.
+   */
   async startPreview(
     userId: string,
     bookId: string,
@@ -995,9 +993,6 @@ export class TtsJobService {
     ]);
     this.speakers?.assign(userId, bookId, fixed.chapters[0].sentences, map, { prune: true });
     const [previewChapter] = fixed.chapters;
-    // A new preview replaces the one waiting.
-    const waiting = this.activeFor(userId, bookId, 'preview_audiobook');
-    if (waiting) this.jobs.cancel(userId, waiting.id);
     const params = {
       ...map,
       chapterIndex: chapter.index,
@@ -1125,6 +1120,32 @@ export class TtsJobService {
     if (job.kind !== 'preview_audiobook' && job.kind !== 'voice_sample') return null;
     const file = this.file(jobId, 'part-0000.flac');
     return (await statFile(file)) ? file : null;
+  }
+
+  /** The book's previews the user has not removed (being made, ready or failed), newest first. */
+  async previews(userId: string, bookId: string): Promise<WorkerJob[]> {
+    const kept = new Set(await this.workdir.jobIds());
+    const rows = this.db
+      .prepare(
+        `SELECT id, state FROM worker_jobs WHERE user_id = ? AND book_id = ?
+           AND kind = 'preview_audiobook' AND state <> 'cancelled' ORDER BY id DESC`,
+      )
+      .all(userId, bookId) as { id: number; state: string }[];
+    return rows
+      .filter((r) => r.state === 'queued' || r.state === 'running' || kept.has(r.id))
+      .map((r) => this.jobs.get(r.id)!);
+  }
+
+  /** Removes a finished or failed preview for good; one being made is stopped with cancel. */
+  async removePreview(userId: string, jobId: number): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.userId !== userId || job.kind !== 'preview_audiobook') {
+      throw new JobRequestError(404, 'not_found', 'No such preview');
+    }
+    if (job.state === 'queued' || job.state === 'running') {
+      throw new JobRequestError(409, 'still_running', 'The preview is still being made; stop it');
+    }
+    await this.workdir.removeJob(jobId);
   }
 
   latest(userId: string, bookId: string, kind: WorkerJobKind): WorkerJob | null {
