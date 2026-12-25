@@ -115,6 +115,14 @@ export interface FrameComparison {
   detail: string | null;
 }
 
+/** What a comparison says when a file was not read within its time (the disk was busy). */
+export const FRAMES_TIMED_OUT = 'could not be read frame by frame: took too long';
+
+/** The comparison ended on its time limit: it says nothing about the audio and is made again. */
+export function framesTimedOut(r: Pick<FrameComparison, 'detail'>): boolean {
+  return (r.detail ?? '').startsWith(FRAMES_TIMED_OUT);
+}
+
 function sum(s: Float32Array, from: number, to: number): number {
   let t = 0;
   for (let i = Math.max(0, from); i < Math.min(s.length, to); i++) t += s[i];
