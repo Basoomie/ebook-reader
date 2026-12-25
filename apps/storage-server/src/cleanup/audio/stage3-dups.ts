@@ -60,7 +60,7 @@ import {
   type ChapterSpan,
 } from './dup-rules';
 import { decodeMojibake } from './mojibake';
-import { compareFrames, type FrameComparison } from './dup-frames';
+import { compareFrames, framesTimedOut, type FrameComparison } from './dup-frames';
 import {
   decodeWithFaad,
   decodeWithFfmpeg,
@@ -1395,6 +1395,21 @@ export class AudioStage3 {
     return r ? (JSON.parse(r.result_json) as FrameComparison) : null;
   }
 
+  /**
+   * Compared already. One that ended on its time limit is compared again in the next analysis
+   * (once in each): 2026-12-24 a slow disk left クビキリサイクル "not proven" for good, and its
+   * second download was added as a book of its own.
+   */
+  private frameChecked(p: AudioStage3Progress, k: LoadedCopy, x: LoadedCopy): boolean {
+    const r = this.frameCheck(k, x);
+    if (!r) return false;
+    if (!framesTimedOut(r)) return true;
+    const at = this.deps.db
+      .prepare('SELECT checked_at FROM audio_frame_checks WHERE pair_key = ?')
+      .get(`${this.contentKey(k)}|${this.contentKey(x)}`) as { checked_at: number };
+    return at.checked_at >= p.startedAt;
+  }
+
   /** The pairs still to compare: in each group, every other copy against the longest one. */
   private verifyQueue(p: AudioStage3Progress): { k: LoadedCopy; x: LoadedCopy }[] {
     const { copies, ids, g } = this.grouping(p);
@@ -1404,7 +1419,7 @@ export class AudioStage3 {
       const distinct = distinctContents(comp.members.map((i) => copies.get(ids[i])!));
       if (distinct.length < 2) continue;
       const k = this.keeperOf(distinct);
-      for (const x of distinct) if (x !== k && !this.frameCheck(k, x)) out.push({ k, x });
+      for (const x of distinct) if (x !== k && !this.frameChecked(p, k, x)) out.push({ k, x });
     }
     return out;
   }
@@ -1430,6 +1445,8 @@ export class AudioStage3 {
     const yieldNow = () => shouldStop() || this.deps.lock.shouldYield(this.owner);
     const { k, x } = queue[0];
     const t0 = Date.now();
+    // A pair that ran out of time before gets four times as long.
+    const patience = this.frameCheck(k, x) ? 4 : 1;
     const read = async (c: LoadedCopy) => {
       const bytes = c.files.reduce((a, f) => a + f.size, 0);
       return frameHashes(
@@ -1437,7 +1454,7 @@ export class AudioStage3 {
         this.deps.tools,
         {
           // Frames are copied, not decoded: disk speed; at least 5 MB/s before giving up.
-          timeoutMs: Math.max(s.toolTimeoutSeconds * 1000, (bytes / 5e6) * 1000),
+          timeoutMs: patience * Math.max(s.toolTimeoutSeconds * 1000, (bytes / 5e6) * 1000),
           shouldStop: yieldNow,
         },
       );

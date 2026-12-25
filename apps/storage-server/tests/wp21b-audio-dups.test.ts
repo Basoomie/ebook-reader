@@ -1337,6 +1337,24 @@ describe.skipIf(!HAS_TOOLS)('stage 3 on fixture audio with ffmpeg and fpcalc', (
       const listed = audio.dups('review').items.find((g) => g.groupKey === itemB.groupKey)!;
       expect((listed.decision as { decision: string }).decision).toBe(`keep:${keepKey}`);
 
+      // A comparison that ran out of time is made again, once, by the next analysis (and only
+      // that one): the outcome is the one it had when the disk was not busy.
+      const { FRAMES_TIMED_OUT } = await import('../src/cleanup/audio/dup-frames');
+      const timedOut = db
+        .prepare(
+          `UPDATE audio_frame_checks SET checked_at = 1,
+             result_json = json_set(result_json, '$.identical', json('false'), '$.contained', json('false'), '$.detail', ?)
+           WHERE pair_key = (SELECT pair_key FROM audio_frame_checks WHERE json_extract(result_json, '$.contained') = 1 LIMIT 1)`,
+        )
+        .run(FRAMES_TIMED_OUT);
+      expect(timedOut.changes).toBe(1);
+      s3.restart();
+      for (let i = 0; i < 500; i++) if (await s3.step(() => false)) break;
+      const p3 = s3.progress()!;
+      expect(p3.error).toBeNull();
+      expect(p3.verifyDone).toBe(1);
+      expect(p3.counts).toEqual({ ...p.counts });
+
       // Nothing under the roots changed.
       expect(treeProof(base)).toBe(before);
     } finally {

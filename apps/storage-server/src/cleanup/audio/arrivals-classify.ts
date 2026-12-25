@@ -14,13 +14,15 @@
  *   better     proven the same, but stage 3 keeps the arrival: review (the library's copy
  *              stays; never replaced: user, 2026-11-17)
  *   new        not in the library: planned (with unproven copies, every copy stays)
- *   waiting    a file of it changed in the last `settleMinutes` (still downloading or copied)
+ *   waiting    a file of it changed in the last `settleMinutes` (still downloading or copied), or
+ *              comparing it with another copy ran out of time (compared again in the next run)
  *   held       its start or end doesn't play (stage 2): not added; "Add anyway" adds it
  *   removed    the cleanup linked it once and the link is gone (removed by hand): never added again
  */
 import type Database from 'better-sqlite3';
 import { droppedCopies, type PlanCopy, type PlanCopyGroup } from './build-plan';
 import { getAudioStage } from './audio-stages';
+import { FRAMES_TIMED_OUT } from './dup-frames';
 import { JAPANESE_AUDIO, stageRow, type AudioLibrary } from './library';
 
 /** Where stage 7 unpacks archives, under the torrents (the sidecar's EXTRACTED). */
@@ -206,6 +208,19 @@ export function classifyArrivals(input: ClassifyInput): ClassifyResult {
       );
       continue;
     }
+    if (
+      copies.some(
+        (c) =>
+          c.group?.outcome === 'review' && c.group.timedOut && !input.decisions.has(c.group.key),
+      )
+    ) {
+      put(
+        'waiting',
+        'Comparing it with another copy took too long (the disk was busy): compared again in the next run',
+        link.map((c) => c.key),
+      );
+      continue;
+    }
     const bad = linkFiles.filter((f) => f.startOk === false || f.endOk === false);
     if (bad.length && !link.every((c) => input.addAnyway.has(c.key))) {
       put(
@@ -331,11 +346,12 @@ export function loadClassifyInputs(
   const groupOf = new Map<number, PlanCopyGroup>();
   for (const r of db
     .prepare(
-      `SELECT m.copy_id, m.rank, m.role, json_extract(m.against_json, '$.identicalTo') AS identical_to, g.id, g.group_key, g.kind, g.outcome
+      `SELECT m.copy_id, m.rank, m.role, json_extract(m.against_json, '$.identicalTo') AS identical_to, g.id, g.group_key, g.kind, g.outcome,
+              instr(COALESCE(g.review_reason, ''), ?) > 0 AS timed_out
        FROM audio_dup_members m JOIN audio_dup_groups g ON g.id = m.group_id
        WHERE g.analysis_id = ?`,
     )
-    .all(ids.s3) as {
+    .all(FRAMES_TIMED_OUT, ids.s3) as {
     copy_id: number;
     rank: number;
     role: PlanCopyGroup['role'];
@@ -344,6 +360,7 @@ export function loadClassifyInputs(
     group_key: string;
     kind: PlanCopyGroup['kind'];
     outcome: PlanCopyGroup['outcome'];
+    timed_out: number;
   }[])
     groupOf.set(r.copy_id, {
       id: r.id,
@@ -353,6 +370,7 @@ export function loadClassifyInputs(
       role: r.role,
       rank: r.rank,
       identicalTo: r.identical_to,
+      timedOut: r.timed_out === 1,
     });
   const copies = new Map<string, PlanCopy>();
   for (const r of db

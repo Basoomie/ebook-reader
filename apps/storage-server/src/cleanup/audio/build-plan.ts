@@ -65,6 +65,8 @@ export interface PlanCopyGroup {
   rank: number;
   /** In a review group: the copy (id) this one is byte-identical to. */
   identicalTo?: number | null;
+  /** Not proven only because a comparison ran out of time (compared again in the next run). */
+  timedOut?: boolean;
 }
 
 export interface PlanCopy {

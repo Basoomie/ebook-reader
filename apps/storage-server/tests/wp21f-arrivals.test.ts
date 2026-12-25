@@ -527,6 +527,36 @@ describe('the classifier', () => {
     expect(by).toEqual({ uB: 'duplicate', uZ: 'new', uW: 'waiting' });
   });
 
+  it('a copy whose comparison ran out of time waits; it is not added as a book of its own', () => {
+    // クビキリサイクル, 2026-12-24: the library's own recording, downloaded again.
+    const run = (timedOut: boolean, decided = false) =>
+      classifyArrivals({
+        units: [
+          { key: 'uOwn', name: 'k', copyKeys: ['Own'] },
+          { key: 'uNew', name: 'k', copyKeys: ['New'] },
+        ],
+        copies: new Map([
+          ['Own', copy('Own', [1], { ...g(1, 'keep', 'review'), role: 'review', timedOut })],
+          ['New', copy('New', [2], { ...g(1, 'keep', 'review'), role: 'review', timedOut })],
+        ]),
+        files: new Map([
+          [1, file(1, 'old/k.m4b', 11)],
+          [2, file(2, 'new/k.m4b', 12)],
+        ]),
+        decisions: new Map(decided ? [['g1', 'keep_all']] : []),
+        baseline: new Set(['old/k.m4b']),
+        present: new Set(['11']),
+        everLinked: new Set(['11']),
+        addAnyway: new Set(),
+        now: NOW,
+        settleMs: 30 * 60_000,
+      }).outcomes.map((o) => [o.unitKey, o.outcome]);
+    expect(run(true)).toEqual([['uNew', 'waiting']]);
+    // Compared and not the same: every copy stays (the user, 2026-11-18).
+    expect(run(false)).toEqual([['uNew', 'new']]);
+    expect(run(true, true)).toEqual([['uNew', 'new']]);
+  });
+
   it('a proven group of two arrivals links only the kept copy; unproven copies each stay', () => {
     const files = new Map<number, ArrivalFile>([
       [1, file(1, 'n/a.m4b', 1)],
