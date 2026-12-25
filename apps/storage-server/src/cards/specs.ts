@@ -1907,7 +1907,7 @@ export interface ActionLine {
 
 export const ACTIONS_SPEC: AiStageSpec<ActionsEvidence, ModelRole> = {
   stage: 'cards.actions',
-  promptVersion: `k2.2.${EFFORT}`,
+  promptVersion: `k2.4.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `These flashcards from a non-fiction book are finished: their questions, answers and contexts never change. Some of them get a line more, or two: the ACTION, how the reader applies this card's idea in their own life, and the CAUTION, a warning about what the card tells them to do. A card can have both, each as a line of its own; most cards have neither, and no line is written for the sake of having one. You get the cards and the checked facts of the book, each with an id and the book's own words (the quote).
 
@@ -1920,7 +1920,7 @@ Then go through the other cards one by one. First decide whether the idea is one
 - Under LINES ONLY FOR, when it is given, write lines for those cards alone: the other cards are there so that nothing is told twice.
 - cites: the ids of the facts the line rests on.
 Use only what the facts say. Never add from memory, never settle what a fact leaves open, never make a claim surer, wider or narrower than its fact.
-Give only the cards that get an action. Write in the book's language, plain text.`,
+Give only the cards that get a line. A card with an action and a caution is given twice, once for each line. Write in the book's language, plain text.`,
   userText: (e) =>
     `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${finishedBlock(e.finished)}${e.only?.length ? `\n\nLINES ONLY FOR: ${e.only.join(', ')}` : ''}\n\nFACTS:\n${e.facts.map(factBlock).join('\n\n')}${remarksBlock(e.remarks)}`,
   schema: {
@@ -1987,6 +1987,8 @@ export interface ActionCheckEvidence {
     action: string;
     /** The line is the card's caution. */
     warns?: boolean;
+    /** With a caution: the card's action line, which it may warn about. */
+    own?: string;
     passages: string[];
   }[];
 }
@@ -2000,16 +2002,16 @@ export interface ActionVerdict {
 
 export const ACTION_CHECK_SPEC: AiStageSpec<ActionCheckEvidence, ModelRole> = {
   stage: 'cards.action-check',
-  promptVersion: `k2.3.${EFFORT}`,
+  promptVersion: `k2.5.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You check the ACTION and CAUTION lines of flashcards made from a non-fiction book: what the card tells its reader to do, and what it warns them of. A card is given once per line; its id is the line's id. They may do it for years, so read every word against the passages it was made from. For each card:
 - wrong: what the action says that the passages don't, or say differently: another step, number, amount or person; surer or wider than the book (one person's trial told as advice for all). Also a danger, a limit or a person it isn't for that the passages state about this very thing and that neither the action nor the card's answer or context says. A limit is what makes it unsafe, or useless when done otherwise (a dose, how long at most); that it takes a while or doesn't help everybody is none. "" when nothing. What the passages say besides that is no fault.
 - clash: where the action and the card's answer tell the reader different things, in a few words; "" when they agree.
-- serves: false when it is about something else than what this card's question is about, or only says the answer again; else true. Where the question is about a state, a cause or a risk, how to notice it, prevent it or get out of it serves it; so does a warning about the very thing it asks about, also when the question only asks what that is. A CAUTION serves only when it warns of something this card's own answer tells or leads the reader to do: a warning about a thing the card never suggests is false here, however true it is.
-- doable: false when a reader with only this card wouldn't know what to do; else true. A warning is doable when it says what not to do, where or for whom.
+- serves: false when it is about something else than what this card's question is about, or only says the answer again; else true. Where the question is about a state, a cause or a risk, how to notice it, prevent it or get out of it serves it; so does a warning about the very thing it asks about, also when the question only asks what that is. A CAUTION serves only when it warns of something this card's own answer, or the ACTION line shown above it, tells or leads the reader to do: a warning about a thing the card never suggests is false here, however true it is.
+- doable: false when a reader with only this card wouldn't know what to do; else true. A warning is doable when it says what not to do, where or for whom, or what to watch for.
 Plainer words for the same thing are right.`,
   userText: (e) =>
-    `BOOK: ${e.title}\n\n${e.cards.map((c) => `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${c.context ? `\nCONTEXT: ${c.context}` : ''}\n${c.warns ? 'CAUTION' : 'ACTION'}: ${c.action}\n${passageBlock(c.passages)}`).join('\n\n---\n\n')}`,
+    `BOOK: ${e.title}\n\n${e.cards.map((c) => `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}${c.context ? `\nCONTEXT: ${c.context}` : ''}\n${c.warns && c.own ? `ACTION: ${c.own}\n` : ''}${c.warns ? 'CAUTION' : 'ACTION'}: ${c.action}\n${passageBlock(c.passages)}`).join('\n\n---\n\n')}`,
   schema: {
     type: 'object',
     additionalProperties: false,

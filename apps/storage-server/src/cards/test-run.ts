@@ -23,7 +23,8 @@
  * a file (by-hand.ts). It needs no key and no --budget, and a DB_DIR of its own: its answers are
  * stored like a model's.
  * --finish takes the cards and facts of a run made before and does only the steps after the cards:
- * actions, terms, evidence. A change to those steps is tried without a new run.
+ * actions, terms, evidence. A change to those steps is tried without a new run. A run made with
+ * --passage needs the same --chapters and --passage again: its facts are placed in the cut book.
  * --compare asks each model the same one job instead of a whole run (compare.ts); --input holds
  * its { facts, cards }.
  *
@@ -240,8 +241,23 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     timeoutMs: 300_000,
   });
   const passage = option(rest, '--passage');
+  // The passage a run was cut to, kept with its result: its facts are placed in the cut book.
+  const drawn =
+    passage === null
+      ? null
+      : { chapters: [...(input.chapters ?? [])], characters: Number(passage) };
+  if (finishFile) {
+    const was = (JSON.parse(readFileSync(finishFile, 'utf8')) as { passage?: typeof drawn })
+      .passage;
+    if (was && JSON.stringify(was) !== JSON.stringify(drawn)) {
+      console.error(
+        `This run was made on a drawn passage: give --chapters ${was.chapters.join(',')} --passage ${was.characters} again, so its facts are found in the same text.`,
+      );
+      return 1;
+    }
+  }
   if (passage !== null) {
-    if (!(Number(passage) > 0) || !input.chapters?.length || job || finishFile || worthFile) {
+    if (!(Number(passage) > 0) || !input.chapters?.length || job || worthFile) {
       console.error('--passage needs a number of characters and --chapters to draw from.');
       return 1;
     }
@@ -507,7 +523,14 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
           );
       const costs = askedMetrics(cdb, run.asked);
       const json = JSON.stringify(
-        { title, author, setup, run: { ...run, asked: undefined }, costs },
+        {
+          title,
+          author,
+          setup,
+          ...(drawn ? { passage: drawn } : {}),
+          run: { ...run, asked: undefined },
+          costs,
+        },
         null,
         1,
       );

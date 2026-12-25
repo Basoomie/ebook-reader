@@ -109,6 +109,8 @@ export function checkActions(
       continue;
     }
     seen.add(lineKey(l));
+    // What a caution may warn about: this try's action line, else the one the card has.
+    const own = lines.find((x) => x.id === l.id && !x.warns)?.action || c.action;
     out.lines.push({ ...l, cites: cited.map((f) => f.id) });
     out.evidence.push({
       id: lineKey(l),
@@ -117,6 +119,7 @@ export function checkActions(
       context: c.context,
       action: l.action,
       ...(l.warns ? { warns: true } : {}),
+      ...(l.warns && own ? { own } : {}),
       passages,
     });
   }

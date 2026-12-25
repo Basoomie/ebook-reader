@@ -831,8 +831,12 @@ export function roundedFrom(text: string, number: string, source: string): boole
   );
 }
 /** The numbers of a text its source doesn't have, not even rounded. */
-export const numbersNotIn = (text: string, source: string): string[] =>
-  notInSource(text, source).filter((x) => /^\d/.test(x) && !roundedFrom(text, x, source));
+export const numbersNotIn = (text: string, source: string): string[] => {
+  // A digit inside a name ("PCSK9", "HbA1c", "B12") is no figure the source must hold.
+  const plain = text.normalize('NFKC').replace(NAME_WITH_DIGITS, ' ');
+  return notInSource(plain, source).filter((x) => /^\d/.test(x) && !roundedFrom(plain, x, source));
+};
+const NAME_WITH_DIGITS = /\p{L}+\d+[\p{L}\d]*/gu;
 
 /**
  * The numbers and names of `text` that are not in the source (the passages of the cited facts,

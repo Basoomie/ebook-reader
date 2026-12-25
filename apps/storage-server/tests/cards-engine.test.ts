@@ -1930,6 +1930,8 @@ describe('a run through the shared layer', () => {
     expect(numbersNotIn('Seen in 320,000 people.', source)).toEqual(['320000']);
     expect(numbersNotIn('Seen in about 400,000 people.', source)).toEqual(['400000']);
     expect(numbersNotIn('Seen in about 19 studies.', source)).toEqual(['19']);
+    // A digit inside a name is no figure.
+    expect(numbersNotIn('The B12 and HbA1c groups, 19 in all.', source)).toEqual(['19']);
   });
 
   it('an evidence line beside the card’s answer, or that only names a doctor, is not worded again', () => {

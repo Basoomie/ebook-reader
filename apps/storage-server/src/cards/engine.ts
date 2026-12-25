@@ -2659,7 +2659,7 @@ export async function finishRun(
     .map((c) => ({
       ...c,
       action: '',
-      caution: '',
+      caution: undefined,
       terms: '',
       glossary: [],
       evidence: undefined,
@@ -2719,7 +2719,7 @@ export async function finishRun(
       ),
       ...keptCards
         .filter((c) => c.outside && noted(c))
-        .map((c) => ({ ...c, action: '', caution: '' })),
+        .map((c) => ({ ...c, action: '', caution: undefined })),
     ],
     run.facts,
     { writer: conf.writer, checker: conf.checker },
