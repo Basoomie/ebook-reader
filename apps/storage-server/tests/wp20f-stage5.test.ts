@@ -147,6 +147,32 @@ describe('the vocabulary and the answers', () => {
 });
 
 describe('the decisions', () => {
+  it('a book the models give both leads gets neither from them (rules 11)', () => {
+    const terms = (p: string[], s: string[], rdb: { name: string }[] | null = null) =>
+      Object.entries(
+        ownTerms({
+          primary: answer({ tags: p }),
+          secondary: answer({ tags: s }),
+          ranobedbTags: rdb,
+          storeCategories: [],
+          adaptationText: '',
+        }).terms,
+      )
+        .map(([id, src]) => `${id}:${src.join('+')}`)
+        .sort();
+    const both = ['male_lead', 'female_lead', 'magic'];
+    // スレイヤーズ6 (the lead is Lina) was to get 男性主人公; まよチキ！5 女性主人公.
+    expect(terms(both, both)).toEqual(['magic:models']);
+    // One lead from both models, or the second lead from one model only: as before.
+    expect(terms(['male_lead', 'magic'], ['male_lead'])).toEqual(['male_lead:models']);
+    expect(terms(both, ['female_lead', 'magic'])).toEqual(['female_lead:models', 'magic:models']);
+    // A lead RanobeDB states stays, from RanobeDB alone.
+    expect(terms(both, both, [{ name: 'Male Protagonist' }])).toEqual([
+      'magic:models',
+      'male_lead:ranobedb',
+    ]);
+  });
+
   it('applies a term only when both models give it, adaptation only when stated', () => {
     const own = ownTerms({
       primary: answer({ genres: ['fantasy', 'comedy'], tags: ['magic'], anime_adaptation: true }),
