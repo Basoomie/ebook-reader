@@ -29,6 +29,7 @@ import { NOT_A_STORY_TITLE } from './decide';
 import { BY_ID, FORMAT_TAGS, type Kind } from './vocab';
 import { ruleCodeOf } from '../lang/scope';
 import { EN_FORMAT_LABELS, EN_LABEL_KINDS } from './en/labels';
+import type { CheckedLabel } from './checked-pictures';
 
 /** The title in a stage-5 change's evidence (null when absent or unreadable). */
 function titleOf(evidenceJson: string | null | undefined): string | null {
@@ -79,6 +80,12 @@ export function stage5Holds(
    * held as a book of the manga library when its change adds マンガ.
    */
   arrivalManga: (uuid: string) => boolean = () => false,
+  /**
+   * Picture books checked page by page (checked-pictures.ts): outside the manga library a book
+   * found manga is held as a book of the manga library when its change adds マンガ, and a book
+   * found image-only gets the change that adds 画像のみ and nothing else.
+   */
+  checked: (uuid: string) => CheckedLabel | null = () => null,
 ): (uuid: string, newJson: string, evidenceJson?: string | null) => boolean {
   const gate = pauses.filter((p) => GATE_REASONS.has(p.reason));
   if (pauses.some((p) => !GATE_REASONS.has(p.reason) && p.field === 'tags')) return () => true;
@@ -93,6 +100,7 @@ export function stage5Holds(
   if (ruleCodeOf(libraryId) === 'en')
     for (const [l, k] of EN_LABEL_KINDS) if (!kinds.has(l)) kinds.set(l, k);
   const mangaLabel = FORMAT_TAGS.manga.ja.toLowerCase();
+  const imageLabel = FORMAT_TAGS['image-only'].ja.toLowerCase();
   const comicLabel = (BY_ID.get('manga')?.ja ?? 'コミカライズ').toLowerCase();
   const formatLabels = new Set<string>();
   for (const [l, k] of kinds) if (k === 'format') formatLabels.add(l);
@@ -115,11 +123,25 @@ export function stage5Holds(
         // A new arrival the three facts call manga (arrival-manga.ts) is held as a book of the
         // manga library: マンガ with the terms decided for it from the sources, the checks below
         // as there (the user's A1, 2026-12-08: the move then takes it with its tags).
-        if (
-          !mangaLibrary &&
-          !(change.add.some((l) => l.toLowerCase() === mangaLabel) && arrivalManga(uuid))
-        )
-          return true;
+        if (!mangaLibrary) {
+          const found = checked(uuid);
+          // Checked image-only: exactly 画像のみ, nothing with it (the format tags it holds were
+          // held above; a term beside it is a manga's term on a book that is none).
+          if (
+            found === 'image-only' &&
+            change.remove.length === 0 &&
+            change.add.length === 1 &&
+            change.add[0].toLowerCase() === imageLabel
+          )
+            return false;
+          if (
+            !(
+              change.add.some((l) => l.toLowerCase() === mangaLabel) &&
+              (arrivalManga(uuid) || found === 'manga')
+            )
+          )
+            return true;
+        }
         const title = titleOf(evidenceJson);
         if (title === null || NOT_A_STORY_TITLE.test(title)) return true;
         for (const l of change.add) {

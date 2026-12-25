@@ -89,6 +89,7 @@ import { rankEntries, rankForLanguage } from './audio/match';
 import { listLinks, resolveLink } from './audio/audio-links';
 import { createApplyToken, listApplyTokens, revokeApplyToken } from './cleanup/apply-tokens';
 import { initCleanupDatabase } from './cleanup/cleanup-db';
+import { addCheckedPictureLabels } from './cleanup/stage5/checked-pictures';
 import { listStages, stageLibraries } from './cleanup/stages';
 import { findStaleWrites, proposeStaleRepairs } from './cleanup/stale-writes';
 import { snapshotFile } from './calibre/indexer';
@@ -375,6 +376,9 @@ const USAGE = `Usage:
   cli summaries recaps [--series <name>] [--apply]
                                              Book summaries: the series that can have a story so far,
                                              and the cost; --apply has the server make the missing ones
+  cli cleanup picture-labels <file>         List picture books checked page by page (lines of
+                                             <library id> <calibre uuid> <manga|image-only>): stage 5
+                                             writes that label where the book is
   cli cleanup status                         The library cleanup's stages, batches and sidecar tokens
   cli cleanup revoke <token-id>              Revoke a cleanup sidecar token
   cli cleanup decide 3 <file>                Record the review's decisions on stage 3 pairs (marked as
@@ -1117,6 +1121,19 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
   const db = state.db;
   try {
     switch (command) {
+      case 'picture-labels': {
+        // Picture books checked page by page (stage5/checked-pictures.ts).
+        const file = rest[0];
+        if (!file || rest.length > 1)
+          fail('Give one file with lines of: <library id> <calibre uuid> <manga|image-only>');
+        const res = addCheckedPictureLabels(db, readFileSync(file, 'utf8').split(/\r?\n/));
+        for (const line of res.bad) console.log(`not understood, left out: ${line}`);
+        console.log(
+          `${res.added} added, ${res.changed} changed, ${res.same} already listed, ` +
+            `${res.bad.length} left out. Stage 5's next plan reads them.`,
+        );
+        break;
+      }
       case 'token': {
         const label = rest.join(' ').trim();
         if (!label) fail('token cleanup needs a label, e.g. token cleanup "cleanup sidecar"');

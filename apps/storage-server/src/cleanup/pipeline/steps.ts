@@ -559,6 +559,20 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     checked: true,
   },
   {
+    id: 'cli:picture-labels',
+    name: 'cli cleanup picture-labels',
+    fixes:
+      'A picture book outside the manga library whose pages were looked at gets the format label found right (マンガ or 画像のみ), from a reviewed list; stage 5 writes it as its own change.',
+    files: ['stage5/checked-pictures.ts', 'stage5/hold.ts'],
+    cli: 'picture-labels',
+    daily: {
+      kind: 'in-step',
+      how: 'a manga a run adds from a manga folder gets マンガ by the three facts (stage5/arrival-manga.ts); any other picture book outside the manga library stays held, as before, until its pages are looked at and it is listed (no rule tells a comic from a novel’s scan), and opens in the picture reader either way',
+    },
+    whole: 'cli cleanup picture-labels <list>',
+    checked: true,
+  },
+  {
     id: 'cli:arrivals-continue',
     name: 'cli cleanup arrivals-continue',
     fixes: 'A run cut before stage 4 read its books is taken up again.',
