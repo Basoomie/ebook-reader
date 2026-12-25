@@ -565,6 +565,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
       }
       end('failed', (err as Error).message, null);
       console.error(`[${clock()}] Failed: ${(err as Error).message}. The copy has spent ${spent}.`);
+      if (process.env.CARDS_TRACE) console.error((err as Error).stack);
       return 1;
     } finally {
       clearInterval(watch);

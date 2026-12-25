@@ -2493,7 +2493,7 @@ export async function explainCards(
         d,
         b,
         book,
-        kept,
+        [...kept, ...(reader.words ?? [])],
         missing,
         explained.terms.map((t) => t.term),
         round > 1,
