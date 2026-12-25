@@ -931,6 +931,28 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
         no_card: [],
       };
     }
+    if (name === 'note_asks')
+      return {
+        cards: [...u.matchAll(/^CARD (\S+).*\n[^]*?^THE READER: (.*)$/gm)].map((m) => ({
+          id: m[1],
+          asks: [
+            ...(m[2].includes('needs an action')
+              ? [{ kind: 'action', term: '', what: 'say what to do' }]
+              : []),
+            ...(m[2].includes('context')
+              ? [{ kind: 'wording', term: '', what: 'mend the context' }]
+              : []),
+            ...[...m[2].matchAll(/(\w+) needs a card/g)].map((x) => ({
+              kind: 'term',
+              term: x[1],
+              what: `explain ${x[1]}`,
+            })),
+            ...(m[2].includes('picture')
+              ? [{ kind: 'card-type', term: '', what: 'add a picture' }]
+              : []),
+          ],
+        })),
+      };
     if (name === 'card_actions') {
       const ids = [...u.matchAll(/^CARD (\S+): /gm)].map((m) => m[1]);
       const step = /^(apply\S+) \[ch/m.exec(u)?.[1] ?? 'none';
@@ -1398,6 +1420,47 @@ describe('a run through the shared layer', () => {
     );
     expect(rerun.cards.find((c) => c.id === idea.id)).toEqual(idea);
     expect(rerun.cards.find((c) => c.id === answer.id)).toEqual({ ...answer, evidence: mine });
+    // A kept card with a note: what the note asks for is done, any other new line only waits
+    // beside the card until the reader takes it.
+    const noted = (note: string, from = run.cards, accepted?: string[]) =>
+      finishRun(
+        { runner, pump: pumpOf(runner), runId: 'r1' },
+        INPUT,
+        { ...CARD_SETUPS.ideas, factChecker: 'opus' },
+        'ideas',
+        { ...run, cards: from.map((c) => (c.id === idea.id ? { ...c, action: '' } : c)) },
+        {
+          ...OPTIONS,
+          remarks: from.map((c) => ({
+            front: c.front,
+            back: c.back,
+            kept: true,
+            remark: c.outside ? '' : c.id === idea.id ? note : 'Fine.',
+            ...(c.id === idea.id && accepted ? { accepted } : {}),
+          })),
+        },
+        () => {},
+        { ...termLookup, pages: async (t) => new Map(t.map((x) => [x, page(x)])) },
+        evidenceLookup,
+      );
+    const line = { field: 'action', text: 'Sit up straight in a quiet room.' };
+    const unasked = await noted('Nice card.');
+    expect(unasked.cards.find((c) => c.id === idea.id)).toEqual({
+      ...idea,
+      action: '',
+      suggestions: [line],
+    });
+    expect(unasked.cards.find((c) => c.id === answer.id)).toEqual(answer);
+    expect(unasked.report.notes).toEqual([]);
+    const wanted = await noted('This needs an action, and a picture.');
+    expect(wanted.cards.find((c) => c.id === idea.id)).toEqual(idea);
+    expect(wanted.report.notes!.map((n) => [n.kind, n.done])).toEqual([
+      ['action', true],
+      ['card-type', false],
+    ]);
+    // Taken: it is the card's line, and the card is frozen like any kept one.
+    const took = await noted('', unasked.cards, [line.text]);
+    expect(took.cards.find((c) => c.id === idea.id)).toEqual(idea);
     // The term's own card says where its answer comes from; its answer names it, so no reverse.
     expect(own).toMatchObject({
       back: 'What a nasal cavity is, in plain words.',
@@ -1670,7 +1733,11 @@ describe('a run through the shared layer', () => {
       },
       {
         ...OPTIONS,
-        remarks: [mark(cards[0], false, ''), mark(cards[1], true, 'a note'), mark(still, true, '')],
+        remarks: [
+          mark(cards[0], false, ''),
+          mark(cards[1], true, 'fever needs a card; the context is off'),
+          mark(still, true, ''),
+        ],
       },
       () => {},
       {
@@ -1688,7 +1755,16 @@ describe('a run through the shared layer', () => {
     );
     const out = new Map(marked.cards.map((c) => [c.id, c]));
     expect(out.has('a')).toBe(false);
-    expect(out.get('b')!.terms).toContain('fever: ');
+    // Only the word the note asks for is on the card; the others wait as suggestions.
+    expect(out.get('b')!.terms).toBe('fever: What a fever is, and what is normal');
+    expect(out.get('b')!.suggestions!.map((x) => [x.field, x.term!.term])).toEqual([
+      ['terms', 'overheating'],
+      ['terms', 'heat stroke'],
+    ]);
+    expect(marked.report.notes!.map((n) => [n.kind, n.term, n.done])).toEqual([
+      ['wording', '', false],
+      ['term', 'fever', true],
+    ]);
     expect(out.get('c')!.terms).toBe('as the reader kept it');
   });
 

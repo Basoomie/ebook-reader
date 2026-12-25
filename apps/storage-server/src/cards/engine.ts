@@ -112,6 +112,8 @@ import {
   ACTIONS_AGAIN_SPEC,
   ACTIONS_SPEC,
   type ActionsEvidence,
+  NOTES_SPEC,
+  type NoteAsk,
   APPLY_SPEC,
   POINTS_SPEC,
   QUESTION_CARDS_SPEC,
@@ -164,7 +166,7 @@ import {
   type Verdict,
   type WriteAnswer,
 } from './specs';
-import type { Card, Fact, LeftOut, CardTerm } from './types';
+import type { Card, CardSuggestion, Fact, LeftOut, CardTerm } from './types';
 
 /** The setups of the measuring step: the summaries' three, and the best model per job ("best"). */
 export type CardSetup = 'two' | 'mixed' | 'opus' | 'best' | 'ideas';
@@ -353,6 +355,16 @@ export interface CardRunReport {
     /** Words not explained because most people know them, with how many of 100. */
     common: string[];
   };
+  /** A rerun with the reader's notes: what each note asked for, and whether it was done. */
+  notes?: {
+    id: string;
+    front: string;
+    kind: string;
+    term: string;
+    what: string;
+    done: boolean;
+    why: string;
+  }[];
   /** Evidence lines: topics looked up, those with a source, lines given, in their source, right; cards with one. */
   evidence: {
     topics: number;
@@ -2427,7 +2439,10 @@ export async function explainCards(
   o: CardOptions,
   refusals: CardRunReport['refusals'],
   progress: Progress,
-  reader: { kept: Set<string>; terms: CardTerm[] } = { kept: new Set(), terms: [] },
+  reader: { kept: Set<string>; terms: CardTerm[]; words?: Card[]; wanted?: string[] } = {
+    kept: new Set(),
+    terms: [],
+  },
 ): Promise<{
   cards: Card[];
   /** The terms' own cards. */
@@ -2451,7 +2466,7 @@ export async function explainCards(
       d,
       b,
       book,
-      kept,
+      [...kept, ...(reader.words ?? [])],
       conf.terms,
       lookup,
       label,
@@ -2597,7 +2612,7 @@ export async function explainCards(
 
   // 6d. Every explained term gets a card of its own, once, unless a kept card already asks it.
   const own: Card[] = [];
-  const keptById = new Map(kept.map((c) => [c.id, c]));
+  const keptById = new Map([...kept, ...(reader.words ?? [])].map((c) => [c.id, c]));
   /** The questions asked already: a term's card never asks one of them again. */
   const asked = new Set(kept.map((c) => evidenceForm(c.front)));
   let taught = 0;
@@ -2605,6 +2620,8 @@ export async function explainCards(
   for (const t of explained.terms) {
     const on = t.cards.map((id) => keptById.get(id) ?? replaced.get(id)).find((c) => !!c);
     if (!on) continue;
+    // A word only a term's own card uses gets a card when the reader's note asked for it.
+    if (on.outside && !reader.wanted?.some((w) => sameTerm({ term: w }, t.term))) continue;
     if (keptById.has(t.taught)) taught++;
     // Two words one article explains (orthodontist, orthodontics) are one card.
     else if (t.like || (!t.again && own.some((c) => c.outside!.url === t.term.url))) same++;
@@ -2639,6 +2656,69 @@ export async function explainCards(
  * reader kept (`remarks`) comes out as they kept it, its action, terms and evidence too, and a
  * meaning on it is the term's meaning everywhere, unless they removed the term's own card.
  */
+/** A line set beside another: the same words, whatever the spacing, case or last full stop. */
+const plainLine = (s: string | undefined): string =>
+  (s ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, '').toLowerCase();
+
+/** A suggestion the reader took becomes part of the card. */
+function takeSuggestion(c: Card, s: CardSuggestion): Card {
+  if (s.field === 'action') return { ...c, action: s.text };
+  if (s.field === 'caution') return { ...c, caution: s.text };
+  if (s.field === 'evidence')
+    return s.evidence ? { ...c, evidence: [...(c.evidence ?? []), s.evidence] } : c;
+  if (!s.term) return c;
+  const glossary = [...(c.glossary ?? []), s.term];
+  return { ...c, glossary, terms: termsLine(glossary) };
+}
+
+/** What the notes on kept cards ask for, card by card. A card with no answer asks for nothing. */
+async function readNotes(
+  d: EngineDeps,
+  b: CardBookInput,
+  cards: { card: Card; note: string }[],
+  role: ModelRole,
+  label: string,
+  refusals: CardRunReport['refusals'],
+  progress: Progress,
+): Promise<Map<string, NoteAsk[]>> {
+  const out = new Map<string, NoteAsk[]>();
+  if (!cards.length) return out;
+  const ids = new Set(cards.map((x) => x.card.id));
+  await askAll(
+    d,
+    NOTES_SPEC,
+    role,
+    [
+      {
+        key: `${b.key}|${label}|notes`,
+        evidence: {
+          title: b.title,
+          author: b.author,
+          cards: cards.map(({ card: c, note }) => ({
+            id: c.id,
+            word: !!c.outside,
+            front: c.front,
+            back: c.back,
+            context: c.context,
+            action: c.action ?? '',
+            caution: c.caution ?? '',
+            terms: (c.glossary ?? []).map((t) => t.term).join(', '),
+            note,
+          })),
+        },
+      },
+    ],
+    refusals,
+    `reading what the reader's notes ask for (${role})`,
+    progress,
+    (a) => {
+      for (const c of (a as unknown as { cards: { id: string; asks: NoteAsk[] }[] }).cards)
+        if (ids.has(c.id) && !out.has(c.id)) out.set(c.id, c.asks);
+    },
+  );
+  return out;
+}
+
 export async function finishRun(
   d: EngineDeps,
   b: CardBookInput,
@@ -2657,45 +2737,160 @@ export async function finishRun(
   const refusals: CardRunReport['refusals'] = [];
   const actions: ActionReport = { given: 0, inBook: 0, kept: 0 };
   const said = new Map(o.remarks.map((r) => [`${r.front}\n${r.back}`, r]));
-  const mark = (c: Card) => said.get(`${c.front}\n${c.back}`);
-  const marked = (kept: boolean) => run.cards.filter((c) => mark(c)?.kept === kept);
-  const bare = run.cards
-    // A card the reader removed doesn't come back.
-    .filter((c) => !c.outside && mark(c)?.kept !== false)
-    .map((c) => ({
-      ...c,
-      action: '',
-      caution: undefined,
-      terms: '',
-      glossary: [],
-      evidence: undefined,
-    }));
   const at = `${tag}|finish`;
-  const keptCards = marked(true);
-  // Kept without a note: it comes out as it was. A note asks for something, so the last steps run
-  // on that card again; its question, answer and context stay, and so does a term card's meaning.
-  const noted = (c: Card) => !!mark(c)?.remark.trim();
-  const frozen = keptCards.filter((c) => !noted(c));
-  const removed = marked(false).flatMap((c) => c.outside ?? []);
+  /** A kept card: as the reader kept it, their mark, and what their note asks for. */
+  type Kept = { old: Card; now: Card; note: string; asks: NoteAsk[]; got: Set<string> };
+  const kept = new Map<string, Kept>();
+  const removed: CardTerm[] = [];
+  const input: Card[] = [];
+  for (const c of run.cards) {
+    const m = said.get(`${c.front}\n${c.back}`);
+    // A card the reader removed doesn't come back.
+    if (m?.kept === false) {
+      if (c.outside) removed.push(c.outside);
+      continue;
+    }
+    if (!m) {
+      input.push(c);
+      continue;
+    }
+    // Suggestions of an earlier run: those the reader took are the card's now, those they turned
+    // down are gone, the others still wait.
+    let card = c;
+    for (const s of c.suggestions ?? [])
+      if (m.accepted?.includes(s.text)) card = takeSuggestion(card, s);
+    const waiting = (c.suggestions ?? []).filter(
+      (s) => !m.accepted?.includes(s.text) && !m.dismissed?.includes(s.text),
+    );
+    card = { ...card, suggestions: waiting.length ? waiting : undefined };
+    input.push(card);
+    kept.set(card.id, { old: card, now: card, note: m.remark.trim(), asks: [], got: new Set() });
+  }
+  const turnedDown = new Set(o.remarks.flatMap((r) => r.dismissed ?? []).map(plainLine));
+  // Kept without a note: it comes out as it was. A note asks for something: that is done, and
+  // whatever else the last steps would add to the card waits beside it as a suggestion.
+  const notedCards = [...kept.values()].filter((k) => k.note);
+  const read = await readNotes(
+    dd,
+    b,
+    notedCards.map((k) => ({ card: k.old, note: k.note })),
+    conf.checker,
+    at,
+    refusals,
+    progress,
+  );
+  const unread: Kept[] = [];
+  for (const k of notedCards) {
+    const asks = read.get(k.old.id);
+    if (asks) k.asks = asks;
+    else unread.push(k);
+  }
+  const wants = (k: Kept, kind: NoteAsk['kind']) => k.asks.some((a) => a.kind === kind);
+  const suggest = (k: Kept, s: CardSuggestion) => {
+    if (turnedDown.has(plainLine(s.text))) return;
+    const have = k.now.suggestions ?? [];
+    if (have.some((x) => x.field === s.field && plainLine(x.text) === plainLine(s.text))) return;
+    k.now = { ...k.now, suggestions: [...have, s] };
+  };
+
+  // 1. A note about the question, the answer or the context: the card is mended from its own
+  // facts and checked against the book again. When that fails, the card stays as it was.
+  await Promise.all(
+    notedCards
+      .filter((k) => !k.old.outside && wants(k, 'wording'))
+      .map(async (k) => {
+        const c = k.old;
+        const todo = k.asks.filter((a) => a.kind === 'wording').map((a) => a.what);
+        const mended = await rewriteRefused(
+          dd,
+          b,
+          book,
+          [
+            {
+              card: c,
+              left: {
+                step: 'worth',
+                why: "the reader's note",
+                text: c.front,
+                back: c.back,
+                cites: c.cites,
+                chapter: c.chapter,
+              },
+              off: `THE READER kept this card and wrote on it: "${k.note.replace(/\s+/g, ' ')}" To do: ${todo.join('; ')}.`,
+              ideas: 1,
+            },
+          ],
+          input.filter((x) => !x.outside && x.id !== c.id),
+          run.facts,
+          conf.writer,
+          conf.checker,
+          `${at}|note|${c.id}`,
+          { ...o, rewriteRounds: Math.max(1, o.rewriteRounds) },
+          refusals,
+          progress,
+        );
+        const n = mended.cards[0];
+        if (!n || (n.front === c.front && n.back === c.back && n.context === c.context)) return;
+        k.got.add('wording');
+        k.now = {
+          ...c,
+          id: n.id,
+          front: n.front,
+          back: n.back,
+          context: n.context,
+          mentions: n.mentions,
+          quote: n.quote || c.quote,
+        };
+      }),
+  );
+  for (const k of [...kept.values()])
+    if (k.now.id !== k.old.id) {
+      kept.delete(k.old.id);
+      kept.set(k.now.id, k);
+    }
+  const cardsNow = input.map((c) => [...kept.values()].find((k) => k.old.id === c.id)?.now ?? c);
+  const frozen = (c: Card) => !!kept.get(c.id) && !kept.get(c.id)!.note;
+  const keptCards = [...kept.values()].map((k) => k.now);
   const reader = {
-    kept: new Set(frozen.map((c) => c.id)),
+    // No kept card gives way to a term's own card.
+    kept: new Set(keptCards.map((c) => c.id)),
     terms: keptCards
       .flatMap((c) => c.outside ?? c.glossary ?? [])
       .filter((t) => !removed.some((x) => sameTerm(x, t))),
+    // A term's own card whose note asks for a word: the words step reads that card too.
+    words: [...kept.values()].filter((k) => k.now.outside && wants(k, 'term')).map((k) => k.now),
+    wanted: notedCards.flatMap((k) => k.asks.filter((a) => a.kind === 'term').map((a) => a.term)),
   };
-  // A frozen card keeps its own action and caution: no line is written for it, and the steps
-  // after this one read the card as the reader kept it.
-  const own0 = new Map(frozen.map((c) => [c.id, c]));
-  const asKept = (c: Card): Card => ({
+  const bare = (c: Card): Card => ({
     ...c,
-    action: own0.get(c.id)!.action,
-    caution: own0.get(c.id)!.caution,
+    action: '',
+    caution: undefined,
+    terms: '',
+    glossary: [],
+    evidence: undefined,
+    suggestions: undefined,
   });
+  /** The lines of this run on a kept card with a note: the asked ones are its own, the others wait. */
+  const settleLines = (k: Kept, written: Card | undefined): void => {
+    for (const f of ['action', 'caution'] as const) {
+      const line = (written?.[f] ?? '').trim();
+      const was = (k.now[f] ?? '').trim();
+      if (!line) continue;
+      if (wants(k, f)) {
+        k.now = { ...k.now, [f]: line };
+        k.got.add(f);
+      } else if (plainLine(line) !== plainLine(was))
+        suggest(k, { field: f, text: line, ...(was ? { replaces: was } : {}) });
+    }
+  };
+  // 2. Actions and cautions. A frozen card keeps its own and no line is written for it; the steps
+  // after this one read every kept card as the reader has it.
+  const ideas = cardsNow.filter((c) => !c.outside);
   const acted = await addActions(
     dd,
     b,
     book,
-    bare.filter((c) => !own0.has(c.id)),
+    ideas.filter((c) => !frozen(c)).map(bare),
     run.facts,
     { writer: conf.writer, checker: conf.checker },
     at,
@@ -2703,14 +2898,20 @@ export async function finishRun(
     actions,
     refusals,
     progress,
-    bare.filter((c) => own0.has(c.id)).map(asKept),
+    ideas.filter(frozen),
   );
   const written = new Map(acted.cards.map((c) => [c.id, c]));
+  for (const k of notedCards) if (!k.now.outside) settleLines(k, written.get(k.now.id));
   const done = await explainCards(
     dd,
     b,
     book,
-    bare.map((c) => written.get(c.id) ?? asKept(c)),
+    ideas.map((c) => {
+      const k = kept.get(c.id);
+      return k
+        ? { ...bare(k.now), action: k.now.action, caution: k.now.caution }
+        : (written.get(c.id) ?? bare(c));
+    }),
     conf,
     { lookup, evidence },
     at,
@@ -2724,7 +2925,38 @@ export async function finishRun(
     ...acted.leftOut,
     ...done.leftOut,
   ];
+  // 3. Terms and evidence on a kept card: what it has stays. It gains the evidence it never had,
+  // and what its note asks for; the rest waits.
+  for (const c of done.cards) {
+    const k = kept.get(c.id);
+    if (!k) continue;
+    const had = k.now.glossary ?? [];
+    const fresh = (c.glossary ?? []).filter((g) => !had.some((x) => sameTerm(x, g)));
+    const add = fresh.filter((g) =>
+      k.asks.some((a) => a.kind === 'term' && sameTerm({ term: a.term }, g)),
+    );
+    if (add.length) {
+      const glossary = [...had, ...add];
+      k.now = { ...k.now, glossary, terms: termsLine(glossary) };
+    }
+    if (k.note)
+      for (const g of fresh.filter((x) => !add.includes(x)))
+        suggest(k, { field: 'terms', text: `${g.term}: ${g.meaning}`, term: g });
+    const lines = c.evidence ?? [];
+    const was = k.now.evidence ?? [];
+    if (!lines.length) continue;
+    if (!was.length) k.now = { ...k.now, evidence: lines };
+    else if (wants(k, 'evidence')) {
+      k.now = { ...k.now, evidence: lines };
+      k.got.add('evidence');
+    } else if (k.note)
+      for (const e of lines)
+        if (!was.some((x) => plainLine(x.text) === plainLine(e.text)))
+          suggest(k, { field: 'evidence', text: e.text, evidence: e });
+  }
   // A term's own card gets what to do with it too, when the book says and no card asks.
+  const ownNoted = notedCards.filter((k) => k.now.outside);
+  const finishedIdeas = done.cards.map((c) => kept.get(c.id)?.now ?? c);
   const ownActed = await addActions(
     dd,
     b,
@@ -2733,9 +2965,12 @@ export async function finishRun(
       ...done.own.filter(
         (c) => !keptCards.some((k) => k.outside && sameTerm(k.outside, c.outside!)),
       ),
-      ...keptCards
-        .filter((c) => c.outside && noted(c))
-        .map((c) => ({ ...c, action: '', caution: undefined })),
+      ...ownNoted.map((k) => ({
+        ...k.now,
+        action: '',
+        caution: undefined,
+        suggestions: undefined,
+      })),
     ],
     run.facts,
     { writer: conf.writer, checker: conf.checker },
@@ -2744,23 +2979,63 @@ export async function finishRun(
     actions,
     refusals,
     progress,
-    done.cards,
+    finishedIdeas,
   );
-  const own = ownActed.cards;
   leftOut.push(...ownActed.leftOut);
+  const ownWritten = new Map(ownActed.cards.map((c) => [c.id, c]));
+  for (const k of ownNoted) settleLines(k, ownWritten.get(k.now.id));
   const cards = [
-    // The one thing a frozen card may gain: evidence lines, when it has none (the reader's
-    // decision, 2026-12-25). Nothing it has is changed.
-    ...done.cards.map((c) => {
-      const k = own0.get(c.id);
-      return !k
-        ? c
-        : k.evidence?.length || !c.evidence?.length
-          ? k
-          : { ...k, evidence: c.evidence };
-    }),
-    ...frozen.filter((c) => c.outside),
-    ...own,
+    ...finishedIdeas,
+    // A kept card the last steps lost is still the reader's.
+    ...keptCards
+      .filter((c) => !c.outside && !done.cards.some((x) => x.id === c.id))
+      .map((c) => kept.get(c.id)!.now),
+    ...[...kept.values()].filter((k) => k.now.outside).map((k) => k.now),
+    ...ownActed.cards.filter((c) => !kept.has(c.id)),
+  ];
+  // What each note asked for, and whether it was done: nothing asked goes missing silently.
+  const notes: NonNullable<CardRunReport['notes']> = [
+    ...unread.map((k) => ({
+      id: k.now.id,
+      front: k.now.front,
+      kind: 'unread',
+      term: '',
+      what: '',
+      done: false,
+      why: 'the note was not read: the model gave no answer for this card, so the card is unchanged',
+    })),
+    ...notedCards.flatMap((k) =>
+      k.asks.map((a) => {
+        const term = { term: a.term };
+        const done =
+          a.kind === 'term'
+            ? (k.now.glossary ?? []).some((g) => sameTerm(g, term)) ||
+              cards.some((c) => c.outside && sameTerm(c.outside, term))
+            : a.kind !== 'card-type' && k.got.has(a.kind);
+        const why = done
+          ? ''
+          : a.kind === 'card-type'
+            ? 'the form of the card (picture, sound, field, order): it comes with the card type'
+            : a.kind === 'term'
+              ? 'the words step gave no meaning for it that passed the check'
+              : a.kind === 'wording'
+                ? k.now.outside
+                  ? "a word's own card is not worded again in this step"
+                  : 'no mended card passed the check against the book'
+                : a.kind === 'evidence'
+                  ? 'no evidence line passed the check'
+                  : 'the book gave no such line that passed the check';
+        return {
+          id: k.now.id,
+          front: k.now.front,
+          kind: a.kind,
+          term: a.term,
+          what: a.what,
+          done,
+          why,
+        };
+      }),
+    ),
   ];
   return {
     ...run,
@@ -2774,6 +3049,7 @@ export async function finishRun(
       actions,
       terms: done.terms,
       evidence: done.evidence,
+      notes,
       kept: cards.length,
       leftOut: leftOut.length,
       refusals,

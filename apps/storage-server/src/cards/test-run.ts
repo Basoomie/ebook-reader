@@ -112,6 +112,14 @@ export function cardsListing(
     `- checked: ${r.checked.answered} answered from the book alone, ${r.checked.judged} judged, ${r.checked.rechecked} judged again against their chapter (${r.checked.recheckedKept} kept), ${r.checked.extrasCleared} kept without their extra lines`,
     `- quotes: ${r.quotesShown} of ${r.kept} kept cards carry the passage the check found their answer in`,
   );
+  if (r.notes?.length) {
+    lines.push('', "## What the reader's notes asked for", '');
+    for (const n of r.notes)
+      lines.push(
+        `- ${n.done ? 'DONE' : 'NOT DONE'} [${n.kind}${n.term ? `: ${n.term}` : ''}] ${n.front}${n.what ? `: ${n.what}` : ''}${n.why ? ` (${n.why})` : ''}`,
+      );
+    lines.push('');
+  }
   if (costs) {
     lines.push(
       `- cost ${usd(costs.costUsd)} in ${costs.requests} requests (${costs.inputTokens} tokens in, ${costs.outputTokens} out), ${Math.round(costs.busySeconds)} s at the models`,
@@ -138,6 +146,11 @@ export function cardsListing(
     if (c.context) lines.push('', `Context: ${c.context}`);
     if (c.action) lines.push('', `Action: ${c.action}`);
     if (c.caution) lines.push('', `Caution: ${c.caution}`);
+    for (const s of c.suggestions ?? [])
+      lines.push(
+        '',
+        `Suggestion (not on the card until the reader takes it; ${s.field}${s.replaces ? ', in place of the present line' : ''}): ${s.text}`,
+      );
     for (const x of c.evidence ?? [])
       lines.push(
         '',

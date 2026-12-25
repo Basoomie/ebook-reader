@@ -1314,6 +1314,9 @@ export interface Remark {
   back: string;
   kept: boolean;
   remark: string;
+  /** Suggestions of an earlier run the reader took (their texts), and those they turned down. */
+  accepted?: string[];
+  dismissed?: string[];
   /** The card's other lines as the reader saw them. */
   action?: string;
   context?: string;
@@ -1662,7 +1665,7 @@ export const REPEAT_SPEC: AiStageSpec<RepeatEvidence, ModelRole> = {
 export const IDEA_REWRITE_SPEC: AiStageSpec<RewriteEvidence, ModelRole> = {
   ...REWRITE_SPEC,
   stage: 'cards.rewrite-ideas',
-  promptVersion: `i6.1.${EFFORT}`,
+  promptVersion: `i6.2.${EFFORT}`,
   system: `Flashcards made from a non-fiction book for spaced repetition were checked, and something is off on each of these (OFF). Mend them. For each you get the card, what is off, and the checked facts it rests on, with the book's own words (the quote). You have only these facts, not the book. What a card asks has been decided: a mended card is the same card with what was off put right.
 - Change only what OFF names. The question, the answer, the context and the references keep every word OFF doesn't touch. When OFF is about the context alone, the question and the answer come back letter for letter and only the context is mended. When it is about the answer, the question stays, unless the new answer no longer fits it. When it is about the question, change it just so far that it is right.
 - One card stays one card. A list stays a list, the halves of an answer stay together, and nothing the card tells is dropped or moved to a card of its own to get round what was off. Only where MAY BECOME gives a larger number may there be that many: one card for each idea OFF names, each a full question that tells the reader something by itself, together saying everything the old card said.
@@ -1673,6 +1676,7 @@ export const IDEA_REWRITE_SPEC: AiStageSpec<RewriteEvidence, ModelRole> = {
 - Something missing or a question the card leaves open: add it from the facts, in the answer when the question needs it, else in the context.
 - Too long: say the same in fewer words; leave out only what the question doesn't ask.
 - Texts that tell different things: say in the answer how the book ranks or limits it, so that the answer, the context and the quote agree.
+- OFF may be the reader's own note on a card they kept (it then begins THE READER). Do what the note asks, from the facts, and leave every other word as it is: the reader was content with it. A warning the note wants out of the context is taken out, not reworded, and the context then tells what helps to understand the answer, or is "" when the facts give nothing for that. A question the note asks is answered on the card as the facts answer it.
 - When the facts don't give one of the things OFF asks for, leave the card as it was in that point and mend the rest. When that leaves nothing to mend, or a card under ALREADY ASKED already asks what the mended one would, give no card for that id: the old one then stays, if it was good enough without the change, or goes.
 
 ${IDEA_CARD_RULES}
@@ -2637,7 +2641,108 @@ Plainer words for the same thing are right, and so is a rounded number that says
   request: WORTH_SPEC.request,
 };
 
+// What a reader's note on a card they kept asks for: that is done, and nothing else on the card.
+
+export type NoteAskKind = 'wording' | 'action' | 'caution' | 'term' | 'evidence' | 'card-type';
+export interface NoteAsk {
+  kind: NoteAskKind;
+  /** For a term: the word that needs a meaning or a card. */
+  term: string;
+  what: string;
+}
+export interface NotesEvidence {
+  title: string;
+  author: string;
+  cards: {
+    id: string;
+    /** A term's own card. */
+    word: boolean;
+    front: string;
+    back: string;
+    context: string;
+    action: string;
+    caution: string;
+    terms: string;
+    note: string;
+  }[];
+}
+const NOTE_KINDS: NoteAskKind[] = ['wording', 'action', 'caution', 'term', 'evidence', 'card-type'];
+
+export const NOTES_SPEC: AiStageSpec<NotesEvidence, ModelRole> = {
+  stage: 'cards.notes',
+  promptVersion: `n1.0.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `A reader went through flashcards made from a non-fiction book, kept these, and left a note on each (THE READER). For each card, list what the note asks to have changed on THAT card. The program then does exactly that and leaves everything else on the card as the reader kept it, so what you list is binding: something the note asks for and you leave out is not done, and something you add changes a card the reader was content with.
+One entry for each thing the note asks:
+- kind "wording": the question, the answer or the context is to change. Something there is wrong, unclear, missing, sounds wider than what the book says, or stands in the wrong place. A question the reader asks about what the card says ("is that so for all of them or only for one?") is wording too: the card left it open.
+- kind "action": the card should say what to do, or what its Action line says is doubted or wrong.
+- kind "caution": the card should carry a warning, or something on it is a warning and should stand as one. A warning that stands in the context is two entries: "caution", and "wording" for the context that is to lose it.
+- kind "term": a word needs a meaning on the card or a card of its own. term is that word as the reader writes it, in its base form; one entry for each word.
+- kind "evidence": the note is about the lines from outside the book.
+- kind "card-type": a picture, a sound, a new field, the layout, the order of the cards: the form of the card, which no wording gives.
+- what: at most 15 words that say what is to be done, as an instruction ("say which of the diseases the claim is about"). term is "" for every kind but "term".
+Don't read more into a note than it says. Praise, a note that the card is fine, and anything the note itself takes back ask for nothing. A note that speaks of all cards of a kind is listed for this card only. A note that asks for a card on another subject is not about this card: nothing.
+Give every card's id exactly once, with asks [] when the note asks for nothing.`,
+  userText: (e) =>
+    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${e.cards
+      .map(
+        (c) =>
+          `CARD ${c.id}${c.word ? " (a word's own card)" : ''}\nQUESTION: ${c.front}\nANSWER: ${c.back}${c.context ? `\nCONTEXT: ${c.context}` : ''}${c.action ? `\nACTION: ${c.action}` : ''}${c.caution ? `\nCAUTION: ${c.caution}` : ''}${c.terms ? `\nTERMS: ${c.terms}` : ''}\nTHE READER: ${c.note.replace(/\s+/g, ' ')}`,
+      )
+      .join('\n\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['cards'],
+    properties: {
+      cards: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'asks'],
+          properties: {
+            id: { type: 'string' },
+            asks: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['kind', 'term', 'what'],
+                properties: {
+                  kind: { type: 'string', enum: NOTE_KINDS },
+                  term: { type: 'string' },
+                  what: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'note_asks',
+  parseAnswer: (raw) => {
+    const r = raw as { cards?: unknown };
+    if (!r || !Array.isArray(r.cards)) return null;
+    return {
+      cards: (r.cards as Record<string, unknown>[])
+        .filter((c) => c && typeof c.id === 'string' && Array.isArray(c.asks))
+        .map((c) => ({
+          id: c.id as string,
+          asks: (c.asks as Record<string, unknown>[])
+            .filter((a) => a && NOTE_KINDS.includes(a.kind as NoteAskKind))
+            .map((a) => ({ kind: a.kind as NoteAskKind, term: str(a.term), what: str(a.what) })),
+        })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: WORTH_SPEC.request,
+};
+
 export const CARD_SPECS = [
+  NOTES_SPEC,
   READ_SPEC,
   READ_CHAPTER_SPEC,
   READ_AGAIN_SPEC,

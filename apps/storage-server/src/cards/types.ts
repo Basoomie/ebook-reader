@@ -92,6 +92,19 @@ export interface CardEvidence {
   url: string;
 }
 
+/**
+ * A line a rerun would add to a card the reader kept, which their note didn't ask for: it waits
+ * beside the card until they accept it, and never travels into Anki before that.
+ */
+export interface CardSuggestion {
+  field: 'action' | 'caution' | 'terms' | 'evidence';
+  text: string;
+  /** The line it would take the place of. */
+  replaces?: string;
+  term?: CardTerm;
+  evidence?: CardEvidence;
+}
+
 /** A card that passed the code checks, with what travels into Anki. */
 export interface Card {
   /** Stable for the same facts and wording: a hash of the cited ids, front and back. */
@@ -116,6 +129,8 @@ export interface Card {
   references?: string;
   /** The name this card can also be asked for from its answer ('' = one direction only). */
   reverse?: string;
+  /** Lines the reader didn't ask for, waiting for their yes: no part of the card. */
+  suggestions?: CardSuggestion[];
   /** A term's own card: its answer comes from this source, not from the book. */
   outside?: CardTerm;
   cites: string[];
