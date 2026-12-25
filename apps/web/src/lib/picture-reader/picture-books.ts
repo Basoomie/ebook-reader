@@ -13,12 +13,22 @@ import { LibraryApi } from '$lib/library/api';
 import type { LocalBookInfo } from '$lib/library/decide-open';
 import { getLibraryStore, type LibraryStore } from '$lib/library/library-db';
 import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
-import type { PictureOpenDeps } from './open-picture-book';
+import type { OpenTarget } from '$lib/library/open-calibre-book';
+import { decideReader, type PictureOpenDeps } from './open-picture-book';
 import { PageDownloads } from './page-download';
 import { readLastPlace, writeLastPlace } from './last-place';
 import { doorIds, noteDoor } from './picture-door';
 import { getPictureStore, type PictureBook } from './picture-db';
-import { getBookReader, type BookReader } from './reader-choice';
+import {
+  bookHasNotes,
+  getBookReader,
+  hasPictureLabel,
+  type AutomaticFacts,
+  type BookReader,
+  type ReaderDecision
+} from './reader-choice';
+import type { PagesPassStatus } from './rule-status';
+import { pictureBooksAutomatic$ } from './settings';
 
 /**
  * The app's picture books (docs/design/picture-reader.md 5.3): the download manager with the
@@ -163,6 +173,47 @@ export async function bookReaderOf(bookId: string): Promise<BookReader> {
   }
 }
 
+/** How far the server is with looking at the library's books; null when it can't be asked. */
+export async function pagesPassStatus(): Promise<PagesPassStatus | null> {
+  try {
+    return await (await libraryApi()).pagesStatus();
+  } catch {
+    return null;
+  }
+}
+
+/** The three things the decision reads (also used alone, by what shows the decision). */
+const decisionDeps: Pick<PictureOpenDeps, 'reader' | 'ruleOn' | 'hasNotes'> = {
+  // Rejects when the choice can't be read (the decision is then 'unknown').
+  reader: async (bookId) => {
+    const { getSyncEngine } = await import('$lib/sync/sync-service');
+    return getBookReader(await getSyncEngine(), bookId);
+  },
+  ruleOn: () => !!pictureBooksAutomatic$.getValue(),
+  hasNotes: async (bookId) => {
+    const { getSyncEngine } = await import('$lib/sync/sync-service');
+    return bookHasNotes(await getSyncEngine(), bookId);
+  }
+};
+
+/** Where this book opens now (open-picture-book.ts `decideReader`). Never rejects. */
+export function readerDecision(book: OpenTarget): Promise<ReaderDecision> {
+  return decideReader(book, decisionDeps);
+}
+
+/** What "Automatic" knows of a book now, for the words that explain it. Never rejects. */
+export async function automaticFacts(
+  book: Pick<OpenTarget, 'id' | 'pictureBook' | 'tags'>
+): Promise<AutomaticFacts> {
+  const ruleOn = decisionDeps.ruleOn();
+  const labelled = hasPictureLabel(book.tags);
+  let hasNotes: boolean | null = false;
+  if (ruleOn && (book.pictureBook === true || (book.pictureBook === undefined && labelled))) {
+    hasNotes = await decisionDeps.hasNotes(book.id).catch(() => null);
+  }
+  return { ruleOn, pictureBook: book.pictureBook, labelled, hasNotes };
+}
+
 function toInfo(book: BooksDbBookData | undefined): LocalBookInfo | undefined {
   if (!book) return undefined;
   return {
@@ -190,11 +241,7 @@ export function browserPictureDeps(
   calibreLibraryUuid: (libraryId: string) => Promise<string | null>
 ): PictureOpenDeps {
   return {
-    // Rejects when the choice can't be read (openInPictureReader then removes nothing).
-    reader: async (bookId) => {
-      const { getSyncEngine } = await import('$lib/sync/sync-service');
-      return getBookReader(await getSyncEngine(), bookId);
-    },
+    ...decisionDeps,
     pictures: getPictureStore(),
     removePages: (bookId) => getPageDownloads().remove(bookId),
     startDownload: (bookId) => void getPageDownloads().start(bookId),

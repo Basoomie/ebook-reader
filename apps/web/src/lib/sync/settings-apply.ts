@@ -70,6 +70,11 @@ import { nextInSeriesBonus$, nextInSeriesOn$ } from '$lib/library/next-in-series
 import { wordCountLanguages$ } from '$lib/library/count-unit';
 import { tagLabelsMixed$ } from '$lib/library/tag-terms-settings';
 import { ratingSortAcrossLanguages$ } from '$lib/library/rating-sort-settings';
+import {
+  pictureBookMaxChars$,
+  pictureBookMinSharePercent$,
+  pictureBooksAutomatic$
+} from '$lib/picture-reader/settings';
 import { audiobookHideFor$ } from '$lib/audio/audiobook-hide';
 import {
   seriesKeptMaxPercent$,
@@ -134,6 +139,9 @@ export const GLOBAL_SETTING_SUBJECTS: Record<string, { next(value: never): void 
   wordCountLanguages: wordCountLanguages$,
   tagLabelsMixed: tagLabelsMixed$,
   ratingSortAcrossLanguages: ratingSortAcrossLanguages$,
+  pictureBooksAutomatic: pictureBooksAutomatic$,
+  pictureBookMinSharePercent: pictureBookMinSharePercent$,
+  pictureBookMaxChars: pictureBookMaxChars$,
   audiobookHideFor: audiobookHideFor$,
   seriesKeptMinReaders: seriesKeptMinReaders$,
   seriesKeptNeighbourPercent: seriesKeptNeighbourPercent$,

@@ -2345,6 +2345,29 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE worker_status ADD COLUMN voice_engines TEXT;
     `,
   },
+  {
+    version: 50,
+    name: 'which books the pages pass looks at',
+    // Picture reader, the user's option C (2026-12-24): "Automatic" goes by the cleanup's labels,
+    // so the server no longer looks at every book's pages. Its pass reads only
+    //   - books added after `since_added_at`: the newest book there is when this step runs (a
+    //     library that is already here is never gone through; a new install starts at 0 and
+    //     looks at every book as it arrives),
+    //   - and the books listed in page_look_wanted (`cli pages want`: picture books the cleanup
+    //     has not labelled).
+    sql: `
+      CREATE TABLE page_look_state (
+        id             INTEGER PRIMARY KEY CHECK (id = 1),
+        since_added_at INTEGER NOT NULL
+      );
+      INSERT INTO page_look_state (id, since_added_at)
+        SELECT 1, COALESCE(MAX(added_at), 0) FROM books;
+      CREATE TABLE page_look_wanted (
+        book_id  TEXT PRIMARY KEY,
+        asked_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

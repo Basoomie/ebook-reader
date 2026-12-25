@@ -1038,7 +1038,7 @@
                 align="right"
                 label="More actions"
                 testid="details-more-actions"
-                panelWidth="w-64"
+                panelWidth="w-80"
                 let:close
               >
                 <span slot="button" class="flex items-center gap-2">
@@ -1064,7 +1064,13 @@
                 {/if}
                 {#if !book.missing}
                   <!-- Picture reader (decision 16): which reader this book opens in. -->
-                  <ReaderChoiceItem bookId={book.id} title={book.title} {close} />
+                  <ReaderChoiceItem
+                    bookId={book.id}
+                    title={book.title}
+                    pictureBook={book.pictureBook}
+                    tags={book.tags}
+                    {close}
+                  />
                 {/if}
                 {#if onDeviceHere}
                   <button
