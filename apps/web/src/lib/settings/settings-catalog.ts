@@ -1353,7 +1353,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'reader-pictures',
     title: 'A picture book has at least this share of picture pages',
     description:
-      'Of the book’s pages, how many must be one picture and nothing else. 90 % leaves room for a title page, a table of contents and an afterword.',
+      'Of the book’s pages, how many must be pictures and nothing else. 90 % leaves room for a title page, a table of contents and an afterword.',
     keywords: 'rule share percent picture pages manga'
   },
   {

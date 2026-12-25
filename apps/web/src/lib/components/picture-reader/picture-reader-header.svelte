@@ -56,6 +56,10 @@
     jump: { label: 'Jump to page', title: 'Jump to a page' },
     toc: { label: 'Contents and bookmarks', title: 'Chapters and bookmarks' },
     images: { label: 'All pages', title: 'All pages of this book, small' },
+    appearance: {
+      label: 'Appearance',
+      title: 'Page view: one or two pages, strip, zoom, the look'
+    },
     otherReader: {
       label: 'Open in the text reader',
       title: 'Open this book in the text reader, from now on'
