@@ -471,6 +471,7 @@ describe('the classifier', () => {
       present: new Set(['11', '13', '15']),
       everLinked: new Set(['11', '13', '15', '21']),
       addAnyway: new Set(['G']),
+      readerMade: new Set(),
       now: NOW,
       settleMs: 30 * 60_000,
     });
@@ -487,6 +488,40 @@ describe('the classifier', () => {
     });
     expect(r.unlinkedKnown).toBe(1);
     expect(r.outcomes.find((o) => o.unitKey === 'uD')!.link).toEqual(['D']);
+  });
+
+  it('an audiobook the reader made is never a new book; another file under AI/ still is', () => {
+    const files = new Map<number, ArrivalFile>([
+      [1, file(1, 'AI/Lieberman/The Molecule of More.m4b', 11)], // the reader's
+      [2, file(2, 'AI/Someone/A download.m4b', 12)], // put there by hand
+      [3, file(3, 'MAM/The Molecule of More.m4b', 13)], // a person's reading of the same book
+    ]);
+    const run = (copies: PlanCopy[], units: string[][], readerMade: string[]) =>
+      classifyArrivals({
+        units: units.map((k, i) => ({ key: `u${i}`, name: k[0], copyKeys: k })),
+        copies: new Map(copies.map((c) => [c.key, c])),
+        files,
+        decisions: new Map(),
+        baseline: new Set(),
+        present: new Set(),
+        everLinked: new Set(['11']), // run 65 linked it once: not "removed by hand" either
+        addAnyway: new Set(),
+        readerMade: new Set(readerMade),
+        now: NOW,
+        settleMs: 1000,
+      });
+    const all = [copy('MADE', [1]), copy('DOWN', [2]), copy('HUMAN', [3])];
+    const made = ['AI/Lieberman/The Molecule of More.m4b'];
+    const r = run(all, [['MADE'], ['DOWN'], ['HUMAN']], made);
+    expect(r.outcomes.map((o) => [o.name, o.outcome])).toEqual([
+      ['DOWN', 'new'],
+      ['HUMAN', 'new'],
+    ]);
+    expect(r.counts.existing).toBe(1);
+    // Beside a person's reading in one recording: that reading is added, alone.
+    expect(run(all, [['HUMAN', 'MADE']], made).outcomes).toMatchObject([
+      { outcome: 'new', link: ['HUMAN'] },
+    ]);
   });
 
   it('the e2e’s cases: stage 3 keeps a byte-identical arrival; an unpacked file settles with its archive', () => {
@@ -520,6 +555,7 @@ describe('the classifier', () => {
       present: new Set(['11']),
       everLinked: new Set(['11']),
       addAnyway: new Set(),
+      readerMade: new Set(),
       now: NOW,
       settleMs: 30 * 60_000,
     });
@@ -549,6 +585,7 @@ describe('the classifier', () => {
         present: new Set(['11']),
         everLinked: new Set(['11']),
         addAnyway: new Set(),
+        readerMade: new Set(),
         now: NOW,
         settleMs: 30 * 60_000,
       }).outcomes.map((o) => [o.unitKey, o.outcome]);
@@ -583,6 +620,7 @@ describe('the classifier', () => {
       present: new Set(),
       everLinked: new Set(),
       addAnyway: new Set(),
+      readerMade: new Set(),
       now: NOW,
       settleMs: 0,
     });

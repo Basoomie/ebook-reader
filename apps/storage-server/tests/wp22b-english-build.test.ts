@@ -884,6 +884,9 @@ describe('the English build and switch through the sidecar and the reader', () =
 });
 
 // ---------------------------------------------------------------------------------------------
+/** A whole audiobook the reader made, under its original name in the torrents. */
+const READER_MADE = 'AI/Daniel Z. Lieberman/The Molecule of More/The Molecule of More.m4b';
+
 describe('the English daily run (stage 7)', () => {
   const cleanups: (() => void)[] = [];
   afterEach(() => {
@@ -892,6 +895,7 @@ describe('the English daily run (stage 7)', () => {
 
   function setup(
     other: { running: boolean; off: boolean; lastScheduledDay: string | null } | null,
+    readerMade = false,
   ) {
     const dir = makeTempDir('wp22b-run');
     const db = openCleanupDatabase(path.join(dir, 'cleanup.db'));
@@ -927,7 +931,35 @@ describe('the English daily run (stage 7)', () => {
         series: [{ name: 'Discworld', position: 13, label: '13' }],
       },
     });
+    if (readerMade) {
+      seed.files.push({ root: 'torrents', rel: READER_MADE, bytes: audio(41) });
+      seed.books.push({ rel: READER_MADE, kind: 'file', files: [READER_MADE] });
+      seed.copies.push({
+        key: `en:torrents:${READER_MADE}`,
+        bookKey: `en:torrents:${READER_MADE}`,
+        kind: 'file',
+        files: [`torrents:${READER_MADE}`],
+        ai: true,
+      });
+      seed.units.push({
+        key: 'u:made',
+        kind: 'ai',
+        name: 'The Molecule of More',
+        copies: [`en:torrents:${READER_MADE}`],
+        values: { ...EN, title: 'The Molecule of More', authors: ['Daniel Z. Lieberman'] },
+      });
+    }
     const disk = seedBuild(db, dir, seed, ENGLISH_AUDIO);
+    if (readerMade) {
+      // The reader's file, and the original name the library changes of the day before gave it.
+      const made = path.join(disk.media, 'english-generated', READER_MADE.slice('AI/'.length));
+      fs.mkdirSync(path.dirname(made), { recursive: true });
+      fs.linkSync(path.join(disk.torrents, READER_MADE), made);
+      db.prepare(
+        `INSERT INTO audio_library_ops (run_id, seq, kind, src_rel, dst, state)
+         VALUES (63, 1, 'reader_link', ?, ?, 'done')`,
+      ).run(READER_MADE.replace(/^AI/, 'english-generated'), READER_MADE);
+    }
     // The English library as stage 6 built it: Maskerade's files linked in their new folder.
     fs.rmSync(disk.library, { recursive: true, force: true });
     const book = path.join(disk.library, 'Terry Pratchett', 'Discworld', 'Vol 18 - Maskerade');
@@ -1119,6 +1151,19 @@ describe('the English daily run (stage 7)', () => {
       fs.lstatSync(path.join(t.disk.torrents, 'New/Small Gods.m4b')).ino,
     );
     expect(t.db.prepare('SELECT * FROM audio_stages ORDER BY stage').all()).toEqual(jaRows);
+  });
+
+  it('the reader’s own audiobook is not added to english/ (run 65, 2026-12-26)', async () => {
+    const t = setup(null, true);
+    setAudioStageMode(t.db, stageRow(ENGLISH_AUDIO, 7), 'on');
+    t.stage7.requestRun();
+    t.stage7.maybeStart();
+    await drive(t);
+    expect(t.stage7.lastRun()!.report).toMatchObject({ mode: 'on', added: 1 });
+    expect(fs.readdirSync(t.disk.library)).toEqual(['Terry Pratchett']);
+    expect(fs.lstatSync(path.join(t.disk.torrents, READER_MADE)).nlink).toBe(2);
+    // Nor is it asked about with the new arrivals' stronger AI pair.
+    expect([...t.stage7.designsFor(EN_IDS.s4).keys()]).not.toContain('u:made');
   });
 
   it('the scheduled English run waits for the day’s Japanese run; Run now waits while it runs', () => {
