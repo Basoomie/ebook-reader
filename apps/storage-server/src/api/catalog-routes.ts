@@ -57,6 +57,8 @@ export interface CatalogOptions {
   indexer: IndexerStatus;
   /** Root of the Calibre libraries (read-only); null when the indexer is off. */
   calibreDir?: string | null;
+  /** The cache folder with the copies of the libraries' metadata.db; null when the indexer is off. */
+  cacheDir?: string | null;
   /** Runs searches that contain a /regex/ (WP7a); without it they run in-process. */
   search?: SearchRunner | null;
   /** Uploads (WP7b); null or absent = the upload adapter is off. */

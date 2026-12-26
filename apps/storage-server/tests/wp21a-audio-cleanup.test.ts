@@ -561,6 +561,48 @@ describe('stage 1: identity on a fixture tree', () => {
     expect(treeProof(path.dirname(roots.torrents))).toBe(before);
   });
 
+  it("stage 2 given stage 1's listing makes the same books as with its own, reading no folder", async () => {
+    const roots = makeTree();
+    const db = freshDb();
+    const s1 = new AudioStage1({ db, roots, lock: new DiskLock(5) });
+    s1.restart();
+    await run(s1);
+    const books = async (listing: boolean) => {
+      const s2 = new AudioStage2({ db, roots, tools: TOOLS });
+      s2.restart(listing ? s1.progress()!.walk : null);
+      // The listing, then the books; the file checks need ffmpeg and are not part of this.
+      if (listing) fs.renameSync(roots.torrents, `${roots.torrents}-away`);
+      await s2.step(() => false);
+      await s2.step(() => false);
+      if (listing) fs.renameSync(`${roots.torrents}-away`, roots.torrents);
+      const p = s2.progress()!;
+      expect(p).toMatchObject({ phase: 'health', error: null });
+      expect(p.listing).toBeUndefined();
+      return {
+        files: p.walk!.files,
+        audio: p.walk!.audio,
+        bytes: p.walk!.bytes,
+        books: p.books,
+        healthTotal: p.healthTotal,
+        rows: db
+          .prepare(
+            `SELECT b.book_key, b.unit_kind, b.source, b.name_raw, b.file_count, f.file_id, f.position, f.disc
+             FROM audio_books b JOIN audio_book_files f ON f.book_id = b.id
+             WHERE b.analysis_id = ? ORDER BY b.book_key, f.position`,
+          )
+          .all(p.analysisId),
+        present: db
+          .prepare(
+            'SELECT root, rel_path, size, mtime_ms, sha256, gone_at FROM audio_files ORDER BY root, rel_path',
+          )
+          .all(),
+      };
+    };
+    const own = await books(false);
+    expect(own.rows.length).toBeGreaterThan(0);
+    expect(await books(true)).toEqual(own);
+  });
+
   it('resumes after a stop in the middle of hashing, and a file that changed is not hashed', async () => {
     const roots = makeTree();
     const db = freshDb();

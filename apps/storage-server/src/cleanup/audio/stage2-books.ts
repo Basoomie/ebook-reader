@@ -43,6 +43,8 @@ export interface AudioStage2Progress {
   startedAt: number;
   finishedAt: number | null;
   walk: WalkResult | null;
+  /** Stage 1's listing of the same daily run, to use as `walk` (gone once taken). */
+  listing?: WalkResult;
   books: number;
   /** Audiobookshelf items recorded (library folders that hold audio; not book units). */
   absItems?: number;
@@ -193,8 +195,13 @@ export class AudioStage2 {
     });
   }
 
-  restart(): AudioStage2Progress {
+  /**
+   * A new analysis. `listing`: the listing stage 1 made in the same daily run; stage 2 then takes
+   * the files as stage 1 left them instead of reading both folders again (12 to 25 minutes a run).
+   */
+  restart(listing: WalkResult | null = null): AudioStage2Progress {
     const p = emptyStage2();
+    if (listing) p.listing = listing;
     this.save(p, 'analysing');
     return p;
   }
@@ -222,6 +229,12 @@ export class AudioStage2 {
     p: AudioStage2Progress,
     shouldStop: () => boolean,
   ): Promise<AudioStage2Progress> {
+    if (p.listing) {
+      p.walk = p.listing;
+      delete p.listing;
+      p.phase = 'units';
+      return p;
+    }
     const walk = await walkRoots(this.deps.db, this.deps.roots, {
       shouldStop,
       shouldPause: () => this.deps.calibreBusy?.() ?? false,

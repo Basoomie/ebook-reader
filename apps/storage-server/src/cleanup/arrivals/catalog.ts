@@ -17,6 +17,7 @@
  * not changed for the settle time (the version's first sighting and its mtime both that old).
  */
 import type Database from 'better-sqlite3';
+import path from 'path';
 import { lstatSource, readHead, readSourceDir } from './sources-fs';
 
 export type FileKind = 'epub' | 'book' | 'archive' | 'volume' | 'partial' | 'other';
@@ -145,36 +146,27 @@ export interface WalkOptions {
 
 const BATCH = 500;
 
+/** A file as a walk (or a second look) saw it, waiting to be written to the catalog. */
+interface SeenFile {
+  rel: string;
+  size: number;
+  mtime: number;
+  dev: number;
+  ino: number;
+  cls: NameClass;
+  sniffed: string | null;
+}
+
 /**
- * Walks one source folder (read only) and brings the catalog up to date: a new path or a new
- * size/mtime is a new version row (the earlier version of the path is marked gone); a seen
- * version gets its `seen_at`; versions not seen by a complete walk are marked gone (never
- * deleted), unless the folder came back empty where it had files (an unmounted share).
- * Returns null when stopped on the way (nothing is marked gone then).
+ * Writes the files seen: a known version gets its `seen_at`; a new path or a new size/mtime is a
+ * new version row (the earlier version of the path is marked gone).
  */
-export async function walkSource(
+function catalogWriter(
   db: Database.Database,
   pairKey: string,
-  root: string,
-  opts: WalkOptions = {},
-): Promise<WalkTotals | null> {
-  const { shouldStop = () => false, shouldPause = () => false, onFile } = opts;
-  const now = opts.now ?? Date.now;
-  // A file is gone when this walk didn't see it: seen before `started`. A walk that began in
-  // the millisecond an earlier walk stamped its files would miss what went since, so the walk
-  // starts once the clock has moved past the moment it was called (at most a millisecond).
-  const called = now();
-  while (!opts.now && now() <= called) await new Promise((r) => setImmediate(r));
-  const started = now();
-  const totals: WalkTotals = {
-    files: 0,
-    bytes: 0,
-    newVersions: 0,
-    gone: 0,
-    skippedFolders: 0,
-    rawNames: 0,
-    errors: [],
-  };
+  now: () => number,
+  totals: WalkTotals,
+) {
   const latest = db.prepare(
     `SELECT id, size, mtime_ms FROM calibre_arrival_files
      WHERE pair_key = ? AND rel_path = ? AND archive_id IS NULL AND unit_id IS NULL AND gone_at IS NULL
@@ -191,20 +183,10 @@ export async function walkSource(
      ON CONFLICT(pair_key, rel_path, size, mtime_ms) DO UPDATE SET gone_at = NULL,
        seen_at = excluded.seen_at, dev = excluded.dev, ino = excluded.ino`,
   );
-  type Pending = {
-    rel: string;
-    size: number;
-    mtime: number;
-    dev: number;
-    ino: number;
-    cls: NameClass;
-    sniffed: string | null;
-  };
-  let pending: Pending[] = [];
+  const pending: SeenFile[] = [];
   const flush = () => {
     if (pending.length === 0) return;
-    const rows = pending;
-    pending = [];
+    const rows = pending.splice(0);
     const t = now();
     db.transaction(() => {
       for (const r of rows) {
@@ -237,6 +219,44 @@ export async function walkSource(
       }
     })();
   };
+  return { latest, pending, flush };
+}
+
+function emptyTotals(): WalkTotals {
+  return {
+    files: 0,
+    bytes: 0,
+    newVersions: 0,
+    gone: 0,
+    skippedFolders: 0,
+    rawNames: 0,
+    errors: [],
+  };
+}
+
+/**
+ * Walks one source folder (read only) and brings the catalog up to date: a new path or a new
+ * size/mtime is a new version row (the earlier version of the path is marked gone); a seen
+ * version gets its `seen_at`; versions not seen by a complete walk are marked gone (never
+ * deleted), unless the folder came back empty where it had files (an unmounted share).
+ * Returns null when stopped on the way (nothing is marked gone then).
+ */
+export async function walkSource(
+  db: Database.Database,
+  pairKey: string,
+  root: string,
+  opts: WalkOptions = {},
+): Promise<WalkTotals | null> {
+  const { shouldStop = () => false, shouldPause = () => false, onFile } = opts;
+  const now = opts.now ?? Date.now;
+  // A file is gone when this walk didn't see it: seen before `started`. A walk that began in
+  // the millisecond an earlier walk stamped its files would miss what went since, so the walk
+  // starts once the clock has moved past the moment it was called (at most a millisecond).
+  const called = now();
+  while (!opts.now && now() <= called) await new Promise((r) => setImmediate(r));
+  const started = now();
+  const totals = emptyTotals();
+  const { latest, pending, flush } = catalogWriter(db, pairKey, now, totals);
   const giveWay = async (): Promise<boolean> => {
     while (shouldPause()) {
       if (shouldStop()) return false;
@@ -323,5 +343,110 @@ export async function walkSource(
        WHERE pair_key = ? AND archive_id IS NULL AND unit_id IS NULL AND gone_at IS NULL AND seen_at < ?`,
     )
     .run(now(), pairKey, started).changes;
+  return totals;
+}
+
+/** Catalog rows read at once by `lookAgain` (a big folder has 200,000: never in one query). */
+const LOOK_SLICE = 20_000;
+
+/**
+ * A second look at the files of a folder that were waiting to settle, instead of a whole walk (a
+ * follow-up run: the folder was walked an hour or so ago, and reading all of it again took 18 to
+ * 110 minutes and found nothing in 13 of 14 runs). Looked at: every EPUB, archive and volume not
+ * decided yet, or that had not settled when it was last seen. As in a walk, an unchanged file
+ * gets its `seen_at`, a changed one is a new version (which waits again), a missing one is gone
+ * (nothing is, when the folder itself is empty: an unmounted share). A split set's folder is
+ * listed for volumes that came since, so a set is never taken for complete too early. Files that
+ * came since the walk are left to the next one.
+ *
+ * Not for a folder that converts picture books: a page that came since must hold its volume back,
+ * and only a walk sees it. Returns null when stopped on the way.
+ */
+export async function lookAgain(
+  db: Database.Database,
+  pairKey: string,
+  root: string,
+  opts: WalkOptions & { settleMs: number },
+): Promise<WalkTotals | null> {
+  const { settleMs, shouldStop = () => false } = opts;
+  const now = opts.now ?? Date.now;
+  const totals = emptyTotals();
+  const { pending, flush } = catalogWriter(db, pairKey, now, totals);
+  const top = (
+    db.prepare('SELECT MAX(id) AS id FROM calibre_arrival_files').get() as { id: number | null }
+  ).id;
+  const slice = db.prepare(
+    `SELECT id, rel_path FROM calibre_arrival_files
+     WHERE id > ? AND id <= ? AND +pair_key = ? AND archive_id IS NULL AND unit_id IS NULL
+       AND gone_at IS NULL AND kind IN ('epub', 'archive', 'volume')
+       AND (outcome IN ('pending', 'waiting') OR first_seen_at > seen_at - ? OR mtime_ms > seen_at - ?)`,
+  );
+  const rows: { id: number; rel_path: string }[] = [];
+  for (let from = 0; from < (top ?? 0); from += LOOK_SLICE) {
+    if (shouldStop()) return null;
+    rows.push(...(slice.all(from, from + LOOK_SLICE, pairKey, settleMs, settleMs) as typeof rows));
+    await new Promise((r) => setImmediate(r));
+  }
+
+  const full = (rel: string) => path.join(root, ...rel.split('/'));
+  const missing: number[] = [];
+  const looked = new Set(rows.map((r) => r.rel_path));
+  const look = async (rel: string): Promise<boolean> => {
+    const st = await lstatSource(full(rel)).catch(() => null);
+    if (!st?.isFile) return false;
+    totals.files += 1;
+    totals.bytes += st.size;
+    const cls = classifyName(rel);
+    pending.push({
+      rel,
+      size: st.size,
+      mtime: st.mtimeMs,
+      dev: st.dev,
+      ino: st.ino,
+      cls,
+      sniffed: null,
+    });
+    if (pending.length >= BATCH) flush();
+    return true;
+  };
+  const sets = new Set<string>();
+  for (const r of rows) {
+    if (shouldStop()) {
+      flush();
+      return null;
+    }
+    if (!(await look(r.rel_path))) missing.push(r.id);
+    if (/\.\d{3}$/.test(r.rel_path)) sets.add(r.rel_path.slice(0, -3));
+  }
+  // A split set's volumes that came since the walk.
+  for (const base of sets) {
+    const at = base.lastIndexOf('/');
+    const name = base.slice(at + 1);
+    const dir = base.slice(0, at + 1);
+    const entries = await readSourceDir(dir ? full(dir.slice(0, -1)) : root).catch(() => []);
+    for (const e of entries) {
+      if (e.rawHex !== null || !e.name.startsWith(name)) continue;
+      if (!/^\d{3}$/.test(e.name.slice(name.length)) || looked.has(dir + e.name)) continue;
+      looked.add(dir + e.name);
+      await look(dir + e.name);
+    }
+  }
+  flush();
+  if (missing.length) {
+    const inRoot = await readSourceDir(root).catch(() => []);
+    if (!inRoot.length) {
+      totals.errors.push(
+        'The folder looked empty: nothing was marked gone (is the share mounted?)',
+      );
+      return totals;
+    }
+    const gone = db.prepare(
+      'UPDATE calibre_arrival_files SET gone_at = ? WHERE id = ? AND gone_at IS NULL',
+    );
+    const t = now();
+    db.transaction(() => {
+      for (const id of missing) totals.gone += gone.run(t, id).changes;
+    })();
+  }
   return totals;
 }

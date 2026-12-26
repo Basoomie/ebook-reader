@@ -55,12 +55,16 @@ export interface DownloadPlan {
   /** Selected ids the catalog doesn't show (unknown, or a disabled library). */
   unknown: number;
   totals: Record<DownloadKind, KindTotal>;
+  /** Books with a Calibre record (select mode's "Details", metadata-export/). */
+  details: number;
   items: DownloadPlanItem[];
 }
 
 interface BookRow {
   id: string;
   title: string;
+  kind: string;
+  calibre_id: number | null;
   file_path: string | null;
   file_size: number | null;
   has_cover: number;
@@ -112,7 +116,7 @@ export function downloadPlan(
     const chunk = unique.slice(i, i + CHUNK);
     const found = db
       .prepare(
-        `SELECT b.id, b.title, s.file_path, s.file_size, s.has_cover,
+        `SELECT b.id, b.title, s.kind, s.calibre_id, s.file_path, s.file_size, s.has_cover,
                 (s.missing_at IS NOT NULL) AS missing, l.available, t.cover_bytes
            FROM books b
            JOIN book_sources s ON s.book_id = b.id AND ${SQL_CATALOG_SOURCE}
@@ -133,10 +137,12 @@ export function downloadPlan(
     else totals[kind].bytes += size;
   };
   const items: DownloadPlanItem[] = [];
+  let details = 0;
   for (const id of unique) {
     const row = rows.get(id);
     if (!row) continue;
     const present = row.missing === 0;
+    if (present && row.kind === 'calibre' && row.calibre_id !== null) details++;
     const item: DownloadPlanItem = {
       id,
       title: row.title,
@@ -171,7 +177,7 @@ export function downloadPlan(
     if (item.subtitles) add('subtitles', item.subtitles.size);
     items.push(item);
   }
-  return { unknown: unique.length - items.length, totals, items };
+  return { unknown: unique.length - items.length, totals, details, items };
 }
 
 export interface ZipSources {

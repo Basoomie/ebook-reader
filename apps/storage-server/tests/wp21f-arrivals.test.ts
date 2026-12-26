@@ -50,6 +50,7 @@ import {
 } from '../src/cleanup/audio/arrivals-schedule';
 import { classifyArrivals, type ArrivalFile } from '../src/cleanup/audio/arrivals-classify';
 import { planArrivals } from '../src/cleanup/audio/arrivals-plan';
+import type { WalkResult } from '../src/cleanup/audio/walk';
 import type { PlanCopy, PlannedBook } from '../src/cleanup/audio/build-plan';
 import { bookValues, metadataBytes } from '../src/cleanup/audio/build-metadata';
 import {
@@ -1462,8 +1463,10 @@ describe('a run of stage 7 (Preview, then On)', () => {
     ).run(Date.now() + 3_600_000);
     // Stages 1 and 2 "run again" (the test moves their analysis ids on; the data stays).
     let n = 0;
-    const reanalyse = (stage: 1 | 2) => {
+    const listings: (WalkResult | null | undefined)[] = [];
+    const reanalyse = (stage: 1 | 2, listing?: WalkResult | null) => {
       n++;
+      if (stage === 2) listings.push(listing);
       const p = getAudioStage(db, stage).progress as Record<string, unknown>;
       const id = `${IDS[stage === 1 ? 's1' : 's2']}-${n}`;
       db.prepare('UPDATE audio_stages SET progress_json = ? WHERE stage = ?').run(
@@ -1540,7 +1543,7 @@ describe('a run of stage 7 (Preview, then On)', () => {
       () => undefined,
     );
     cleanups.push(() => db.close());
-    return { db, disk, stage7, worker, calls };
+    return { db, disk, stage7, worker, calls, listings };
   }
 
   async function drive(t: ReturnType<typeof setup>, limit = 400) {
@@ -1567,6 +1570,28 @@ describe('a run of stage 7 (Preview, then On)', () => {
     expect(t.stage7.list('plan').items.map((b) => (b as { folder: string }).folder)).toEqual([
       'japanese/作者A/新しい本',
     ]);
+  });
+
+  it("stage 2 gets stage 1's listing of the same run, unless a file changed or a folder failed", async () => {
+    const walk = { files: { torrents: 3, library: 1 }, errors: [] as string[] };
+    const cases = [
+      { set: { walk }, given: true },
+      { set: { walk, hashChanged: 1 }, given: false },
+      { set: { walk: { ...walk, errors: ['torrents/x: EIO'] } }, given: false },
+      { set: { walk: null }, given: false },
+    ];
+    for (const c of cases) {
+      const t = setup({ absShows: true });
+      const p1 = getAudioStage(t.db, 1).progress as Record<string, unknown>;
+      t.db
+        .prepare('UPDATE audio_stages SET progress_json = ? WHERE stage = 1')
+        .run(JSON.stringify({ ...p1, ...c.set }));
+      setAudioStageMode(t.db, 7, 'analyse');
+      t.stage7.requestRun();
+      t.stage7.maybeStart();
+      await drive(t);
+      expect(t.listings).toEqual([c.given ? walk : null]);
+    }
   });
 
   it('On adds it as a hard link with its metadata.json; the check passes; ABS shows it with our values', async () => {
