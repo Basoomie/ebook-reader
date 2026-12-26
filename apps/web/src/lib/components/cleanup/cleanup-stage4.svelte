@@ -30,7 +30,6 @@
     SITE_NAMES,
     readingLine,
     timeLeftLine,
-    STAGE4_MODE_HINTS,
     aiBooksLine,
     aiGateRows,
     aiMangaGateRows,
@@ -55,8 +54,13 @@
   } from '$lib/cleanup/stage4-text';
   import ListPager from '$lib/components/list-pager.svelte';
   import { formatWhen } from '$lib/notes/notes-format';
-  import CleanupDetails from './cleanup-details.svelte';
-  import { stage4GateSummary, stage4SitesNeedingYou } from '$lib/cleanup/cleanup-card-text';
+  import StepBlock from './step/step-block.svelte';
+  import StepCheck from './step/step-check.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
   export let stage: CleanupStage;
@@ -197,336 +201,283 @@
       listError = (err as Error).message;
     }
   }
+
+  // What the panel's blocks show, all made from the same status.
+  const asMode = (v: string) => v as StageMode;
+  const percentText = (v: number | null) => (v === null ? '–' : `${v.toFixed(1)} %`);
+
+  $: off = stage.mode === 'off';
+  $: bars = [
+    { id: 'write', bar: writeProgress },
+    { id: 'reread', bar: rereadProgress },
+    { id: 'lookup', bar: lookupProgress },
+    { id: 'ai', bar: aiProgress }
+  ].flatMap((b) => (b.bar ? [{ id: b.id, bar: b.bar }] : []));
+  $: timeLeft = status && !off ? timeLeftLine(status) : '';
+  $: reading = status && !off && progress.phase === 'read' ? readingLine(status) : '';
+  $: aiWorking = !!status?.ai && status.ai.phase !== 'done';
+  $: standing =
+    !off &&
+    !!(timeLeft || reading || status?.waiting || bars.length || aiWorking || status?.ai?.wait);
+  $: pausedSites = (status?.sites ?? []).filter((s) => s.enabled && s.pausedReason);
+  $: changeCount = status ? status.fields.reduce((a, f) => a + f.n, 0) : null;
+  $: readingCount = status
+    ? status.readings
+        .filter((r) => ['found', 'generated', 'none'].includes(r.state))
+        .reduce((a, r) => a + r.n, 0)
+    : null;
+  $: labeled = labeledRows(gate);
+  $: heldBack = labeled.filter((r) => !r.ok).map((r) => r.name);
+  $: tech = techLines(status, written, seriesLine);
+
+  /** The labeled books' table: each field (the manga and picture-only books' group after), right against its bar. */
+  function labeledRows(g: Stage4Gate | null) {
+    if (!g) return [];
+    const fields = Object.values(g.fields);
+    const text = gateRows(g).map((row, i) => ({
+      name: row.field,
+      right: percentText(fields[i].percent),
+      bar: `${fields[i].bar} %`,
+      more: `${row.auto} · ${row.the600} · ${row.checkD}`,
+      ok: !row.below
+    }));
+    const mangaFields = fields.filter((f) => f.manga);
+    const manga = mangaGateRows(g).map((row, i) => ({
+      name: `${row.field} (manga)`,
+      right: percentText(mangaFields[i].manga?.percent ?? null),
+      bar: `${mangaFields[i].bar} %`,
+      more: row.auto,
+      ok: !row.below
+    }));
+    return [...text, ...manga];
+  }
+
+  function trustText(names: string[], books: number): string {
+    if (!names.length)
+      return `On the ${n(books)} labeled books every field is at or above its bar.`;
+    return names.length === 1
+      ? `One field is below its bar on the labeled books: ${names[0]}, ${n(books)} checked. Only that field is held back.`
+      : `${n(names.length)} fields are below their bar on the labeled books: ${names.join(', ')}, ${n(books)} checked. Only those fields are held back.`;
+  }
+
+  /** Every remaining status line, for "Every number of this step". */
+  function techLines(s: Stage4Status | null, writtenText: string | null, series: string | null) {
+    const lines: { id: string; text: string }[] = [];
+    const add = (id: string, text: string | null) => {
+      if (text) lines.push({ id, text });
+    };
+    add('cleanup-stage-4-written', writtenText);
+    if (!s) return lines;
+    add('cleanup-stage-4-books', booksLine(s));
+    if (s.ai && s.ai.phase === 'done') add('cleanup-stage-4-ai', aiLine(s.ai));
+    add('cleanup-stage-4-series-order', series);
+    add('', readingsLine(s));
+    add('', nativelyLine(s));
+    if (s.fields.length)
+      add(
+        'cleanup-stage-4-fields',
+        `Would change: ${fieldCounts(s)
+          .map((f) => `${f.label} ${n(f.auto)} automatically, ${n(f.review)} for review`)
+          .join(' · ')}`
+      );
+    const f = s.fetcher;
+    add(
+      'cleanup-fetcher',
+      [
+        `Fetch container: ${f.online ? 'running' : 'not running'}`,
+        f.lastSeenAt ? `last seen ${formatWhen(f.lastSeenAt)}` : '',
+        f.version ?? '',
+        f.sudachi ?? '',
+        f.problem ?? '',
+        `Amazon pace: ${s.amazonPace}`
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    );
+    return lines;
+  }
+
+  $: aiMangaBooks = status?.ai?.gate?.manga?.books ?? 0;
+  $: totals = totalsOf(status, unconfirmedTotal);
+
+  /** "All your books so far": what is written, what is left to write, the best guesses. */
+  function totalsOf(s: Stage4Status | null, guesses: number) {
+    const w = s?.write;
+    const items: { n: string; label: string }[] = [];
+    if (w) {
+      items.push({ n: n(w.changes.done), label: 'changes written' });
+      items.push({ n: n(w.books.done), label: 'books changed' });
+      if (w.changes.total > w.changes.done)
+        items.push({ n: n(w.changes.total - w.changes.done), label: 'changes left to write' });
+    }
+    items.push({ n: n(guesses), label: 'best guesses, marked' });
+    return items;
+  }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-4">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">4 · {stage.name}</h3>
-    <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 4">
-      {#each ['off', 'analyse', 'on'] as mode (mode)}
-        <button
-          class="c-btn {stage.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-          role="radio"
-          aria-checked={stage.mode === mode}
-          disabled={mode === 'on' && stage.mode !== 'on' && !aiDone}
-          title={mode === 'on' && !aiDone ? 'Waits for the AI check' : undefined}
-          on:click={() => setMode(stage, mode === 'off' ? 'off' : mode === 'on' ? 'on' : 'analyse')}
-          data-testid="cleanup-stage-4-{mode}"
-        >
-          {mode === 'off' ? 'Off' : mode === 'on' ? 'On' : 'Preview'}
+<div class="flex flex-col gap-4" data-testid="cleanup-stage-4">
+  {#if !off}
+    {#if stage.pauseReason}
+      <StepNote
+        text="{pauseTitle(stage.pauseReason)}. {stage.pauseDetail ?? ''}"
+        testid="cleanup-paused-4"
+      >
+        <button class="c-btn c-btn-primary c-btn-sm" disabled={resuming} on:click={resumeStage}>
+          Resume
         </button>
-      {/each}
-    </div>
-  </div>
-  {#if stage.mode !== 'off'}
-    {#if status && timeLeftLine(status)}
-      <p class="text-sm font-medium" data-testid="cleanup-stage-4-time-left">
-        {timeLeftLine(status)}
+        {#if stage.pauseReason === 'library_changed'}
+          <button class="c-btn c-btn-secondary c-btn-sm" on:click={() => analyseAgain(4)}>
+            Run again over every book
+          </button>
+        {/if}
+      </StepNote>
+    {/if}
+    {#if status && !status.fetcher.online}
+      <StepNote
+        text="The fetch container is not running: nothing is looked up until it is back."
+        testid="cleanup-fetcher-offline"
+      />
+    {/if}
+    {#each pausedSites as s (s.site)}
+      <StepNote
+        text="{SITE_NAMES[s.site] ?? s.site} is not being asked: {s.pausedReason}. {n(
+          s.queued + s.leased
+        )} {s.queued + s.leased === 1 ? 'lookup waits' : 'lookups wait'}."
+        testid="cleanup-site-problem-{s.site}"
+      >
+        <button
+          class="c-btn c-btn-primary c-btn-sm"
+          disabled={busySite === s.site}
+          on:click={() => resumeSite(s.site)}>Resume</button
+        >
+      </StepNote>
+    {/each}
+    {#if progress.error}
+      <p class="c-notice text-sm" role="alert">This step failed: {progress.error}</p>
+    {/if}
+    {#if status?.ai?.error}
+      <p class="c-notice text-sm" role="alert">
+        The AI models’ check failed: {status.ai.error}
       </p>
     {/if}
-    {#if progress.phase === 'read' && status && readingLine(status)}
-      <p class="text-sm" data-testid="cleanup-stage-4-reading">{readingLine(status)}</p>
-    {/if}
-    {#if progress.error}
-      <p class="c-notice text-sm" role="alert">The analysis failed: {progress.error}</p>
-    {/if}
-    {#if stage.pauseReason}
-      <div
-        class="c-notice flex flex-wrap items-center justify-between gap-2"
-        role="alert"
-        data-testid="cleanup-paused-4"
-      >
-        <span>
-          <b>Paused: {pauseTitle(stage.pauseReason)}.</b>
-          {stage.pauseDetail ?? ''}
-        </span>
-        <span class="flex flex-wrap gap-2">
-          <button class="c-btn c-btn-secondary" disabled={resuming} on:click={resumeStage}>
-            Resume
-          </button>
-          {#if stage.pauseReason === 'library_changed'}
-            <button class="c-btn c-btn-secondary" on:click={() => analyseAgain(4)}>
-              Run the analysis again
-            </button>
-          {/if}
-        </span>
-      </div>
-    {/if}
-    {#if status}
+  {/if}
+  {#if message}<p class="text-sm">{message}</p>{/if}
+
+  {#if standing && status}
+    <StepBlock title="Where it stands">
+      {#if timeLeft}
+        <p class="text-sm font-medium" data-testid="cleanup-stage-4-time-left">{timeLeft}</p>
+      {/if}
+      {#if reading}
+        <p class="text-sm" data-testid="cleanup-stage-4-reading">{reading}</p>
+      {/if}
       {#if status.waiting}
         <p class="text-sm text-c-muted" data-testid="cleanup-waiting-4">{status.waiting}</p>
       {/if}
-      {#if written}
-        <p class="text-sm" data-testid="cleanup-stage-4-written">{written}</p>
+      {#if status.ai && aiWorking}
+        <p class="text-sm" data-testid="cleanup-stage-4-ai">{aiLine(status.ai)}</p>
       {/if}
-      {#if writeProgress}
-        <div class="flex flex-col gap-1" data-testid="cleanup-stage-4-write-progress">
+      {#each bars as b (b.id)}
+        <div class="flex flex-col gap-1" data-testid="cleanup-stage-4-{b.id}-progress">
           <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-            <span>{writeProgress.label}</span>
-            <span
-              >{Math.floor(writeProgress.fraction * 100)} %{writeProgress.eta
-                ? ` · ${writeProgress.eta}`
-                : ''}</span
-            >
+            <span>{b.bar.label}</span>
+            <span>{Math.floor(b.bar.fraction * 100)} %{b.bar.eta ? ` · ${b.bar.eta}` : ''}</span>
           </div>
           <div
             class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
             role="progressbar"
-            aria-label={writeProgress.label}
+            aria-label={b.bar.label}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={Math.floor(writeProgress.fraction * 100)}
+            aria-valuenow={Math.floor(b.bar.fraction * 100)}
           >
-            <div class="h-full bg-c-fill" style="width: {writeProgress.fraction * 100}%" />
+            <div class="h-full bg-c-fill" style="width: {b.bar.fraction * 100}%" />
           </div>
         </div>
-      {/if}
-      {#if rereadProgress}
-        <div class="flex flex-col gap-1" data-testid="cleanup-stage-4-reread-progress">
-          <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-            <span>{rereadProgress.label}</span>
-            <span
-              >{Math.floor(rereadProgress.fraction * 100)} %{rereadProgress.eta
-                ? ` · ${rereadProgress.eta}`
-                : ''}</span
-            >
-          </div>
-          <div
-            class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-            role="progressbar"
-            aria-label={rereadProgress.label}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.floor(rereadProgress.fraction * 100)}
-          >
-            <div class="h-full bg-c-fill" style="width: {rereadProgress.fraction * 100}%" />
-          </div>
-        </div>
-      {/if}
-      {#if !status.fetcher.online}
-        <p class="c-notice text-sm" role="alert" data-testid="cleanup-fetcher-offline">
-          The fetch container is not running: nothing is looked up until it is back.
-        </p>
-      {/if}
-      {#if lookupProgress}
-        <div class="flex flex-col gap-1" data-testid="cleanup-stage-4-lookup-progress">
-          <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-            <span>{lookupProgress.label}</span>
-            <span
-              >{Math.floor(lookupProgress.fraction * 100)} %{lookupProgress.eta
-                ? ` · ${lookupProgress.eta}`
-                : ''}</span
-            >
-          </div>
-          <div
-            class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-            role="progressbar"
-            aria-label={lookupProgress.label}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.floor(lookupProgress.fraction * 100)}
-          >
-            <div class="h-full bg-c-fill" style="width: {lookupProgress.fraction * 100}%" />
-          </div>
-        </div>
-      {:else if booksLine(status)}
-        <p class="text-sm" data-testid="cleanup-stage-4-books">{booksLine(status)}</p>
-      {/if}
-      <!-- A site that needs you (paused, or requests given up) shows outside the fold. -->
-      {#each stage4SitesNeedingYou(status) as s (s.site)}
-        <p class="text-sm" data-testid="cleanup-site-problem-{s.site}">
-          <b>{SITE_NAMES[s.site] ?? s.site}:</b>
-          {siteLine(s)}
-          {#if s.pausedReason}
-            <button
-              class="c-btn c-btn-ghost"
-              disabled={busySite === s.site}
-              on:click={() => resumeSite(s.site)}>Resume</button
-            >
-          {/if}
-          {#if s.failed > 0}
-            <button
-              class="c-btn c-btn-ghost"
-              disabled={busySite === s.site}
-              on:click={() => retrySite(s.site)}>Ask the given-up requests again</button
-            >
-          {/if}
-        </p>
       {/each}
-      {#if message}<p class="text-sm">{message}</p>{/if}
-    {/if}
-    {#if stage4GateSummary(gate)}
-      <p class="text-sm" data-testid="cleanup-gate-summary-4">{stage4GateSummary(gate)}</p>
-    {/if}
-    {#if status?.ai}
-      <p class="text-sm" data-testid="cleanup-stage-4-ai">
-        {aiLine(status.ai)}
-        {#if (status.ai.answers?.failed ?? 0) > 0}
-          <button
-            class="c-btn c-btn-ghost"
-            data-testid="cleanup-stage-4-ai-ask-again"
-            disabled={askingAgain}
-            on:click={askAiAgain}>Ask the given-up questions again</button
-          >
-        {/if}
-      </p>
-      {#if aiProgress}
-        <div class="flex flex-col gap-1" data-testid="cleanup-stage-4-ai-progress">
-          <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-            <span>{aiProgress.label}</span>
-            <span
-              >{Math.floor(aiProgress.fraction * 100)} %{aiProgress.eta
-                ? ` · ${aiProgress.eta}`
-                : ''}</span
-            >
-          </div>
-          <div
-            class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-            role="progressbar"
-            aria-label={aiProgress.label}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.floor(aiProgress.fraction * 100)}
-          >
-            <div class="h-full bg-c-fill" style="width: {aiProgress.fraction * 100}%" />
-          </div>
-        </div>
-      {/if}
-      {#if status.ai.wait}
+      {#if status.ai?.wait}
         <p class="c-notice text-sm" role="alert" data-testid="cleanup-stage-4-ai-wait">
           {status.ai.wait}
         </p>
       {/if}
-      {#if status.ai.error}
-        <p class="c-notice text-sm" role="alert">The AI check failed: {status.ai.error}</p>
-      {/if}
-      {#if status.ai.gate}
-        <p class="text-sm" data-testid="cleanup-stage-4-ai-gate">
-          {status.ai.gate.passed
-            ? 'The AI check passes on the labeled books'
-            : `Paused after the AI check: ${status.ai.gate.below.join(', ') || 'no labeled books'}`}
-          {#if unconfirmedTotal}· {n(unconfirmedTotal)} values are best guesses, marked unconfirmed{/if}
-        </p>
-      {/if}
-    {/if}
-    <CleanupDetails id="stage-4" testid="cleanup-details-4">
-      <p class="text-c-muted">{STAGE4_MODE_HINTS[stage.mode]}</p>
-      <div>
-        <button
-          class="c-btn c-btn-ghost"
-          data-testid="cleanup-analyse-again-4"
-          on:click={() => analyseAgain(4)}>Run the analysis again</button
-        >
-      </div>
-      {#if status}
-        <p class="text-c-muted" data-testid="cleanup-fetcher">
-          Fetch container: {status.fetcher.online ? 'running' : 'not running'}
-          {#if status.fetcher.lastSeenAt}· last seen {formatWhen(status.fetcher.lastSeenAt)}{/if}
-          {#if status.fetcher.version}· {status.fetcher.version}{/if}
-          {#if status.fetcher.sudachi}· {status.fetcher.sudachi}{/if}
-          {#if status.fetcher.problem}· {status.fetcher.problem}{/if}
-          · Amazon pace: {status.amazonPace}
-        </p>
-        <ul class="flex flex-col gap-2" data-testid="cleanup-sites">
-          {#each status.sites as s (s.site)}
-            <li class="flex flex-col gap-1 border-b py-2" style="border-color: var(--c-line)">
-              <span class="font-medium">{SITE_NAMES[s.site] ?? s.site}</span>
-              <span class="text-c-muted">{siteLine(s)}</span>
-            </li>
-          {/each}
-        </ul>
-        {#if readingsLine(status)}<p>{readingsLine(status)}</p>{/if}
-        {#if nativelyLine(status)}<p>{nativelyLine(status)}</p>{/if}
-        {#if status.fields.length}
-          <p data-testid="cleanup-stage-4-fields">
-            Would change:
-            {#each fieldCounts(status) as f, i (f.field)}
-              {i ? ' · ' : ''}{f.label} {n(f.auto)} automatically, {n(f.review)} for review
-            {/each}
-          </p>
-        {/if}
-      {/if}
-      {#if status?.ai?.gate}
-        <div class="flex flex-col gap-1" data-testid="cleanup-ai-gate-4">
-          <p class="font-medium">
-            After the AI check, on {n(status.ai.gate.books)} labeled books
-          </p>
-          <ul class="flex flex-col gap-1">
-            {#each aiGateRows(status.ai) as row (row.field)}
-              <li class={row.below ? 'font-bold' : ''}>
-                {row.field}: {row.confirmed} · {row.all} · {row.checkD}{row.below
-                  ? ' · paused'
-                  : ''}
-              </li>
-            {/each}
-            {#if aiBooksLine(status.ai)}<li>{aiBooksLine(status.ai)}</li>{/if}
-            {#if aiMangaGateRows(status.ai).length}
-              <li class="font-medium">
-                Manga and image-only books ({n(status.ai.gate.manga?.books ?? 0)} labeled)
-              </li>
-              {#each aiMangaGateRows(status.ai) as row (row.field)}
-                <li class={row.below ? 'font-bold' : ''}>
-                  {row.field}: {row.confirmed} · {row.all}{row.below ? ' · paused for manga' : ''}
-                </li>
-              {/each}
-            {/if}
-            <li>
-              Answers not in the evidence (dropped): {n(status.ai.invented)}
-              {#if status.ai.flaggedAgainstRules}
-                · both models against the rules:
-                {Object.entries(status.ai.flaggedAgainstRules)
-                  .map(([k, v]) => `${k} ${n(v)}`)
-                  .join(', ') || 'none'}
-              {/if}
-            </li>
-          </ul>
-        </div>
-      {/if}
-      {#if gate}
-        <div class="flex flex-col gap-1" data-testid="cleanup-gate-4">
-          <p class="font-medium">
-            Checked on {n(gate.books)} labeled books ({formatWhen(gate.at)})
-          </p>
-          <ul class="flex flex-col gap-1">
-            {#each gateRows(gate) as row (row.field)}
-              <li class={row.below ? 'font-bold' : ''}>
-                {row.field}: {row.percent} · {row.auto} · {row.the600} · {row.checkD}{row.below
-                  ? ' · paused'
-                  : ''}
-              </li>
-            {/each}
-            {#if mangaGateRows(gate).length}
-              <li class="font-medium">
-                Manga and image-only books ({n(gate.mangaBooks ?? 0)} labeled)
-              </li>
-              {#each mangaGateRows(gate) as row (row.field)}
-                <li class={row.below ? 'font-bold' : ''}>
-                  {row.field}: {row.percent} · {row.auto}{row.below ? ' · paused for manga' : ''}
-                </li>
-              {/each}
-            {/if}
-            <li>
-              Edition: {gate.kind.percent === null ? '–' : `${gate.kind.percent.toFixed(1)} %`} right
-              ({n(gate.kind.right)} of {n(gate.kind.all)})
-            </li>
-          </ul>
-        </div>
-      {/if}
-    </CleanupDetails>
-    {#if seriesLine}
-      <p class="text-sm" data-testid="cleanup-stage-4-series-order">{seriesLine}</p>
-    {/if}
-    <details
-      class="flex flex-col gap-2"
-      data-testid="cleanup-stage-4-guesses"
-      on:toggle={(e) => e.currentTarget.open && loadGuesses()}
+    </StepBlock>
+  {/if}
+
+  {#if status?.write || unconfirmedTotal}
+    <StepBlock title="All your books so far">
+      <StepStats items={totals} />
+    </StepBlock>
+  {/if}
+
+  <StepBlock title="Its lists">
+    <StepList
+      name={stage.mode === 'on' ? 'What it changed' : 'What it would change'}
+      count={changeCount}
+      sub="One field at a time: the old value, the new one, and where it came from."
+      testid="cleanup-stage-4-list"
+      on:open={() => load()}
     >
-      <summary class="cursor-pointer text-sm font-medium">Best guesses</summary>
-      <p class="mt-2 text-sm text-c-muted">
-        Values no source confirms. Best guesses are no longer written: they wait in Review (those an
-        earlier run wrote stay marked). Series are shown whole, in their order, with each guessed
-        number marked.
-      </p>
+      <div class="flex flex-wrap gap-2">
+        <label class="flex flex-col text-sm"
+          >Field
+          <select class="c-input" bind:value={field} on:change={() => ((offset = 0), load())}>
+            {#each Object.entries(FIELD_NAMES) as [id, label] (id)}<option value={id}
+                >{label}</option
+              >{/each}
+          </select>
+        </label>
+        <label class="flex flex-col text-sm"
+          >Which
+          <select class="c-input" bind:value={cls} on:change={() => ((offset = 0), load())}>
+            <option value="">All</option>
+            <option value="auto">Automatic</option>
+            <option value="review">For review</option>
+          </select>
+        </label>
+      </div>
+      {#if listError}<p class="text-sm" role="alert">{listError}</p>{/if}
+      <p class="text-sm text-c-muted">{loading ? 'Loading…' : `${n(total)} books`}</p>
+      <ul class="flex flex-col gap-2 text-sm">
+        {#each items as p (p.id)}
+          <li class="flex flex-col gap-0.5 border-b py-2" style="border-color: var(--c-line)">
+            <span class="font-medium">{p.title ?? `Calibre ${p.calibreId}`}</span>
+            <span>{valueText(p.old)} → <b>{valueText(p.new)}</b></span>
+            <span class="text-c-muted"
+              >{p.class === 'auto'
+                ? p.evidence?.unconfirmed
+                  ? 'Unconfirmed (written as the best guess)'
+                  : 'Automatic'
+                : 'For review'} · from {sourceName(p.source)}{p.reason
+                ? ` · ${p.reason}`
+                : ''}</span
+            >
+          </li>
+        {/each}
+      </ul>
+      {#if total > 50}
+        <div class="flex items-center gap-2 text-sm">
+          <button
+            class="c-btn c-btn-ghost c-btn-sm"
+            disabled={offset === 0}
+            on:click={() => ((offset = Math.max(0, offset - 50)), load())}>Previous</button
+          >
+          <span>{n(offset + 1)}-{n(Math.min(total, offset + 50))} of {n(total)}</span>
+          <button
+            class="c-btn c-btn-ghost c-btn-sm"
+            disabled={offset + 50 >= total}
+            on:click={() => ((offset += 50), load())}>Next</button
+          >
+        </div>
+      {/if}
+    </StepList>
+
+    <StepList
+      name="Best guesses"
+      count={unconfirmedTotal || null}
+      sub="Values no source confirms. Best guesses are no longer written: they wait in Review (those an earlier run wrote stay marked). Series are shown whole, in their order, with each guessed number marked."
+      testid="cleanup-stage-4-guesses"
+      on:open={() => loadGuesses()}
+    >
       <label class="flex flex-col text-sm"
         >Show
         <select
@@ -596,82 +547,25 @@
           on:go={(e) => ((guessPage = e.detail), loadGuesses())}
         />
       {/if}
-    </details>
-    <details
-      class="flex flex-col gap-2"
-      data-testid="cleanup-stage-4-list"
-      on:toggle={(e) => e.currentTarget.open && load()}
+    </StepList>
+
+    <StepList
+      name="Author readings"
+      count={readingCount}
+      sub="How each author's name is read. Readings come from Web NDL Authorities (National Diet Library); a name it does not have gets a generated reading."
+      testid="cleanup-stage-4-readings"
+      on:open={() => loadReadings()}
     >
-      <summary class="cursor-pointer text-sm font-medium">What it would change</summary>
-      <div class="mt-2 flex flex-wrap gap-2">
-        <label class="flex flex-col text-sm"
-          >Field
-          <select class="c-input" bind:value={field} on:change={() => ((offset = 0), load())}>
-            {#each Object.entries(FIELD_NAMES) as [id, label] (id)}<option value={id}
-                >{label}</option
-              >{/each}
-          </select>
-        </label>
-        <label class="flex flex-col text-sm"
-          >Which
-          <select class="c-input" bind:value={cls} on:change={() => ((offset = 0), load())}>
-            <option value="">All</option>
-            <option value="auto">Automatic</option>
-            <option value="review">For review</option>
-          </select>
-        </label>
-      </div>
-      {#if listError}<p class="text-sm" role="alert">{listError}</p>{/if}
-      <p class="text-sm text-c-muted">{loading ? 'Loading…' : `${n(total)} books`}</p>
-      <ul class="flex flex-col gap-2 text-sm">
-        {#each items as p (p.id)}
-          <li class="flex flex-col gap-0.5 border-b py-2" style="border-color: var(--c-line)">
-            <span class="font-medium">{p.title ?? `Calibre ${p.calibreId}`}</span>
-            <span>{valueText(p.old)} → <b>{valueText(p.new)}</b></span>
-            <span class="text-c-muted"
-              >{p.class === 'auto'
-                ? p.evidence?.unconfirmed
-                  ? 'Unconfirmed (written as the best guess)'
-                  : 'Automatic'
-                : 'For review'} · from {sourceName(p.source)}{p.reason
-                ? ` · ${p.reason}`
-                : ''}</span
-            >
-          </li>
-        {/each}
-      </ul>
-      {#if total > 50}
-        <div class="flex gap-2">
-          <button
-            class="c-btn c-btn-secondary"
-            disabled={offset === 0}
-            on:click={() => ((offset = Math.max(0, offset - 50)), load())}>Previous</button
-          >
-          <button
-            class="c-btn c-btn-secondary"
-            disabled={offset + 50 >= total}
-            on:click={() => ((offset += 50), load())}>Next</button
-          >
-        </div>
-      {/if}
-    </details>
-    <details
-      class="flex flex-col gap-2"
-      data-testid="cleanup-stage-4-readings"
-      on:toggle={(e) => e.currentTarget.open && loadReadings()}
-    >
-      <summary class="cursor-pointer text-sm font-medium">Author readings</summary>
-      <label class="mt-2 flex flex-col text-sm"
+      <label class="flex flex-col text-sm"
         >Show
         <select class="c-input" bind:value={readingState} on:change={loadReadings}>
-          <option value="generated">Generated (spot check)</option>
+          <option value="generated">Generated (to check by eye)</option>
           <option value="found">From Web NDL Authorities</option>
           <option value="none">Without a reading</option>
         </select>
       </label>
-      <p class="text-sm text-c-muted">
-        {n(readingsTotal)} names · readings from Web NDL Authorities (National Diet Library)
-      </p>
+      {#if listError}<p class="text-sm" role="alert">{listError}</p>{/if}
+      <p class="text-sm text-c-muted">{n(readingsTotal)} names</p>
       <ul class="flex flex-col gap-1 text-sm">
         {#each readings as r (r.name)}
           <li>
@@ -681,6 +575,235 @@
           </li>
         {/each}
       </ul>
+    </StepList>
+
+    {#if status}
+      <StepList
+        name="The stores, one by one"
+        sub="Each store the cleanup asks, how many answers it holds, and whether it is working. An answer is stored for good and never asked or paid for twice."
+        testid="cleanup-sites"
+      >
+        {#if message}<p class="text-sm">{message}</p>{/if}
+        {#each status.sites as s (s.site)}
+          <div
+            data-testid={s.enabled && !s.pausedReason && s.failed > 0
+              ? `cleanup-site-problem-${s.site}`
+              : undefined}
+          >
+            <StepTool title={SITE_NAMES[s.site] ?? s.site} what={siteLine(s)}>
+              <p slot="more" class="text-sm font-bold">
+                {s.enabled ? (s.pausedReason ? 'Stopped' : 'Working') : ''}
+              </p>
+              {#if s.enabled && s.pausedReason}
+                <button
+                  class="c-btn c-btn-primary c-btn-sm"
+                  disabled={busySite === s.site}
+                  on:click={() => resumeSite(s.site)}>Resume</button
+                >
+              {/if}
+              {#if s.enabled && s.failed > 0}
+                <button
+                  class="c-btn c-btn-secondary c-btn-sm"
+                  disabled={busySite === s.site}
+                  on:click={() => retrySite(s.site)}>Ask the given-up ones again</button
+                >
+              {/if}
+            </StepTool>
+          </div>
+        {/each}
+      </StepList>
+    {/if}
+
+    {#if gate || status?.ai?.gate}
+      <StepList
+        name="Checked on the labeled books"
+        sub="Labeled books are books whose right answers were checked by hand. Before this step may write a field, it must get that field right on them at least as often as the bar says."
+      >
+        {#if gate}
+          <div class="flex flex-col gap-2" data-testid="cleanup-gate-4">
+            <p class="text-sm font-medium">
+              By the rules, on {n(gate.books)} labeled books ({formatWhen(gate.at)}){gate.mangaBooks
+                ? `, ${n(gate.mangaBooks)} of them manga and picture-only books`
+                : ''}
+            </p>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead>
+                  <tr>
+                    <th class="pr-4">What is checked</th>
+                    <th class="pr-4">Right</th>
+                    <th class="pr-4">Needs at least</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each labeled as row (row.name)}
+                    <tr class="border-t align-top" style="border-color: var(--c-line)">
+                      <td class="py-1 pr-4">
+                        {row.name}
+                        <span class="block text-c-muted">{row.more}</span>
+                      </td>
+                      <td class="py-1 pr-4 tabular-nums">{row.right}</td>
+                      <td class="py-1 pr-4 tabular-nums">{row.bar}</td>
+                      <td class="py-1 {row.ok ? '' : 'font-bold'}"
+                        >{row.ok ? '✓ passes' : '✗ held back'}</td
+                      >
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+            <p class="text-sm">
+              Edition: {gate.kind.percent === null ? '–' : `${gate.kind.percent.toFixed(1)} %`} right
+              ({n(gate.kind.right)} of {n(gate.kind.all)})
+            </p>
+          </div>
+        {/if}
+        {#if status?.ai?.gate}
+          <div class="flex flex-col gap-2" data-testid="cleanup-ai-gate-4">
+            <p class="text-sm font-medium">
+              After the AI models’ check, on {n(status.ai.gate.books)} labeled books{aiMangaBooks
+                ? `, ${n(aiMangaBooks)} of them manga and picture-only books`
+                : ''}
+            </p>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead>
+                  <tr>
+                    <th class="pr-4">What is checked</th>
+                    <th class="pr-4">Confirmed values</th>
+                    <th class="pr-4">Every value</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each aiGateRows(status.ai) as row (row.field)}
+                    <tr class="border-t align-top" style="border-color: var(--c-line)">
+                      <td class="py-1 pr-4">{row.field}</td>
+                      <td class="py-1 pr-4">{row.confirmed}</td>
+                      <td class="py-1 pr-4">{row.all} · {row.checkD}</td>
+                      <td class="py-1 {row.below ? 'font-bold' : ''}"
+                        >{row.below ? '✗ held back' : '✓ passes'}</td
+                      >
+                    </tr>
+                  {/each}
+                  {#each aiMangaGateRows(status.ai) as row (row.field)}
+                    <tr class="border-t align-top" style="border-color: var(--c-line)">
+                      <td class="py-1 pr-4">{row.field} (manga)</td>
+                      <td class="py-1 pr-4">{row.confirmed}</td>
+                      <td class="py-1 pr-4">{row.all}</td>
+                      <td class="py-1 {row.below ? 'font-bold' : ''}"
+                        >{row.below ? '✗ held back' : '✓ passes'}</td
+                      >
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+            {#if aiBooksLine(status.ai)}<p class="text-sm">{aiBooksLine(status.ai)}</p>{/if}
+            <p class="text-sm">
+              Answers not in the evidence (dropped): {n(status.ai.invented)}
+              {#if status.ai.flaggedAgainstRules}
+                · both models against the rules:
+                {Object.entries(status.ai.flaggedAgainstRules)
+                  .map(([k, v]) => `${k} ${n(v)}`)
+                  .join(', ') || 'none'}
+              {/if}
+            </p>
+          </div>
+        {/if}
+      </StepList>
+    {/if}
+  </StepBlock>
+
+  {#if gate || status?.ai?.gate}
+    <StepBlock title="Can it be trusted?">
+      {#if gate}
+        <div data-testid="cleanup-gate-summary-4">
+          <StepCheck ok={heldBack.length === 0} text={trustText(heldBack, gate.books)} />
+        </div>
+      {/if}
+      {#if status?.ai?.gate}
+        <div data-testid="cleanup-stage-4-ai-gate">
+          <StepCheck
+            ok={status.ai.gate.passed}
+            text={status.ai.gate.passed
+              ? 'The AI models’ check passes on the labeled books.'
+              : `After the AI models’ check, held back: ${status.ai.gate.below.join(', ') || 'no labeled books'}.`}
+          />
+        </div>
+      {/if}
+    </StepBlock>
+  {/if}
+
+  {#if (status?.ai?.answers?.failed ?? 0) > 0}
+    <StepBlock title="AI questions it gave up on">
+      <StepTool
+        title="Ask the given-up questions again"
+        what="A question is given up after the model failed to answer several times. This asks those once more; answered questions are never asked or paid for again."
+      >
+        <button
+          class="c-btn c-btn-secondary c-btn-sm"
+          data-testid="cleanup-stage-4-ai-ask-again"
+          disabled={askingAgain}
+          on:click={askAiAgain}>Ask again</button
+        >
+      </StepTool>
+    </StepBlock>
+  {/if}
+
+  <StepBlock title="Its switch">
+    <StepSwitch
+      label="Details from the stores"
+      value={stage.mode}
+      testid="cleanup-stage-4"
+      options={[
+        {
+          value: 'off',
+          label: 'Off',
+          what: 'Does nothing, and the daily run waits at this step.'
+        },
+        {
+          value: 'analyse',
+          label: 'Preview',
+          what: 'Among the books you already had: looks every book up and lists what it would change, with where each value came from. Writes none of it.'
+        },
+        {
+          value: 'on',
+          label: 'On',
+          what: 'Among the books you already had: writes the confirmed values too. Best guesses wait in “Best guesses you can check”.',
+          disabled: !aiDone,
+          why: 'On opens when the AI models’ check is done.'
+        }
+      ]}
+      on:pick={(e) => setMode(stage, asMode(e.detail))}
+    />
+    <p class="text-sm text-c-muted">
+      New books in the daily run get their changes either way: for them Preview and On are the same.
+    </p>
+  </StepBlock>
+
+  {#if !off}
+    <StepBlock title="Run it again">
+      <StepTool
+        title="Run again over every book"
+        what="Decides every book again from the answers already stored. Nothing is asked twice and nothing is paid twice. New books never need this: the daily run does it for them."
+      >
+        <button
+          class="c-btn c-btn-secondary c-btn-sm"
+          data-testid="cleanup-analyse-again-4"
+          on:click={() => analyseAgain(4)}>Run again over every book</button
+        >
+      </StepTool>
+    </StepBlock>
+  {/if}
+
+  {#if tech.length}
+    <details class="text-sm" data-testid="cleanup-details-4">
+      <summary class="cursor-pointer">Every number of this step ({n(tech.length)})</summary>
+      {#each tech as line}
+        <p class="mt-1" data-testid={line.id || undefined}>{line.text}</p>
+      {/each}
     </details>
   {/if}
 </div>

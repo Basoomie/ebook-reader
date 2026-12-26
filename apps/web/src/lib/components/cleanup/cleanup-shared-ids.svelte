@@ -14,8 +14,6 @@
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
-    SID_HINTS,
-    SID_MODE_LABELS,
     SID_PHASES,
     keyLabel,
     sidBar,
@@ -29,15 +27,23 @@
   } from '$lib/cleanup/shared-ids-text';
   import { n } from '$lib/cleanup/cleanup-text';
   import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
+  import { STEP } from '$lib/cleanup/run-steps';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { sharedIdsOnCopy } from '$lib/confirm/confirm-copy';
   import GroupItem from './cleanup-shared-id-group.svelte';
   import Editions from './cleanup-shared-id-editions.svelte';
+  import StepBlock from './step/step-block.svelte';
+  import StepCheck from './step/step-check.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: SidMode[] = ['off', 'analyse', 'on'];
+  const asMode = (v: string) => v as SidMode;
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -50,12 +56,26 @@
   let shown: Partial<Record<SidOutcome, { total: number; items: SidGroup[]; offset: number }>> = {};
   const SECTIONS: { o: SidOutcome; label: string }[] = [
     { o: 'settled', label: 'Ids taken off the books they do not belong to' },
-    { o: 'review', label: 'Ids no record settles (listed, never changed)' }
+    { o: 'review', label: 'Ids no record settles, never changed' }
   ];
 
   $: bar = sidBar(status);
   $: lines = sidLines(status);
   $: spotText = sidSpotLine(status);
+  $: checkText = !status
+    ? ''
+    : status.spot.size === 0
+      ? spotText
+      : status.spot.wrong > 0
+        ? `Your check: ${n(status.spot.wrong)} of ${n(status.spot.size)} marked wrong. On stays closed until none is wrong.`
+        : status.spot.open > 0
+          ? `Your check: ${n(status.spot.size - status.spot.open)} of ${n(status.spot.size)} marked so far. On opens when every one is marked and none is wrong.`
+          : `Your check: ${n(status.spot.right)} of ${n(status.spot.size)} marked right.`;
+  $: daily = status ? dailyIdsLines(status.mode, status.rules, status.daily) : [];
+  $: more = daily.slice(1);
+  /** The step waits for the stores' step: said at the top, so not again among the numbers. */
+  $: waitsForStores = !!status && !status.stage4Done && status.mode !== 'off';
+  $: numbers = lines.filter((l) => !l.startsWith('Waits for stage 4'));
   $: settled = status
     ? (status.progress.outcomes['settled:evidence'] ?? 0) +
       (status.progress.outcomes['settled:record'] ?? 0) +
@@ -135,8 +155,8 @@
     }
   }
 
-  function spotToggled(e: Event) {
-    if ((e.currentTarget as HTMLDetailsElement).open && !spot) void loadSpot();
+  function openSpot() {
+    if (!spot) void loadSpot();
   }
 
   async function mark(m: SidSpotItem, verdict: 'right' | 'wrong') {
@@ -163,153 +183,211 @@
     }
   }
 
-  function toggled(outcome: SidOutcome) {
-    return (e: Event) => {
-      if ((e.currentTarget as HTMLDetailsElement).open && !shown[outcome]) void load(outcome);
-    };
+  function openList(outcome: SidOutcome) {
+    if (!shown[outcome]) void load(outcome);
   }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="sid-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">Ids on several books</h3>
-    {#if status}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Ids on several books">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy ||
-              (mode === 'on' && status.mode !== 'on' && !status.spotPassed && !status.emptyLook)}
-            title={mode === 'on' && !status.spotPassed && !status.emptyLook
-              ? 'On needs the spot check first (every one marked, none wrong)'
-              : undefined}
-            on:click={() => setMode(mode)}
-            data-testid="sid-mode-{mode}">{SID_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
-  </div>
+<div class="flex flex-col gap-4" data-testid="sid-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">{SID_HINTS[status.mode]}</p>
     {#if status.pausedReason}
-      <p class="c-notice text-sm" role="alert">
-        <b>Paused:</b>
-        {status.pausedDetail ?? status.pausedReason}
-      </p>
+      <StepNote text={status.pausedDetail ?? status.pausedReason} testid="sid-paused" />
     {/if}
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="sid-progress">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {:else if status.mode !== 'off'}
-      <p class="text-sm" data-testid="sid-phase">{SID_PHASES[status.progress.phase]}</p>
+    {#if waitsForStores}
+      <StepNote kind="held" text="Waits for “{STEP.s4.n}” to finish." />
     {/if}
-    {#if status.progress.write.waiting && status.progress.phase === 'write'}
-      <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
-    {/if}
-    {#each lines as line}<p class="text-sm" data-testid="sid-line">{line}</p>{/each}
-    {#each dailyIdsLines(status.mode, status.rules, status.daily) as line}
-      <p class="text-sm text-c-muted" data-testid="sid-daily">{line}</p>
-    {/each}
-    {#if spotText}<p class="text-sm" data-testid="sid-spot-line">{spotText}</p>{/if}
-    {#if status.spot.size > 0}
-      <details on:toggle={spotToggled} data-testid="sid-spot">
-        <summary class="cursor-pointer text-sm"
-          >The spot check ({n(status.spot.size)} books)</summary
-        >
-        <p class="mt-1 text-sm text-c-muted">
-          Right: the book in bold is not the book this id belongs to. Wrong: it is (or you can't
-          tell).
-        </p>
-        {#if spot}
-          <div class="mt-1 flex flex-col">
-            {#each spot as m, i (m.uuid + m.key)}
-              <div
-                class="c-row flex flex-col gap-1 border-b border-c-line py-2"
-                data-testid="sid-spot-item"
-              >
-                <span class="text-xs text-c-muted">{i + 1} · {keyLabel(m.key)}</span>
-                {#if m.group}<GroupItem g={m.group} focus={m.uuid} />{/if}
-                <div class="flex flex-wrap gap-2">
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'right'}
-                    on:click={() => mark(m, 'right')}
-                    data-testid="sid-right">Right</button
-                  >
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'wrong'}
-                    on:click={() => mark(m, 'wrong')}
-                    data-testid="sid-wrong">Wrong</button
-                  >
-                </div>
-              </div>
-            {/each}
+
+    {#if status.mode !== 'off'}
+      <StepBlock title="Where it stands">
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="sid-progress">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}</span>
+              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={bar.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
           </div>
+        {:else}
+          <p class="font-bold" data-testid="sid-phase">
+            {status.progress.phase === 'spot'
+              ? 'Your check waits for you'
+              : SID_PHASES[status.progress.phase]}
+          </p>
         {/if}
-      </details>
+        {#if status.progress.write.waiting && status.progress.phase === 'write'}
+          <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
+        {/if}
+      </StepBlock>
     {/if}
-    {#each sections as sec (sec.o)}
-      {#if sec.count > 0}
-        <details on:toggle={toggled(sec.o)} data-testid="sid-list-{sec.o}">
-          <summary class="cursor-pointer text-sm">{sec.label} ({n(sec.count)})</summary>
+
+    <StepBlock title="All your books so far">
+      <StepStats
+        items={[
+          { n: n(settled), label: 'ids taken off' },
+          {
+            n: n(status.progress.outcomes.same ?? 0),
+            label: 'shared by editions of one book, left alone'
+          },
+          { n: n(review), label: 'nobody can settle, only listed' }
+        ]}
+      />
+    </StepBlock>
+
+    {#if (status.choices?.count.sets ?? 0) > 0}
+      <StepBlock title="Waiting on you">
+        <Editions {api} {status} onStatus={(s) => (status = s)} />
+      </StepBlock>
+    {/if}
+
+    <StepBlock title="Its lists">
+      {#each sections as sec (sec.o)}
+        <StepList
+          name={sec.label}
+          count={sec.count}
+          testid="sid-list-{sec.o}"
+          on:open={() => openList(sec.o)}
+        >
           {#if sec.list}
-            <div class="mt-1 flex flex-col">
+            <div class="flex flex-col">
               {#each sec.list.items as g (g.key + g.value)}
                 <div class="c-row border-b border-c-line py-2"><GroupItem {g} /></div>
               {/each}
-              {#if sec.list.total > PAGE}
-                <div class="flex items-center gap-2 text-sm">
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={sec.list.offset === 0}
-                    on:click={() => load(sec.o, Math.max(0, (sec.list?.offset ?? 0) - PAGE))}
-                    >Previous</button
-                  >
-                  <span
-                    >{n(sec.list.offset + 1)}-{n(Math.min(sec.list.total, sec.list.offset + PAGE))} of
-                    {n(sec.list.total)}</span
-                  >
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={sec.list.offset + PAGE >= sec.list.total}
-                    on:click={() => load(sec.o, (sec.list?.offset ?? 0) + PAGE)}>Next</button
-                  >
-                </div>
-              {/if}
             </div>
+            {#if sec.list.total > PAGE}
+              <div class="flex items-center gap-2 text-sm">
+                <button
+                  class="c-btn c-btn-ghost c-btn-sm"
+                  disabled={sec.list.offset === 0}
+                  on:click={() => load(sec.o, Math.max(0, (sec.list?.offset ?? 0) - PAGE))}
+                  >Previous</button
+                >
+                <span
+                  >{n(sec.list.offset + 1)}-{n(Math.min(sec.list.total, sec.list.offset + PAGE))} of
+                  {n(sec.list.total)}</span
+                >
+                <button
+                  class="c-btn c-btn-ghost c-btn-sm"
+                  disabled={sec.list.offset + PAGE >= sec.list.total}
+                  on:click={() => load(sec.o, (sec.list?.offset ?? 0) + PAGE)}>Next</button
+                >
+              </div>
+            {/if}
+          {:else}
+            <p class="text-sm text-c-muted">Loading…</p>
           {/if}
-        </details>
-      {/if}
-    {/each}
-    <Editions {api} {status} onStatus={(s) => (status = s)} />
-    {#if canLookAgain}
-      <div>
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={busy}
-          on:click={lookAgain}
-          data-testid="sid-again">Look again from the start</button
+        </StepList>
+      {/each}
+      {#if status.spot.size > 0}
+        <StepList
+          name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'book' : 'books'}"
+          count={status.spot.size}
+          sub="Right: the book in bold is not the book this id belongs to. Wrong: it is (or you can’t tell)."
+          testid="sid-spot"
+          on:open={openSpot}
         >
-      </div>
+          {#if spot}
+            <div class="flex flex-col">
+              {#each spot as m, i (m.uuid + m.key)}
+                <div
+                  class="c-row flex flex-col gap-1 border-b border-c-line py-2"
+                  data-testid="sid-spot-item"
+                >
+                  <span class="text-xs text-c-muted">{i + 1} · {keyLabel(m.key)}</span>
+                  {#if m.group}<GroupItem g={m.group} focus={m.uuid} />{/if}
+                  <div class="flex flex-wrap gap-2">
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={m.verdict === 'right'}
+                      on:click={() => mark(m, 'right')}
+                      data-testid="sid-right">Right</button
+                    >
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={m.verdict === 'wrong'}
+                      on:click={() => mark(m, 'wrong')}
+                      data-testid="sid-wrong">Wrong</button
+                    >
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="text-sm text-c-muted">Loading…</p>
+          {/if}
+        </StepList>
+      {/if}
+    </StepBlock>
+
+    {#if checkText}
+      <StepBlock title="Can it be trusted?" testid="sid-spot-line">
+        <StepCheck ok={status.spotPassed || !!status.emptyLook} text={checkText} />
+      </StepBlock>
     {/if}
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="Ids on several books"
+        value={status.mode}
+        {busy}
+        testid="sid-mode"
+        options={[
+          { value: 'off', label: 'Off', what: 'Nothing is looked at.' },
+          {
+            value: 'analyse',
+            label: 'Preview',
+            what: 'Works out whose each shared id is. Writes nothing.'
+          },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Takes the id off the books it does not belong to. Nothing is added; an id nobody can settle is only listed.',
+            disabled: !status.spotPassed && !status.emptyLook,
+            why: 'On opens when your check is done: every one marked, none wrong.'
+          }
+        ]}
+        on:pick={(e) => setMode(asMode(e.detail))}
+      />
+      {#if daily.length}
+        <p class="text-sm text-c-muted" data-testid="sid-daily">{daily[0]}</p>
+      {/if}
+    </StepBlock>
+
+    {#if canLookAgain}
+      <StepBlock title="Run it again">
+        <StepTool
+          title="Look again from the start"
+          what="Checks every book again from the start. Asks first: it clears the check marks you made. New books never need this: the daily run does it for them."
+        >
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            disabled={busy}
+            on:click={lookAgain}
+            data-testid="sid-again">Look again from the start</button
+          >
+        </StepTool>
+      </StepBlock>
+    {/if}
+
+    {#if numbers.length + more.length > 0}
+      <details class="text-sm">
+        <summary class="cursor-pointer"
+          >Every number of this step ({n(numbers.length + more.length)})</summary
+        >
+        {#each numbers as line}<p class="mt-1" data-testid="sid-line">{line}</p>{/each}
+        {#each more as line}<p class="mt-1" data-testid="sid-daily">{line}</p>{/each}
+      </details>
+    {/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>

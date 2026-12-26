@@ -6,16 +6,14 @@
    */
 
   /**
-   * Bookmeter links on /cleanup: Off / Preview / On (On only after the spot check passed, and it
-   * asks first), the step with its bar and time left, what was decided, the spot check (both
-   * listings to open and mark Right or Wrong), and the folded lists (links to change, saved links
-   * to a comic or an adaptation, saved listings the searches did not show), paged.
+   * Bookmeter links, as a step panel: what it is doing, its totals, its lists (links to change,
+   * saved links to a comic or an adaptation, books that could not be searched, saved listings the
+   * searches did not show, and the user's check with Right / Wrong), whether it can be trusted,
+   * its switch (On only after the check passed, and it asks first) and "Look again from the start".
    */
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
-    LISTINGS_HINTS,
-    LISTINGS_MODE_LABELS,
     LISTINGS_PHASES,
     LISTING_LISTS,
     listingsBar,
@@ -28,14 +26,22 @@
   } from '$lib/cleanup/listings-text';
   import { n } from '$lib/cleanup/cleanup-text';
   import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
+  import { STEP } from '$lib/cleanup/run-steps';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { listingsOnCopy } from '$lib/confirm/confirm-copy';
   import CleanupListingItem from './cleanup-listing-item.svelte';
+  import StepBlock from './step/step-block.svelte';
+  import StepCheck from './step/step-check.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: ListingsMode[] = ['off', 'analyse', 'on'];
+  const asMode = (v: string) => v as ListingsMode;
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -51,8 +57,7 @@
 
   $: bar = listingsBar(status);
   $: lines = listingsLines(status);
-  $: spotText = listingsSpotLine(status);
-  // The folded lists with their counts and loaded pages (no {@const}: prettier-plugin-svelte 4).
+  // The lists with their counts and loaded pages (no {@const}: prettier-plugin-svelte 4).
   $: shown = LISTING_LISTS.map((l) => ({
     ...l,
     count: status?.books[l.state] ?? 0,
@@ -60,6 +65,50 @@
   }));
   $: canLookAgain =
     !!status && status.mode !== 'off' && ['spot', 'done'].includes(status.progress.phase);
+  $: toWrite = status ? (status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0) : 0;
+  $: waitsStores = !!status && !status.stage4Done && status.mode !== 'off';
+  $: siteWaits = !!status && !!status.siteWait && status.progress.phase === 'search';
+  $: dailyLines = status ? dailyIdsLines(status.mode, status.rules, status.daily) : [];
+  $: check = checkOf(status);
+  $: labeled = status?.progress.labeled ?? null;
+  // The lines the blocks above do not already say.
+  $: restLines = lines.filter(
+    (l) =>
+      !l.startsWith('Waits for stage 4') &&
+      !l.startsWith('Labeled books:') &&
+      !l.startsWith("読書メーター's requests wait:")
+  );
+
+  /** The user's check in one sentence, and whether it lets On be chosen. */
+  function checkOf(s: ListingsStatus | null): { ok: boolean; text: string } | null {
+    if (!s) return null;
+    const c = s.spot;
+    if (c.size === 0) {
+      if (s.emptyLook)
+        return {
+          ok: true,
+          text: 'The last look left nothing to write, so there is nothing to check.'
+        };
+      // A look that listed nothing to write, but found changes waiting behind another change.
+      return listingsSpotLine(s)
+        ? {
+            ok: false,
+            text: 'On needs a look that lists the links that wait: use “Look again from the start” once what they wait for is written, then mark your check.'
+          }
+        : null;
+    }
+    if (c.wrong > 0)
+      return {
+        ok: false,
+        text: `Your check: ${n(c.wrong)} of ${n(c.size)} marked wrong. On stays closed until none is wrong.`
+      };
+    if (c.open > 0)
+      return {
+        ok: false,
+        text: `Your check: ${n(c.size - c.open)} of ${n(c.size)} marked so far. On opens when every one is marked and none is wrong.`
+      };
+    return { ok: true, text: `Your check: ${n(c.right)} of ${n(c.size)} marked right.` };
+  }
 
   async function refresh() {
     clearTimeout(timer);
@@ -126,8 +175,8 @@
     }
   }
 
-  function spotToggled(e: Event) {
-    if ((e.currentTarget as HTMLDetailsElement).open && !spot) void loadSpot();
+  function spotOpened() {
+    if (!spot) void loadSpot();
   }
 
   async function mark(m: ListingItem, verdict: 'right' | 'wrong') {
@@ -152,152 +201,230 @@
     }
   }
 
-  function listToggled(e: Event, state: ListingState) {
-    if ((e.currentTarget as HTMLDetailsElement).open && !lists[state]) void load(state);
+  function listOpened(state: ListingState) {
+    if (!lists[state]) void load(state);
   }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="listings-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">Bookmeter links</h3>
-    {#if status}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Bookmeter links">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy ||
-              (mode === 'on' && status.mode !== 'on' && !status.spotPassed && !status.emptyLook)}
-            title={mode === 'on' && !status.spotPassed && !status.emptyLook
-              ? 'On needs the spot check first (every book marked, none wrong)'
-              : undefined}
-            on:click={() => setMode(mode)}
-            data-testid="listings-mode-{mode}">{LISTINGS_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
-  </div>
+<div class="flex flex-col gap-4" data-testid="listings-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">{LISTINGS_HINTS[status.mode]}</p>
     {#if status.pausedReason}
-      <p class="c-notice text-sm" role="alert" data-testid="listings-paused">
-        <b>Paused:</b>
-        {status.pausedDetail ?? status.pausedReason}
-      </p>
+      <StepNote text={status.pausedDetail ?? status.pausedReason} testid="listings-paused" />
     {/if}
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="listings-progress">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {:else if status.mode !== 'off'}
-      <p class="text-sm" data-testid="listings-phase">{LISTINGS_PHASES[status.progress.phase]}</p>
-    {/if}
-    {#if status.progress.write.waiting && status.progress.phase === 'write'}
-      <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
-    {/if}
-    {#each lines as line}<p class="text-sm" data-testid="listings-line">{line}</p>{/each}
-    {#each dailyIdsLines(status.mode, status.rules, status.daily) as line}
-      <p class="text-sm text-c-muted" data-testid="listings-daily">{line}</p>
-    {/each}
-    {#if spotText}
-      <p class="text-sm" data-testid="listings-spot-line">{spotText}</p>
-    {/if}
-    {#if status.spot.size > 0}
-      <details on:toggle={spotToggled} data-testid="listings-spot">
-        <summary class="cursor-pointer text-sm"
-          >The spot check ({n(status.spot.size)} books)</summary
-        >
-        {#if spot}
-          <div class="mt-1 flex flex-col">
-            {#each spot as m, i (m.uuid)}
-              <div
-                class="c-row flex flex-col gap-1 border-b border-c-line py-2"
-                data-testid="listings-spot-item"
-              >
-                <span class="text-xs text-c-muted">{i + 1}</span>
-                <CleanupListingItem {m} />
-                <div class="flex flex-wrap gap-2">
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'right'}
-                    on:click={() => mark(m, 'right')}
-                    data-testid="listings-right">Right</button
-                  >
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'wrong'}
-                    on:click={() => mark(m, 'wrong')}
-                    data-testid="listings-wrong">Wrong</button
-                  >
-                </div>
-              </div>
-            {/each}
+
+    {#if status.mode !== 'off' || (status.progress.write.waiting && status.progress.phase === 'write')}
+      <StepBlock title="Where it stands">
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="listings-progress">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}</span>
+              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={bar.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
           </div>
+        {:else if status.mode !== 'off'}
+          <p class="font-bold" data-testid="listings-phase">
+            {status.progress.phase === 'spot'
+              ? status.spot.size > 0
+                ? `Your check of ${n(status.spot.size)} ${status.spot.size === 1 ? 'book' : 'books'} waits for you`
+                : 'Your check waits for you'
+              : LISTINGS_PHASES[status.progress.phase]}
+          </p>
         {/if}
-      </details>
+        {#if waitsStores}
+          <p class="text-sm text-c-muted">Waits for “{STEP.s4.n}” to finish.</p>
+        {/if}
+        {#if siteWaits}
+          <p class="text-sm text-c-muted">Bookmeter is not asked now: {status.siteWait}</p>
+        {/if}
+        {#if status.progress.write.waiting && status.progress.phase === 'write'}
+          <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
+        {/if}
+      </StepBlock>
     {/if}
-    {#each shown as l (l.state)}
-      {#if l.count > 0}
-        <details on:toggle={(e) => listToggled(e, l.state)} data-testid="listings-list-{l.state}">
-          <summary class="cursor-pointer text-sm">{l.label} ({n(l.count)})</summary>
-          <div class="mt-1 flex flex-col gap-1">
-            <p class="text-sm text-c-muted">{l.note}</p>
-            {#if l.cur}
+
+    <StepBlock title="All your books so far">
+      <StepStats
+        items={[
+          { n: n(status.proposals.applied ?? 0), label: 'links changed' },
+          { n: n(toWrite), label: 'links to change' },
+          { n: n(status.books.keep ?? 0), label: 'already the right listing' }
+        ]}
+      />
+    </StepBlock>
+
+    <StepBlock title="Its lists">
+      {#each shown as l (l.state)}
+        <StepList
+          name={l.label}
+          count={l.count}
+          sub={l.note}
+          testid="listings-list-{l.state}"
+          on:open={() => listOpened(l.state)}
+        >
+          {#if l.cur}
+            <div class="flex flex-col">
               {#each l.cur.items as m (m.uuid)}
                 <div class="c-row border-b border-c-line py-2"><CleanupListingItem {m} /></div>
               {:else}
                 <p class="text-sm text-c-muted">Nothing here.</p>
               {/each}
-              {#if l.cur.total > PAGE}
-                <div class="flex items-center gap-2 text-sm">
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={l.cur.offset === 0}
-                    on:click={() => load(l.state, Math.max(0, (l.cur?.offset ?? 0) - PAGE))}
-                    >Previous</button
-                  >
-                  <span
-                    >{n(l.cur.offset + 1)}-{n(Math.min(l.cur.total, l.cur.offset + PAGE))} of {n(
-                      l.cur.total
-                    )}</span
-                  >
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={l.cur.offset + PAGE >= l.cur.total}
-                    on:click={() => load(l.state, (l.cur?.offset ?? 0) + PAGE)}>Next</button
-                  >
-                </div>
-              {/if}
+            </div>
+            {#if l.cur.total > PAGE}
+              <div class="flex items-center gap-2 text-sm">
+                <button
+                  class="c-btn c-btn-ghost c-btn-sm"
+                  disabled={l.cur.offset === 0}
+                  on:click={() => load(l.state, Math.max(0, (l.cur?.offset ?? 0) - PAGE))}
+                  >Previous</button
+                >
+                <span
+                  >{n(l.cur.offset + 1)}-{n(Math.min(l.cur.total, l.cur.offset + PAGE))} of {n(
+                    l.cur.total
+                  )}</span
+                >
+                <button
+                  class="c-btn c-btn-ghost c-btn-sm"
+                  disabled={l.cur.offset + PAGE >= l.cur.total}
+                  on:click={() => load(l.state, (l.cur?.offset ?? 0) + PAGE)}>Next</button
+                >
+              </div>
             {/if}
-          </div>
-        </details>
-      {/if}
-    {/each}
-    {#if canLookAgain}
-      <div>
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={busy}
-          on:click={lookAgain}
-          data-testid="listings-again">Look again from the start</button
+          {:else}
+            <p class="text-sm text-c-muted">Loading…</p>
+          {/if}
+        </StepList>
+      {/each}
+
+      {#if status.spot.size > 0}
+        <StepList
+          name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'book' : 'books'}"
+          count={status.spot.size}
+          sub="Open both listings and mark each book Right or Wrong. On opens when every one is marked and none is wrong."
+          testid="listings-spot"
+          on:open={spotOpened}
         >
-      </div>
+          {#if spot}
+            <div class="flex flex-col">
+              {#each spot as m, i (m.uuid)}
+                <div
+                  class="c-row flex flex-col gap-1 border-b border-c-line py-2"
+                  data-testid="listings-spot-item"
+                >
+                  <span class="text-xs text-c-muted">{i + 1}</span>
+                  <CleanupListingItem {m} />
+                  <div class="flex flex-wrap gap-2">
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={m.verdict === 'right'}
+                      on:click={() => mark(m, 'right')}
+                      data-testid="listings-right">Right</button
+                    >
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={m.verdict === 'wrong'}
+                      on:click={() => mark(m, 'wrong')}
+                      data-testid="listings-wrong">Wrong</button
+                    >
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="text-sm text-c-muted">Loading…</p>
+          {/if}
+        </StepList>
+      {/if}
+    </StepBlock>
+
+    {#if check || labeled}
+      <StepBlock title="Can it be trusted?">
+        {#if check}
+          <div data-testid="listings-spot-line">
+            <StepCheck ok={check.ok} text={check.text} />
+          </div>
+        {/if}
+        {#if labeled}
+          <StepCheck
+            ok={labeled.flagged.length === 0}
+            text="On the labeled books: {n(labeled.changes)} {labeled.changes === 1
+              ? 'link changes'
+              : 'links change'}, {labeled.flagged.length
+              ? `${n(labeled.flagged.length)} flagged for a look`
+              : 'none flagged'}."
+          />
+        {/if}
+      </StepBlock>
     {/if}
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="Bookmeter links"
+        value={status.mode}
+        {busy}
+        testid="listings-mode"
+        options={[
+          { value: 'off', label: 'Off', what: 'Nothing is looked at.' },
+          {
+            value: 'analyse',
+            label: 'Preview',
+            what: 'Reads the authors’ listings and proposes the better listing. Writes nothing.'
+          },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Writes the changed links. Only the 読書メーター id changes.',
+            disabled: !status.spotPassed && !status.emptyLook,
+            why: 'On can be chosen once your check of its sample has passed (every book marked, none wrong), or when there is nothing to write.'
+          }
+        ]}
+        on:pick={(e) => setMode(asMode(e.detail))}
+      />
+      {#if dailyLines.length}
+        <p class="text-sm text-c-muted" data-testid="listings-daily">{dailyLines[0]}</p>
+      {/if}
+    </StepBlock>
+
+    {#if canLookAgain}
+      <StepBlock title="Run it again">
+        <StepTool
+          title="Look again from the start"
+          what="Checks every book again from the start. Asks first: it clears the check marks you made. New books never need this: the daily run does it for them."
+        >
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            disabled={busy}
+            on:click={lookAgain}
+            data-testid="listings-again">Look again from the start</button
+          >
+        </StepTool>
+      </StepBlock>
+    {/if}
+
+    {#if restLines.length + Math.max(0, dailyLines.length - 1) > 0}
+      <details class="text-sm">
+        <summary class="cursor-pointer"
+          >Every number of this step ({n(
+            restLines.length + Math.max(0, dailyLines.length - 1)
+          )})</summary
+        >
+        {#each restLines as line}<p class="mt-1" data-testid="listings-line">{line}</p>{/each}
+        {#each dailyLines.slice(1) as line}
+          <p class="mt-1" data-testid="listings-daily">{line}</p>
+        {/each}
+      </details>
+    {/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>

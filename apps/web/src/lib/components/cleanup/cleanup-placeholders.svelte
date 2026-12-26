@@ -15,12 +15,9 @@
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
-    PLACEHOLDER_HINTS,
-    PLACEHOLDER_MODE_LABELS,
     placeholderItemLine,
     placeholderLines,
     placeholderState,
-    EPUB_FOLLOW_HINTS,
     epubFollowLine,
     epubFollowLines,
     type PlaceholderMode,
@@ -29,10 +26,23 @@
   import { n } from '$lib/cleanup/cleanup-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { epubFollowOnCopy, placeholdersOnCopy } from '$lib/confirm/confirm-copy';
+  import StepBlock from './step/step-block.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: PlaceholderMode[] = ['off', 'analyse', 'on'];
+  const asMode = (v: string) => v as PlaceholderMode;
+  /** The totals: how many values of each kind were written back. */
+  const PUT_BACK: Record<string, string> = {
+    title: 'titles put back',
+    authors: 'authors put back',
+    publisher: 'publishers put back',
+    identifiers: 'store ids put back',
+    languages: 'languages put back',
+    cover: 'covers put back'
+  };
   const POLL_MS = 5000;
   const PAGE = 50;
 
@@ -47,6 +57,15 @@
   $: lines = placeholderLines(status);
   $: epub = status?.epub ?? null;
   $: epubLines = epubFollowLines(epub);
+  $: putBack = status
+    ? [
+        { n: `${n(status.looked)} of ${n(status.books)}`, label: 'converted books looked at' },
+        ...Object.entries(PUT_BACK)
+          .map(([field, label]) => ({ n: status?.changes[`${field}:applied`] ?? 0, label }))
+          .filter((x) => x.n > 0)
+          .map((x) => ({ n: n(x.n), label: x.label }))
+      ]
+    : [];
 
   async function refresh() {
     clearTimeout(timer);
@@ -116,39 +135,33 @@
 </script>
 
 {#if status && (status.books > 0 || (status.epub?.books ?? 0) > 0)}
-  <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="placeholders-card">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h3 class="font-mincho font-bold">Converted books' titles and covers</h3>
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Converted books">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy}
-            on:click={() => setMode(mode)}
-            data-testid="placeholders-mode-{mode}">{PLACEHOLDER_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    </div>
+  <div class="flex flex-col gap-4" data-testid="placeholders-card">
     {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
+
+    <p class="font-bold">Converted books’ titles and covers</p>
     <p class="text-sm text-c-muted">
-      Books given an EPUB by "Books without an EPUB" from pictures or a text file carried calibre's
-      placeholder title "in", its language and a generated cover, and the cleanup wrote them over
-      the books' own. Each value it wrote that Calibre still holds is put back as it was.
+      Books converted from pictures or text files once carried the converter’s placeholder title
+      “in”, its language and a generated cover, and the cleanup had written those over the real
+      ones. Each value it wrote that Calibre still holds is put back as it was.
     </p>
-    <p class="text-sm text-c-muted">{PLACEHOLDER_HINTS[status.mode]}</p>
+
     {#if status.waiting && status.mode === 'on'}
-      <p class="text-sm" data-testid="placeholders-waiting">Waiting: {status.waiting}</p>
+      <StepBlock title="Where it stands">
+        <p class="text-sm" data-testid="placeholders-waiting">Waiting: {status.waiting}</p>
+      </StepBlock>
     {/if}
-    <ul class="text-sm" data-testid="placeholders-lines">
-      {#each lines as line (line)}<li>{line}</li>{/each}
-    </ul>
-    {#if status.listTotal > 0}
-      <details data-testid="placeholders-list">
-        <summary class="cursor-pointer text-sm">The values ({n(status.listTotal)})</summary>
-        <ul class="mt-2 flex flex-col gap-1 text-sm">
+
+    <StepBlock title="All your books so far">
+      <StepStats items={putBack} />
+    </StepBlock>
+
+    <StepBlock title="Its lists">
+      <StepList
+        name={status.open === 0 ? 'The values it put back' : 'The values'}
+        count={status.listTotal}
+        testid="placeholders-list"
+      >
+        <ul class="flex flex-col gap-1 text-sm">
           {#each status.list as item, i (`${item.calibreId}:${item.field}:${i}`)}
             <li class="flex flex-col">
               <span class="font-bold"
@@ -159,7 +172,7 @@
           {/each}
         </ul>
         {#if status.listTotal > PAGE}
-          <div class="mt-2 flex items-center gap-2 text-sm">
+          <div class="flex items-center gap-2 text-sm">
             <button
               class="c-btn c-btn-ghost c-btn-sm"
               disabled={offset === 0}
@@ -177,38 +190,59 @@
             >
           </div>
         {/if}
-      </details>
-    {/if}
+      </StepList>
+    </StepBlock>
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="Converted books"
+        value={status.mode}
+        {busy}
+        testid="placeholders-mode"
+        options={[
+          { value: 'off', label: 'Off', what: 'The converted books are not looked at.' },
+          {
+            value: 'analyse',
+            label: 'Preview',
+            what: 'Lists what would be put back. Writes nothing.'
+          },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Writes the listed values back to Calibre, then has each book looked up online again. Each batch can be undone.'
+          }
+        ]}
+        on:pick={(e) => setMode(asMode(e.detail))}
+      />
+    </StepBlock>
+
+    <details class="text-sm">
+      <summary class="cursor-pointer">Every number of this job ({n(lines.length)})</summary>
+      <ul class="mt-1" data-testid="placeholders-lines">
+        {#each lines as line (line)}<li>{line}</li>{/each}
+      </ul>
+    </details>
+
     {#if epub && epub.books > 0}
-      <div class="mt-2 flex flex-col gap-2 border-t pt-2" data-testid="epub-follow">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h4 class="font-bold">The EPUB files follow Calibre</h4>
-          <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Converted EPUBs">
-            {#each MODES as mode (mode)}
-              <button
-                class="c-btn {epub.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-                role="radio"
-                aria-checked={epub.mode === mode}
-                disabled={busy}
-                on:click={() => setEpubMode(mode)}
-                data-testid="epub-follow-mode-{mode}">{PLACEHOLDER_MODE_LABELS[mode]}</button
-              >
-            {/each}
-          </div>
-        </div>
-        <p class="text-sm text-c-muted">
-          A converted book's EPUB still says what calibre's converter put in it (the title "in",
-          English, a generated cover) until Calibre's own values are written into it. The reader
-          shows the EPUB's title while reading.
-        </p>
-        <p class="text-sm text-c-muted">{EPUB_FOLLOW_HINTS[epub.mode]}</p>
-        <ul class="text-sm" data-testid="epub-follow-lines">
-          {#each epubLines as line (line)}<li>{line}</li>{/each}
-        </ul>
-        {#if epub.listTotal > 0}
-          <details data-testid="epub-follow-list">
-            <summary class="cursor-pointer text-sm">The EPUBs ({n(epub.listTotal)})</summary>
-            <ul class="mt-2 flex flex-col gap-1 text-sm">
+      <div class="flex flex-col gap-4 border-t pt-4" data-testid="epub-follow">
+        <p class="font-bold">Converted EPUBs follow Calibre</p>
+
+        <StepBlock title="All your books so far">
+          <StepStats
+            items={[
+              { n: n((epub.counts.due ?? 0) + (epub.counts.claimed ?? 0)), label: 'to write' },
+              {
+                n: n(epub.counts.held ?? 0),
+                label: 'held until Calibre names every author'
+              },
+              { n: n(epub.counts.gone ?? 0), label: 'no longer in Calibre' }
+            ]}
+          />
+        </StepBlock>
+
+        <StepBlock title="Its lists">
+          <StepList name="The EPUBs" count={epub.listTotal} testid="epub-follow-list">
+            <ul class="flex flex-col gap-1 text-sm">
               {#each epub.list as item (item.calibreId)}
                 <li class="flex flex-col">
                   <span class="font-bold"
@@ -220,7 +254,7 @@
               {/each}
             </ul>
             {#if epub.listTotal > PAGE}
-              <div class="mt-2 flex items-center gap-2 text-sm">
+              <div class="flex items-center gap-2 text-sm">
                 <button
                   class="c-btn c-btn-ghost c-btn-sm"
                   disabled={epubOffset === 0}
@@ -238,8 +272,39 @@
                 >
               </div>
             {/if}
-          </details>
-        {/if}
+          </StepList>
+        </StepBlock>
+
+        <StepBlock title="Its switch">
+          <StepSwitch
+            label="Converted EPUBs"
+            value={epub.mode}
+            {busy}
+            testid="epub-follow-mode"
+            options={[
+              { value: 'off', label: 'Off', what: 'The converted EPUBs are not looked at.' },
+              {
+                value: 'analyse',
+                label: 'Preview',
+                what: 'Lists the EPUBs that differ from Calibre. Writes nothing.'
+              },
+              {
+                value: 'on',
+                label: 'On',
+                what: 'Writes Calibre’s values into each listed EPUB, and again whenever they change in Calibre.'
+              }
+            ]}
+            on:pick={(e) => setEpubMode(asMode(e.detail))}
+          />
+        </StepBlock>
+
+        <details class="text-sm">
+          <summary class="cursor-pointer">Every number of this step ({n(epubLines.length)})</summary
+          >
+          <ul class="mt-1" data-testid="epub-follow-lines">
+            {#each epubLines as line (line)}<li>{line}</li>{/each}
+          </ul>
+        </details>
       </div>
     {/if}
   </div>

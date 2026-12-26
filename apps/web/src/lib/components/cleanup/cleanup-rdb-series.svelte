@@ -14,8 +14,6 @@
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
-    RDB_HINTS,
-    RDB_MODE_LABELS,
     RDB_OUTCOME_LABELS,
     RDB_PHASES,
     ranobedbBookUrl,
@@ -35,10 +33,26 @@
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { rdbSeriesOnCopy } from '$lib/confirm/confirm-copy';
+  import { STEP } from '$lib/cleanup/run-steps';
+  import StepBlock from './step/step-block.svelte';
+  import StepCheck from './step/step-check.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: RdbMode[] = ['off', 'analyse', 'on'];
+  const asMode = (v: string) => v as RdbMode;
+  /** The helper's line that names the step it waits for by its number: said here by its name. */
+  const BY_NUMBER = 'Waits for stage 4 ';
+  /** A list's name where the approved wording differs from the helper's label. */
+  const LIST_NAMES: Partial<Record<RdbOutcome, string>> = {
+    onename: 'Books of one series under another spelling',
+    review: 'Books to look at: a number another book holds, never written',
+    leave: 'Books left in your own grouping'
+  };
   const OUTCOMES: RdbOutcome[] = ['join', 'move', 'onename', 'edition', 'review', 'leave'];
   const POLL_MS = 5000;
   const PAGE = 20;
@@ -53,10 +67,24 @@
 
   $: bar = rdbBar(status);
   $: lines = rdbLines(status);
+  $: numbers = lines.filter((l) => !l.startsWith(BY_NUMBER));
+  $: dailyLines = status ? dailyIdsLines(status.mode, status.rules, status.daily) : [];
+  $: newBooks = dailyLines.filter((l) => l.startsWith('New books: '));
+  $: runLines = dailyLines.filter((l) => !l.startsWith('New books: '));
   $: spotText = rdbSpotLine(status);
+  $: toWrite = status ? (status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0) : 0;
+  $: checkText = !status
+    ? ''
+    : status.spot.size === 0
+      ? spotText
+      : status.spot.wrong > 0
+        ? `Your check: ${n(status.spot.wrong)} of ${n(status.spot.size)} marked wrong. On stays closed, and the rules are looked at again.`
+        : status.spot.open > 0
+          ? `Your check: ${n(status.spot.size - status.spot.open)} of ${n(status.spot.size)} marked so far. On opens when every one is marked and none is wrong.`
+          : `Your check: ${n(status.spot.right)} of ${n(status.spot.size)} marked right.`;
   $: sections = OUTCOMES.map((o) => ({
     o,
-    label: RDB_OUTCOME_LABELS[o],
+    label: LIST_NAMES[o] ?? RDB_OUTCOME_LABELS[o],
     count: status?.progress.outcomes[o] ?? 0,
     list: shown[o] ?? null
   }));
@@ -128,10 +156,6 @@
     }
   }
 
-  function spotToggled(e: Event) {
-    if ((e.currentTarget as HTMLDetailsElement).open && !spot) void loadSpot();
-  }
-
   async function mark(m: RdbSpotItem, verdict: 'right' | 'wrong') {
     const next = m.verdict === verdict ? null : verdict;
     error = '';
@@ -153,142 +177,73 @@
       error = (err as Error).message;
     }
   }
-
-  function toggled(outcome: RdbOutcome) {
-    return (e: Event) => {
-      if ((e.currentTarget as HTMLDetailsElement).open && !shown[outcome]) void load(outcome);
-    };
-  }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="rdb-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">Series from RanobeDB</h3>
-    {#if status}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Series from RanobeDB">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy ||
-              (mode === 'on' && status.mode !== 'on' && !status.spotPassed && !status.emptyLook)}
-            title={mode === 'on' && !status.spotPassed && !status.emptyLook
-              ? 'On needs the spot check first (every one marked, none wrong)'
-              : undefined}
-            on:click={() => setMode(mode)}
-            data-testid="rdb-mode-{mode}">{RDB_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
-  </div>
+<div class="flex flex-col gap-4" data-testid="rdb-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">{RDB_HINTS[status.mode]}</p>
     {#if status.pausedReason}
-      <p class="c-notice text-sm" role="alert">
-        <b>Paused:</b>
-        {status.pausedDetail ?? status.pausedReason}
-      </p>
+      <StepNote text={status.pausedDetail ?? status.pausedReason} testid="rdb-paused" />
     {/if}
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="rdb-progress">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {:else if status.mode !== 'off'}
-      <p class="text-sm" data-testid="rdb-phase">{RDB_PHASES[status.progress.phase]}</p>
-    {/if}
-    {#if status.progress.write.waiting && status.progress.phase === 'write'}
-      <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
-    {/if}
-    {#each lines as line}<p class="text-sm" data-testid="rdb-line">{line}</p>{/each}
-    {#each dailyIdsLines(status.mode, status.rules, status.daily) as line}
-      <p class="text-sm text-c-muted" data-testid="rdb-daily">{line}</p>
-    {/each}
-    {#if spotText}<p class="text-sm" data-testid="rdb-spot-line">{spotText}</p>{/if}
-    {#if status.spot.size > 0}
-      <details on:toggle={spotToggled} data-testid="rdb-spot">
-        <summary class="cursor-pointer text-sm"
-          >The spot check ({n(status.spot.size)} books)</summary
-        >
-        <p class="mt-1 text-sm text-c-muted">
-          Right: the book is the RanobeDB book shown, and the new series and number are where it
-          belongs. Wrong: it isn't, or you can't tell.
-        </p>
-        {#if spot}
-          <div class="mt-1 flex flex-col">
-            {#each spot as m, i (m.uuid)}
-              <div
-                class="c-row flex flex-col gap-1 border-b border-c-line py-2"
-                data-testid="rdb-spot-item"
-              >
-                <span class="text-xs text-c-muted">{i + 1}</span>
-                {#if m.book}
-                  <span class="text-sm font-bold">{m.book.title}</span>
-                  <span class="text-sm"
-                    >{rdbSeriesText(m.book.series, m.book.index)} → {rdbSeriesText(
-                      m.book.name,
-                      m.book.number
-                    )}</span
-                  >
-                  {#if m.book.entry}
-                    <span class="text-xs text-c-muted"
-                      >RanobeDB: <a
-                        class="underline"
-                        href={ranobedbBookUrl(m.book.entry.bid)}
-                        target="_blank"
-                        rel="noreferrer">{m.book.entry.title}</a
-                      >
-                      in
-                      <a
-                        class="underline"
-                        href={ranobedbSeriesUrl(m.book.entry.sid)}
-                        target="_blank"
-                        rel="noreferrer">{m.book.entry.list}</a
-                      ></span
-                    >
-                  {/if}
-                {/if}
-                <div class="flex flex-wrap gap-2">
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'right'}
-                    on:click={() => mark(m, 'right')}
-                    data-testid="rdb-right">Right</button
-                  >
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'wrong'}
-                    on:click={() => mark(m, 'wrong')}
-                    data-testid="rdb-wrong">Wrong</button
-                  >
-                </div>
-              </div>
-            {/each}
+
+    {#if bar || status.mode !== 'off'}
+      <StepBlock title="Where it stands">
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="rdb-progress">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}</span>
+              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={bar.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
           </div>
+        {:else}
+          <p class="font-bold" data-testid="rdb-phase">
+            {status.progress.phase === 'spot'
+              ? 'Your check waits for you'
+              : RDB_PHASES[status.progress.phase]}
+          </p>
         {/if}
-      </details>
+        {#if !status.stage4Done && status.mode !== 'off'}
+          <p class="text-sm text-c-muted" data-testid="rdb-line">
+            Waits for “{STEP.s4.n}” to finish.
+          </p>
+        {/if}
+        {#if status.progress.write.waiting && status.progress.phase === 'write'}
+          <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
+        {/if}
+      </StepBlock>
     {/if}
-    {#each sections as sec (sec.o)}
-      {#if sec.count > 0}
-        <details on:toggle={toggled(sec.o)} data-testid="rdb-list-{sec.o}">
-          <summary class="cursor-pointer text-sm">{sec.label} ({n(sec.count)})</summary>
+
+    <StepBlock title="All your books so far">
+      <StepStats
+        items={[
+          { n: n(status.proposals.applied ?? 0), label: 'books written' },
+          ...(toWrite > 0 ? [{ n: n(toWrite), label: 'left to write' }] : []),
+          { n: n(status.progress.outcomes.review ?? 0), label: 'listed, never written' },
+          { n: n(status.progress.outcomes.leave ?? 0), label: 'left in your own grouping' }
+        ]}
+      />
+    </StepBlock>
+
+    <StepBlock title="Its lists">
+      {#each sections as sec (sec.o)}
+        <StepList
+          name={sec.label}
+          count={sec.count}
+          testid="rdb-list-{sec.o}"
+          on:open={() => !shown[sec.o] && void load(sec.o)}
+        >
           {#if sec.list}
-            <div class="mt-1 flex flex-col">
+            <div class="flex flex-col">
               {#each sec.list.items as b (b.uuid)}
                 <div class="c-row flex flex-col border-b border-c-line py-2 text-sm">
                   <span class="font-bold">{b.title}</span>
@@ -307,40 +262,162 @@
                     >
                   {/if}
                 </div>
+              {:else}
+                <p class="text-sm text-c-muted">Nothing here.</p>
               {/each}
-              {#if sec.list.total > PAGE}
-                <div class="flex items-center gap-2 text-sm">
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={sec.list.offset === 0}
-                    on:click={() => load(sec.o, Math.max(0, (sec.list?.offset ?? 0) - PAGE))}
-                    >Previous</button
-                  >
-                  <span
-                    >{n(sec.list.offset + 1)}-{n(Math.min(sec.list.total, sec.list.offset + PAGE))} of
-                    {n(sec.list.total)}</span
-                  >
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={sec.list.offset + PAGE >= sec.list.total}
-                    on:click={() => load(sec.o, (sec.list?.offset ?? 0) + PAGE)}>Next</button
-                  >
-                </div>
-              {/if}
             </div>
+            {#if sec.list.total > PAGE}
+              <div class="flex items-center gap-2 text-sm">
+                <button
+                  class="c-btn c-btn-ghost c-btn-sm"
+                  disabled={sec.list.offset === 0}
+                  on:click={() => load(sec.o, Math.max(0, (sec.list?.offset ?? 0) - PAGE))}
+                  >Previous</button
+                >
+                <span
+                  >{n(sec.list.offset + 1)}-{n(Math.min(sec.list.total, sec.list.offset + PAGE))} of
+                  {n(sec.list.total)}</span
+                >
+                <button
+                  class="c-btn c-btn-ghost c-btn-sm"
+                  disabled={sec.list.offset + PAGE >= sec.list.total}
+                  on:click={() => load(sec.o, (sec.list?.offset ?? 0) + PAGE)}>Next</button
+                >
+              </div>
+            {/if}
+          {:else}
+            <p class="text-sm text-c-muted">Loading…</p>
           {/if}
-        </details>
-      {/if}
-    {/each}
-    {#if canLookAgain}
-      <div>
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={busy}
-          on:click={lookAgain}
-          data-testid="rdb-again">Look again from the start</button
+        </StepList>
+      {/each}
+      {#if status.spot.size > 0}
+        <StepList
+          name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'book' : 'books'}"
+          count={status.spot.size}
+          sub="Right: the book is the RanobeDB book shown, and the new series and number are where it belongs. Wrong: it isn't, or you can't tell."
+          testid="rdb-spot"
+          on:open={() => !spot && void loadSpot()}
         >
-      </div>
+          {#if spot}
+            <div class="flex flex-col">
+              {#each spot as m, i (m.uuid)}
+                <div
+                  class="c-row flex flex-col gap-1 border-b border-c-line py-2"
+                  data-testid="rdb-spot-item"
+                >
+                  <span class="text-xs text-c-muted">{i + 1}</span>
+                  {#if m.book}
+                    <span class="text-sm font-bold">{m.book.title}</span>
+                    <span class="text-sm"
+                      >{rdbSeriesText(m.book.series, m.book.index)} → {rdbSeriesText(
+                        m.book.name,
+                        m.book.number
+                      )}</span
+                    >
+                    {#if m.book.entry}
+                      <span class="text-xs text-c-muted"
+                        >RanobeDB: <a
+                          class="underline"
+                          href={ranobedbBookUrl(m.book.entry.bid)}
+                          target="_blank"
+                          rel="noreferrer">{m.book.entry.title}</a
+                        >
+                        in
+                        <a
+                          class="underline"
+                          href={ranobedbSeriesUrl(m.book.entry.sid)}
+                          target="_blank"
+                          rel="noreferrer">{m.book.entry.list}</a
+                        ></span
+                      >
+                    {/if}
+                  {/if}
+                  <div class="flex flex-wrap gap-2">
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={m.verdict === 'right'}
+                      on:click={() => mark(m, 'right')}
+                      data-testid="rdb-right">Right</button
+                    >
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={m.verdict === 'wrong'}
+                      on:click={() => mark(m, 'wrong')}
+                      data-testid="rdb-wrong">Wrong</button
+                    >
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="text-sm text-c-muted">Loading…</p>
+          {/if}
+        </StepList>
+      {/if}
+    </StepBlock>
+
+    {#if checkText}
+      <StepBlock title="Can it be trusted?">
+        <div data-testid="rdb-spot-line">
+          <StepCheck ok={status.spotPassed || !!status.emptyLook} text={checkText} />
+        </div>
+      </StepBlock>
     {/if}
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="Series from RanobeDB"
+        value={status.mode}
+        {busy}
+        testid="rdb-mode"
+        options={[
+          { value: 'off', label: 'Off', what: 'Nothing is looked at.' },
+          {
+            value: 'analyse',
+            label: 'Preview',
+            what: 'Works out each book’s series. Writes nothing.'
+          },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Writes the series. Each batch can be undone.',
+            disabled: !status.spotPassed && !status.emptyLook,
+            why: 'On opens when your check is done: every book marked, none wrong.'
+          }
+        ]}
+        on:pick={(e) => setMode(asMode(e.detail))}
+      />
+      {#each newBooks as line}
+        <p class="text-sm text-c-muted" data-testid="rdb-daily">{line}</p>
+      {/each}
+    </StepBlock>
+
+    {#if canLookAgain}
+      <StepBlock title="Run it again">
+        <StepTool
+          title="Look again from the start"
+          what="Checks every book again from the start. Asks first: it clears the check marks you made. New books never need this: the daily run does it for them."
+        >
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            disabled={busy}
+            on:click={lookAgain}
+            data-testid="rdb-again">Look again from the start</button
+          >
+        </StepTool>
+      </StepBlock>
+    {/if}
+
+    {#if numbers.length + runLines.length > 0}
+      <details class="text-sm">
+        <summary class="cursor-pointer"
+          >Every number of this step ({n(numbers.length + runLines.length)})</summary
+        >
+        {#each numbers as line}<p class="mt-1" data-testid="rdb-line">{line}</p>{/each}
+        {#each runLines as line}<p class="mt-1" data-testid="rdb-daily">{line}</p>{/each}
+      </details>
+    {/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>

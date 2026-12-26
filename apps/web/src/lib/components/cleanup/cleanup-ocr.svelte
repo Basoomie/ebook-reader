@@ -18,24 +18,23 @@
   import { bookDetailsHref } from '$lib/library/format';
   import {
     OCR_KIND_LABELS,
-    OCR_MODE_LABELS,
     doneShare,
     timeLeftText,
     type OcrBulkMode,
     type OcrBulkStatus,
     type OcrSettings
   } from '$lib/ocr/ocr-text';
+  import StepBlock from './step/step-block.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: OcrBulkMode[] = ['off', 'on'];
+  const asMode = (v: string) => v as OcrBulkMode;
   const POLL_MS = 15000;
-  const HINTS: Record<OcrBulkMode, string> = {
-    off: 'Nothing is read.',
-    analyse:
-      'Lists the picture books that would be read and how long it would take; nothing is read.',
-    on: 'Reads the books one at a time on the PC, only while it has no other work.'
-  };
 
   let status: OcrBulkStatus | null = null;
   let settings: OcrSettings | null = null;
@@ -48,6 +47,16 @@
 
   $: share = status ? doneShare(status) : null;
   $: left = status ? timeLeftText(status.secondsLeft) : '';
+  $: totals = status
+    ? [
+        {
+          n: n(status.counts.toRead),
+          label: `to read (${n(status.counts.manga)} manga, ${n(status.counts.other)} other)`
+        },
+        { n: n(status.counts.done), label: 'read' },
+        ...(left ? [{ n: left, label: 'of PC time' }] : [])
+      ]
+    : [];
 
   async function refresh() {
     clearTimeout(timer);
@@ -101,111 +110,143 @@
   }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="ocr-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">Text from the pages</h3>
-    {#if status}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Text from the pages">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy}
-            on:click={() => status?.mode !== mode && act(() => api.setOcrBulkMode(mode))}
-            data-testid="ocr-mode-{mode}">{OCR_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
-  </div>
+<div class="flex flex-col gap-4" data-testid="ocr-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">
-      {HINTS[status.mode]} Books tagged マンガ are read as manga, books tagged 画像のみ as text pages;
-      a book's own page can read it again another way.
-    </p>
-    <p class="text-sm" data-testid="ocr-counts">
-      {n(status.counts.toRead)} to read ({n(status.counts.manga)} manga, {n(status.counts.other)} other)
-      · {n(status.counts.done)} read{status.counts.failed
-        ? ` · ${n(status.counts.failed)} could not be read`
-        : ''}{left ? ` · ${left} of PC time left` : ''}
-    </p>
-    {#if share !== null && status.mode === 'on'}
-      <div
-        class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-        role="progressbar"
-        aria-label="Picture books read"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.floor(share * 100)}
-      >
-        <div class="h-full bg-c-fill" style="width: {share * 100}%" />
-      </div>
-    {/if}
-    {#if status.running}
-      <p class="text-sm" data-testid="ocr-running">
-        Reading: {status.running.title}{status.running.progress !== null
-          ? ` · ${Math.floor(status.running.progress * 100)} %`
-          : ' · waiting for the PC'}
-      </p>
-    {/if}
-    {#if status.beside}
-      <p class="text-sm" data-testid="ocr-beside">
-        Also reading: {status.beside.title}{status.beside.progress !== null
-          ? ` · ${Math.floor(status.beside.progress * 100)} %`
-          : ' · waiting for the PC'}
-      </p>
-    {/if}
-    {#if status.mode === 'on' && status.waiting}
-      <p class="text-sm text-c-muted" data-testid="ocr-waiting">{status.waiting}</p>
-    {/if}
-    {#if status.mode === 'on'}
-      <div>
+    {#if status.mode === 'on' && status.paused}
+      <StepNote text="You paused the reading. The switch stays On.">
         <button
-          class="c-btn c-btn-secondary c-btn-sm"
+          class="c-btn c-btn-primary c-btn-sm"
           disabled={busy}
           on:click={() => act(() => api.setOcrBulkPaused(!status?.paused))}
-          data-testid="ocr-pause">{status.paused ? 'Resume' : 'Pause'}</button
+          data-testid="ocr-pause">Resume</button
         >
-      </div>
+      </StepNote>
     {/if}
-    <div class="flex flex-wrap items-center gap-2 text-sm">
-      <span>Only between</span>
-      <input class="c-input w-28" type="time" bind:value={from} aria-label="From" />
-      <span>and</span>
-      <input class="c-input w-28" type="time" bind:value={to} aria-label="To" />
-      <button
-        class="c-btn c-btn-ghost c-btn-sm"
-        disabled={busy || !settings || (from === settings.windowFrom && to === settings.windowTo)}
-        on:click={saveWindow}
-        data-testid="ocr-window-save">Save</button
+
+    {#if status.mode === 'on' || status.running || status.beside}
+      <StepBlock title="Where it stands">
+        {#if share !== null && status.mode === 'on'}
+          <div class="flex flex-col gap-1">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{n(status.counts.done)} read</span>
+              <span>{Math.floor(share * 100)} %{left ? ` · ${left} of PC time left` : ''}</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label="Picture books read"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(share * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {share * 100}%" />
+            </div>
+          </div>
+        {/if}
+        {#if status.running}
+          <p class="text-sm" data-testid="ocr-running">
+            Reading: {status.running.title}{status.running.progress !== null
+              ? ` · ${Math.floor(status.running.progress * 100)} %`
+              : ' · waiting for the PC'}
+          </p>
+        {/if}
+        {#if status.beside}
+          <p class="text-sm" data-testid="ocr-beside">
+            Also reading: {status.beside.title}{status.beside.progress !== null
+              ? ` · ${Math.floor(status.beside.progress * 100)} %`
+              : ' · waiting for the PC'}
+          </p>
+        {/if}
+        {#if status.mode === 'on' && status.waiting}
+          <p class="text-sm text-c-muted" data-testid="ocr-waiting">{status.waiting}</p>
+        {/if}
+      </StepBlock>
+    {/if}
+
+    <StepBlock title="All your books so far" testid="ocr-counts">
+      <StepStats items={totals} />
+      <p class="text-sm text-c-muted">
+        Books tagged マンガ are read as manga, books tagged 画像のみ as text pages; a book’s own
+        page can read it again another way.
+      </p>
+    </StepBlock>
+
+    <StepBlock title="Its lists">
+      <StepList
+        name="Next to read"
+        count={status.next.length ? status.counts.toRead : 0}
+        sub={status.next.length < status.counts.toRead
+          ? `The next ${n(status.next.length)} of ${n(status.counts.toRead)}.`
+          : ''}
+        testid="ocr-next"
       >
-      <span class="text-c-muted">(both empty: any time)</span>
-    </div>
-    {#if status.next.length}
-      <details>
-        <summary class="cursor-pointer text-sm">Next ({n(status.counts.toRead)})</summary>
         {#each status.next as b (b.id)}
           <p class="text-sm">
             <a class="underline" href={bookDetailsHref(pagePath, b.id)}>{b.title}</a>
             · {OCR_KIND_LABELS[b.kind]}
           </p>
         {/each}
-      </details>
-    {/if}
-    {#if status.failedBooks.length}
-      <details>
-        <summary class="cursor-pointer text-sm"
-          >Could not be read ({n(status.counts.failed)})</summary
-        >
+      </StepList>
+      <StepList
+        name="Could not be read"
+        count={status.failedBooks.length ? status.counts.failed : 0}
+        testid="ocr-failed"
+      >
         {#each status.failedBooks as b (b.id)}
           <p class="text-sm">
             <a class="underline" href={bookDetailsHref(pagePath, b.id)}>{b.title}</a>: {b.error ??
               'failed'}
           </p>
         {/each}
-      </details>
-    {/if}
+      </StepList>
+    </StepBlock>
+
+    <StepBlock title="When it may read">
+      <StepTool
+        title="Only between"
+        what="Both empty means any time. The PC is used only while it has no other work."
+      >
+        <input class="c-input w-28" type="time" bind:value={from} aria-label="From" />
+        <span class="text-sm">and</span>
+        <input class="c-input w-28" type="time" bind:value={to} aria-label="To" />
+        <button
+          class="c-btn c-btn-secondary c-btn-sm"
+          disabled={busy || !settings || (from === settings.windowFrom && to === settings.windowTo)}
+          on:click={saveWindow}
+          data-testid="ocr-window-save">Save</button
+        >
+      </StepTool>
+      {#if status.mode === 'on' && !status.paused}
+        <StepTool title="Pause" what="Stops the reading until you resume. The switch stays On.">
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            disabled={busy}
+            on:click={() => act(() => api.setOcrBulkPaused(!status?.paused))}
+            data-testid="ocr-pause">Pause</button
+          >
+        </StepTool>
+      {/if}
+    </StepBlock>
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="Text from the pages"
+        value={status.mode}
+        {busy}
+        testid="ocr-mode"
+        options={[
+          { value: 'off', label: 'Off', what: 'Nothing is read.' },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Reads the books one at a time on the PC, only while it has no other work.'
+          }
+        ]}
+        on:pick={(e) => act(() => api.setOcrBulkMode(asMode(e.detail)))}
+      />
+    </StepBlock>
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>

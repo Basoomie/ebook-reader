@@ -6,16 +6,14 @@
    */
 
   /**
-   * More Bookmeter matches on /cleanup (More Bookmeter coverage, step 2): Off / Preview / On (On
-   * only after the spot check passed, and it asks first), the step with its bar and time left,
-   * what was found by source, the spot check (50 books to mark Right or Wrong, with the evidence
-   * for each), and the folded list of the new matches (paged, by source).
+   * More Bookmeter matches (More Bookmeter coverage, step 2), as a step panel: what it is doing,
+   * its totals, its lists (the new matches and the new books' matches, by source, and the user's
+   * check with Right / Wrong and the evidence for each), whether it can be trusted, its switch
+   * (On only after the check passed, and it asks first) and "Look again from the start".
    */
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
-    BOOKMETER_HINTS,
-    BOOKMETER_MODE_LABELS,
     BOOKMETER_PHASES,
     SOURCE_LABELS,
     aiBatchLines,
@@ -23,7 +21,6 @@
     bookmeterDailyLines,
     bookmeterLines,
     dailyListed,
-    spotLine,
     spotMaxText,
     type BookmeterMatch,
     type BookmeterMode,
@@ -31,14 +28,22 @@
     type BookmeterStatus
   } from '$lib/cleanup/bookmeter-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { STEP } from '$lib/cleanup/run-steps';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { bookmeterOnCopy } from '$lib/confirm/confirm-copy';
   import CleanupBookmeterMatch from './cleanup-bookmeter-match.svelte';
+  import StepBlock from './step/step-block.svelte';
+  import StepCheck from './step/step-check.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: BookmeterMode[] = ['off', 'analyse', 'on'];
+  const asMode = (v: string) => v as BookmeterMode;
   const POLL_MS = 5000;
   const PAGE = 20;
   const SOURCES: BookmeterSource[] = ['rules', 'ai', 'second'];
@@ -58,13 +63,68 @@
 
   $: bar = bookmeterBar(status);
   $: lines = bookmeterLines(status);
-  $: spotText = spotLine(status);
   $: batchLines = aiBatchLines(status);
   $: dailyLines = bookmeterDailyLines(status);
   $: dailyCount = dailyListed(status);
   $: canLookAgain =
     !!status && status.mode !== 'off' && ['spot', 'done'].includes(status.progress.phase);
   $: onReady = !!status && (status.spotPassed || !!status.emptyLook);
+  $: waitsStores = !!status && !status.stage4Done && status.mode !== 'off';
+  $: readyCount = status
+    ? (status.books['ready:rules'] ?? 0) +
+      (status.books['ready:ai'] ?? 0) +
+      (status.books['ready:second'] ?? 0)
+    : 0;
+  $: showDaily = !!status && dailyCount > 0 && status.mode !== 'off';
+  $: stats = status
+    ? [
+        { n: n(status.proposals.applied ?? 0), label: 'links written' },
+        { n: n(status.proposals.proposed ?? 0), label: 'books to write' },
+        ...(status.progress.propose.listed === undefined
+          ? []
+          : [{ n: n(status.progress.propose.listed), label: 'matches listed, not written' }]),
+        { n: n(status.progress.counts.none), label: 'books with no match' }
+      ]
+    : [];
+  $: check = checkOf(status);
+  $: labeled = status?.progress.labeled ?? null;
+  // What the step waits for right now, beside its bar.
+  $: waitingNow =
+    !!status &&
+    (batchLines.length > 0 ||
+      (!!status.progress.ai.wait && status.progress.phase === 'ai') ||
+      (!!status.progress.write.waiting && status.progress.phase === 'write'));
+  // The lines the blocks above do not already say.
+  $: restLines = lines.filter(
+    (l) => !l.startsWith('Waits for stage 4') && !l.startsWith('Labeled books:')
+  );
+
+  /** The user's check in one sentence, and whether it lets On be chosen. */
+  function checkOf(s: BookmeterStatus | null): { ok: boolean; text: string } | null {
+    if (!s) return null;
+    const c = s.spot;
+    if (c.size === 0)
+      return s.emptyLook
+        ? { ok: true, text: 'The last look listed nothing to write, so there is nothing to check.' }
+        : null;
+    if (c.open > 0)
+      return {
+        ok: false,
+        text: `Your check: ${n(c.size - c.open)} of ${n(c.size)} marked so far. On opens when every one is marked and ${spotMaxText(s)} wrong.`
+      };
+    if (!s.spotPassed)
+      return {
+        ok: false,
+        text: `Your check: ${n(c.wrong)} of ${n(c.size)} marked wrong. On stays closed: ${spotMaxText(s)} may be wrong.`
+      };
+    return {
+      ok: true,
+      text:
+        c.wrong > 0
+          ? `Your check: ${n(c.right)} of ${n(c.size)} marked right, ${n(c.wrong)} wrong (${spotMaxText(s)} may be wrong).`
+          : `Your check: ${n(c.right)} of ${n(c.size)} marked right.`
+    };
+  }
 
   async function refresh() {
     clearTimeout(timer);
@@ -130,9 +190,9 @@
     }
   }
 
-  function spotToggled(e: Event) {
-    spotOpen = (e.currentTarget as HTMLDetailsElement).open;
-    if (spotOpen && !spot) void loadSpot();
+  function spotOpened() {
+    spotOpen = true;
+    if (!spot) void loadSpot();
   }
 
   async function mark(m: BookmeterMatch, verdict: 'right' | 'wrong') {
@@ -157,8 +217,8 @@
     }
   }
 
-  function matchesToggled(e: Event) {
-    if ((e.currentTarget as HTMLDetailsElement).open && !matches) void loadMatches();
+  function matchesOpened() {
+    if (!matches) void loadMatches();
   }
 
   function pickSource(s: BookmeterSource | null) {
@@ -175,8 +235,8 @@
     }
   }
 
-  function dailyToggled(e: Event) {
-    if ((e.currentTarget as HTMLDetailsElement).open && !daily) void loadDaily();
+  function dailyOpened() {
+    if (!daily) void loadDaily();
   }
 
   function pickDailySource(s: BookmeterSource | null) {
@@ -185,224 +245,302 @@
   }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="bookmeter-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">More Bookmeter matches</h3>
-    {#if status}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="More Bookmeter matches">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy || (mode === 'on' && status.mode !== 'on' && !onReady)}
-            title={mode === 'on' && !onReady
-              ? `On needs the spot check first (every book marked, ${spotMaxText(status)} wrong)`
-              : undefined}
-            on:click={() => setMode(mode)}
-            data-testid="bookmeter-mode-{mode}">{BOOKMETER_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
-  </div>
+<div class="flex flex-col gap-4" data-testid="bookmeter-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">{BOOKMETER_HINTS[status.mode]}</p>
     {#if status.pausedReason}
-      <p class="c-notice text-sm" role="alert" data-testid="bookmeter-paused">
-        <b>Paused:</b>
-        {status.pausedDetail ?? status.pausedReason}
-      </p>
+      <StepNote text={status.pausedDetail ?? status.pausedReason} testid="bookmeter-paused" />
     {/if}
-    {#if status.siteWait && status.mode !== 'off'}
-      <p class="c-notice text-sm" data-testid="bookmeter-site-wait">
-        Bookmeter is not asked now: {status.siteWait}
-      </p>
+
+    {#if status.mode !== 'off' || waitingNow}
+      <StepBlock title="Where it stands">
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="bookmeter-progress">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}</span>
+              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={bar.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
+          </div>
+        {:else if status.mode !== 'off'}
+          <p class="font-bold" data-testid="bookmeter-phase">
+            {status.progress.phase === 'spot'
+              ? status.spot.size > 0
+                ? `Your check of ${n(status.spot.size)} ${status.spot.size === 1 ? 'book' : 'books'} waits for you`
+                : 'Your check waits for you'
+              : BOOKMETER_PHASES[status.progress.phase]}
+          </p>
+        {/if}
+        {#if waitsStores}
+          <p class="text-sm text-c-muted">Waits for “{STEP.s4.n}” to finish.</p>
+        {/if}
+        {#if status.siteWait && status.mode !== 'off'}
+          <p class="text-sm text-c-muted" data-testid="bookmeter-site-wait">
+            Bookmeter is not asked now: {status.siteWait}
+          </p>
+        {/if}
+        {#each batchLines as line}
+          <p class="text-sm text-c-muted" data-testid="bookmeter-ai-batch">{line}</p>
+        {/each}
+        {#if status.progress.ai.wait && status.progress.phase === 'ai'}
+          <p class="text-sm text-c-muted">{status.progress.ai.wait}</p>
+        {/if}
+        {#if status.progress.write.waiting && status.progress.phase === 'write'}
+          <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
+        {/if}
+      </StepBlock>
     {/if}
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="bookmeter-progress">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {:else if status.mode !== 'off'}
-      <p class="text-sm" data-testid="bookmeter-phase">
-        {BOOKMETER_PHASES[status.progress.phase]}
-      </p>
-    {/if}
-    {#each batchLines as line}
-      <p class="text-sm text-c-muted" data-testid="bookmeter-ai-batch">{line}</p>
-    {/each}
-    {#if status.progress.ai.wait && status.progress.phase === 'ai'}
-      <p class="text-sm text-c-muted">{status.progress.ai.wait}</p>
-    {/if}
-    {#if status.progress.write.waiting && status.progress.phase === 'write'}
-      <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
-    {/if}
-    {#each lines as line}<p class="text-sm" data-testid="bookmeter-line">{line}</p>{/each}
-    {#each dailyLines as line}
-      <p class="text-sm text-c-muted" data-testid="bookmeter-daily">{line}</p>
-    {/each}
-    {#if spotText}
-      <p class="text-sm" data-testid="bookmeter-spot-line">{spotText}</p>
-    {/if}
-    {#if status.spot.size > 0}
-      <details on:toggle={spotToggled} data-testid="bookmeter-spot">
-        <summary class="cursor-pointer text-sm"
-          >The spot check ({n(status.spot.size)} books)</summary
-        >
-        {#if spot}
-          <div class="mt-1 flex flex-col">
-            {#each spot as m, i (m.uuid)}
-              <div
-                class="c-row flex flex-col gap-1 border-b border-c-line py-2"
-                data-testid="bookmeter-spot-item"
+
+    <StepBlock title="All your books so far">
+      <StepStats items={stats} />
+    </StepBlock>
+
+    {#if readyCount > 0 || showDaily || status.spot.size > 0}
+      <StepBlock title="Its lists">
+        {#if readyCount > 0}
+          <StepList
+            name="New matches"
+            count={matches ? matches.total : null}
+            testid="bookmeter-matches"
+            on:open={matchesOpened}
+          >
+            <div class="flex flex-wrap gap-2" role="group" aria-label="Found by">
+              <button
+                class="c-chip c-chip-sm"
+                aria-pressed={source === null}
+                on:click={() => pickSource(null)}>All</button
               >
-                <span class="text-xs text-c-muted"
-                  >{i + 1} · {SOURCE_LABELS[m.source ?? 'rules']}</span
+              {#each SOURCES as s (s)}
+                <button
+                  class="c-chip c-chip-sm"
+                  aria-pressed={source === s}
+                  on:click={() => pickSource(s)}>{SOURCE_LABELS[s]}</button
                 >
-                <CleanupBookmeterMatch {m} />
-                <div class="flex flex-wrap gap-2">
+              {/each}
+            </div>
+            {#if matches}
+              <div class="flex flex-col">
+                {#each matches.items as m (m.uuid)}
+                  <div class="c-row border-b border-c-line py-2"><CleanupBookmeterMatch {m} /></div>
+                {:else}
+                  <p class="text-sm text-c-muted">Nothing here.</p>
+                {/each}
+              </div>
+              {#if matches.total > PAGE}
+                <div class="flex items-center gap-2 text-sm">
                   <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'right'}
-                    on:click={() => mark(m, 'right')}
-                    data-testid="bookmeter-right">Right</button
+                    class="c-btn c-btn-ghost c-btn-sm"
+                    disabled={matches.offset === 0}
+                    on:click={() => loadMatches(Math.max(0, (matches?.offset ?? 0) - PAGE))}
+                    >Previous</button
+                  >
+                  <span
+                    >{n(matches.offset + 1)}-{n(Math.min(matches.total, matches.offset + PAGE))} of {n(
+                      matches.total
+                    )}</span
                   >
                   <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'wrong'}
-                    on:click={() => mark(m, 'wrong')}
-                    data-testid="bookmeter-wrong">Wrong</button
+                    class="c-btn c-btn-ghost c-btn-sm"
+                    disabled={matches.offset + PAGE >= matches.total}
+                    on:click={() => loadMatches((matches?.offset ?? 0) + PAGE)}>Next</button
                   >
                 </div>
+              {/if}
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
+          </StepList>
+        {/if}
+
+        {#if showDaily}
+          <StepList
+            name="New books’ matches"
+            count={daily ? daily.total : dailyCount}
+            testid="bookmeter-daily-matches"
+            on:open={dailyOpened}
+          >
+            <div class="flex flex-wrap gap-2" role="group" aria-label="New books’ matches found by">
+              <button
+                class="c-chip c-chip-sm"
+                aria-pressed={dailySource === null}
+                on:click={() => pickDailySource(null)}>All</button
+              >
+              {#each DAILY_SOURCES.filter((x) => (x !== 'proof' && x !== 'plain') || status?.daily?.listed[x] !== undefined) as s (s)}
+                <button
+                  class="c-chip c-chip-sm"
+                  aria-pressed={dailySource === s}
+                  on:click={() => pickDailySource(s)}>{SOURCE_LABELS[s]}</button
+                >
+              {/each}
+            </div>
+            {#if daily}
+              <div class="flex flex-col">
+                {#each daily.items as m (m.uuid)}
+                  <div class="c-row border-b border-c-line py-2"><CleanupBookmeterMatch {m} /></div>
+                {:else}
+                  <p class="text-sm text-c-muted">Nothing here.</p>
+                {/each}
               </div>
-            {/each}
+              {#if daily.total > PAGE}
+                <div class="flex items-center gap-2 text-sm">
+                  <button
+                    class="c-btn c-btn-ghost c-btn-sm"
+                    disabled={daily.offset === 0}
+                    on:click={() => loadDaily(Math.max(0, (daily?.offset ?? 0) - PAGE))}
+                    >Previous</button
+                  >
+                  <span
+                    >{n(daily.offset + 1)}-{n(Math.min(daily.total, daily.offset + PAGE))} of {n(
+                      daily.total
+                    )}</span
+                  >
+                  <button
+                    class="c-btn c-btn-ghost c-btn-sm"
+                    disabled={daily.offset + PAGE >= daily.total}
+                    on:click={() => loadDaily((daily?.offset ?? 0) + PAGE)}>Next</button
+                  >
+                </div>
+              {/if}
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
+          </StepList>
+        {/if}
+
+        {#if status.spot.size > 0}
+          <StepList
+            name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'book' : 'books'}"
+            count={status.spot.size}
+            sub="Open each listing and mark the book Right or Wrong. On opens when every one is marked and {spotMaxText(
+              status
+            )} wrong."
+            testid="bookmeter-spot"
+            on:open={spotOpened}
+            on:close={() => (spotOpen = false)}
+          >
+            {#if spot}
+              <div class="flex flex-col">
+                {#each spot as m, i (m.uuid)}
+                  <div
+                    class="c-row flex flex-col gap-1 border-b border-c-line py-2"
+                    data-testid="bookmeter-spot-item"
+                  >
+                    <span class="text-xs text-c-muted"
+                      >{i + 1} · {SOURCE_LABELS[m.source ?? 'rules']}</span
+                    >
+                    <CleanupBookmeterMatch {m} />
+                    <div class="flex flex-wrap gap-2">
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'right'}
+                        on:click={() => mark(m, 'right')}
+                        data-testid="bookmeter-right">Right</button
+                      >
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'wrong'}
+                        on:click={() => mark(m, 'wrong')}
+                        data-testid="bookmeter-wrong">Wrong</button
+                      >
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
+          </StepList>
+        {/if}
+      </StepBlock>
+    {/if}
+
+    {#if check || labeled}
+      <StepBlock title="Can it be trusted?">
+        {#if check}
+          <div data-testid="bookmeter-spot-line">
+            <StepCheck ok={check.ok} text={check.text} />
           </div>
         {/if}
-      </details>
+        {#if labeled}
+          <StepCheck
+            ok={labeled.flagged.length === 0}
+            text="On the labeled books: {n(labeled.matches)} new {labeled.matches === 1
+              ? 'match'
+              : 'matches'}, {labeled.flagged.length
+              ? `${n(labeled.flagged.length)} flagged for a look`
+              : 'none flagged'}."
+          />
+        {/if}
+      </StepBlock>
     {/if}
-    {#if (status.books['ready:rules'] ?? 0) + (status.books['ready:ai'] ?? 0) + (status.books['ready:second'] ?? 0) > 0}
-      <details on:toggle={matchesToggled} data-testid="bookmeter-matches">
-        <summary class="cursor-pointer text-sm"
-          >New matches{matches ? ` (${n(matches.total)})` : ''}</summary
-        >
-        <div class="mt-1 flex flex-col gap-1">
-          <div class="flex flex-wrap gap-2" role="group" aria-label="Found by">
-            <button
-              class="c-chip c-chip-sm"
-              aria-pressed={source === null}
-              on:click={() => pickSource(null)}>All</button
-            >
-            {#each SOURCES as s (s)}
-              <button
-                class="c-chip c-chip-sm"
-                aria-pressed={source === s}
-                on:click={() => pickSource(s)}>{SOURCE_LABELS[s]}</button
-              >
-            {/each}
-          </div>
-          {#if matches}
-            {#each matches.items as m (m.uuid)}
-              <div class="c-row border-b border-c-line py-2"><CleanupBookmeterMatch {m} /></div>
-            {:else}
-              <p class="text-sm text-c-muted">Nothing here.</p>
-            {/each}
-            {#if matches.total > PAGE}
-              <div class="flex items-center gap-2 text-sm">
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  disabled={matches.offset === 0}
-                  on:click={() => loadMatches(Math.max(0, (matches?.offset ?? 0) - PAGE))}
-                  >Previous</button
-                >
-                <span
-                  >{n(matches.offset + 1)}-{n(Math.min(matches.total, matches.offset + PAGE))} of {n(
-                    matches.total
-                  )}</span
-                >
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  disabled={matches.offset + PAGE >= matches.total}
-                  on:click={() => loadMatches((matches?.offset ?? 0) + PAGE)}>Next</button
-                >
-              </div>
-            {/if}
-          {/if}
-        </div>
-      </details>
-    {/if}
-    {#if dailyCount > 0 && status.mode !== 'off'}
-      <details on:toggle={dailyToggled} data-testid="bookmeter-daily-matches">
-        <summary class="cursor-pointer text-sm"
-          >New books’ matches ({n(daily ? daily.total : dailyCount)})</summary
-        >
-        <div class="mt-1 flex flex-col gap-1">
-          <div class="flex flex-wrap gap-2" role="group" aria-label="New books’ matches found by">
-            <button
-              class="c-chip c-chip-sm"
-              aria-pressed={dailySource === null}
-              on:click={() => pickDailySource(null)}>All</button
-            >
-            {#each DAILY_SOURCES.filter((x) => (x !== 'proof' && x !== 'plain') || status?.daily?.listed[x] !== undefined) as s (s)}
-              <button
-                class="c-chip c-chip-sm"
-                aria-pressed={dailySource === s}
-                on:click={() => pickDailySource(s)}>{SOURCE_LABELS[s]}</button
-              >
-            {/each}
-          </div>
-          {#if daily}
-            {#each daily.items as m (m.uuid)}
-              <div class="c-row border-b border-c-line py-2"><CleanupBookmeterMatch {m} /></div>
-            {:else}
-              <p class="text-sm text-c-muted">Nothing here.</p>
-            {/each}
-            {#if daily.total > PAGE}
-              <div class="flex items-center gap-2 text-sm">
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  disabled={daily.offset === 0}
-                  on:click={() => loadDaily(Math.max(0, (daily?.offset ?? 0) - PAGE))}
-                  >Previous</button
-                >
-                <span
-                  >{n(daily.offset + 1)}-{n(Math.min(daily.total, daily.offset + PAGE))} of {n(
-                    daily.total
-                  )}</span
-                >
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  disabled={daily.offset + PAGE >= daily.total}
-                  on:click={() => loadDaily((daily?.offset ?? 0) + PAGE)}>Next</button
-                >
-              </div>
-            {/if}
-          {/if}
-        </div>
-      </details>
-    {/if}
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="More Bookmeter matches"
+        value={status.mode}
+        {busy}
+        testid="bookmeter-mode"
+        options={[
+          { value: 'off', label: 'Off', what: 'Nothing runs.' },
+          {
+            value: 'analyse',
+            label: 'Preview',
+            what: 'Finds new matches and asks the AI check. Changes nothing in Calibre.'
+          },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Writes the new store links. Each batch can be undone.',
+            disabled: !onReady,
+            why: `On can be chosen once your check of its sample has passed (every book marked, ${spotMaxText(status)} wrong), or when there is nothing to write.`
+          }
+        ]}
+        on:pick={(e) => setMode(asMode(e.detail))}
+      />
+      {#if dailyLines.length}
+        <p class="text-sm text-c-muted" data-testid="bookmeter-daily">{dailyLines[0]}</p>
+      {/if}
+    </StepBlock>
+
     {#if canLookAgain}
-      <div>
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={busy}
-          on:click={lookAgain}
-          data-testid="bookmeter-again">Look again from the start</button
+      <StepBlock title="Run it again">
+        <StepTool
+          title="Look again from the start"
+          what="Checks every book again from the start. Asks first: it clears the check marks you made. New books never need this: the daily run does it for them."
         >
-      </div>
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            disabled={busy}
+            on:click={lookAgain}
+            data-testid="bookmeter-again">Look again from the start</button
+          >
+        </StepTool>
+      </StepBlock>
     {/if}
+
+    {#if restLines.length + Math.max(0, dailyLines.length - 1) > 0}
+      <details class="text-sm">
+        <summary class="cursor-pointer"
+          >Every number of this step ({n(
+            restLines.length + Math.max(0, dailyLines.length - 1)
+          )})</summary
+        >
+        {#each restLines as line}<p class="mt-1" data-testid="bookmeter-line">{line}</p>{/each}
+        {#each dailyLines.slice(1) as line}
+          <p class="mt-1" data-testid="bookmeter-daily">{line}</p>
+        {/each}
+      </details>
+    {/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>

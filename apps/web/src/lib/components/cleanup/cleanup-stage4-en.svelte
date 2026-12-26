@@ -19,13 +19,20 @@
     en4ChangeRows,
     en4GateRows,
     en4SiteLine,
-    en4SpotLine,
     en4WriteLines,
+    EN4_FIELD_NAMES,
+    EN4_SITE_NAMES,
     EN4_SPOT_KIND_NAMES,
     type En4SpotItem,
     type En4Status
   } from '$lib/cleanup/stage4-en-text';
-  import CleanupDetails from './cleanup-details.svelte';
+  import StepBlock from './step/step-block.svelte';
+  import StepCheck from './step/step-check.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
   export let stage: CleanupStage;
@@ -39,7 +46,6 @@
   $: gate = en4GateRows(status?.gate ?? null);
   $: write = status?.write ?? null;
   $: writeLines = en4WriteLines(write);
-  $: spotLine = en4SpotLine(write);
   $: canTurnOn = !!write?.spotPassed;
 
   const dispatch = createEventDispatcher<{ changed: void }>();
@@ -52,10 +58,6 @@
     } catch (err) {
       error = (err as Error).message;
     }
-  }
-
-  function spotToggled(e: Event) {
-    if ((e.currentTarget as HTMLDetailsElement).open) void loadSpot();
   }
 
   async function mark(m: En4SpotItem, verdict: 'right' | 'wrong') {
@@ -72,186 +74,319 @@
       error = (err as Error).message;
     }
   }
+
+  // What the panel's blocks show, all made from the same status.
+  const asMode = (v: string) => v as StageMode;
+  const fieldName = (f: string) => (EN4_FIELD_NAMES as Record<string, string>)[f] ?? f;
+  const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
+
+  $: off = stage.mode === 'off';
+  $: slowSites = (status?.sites ?? []).filter(
+    (s) => s.paused || (s.waitingUntil ?? 0) > Date.now()
+  );
+  $: standing = !off && !!status && !!(status.waiting || bar || slowSites.length);
+  $: changeCount = changes.reduce((a, r) => a + r.changes, 0);
+  $: heldBack = gate.filter((r) => !r.ok).map((r) => r.name);
+  $: totals = write
+    ? [
+        { n: n(write.written), label: 'changes written' },
+        { n: n(write.remaining), label: 'changes left to write' },
+        ...(write.progress
+          ? [
+              {
+                n: n(sum(write.progress.review)),
+                label: 'wait in “Best guesses you can check”'
+              }
+            ]
+          : [])
+      ]
+    : [];
+  $: tech = [
+    {
+      id: '',
+      text: 'The books are looked up on Amazon US, Goodreads, Open Library and Google Books (light novels also on RanobeDB and J-Novel Club).'
+    },
+    ...(!off && progress?.phase === 'done'
+      ? [
+          {
+            id: 'cleanup-stage-4-books',
+            text: `${n(progress.decided)} books decided${
+              progress.errors ? `, ${n(progress.errors)} could not be read` : ''
+            }.`
+          }
+        ]
+      : []),
+    ...(off ? [] : writeLines.map((text) => ({ id: 'cleanup-en4-write-line', text })))
+  ];
+
+  function spotText(s: { size: number; right: number; wrong: number; open: number }): string {
+    if (s.wrong > 0)
+      return `Your check: ${n(s.wrong)} of ${n(s.size)} store ids marked wrong. On stays closed until the cause is fixed and the changes are listed again.`;
+    if (s.open > 0)
+      return `Your check: ${n(s.right)} of ${n(s.size)} store ids marked right so far. On opens when every one is marked right.`;
+    return `Your check: all ${n(s.size)} store ids marked right.`;
+  }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-4">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">4 · {stage.name}</h3>
-    <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 4">
-      {#each ['off', 'analyse', 'on'] as mode (mode)}
-        <button
-          class="c-btn {stage.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-          role="radio"
-          aria-checked={stage.mode === mode}
-          disabled={mode === 'on' && stage.mode !== 'on' && !canTurnOn}
-          title={mode === 'on' && stage.mode !== 'on' && !canTurnOn
-            ? 'On needs the spot check: every store id in it marked right'
-            : undefined}
-          on:click={() => setMode(stage, mode === 'off' ? 'off' : mode === 'on' ? 'on' : 'analyse')}
-          data-testid="cleanup-stage-4-{mode}"
-        >
-          {mode === 'off' ? 'Off' : mode === 'on' ? 'On' : 'Preview'}
-        </button>
-      {/each}
-    </div>
-  </div>
-  <p class="text-sm text-c-muted">
-    The books are looked up on Amazon US, Goodreads, Open Library and Google Books (light novels
-    also on RanobeDB and J-Novel Club). Preview changes nothing in Calibre; On writes the changes
-    the rules are sure of, once the spot check of the new store ids passed.
-  </p>
+<div class="flex flex-col gap-4" data-testid="cleanup-stage-4">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
-  {#if stage.mode !== 'off' && status}
-    {#if progress?.error}
-      <p class="c-notice text-sm" role="alert">The analysis failed: {progress.error}</p>
-    {/if}
+  {#if !off && status}
     {#if !status.fetcherOnline}
-      <p class="c-notice text-sm" role="alert" data-testid="cleanup-fetcher-offline">
-        The fetch container is not running: nothing is looked up until it is back.
-      </p>
+      <StepNote
+        text="The fetch container is not running: nothing is looked up until it is back."
+        testid="cleanup-fetcher-offline"
+      />
     {/if}
-    {#if status.waiting}
-      <p class="text-sm text-c-muted" data-testid="cleanup-waiting-4">{status.waiting}</p>
-    {/if}
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="cleanup-stage-4-lookup-progress">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {:else if progress?.phase === 'done'}
-      <p class="text-sm" data-testid="cleanup-stage-4-books">
-        {n(progress.decided)} books decided{progress.errors
-          ? `, ${n(progress.errors)} could not be read`
-          : ''}.
-      </p>
-    {/if}
-    {#each status.sites.filter((s) => s.paused || (s.waitingUntil ?? 0) > Date.now()) as s (s.site)}
-      <p class="text-sm" data-testid="cleanup-site-problem-{s.site}">{en4SiteLine(s)}</p>
-    {/each}
     {#each status.pauses as p (p.field)}
-      <p class="text-sm" data-testid="cleanup-stage-4-pause-{p.field}">
-        {p.field}: {pauseTitle(p.reason)}{p.detail ? ` (${p.detail})` : ''}
-      </p>
+      <StepNote
+        kind="held"
+        text="{fieldName(p.field)}: {pauseTitle(p.reason)}{p.detail ? ` (${p.detail})` : ''}"
+        testid="cleanup-stage-4-pause-{p.field}"
+      />
     {/each}
-    <CleanupDetails id="cleanup-en4-sites" label="Sites">
-      {#each status.sites as s (s.site)}
-        <p class="text-sm">{en4SiteLine(s)}</p>
-      {/each}
-    </CleanupDetails>
-    {#if changes.length}
-      <CleanupDetails id="cleanup-en4-changes" label="What it would change">
-        <table class="text-sm">
-          <thead
-            ><tr><th class="pr-4 text-left">Field</th><th class="pr-4">Books</th><th>Review</th></tr
-            ></thead
-          >
-          <tbody>
-            {#each changes as r (r.field)}
-              <tr
-                ><td class="pr-4">{r.name}</td><td class="pr-4 text-right">{n(r.changes)}</td><td
-                  class="text-right">{n(r.review)}</td
-                ></tr
-              >
-            {/each}
-          </tbody>
-        </table>
-      </CleanupDetails>
+    {#if progress?.error}
+      <p class="c-notice text-sm" role="alert">This step failed: {progress.error}</p>
     {/if}
-    {#if gate.length}
-      <CleanupDetails id="cleanup-en4-gate" label="Check on the labeled books">
-        {#if status.gate?.error}<p class="text-sm">{status.gate.error}</p>{/if}
-        <table class="text-sm">
-          <thead
-            ><tr
-              ><th class="pr-4 text-left">Field</th><th class="pr-4">Right</th><th class="pr-4"
-                >Books</th
-              ><th>Bar</th></tr
-            ></thead
-          >
-          <tbody>
-            {#each gate as r (r.field)}
-              <tr title={r.why ?? undefined}>
-                <td class="pr-4">{r.name}</td>
-                <td class="pr-4 text-right">{r.percent}</td>
-                <td class="pr-4 text-right">{r.applied}</td>
-                <td class="text-right">{r.bar} %{r.ok ? '' : ' · paused'}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </CleanupDetails>
-    {/if}
-    {#each writeLines as line}
-      <p class="text-sm" data-testid="cleanup-en4-write-line">{line}</p>
-    {/each}
-    {#if spotLine}
-      <p class="text-sm" data-testid="cleanup-en4-spot-line">{spotLine}</p>
-    {/if}
-    {#if write && write.spot.size > 0}
-      <details on:toggle={spotToggled} data-testid="cleanup-en4-spot">
-        <summary class="cursor-pointer text-sm"
-          >The spot check ({n(write.spot.size)} store ids)</summary
-        >
-        {#if spot}
-          <div class="mt-1 flex flex-col">
-            {#each spot as m, i (m.uuid + m.kind)}
-              <div
-                class="c-row flex flex-col gap-1 border-b border-c-line py-2"
-                data-testid="cleanup-en4-spot-item"
-              >
-                <span class="text-xs text-c-muted"
-                  >{i + 1} · {EN4_SPOT_KIND_NAMES[m.kind] ?? m.kind}{m.from
-                    ? ` · from ${m.from}`
-                    : ''}</span
-                >
-                <span class="text-sm"
-                  >{m.title ?? '(no title)'}{m.authors?.length
-                    ? ` · ${m.authors.join(' & ')}`
-                    : ''}{m.calibreId !== null ? ` · Calibre ${m.calibreId}` : ''}</span
-                >
-                {#if m.url}
-                  <a class="text-sm underline" href={m.url} target="_blank" rel="noreferrer"
-                    >{m.value}</a
-                  >
-                {:else}
-                  <span class="text-sm">{m.value}</span>
-                {/if}
-                <div class="flex flex-wrap gap-2">
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'right'}
-                    on:click={() => mark(m, 'right')}
-                    data-testid="cleanup-en4-right">Right</button
-                  >
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'wrong'}
-                    on:click={() => mark(m, 'wrong')}
-                    data-testid="cleanup-en4-wrong">Wrong</button
-                  >
-                </div>
-              </div>
-            {/each}
+
+    {#if standing}
+      <StepBlock title="Where it stands">
+        {#if status.waiting}
+          <p class="text-sm text-c-muted" data-testid="cleanup-waiting-4">{status.waiting}</p>
+        {/if}
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="cleanup-stage-4-lookup-progress">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}</span>
+              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={bar.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
           </div>
         {/if}
-      </details>
+        {#each slowSites as s (s.site)}
+          <p class="text-sm" data-testid="cleanup-site-problem-{s.site}">{en4SiteLine(s)}</p>
+        {/each}
+      </StepBlock>
     {/if}
-    {#if progress?.phase === 'done'}
-      <button class="c-btn c-btn-secondary c-btn-sm self-start" on:click={() => analyseAgain(4)}>
-        Decide again
-      </button>
+
+    {#if write}
+      <StepBlock title="All your books so far">
+        <StepStats items={totals} />
+      </StepBlock>
+    {/if}
+
+    <StepBlock title="Its lists">
+      {#if changes.length}
+        <StepList
+          name={stage.mode === 'on' ? 'What it changed' : 'What it would change'}
+          count={changeCount}
+          sub="How many books each field changes in, and how many of those changes wait for you to check."
+        >
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th class="pr-4">Field</th>
+                  <th class="pr-4 text-right">Books</th>
+                  <th class="text-right">Review</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each changes as r (r.field)}
+                  <tr class="border-t" style="border-color: var(--c-line)">
+                    <td class="py-1 pr-4">{r.name}</td>
+                    <td class="py-1 pr-4 text-right tabular-nums">{n(r.changes)}</td>
+                    <td class="py-1 text-right tabular-nums">{n(r.review)}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </StepList>
+      {/if}
+
+      <StepList
+        name="The stores, one by one"
+        sub="Each store the cleanup asks, how many answers it holds, and whether it is working. An answer is stored for good and never asked or paid for twice."
+      >
+        {#each status.sites as s (s.site)}
+          <StepTool title={EN4_SITE_NAMES[s.site] ?? s.site} what={en4SiteLine(s)}>
+            <p slot="more" class="text-sm font-bold">{s.paused ? 'Stopped' : 'Working'}</p>
+          </StepTool>
+        {/each}
+      </StepList>
+
+      {#if write && write.spot.size > 0}
+        <StepList
+          name="Your check of {n(write.spot.size)} store {write.spot.size === 1 ? 'id' : 'ids'}"
+          count={write.spot.size}
+          sub="Open each link and mark the id: Right when it is this book's, Wrong when it is another book's."
+          testid="cleanup-en4-spot"
+          on:open={() => void loadSpot()}
+        >
+          {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
+          {#if spot}
+            <div class="flex flex-col">
+              {#each spot as m, i (m.uuid + m.kind)}
+                <div
+                  class="c-row flex flex-col gap-1 border-b border-c-line py-2"
+                  data-testid="cleanup-en4-spot-item"
+                >
+                  <span class="text-xs text-c-muted"
+                    >{i + 1} · {EN4_SPOT_KIND_NAMES[m.kind] ?? m.kind}{m.from
+                      ? ` · from ${m.from}`
+                      : ''}</span
+                  >
+                  <span class="text-sm"
+                    >{m.title ?? '(no title)'}{m.authors?.length
+                      ? ` · ${m.authors.join(' & ')}`
+                      : ''}{m.calibreId !== null ? ` · Calibre ${m.calibreId}` : ''}</span
+                  >
+                  {#if m.url}
+                    <a class="text-sm underline" href={m.url} target="_blank" rel="noreferrer"
+                      >{m.value}</a
+                    >
+                  {:else}
+                    <span class="text-sm">{m.value}</span>
+                  {/if}
+                  <div class="flex flex-wrap gap-2">
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={m.verdict === 'right'}
+                      on:click={() => mark(m, 'right')}
+                      data-testid="cleanup-en4-right">Right</button
+                    >
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={m.verdict === 'wrong'}
+                      on:click={() => mark(m, 'wrong')}
+                      data-testid="cleanup-en4-wrong">Wrong</button
+                    >
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else if !error}
+            <p class="text-sm text-c-muted">Loading…</p>
+          {/if}
+        </StepList>
+      {/if}
+
+      {#if gate.length}
+        <StepList
+          name="Checked on the labeled books"
+          sub="Labeled books are books whose right answers were checked by hand. Before this step may write a field, it must get that field right on them at least as often as the bar says."
+        >
+          {#if status.gate?.error}<p class="text-sm">{status.gate.error}</p>{/if}
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th class="pr-4">What is checked</th>
+                  <th class="pr-4">Right</th>
+                  <th class="pr-4">Needs at least</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {#each gate as r (r.field)}
+                  <tr class="border-t align-top" style="border-color: var(--c-line)">
+                    <td class="py-1 pr-4">
+                      {r.name}
+                      {#if r.why}<span class="block text-c-muted">{r.why}</span>{/if}
+                    </td>
+                    <td class="py-1 pr-4 tabular-nums">
+                      {r.percent}
+                      <span class="block text-c-muted">{r.applied}</span>
+                    </td>
+                    <td class="py-1 pr-4 tabular-nums">{r.bar} %</td>
+                    <td class="py-1 {r.ok ? '' : 'font-bold'}"
+                      >{r.ok ? '✓ passes' : '✗ held back'}</td
+                    >
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </StepList>
+      {/if}
+    </StepBlock>
+
+    {#if (write?.progress && write.spot.size > 0) || gate.length}
+      <StepBlock title="Can it be trusted?">
+        {#if write?.progress && write.spot.size > 0}
+          <div data-testid="cleanup-en4-spot-line">
+            <StepCheck ok={write.spotPassed} text={spotText(write.spot)} />
+          </div>
+        {/if}
+        {#if gate.length}
+          <StepCheck
+            ok={heldBack.length === 0}
+            text={heldBack.length
+              ? `Held back on the labeled books: ${heldBack.join(', ')}. Every other field passes.`
+              : 'On the labeled books every field is at or above its bar.'}
+          />
+        {/if}
+      </StepBlock>
     {/if}
   {/if}
+
+  <StepBlock title="Its switch">
+    <StepSwitch
+      label="Details from the stores"
+      value={stage.mode}
+      testid="cleanup-stage-4"
+      options={[
+        {
+          value: 'off',
+          label: 'Off',
+          what: 'Does nothing, and the daily run waits at this step.'
+        },
+        {
+          value: 'analyse',
+          label: 'Preview',
+          what: 'Among the books you already had: looks every book up and lists what it would change, with where each value came from. Writes none of it.'
+        },
+        {
+          value: 'on',
+          label: 'On',
+          what: 'Among the books you already had: writes the confirmed values too. Best guesses wait in “Best guesses you can check”.',
+          disabled: !canTurnOn,
+          why: 'On opens when your check of the store ids is done: every one marked right.'
+        }
+      ]}
+      on:pick={(e) => setMode(stage, asMode(e.detail))}
+    />
+    <p class="text-sm text-c-muted">
+      New books in the daily run get their changes either way: for them Preview and On are the same.
+    </p>
+  </StepBlock>
+
+  {#if !off && status && progress?.phase === 'done'}
+    <StepBlock title="Run it again">
+      <StepTool
+        title="Run again over every book"
+        what="Decides every book again from the answers already stored. Nothing is asked twice and nothing is paid twice. New books never need this: the daily run does it for them."
+      >
+        <button class="c-btn c-btn-secondary c-btn-sm" on:click={() => analyseAgain(4)}>
+          Run again over every book
+        </button>
+      </StepTool>
+    </StepBlock>
+  {/if}
+
+  <details class="text-sm">
+    <summary class="cursor-pointer">Every number of this step ({n(tech.length)})</summary>
+    {#each tech as line}
+      <p class="mt-1" data-testid={line.id || undefined}>{line.text}</p>
+    {/each}
+  </details>
 </div>

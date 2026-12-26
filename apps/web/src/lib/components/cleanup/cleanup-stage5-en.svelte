@@ -6,9 +6,10 @@
    */
 
   /**
-   * English books part F: an English library's stage 5 on /cleanup (genres and tags). The run's
-   * bar, what it would change, the check on the labeled books (held-out half), the paused fields
-   * and the writing's progress. On waits for the Preview to finish.
+   * English books part F: an English library's stage 5 on /cleanup (genres and tags), as the body
+   * of its step panel. The paused fields, the run's and the writing's progress, the totals, the
+   * check on the labeled books (held-out half), its switch (On waits for the Preview to finish),
+   * Run again and every other number.
    */
   import type { CleanupStage, StageMode } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
@@ -20,7 +21,13 @@
     en5PauseLine,
     type En5Status
   } from '$lib/cleanup/stage5-en-text';
-  import CleanupDetails from './cleanup-details.svelte';
+  import StepBlock from './step/step-block.svelte';
+  import StepCheck from './step/step-check.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let stage: CleanupStage;
   export let status: En5Status | null;
@@ -34,128 +41,218 @@
   $: gate = en5GateRows(p?.gate ?? null);
   $: writeProgress = writeBar(status?.write, stage.mode);
   $: written = writtenLine(status?.write, stage.mode);
+
+  const asMode = (v: string) => v as StageMode;
+  // A pause its check lifts by itself; any other pause is a plain line.
+  const byCheck = (reason: string) => reason === 'gate' || reason === 'no_labels';
+
+  $: w = status?.write ?? null;
+  $: stats = [
+    ...(w
+      ? [
+          {
+            n: n(w.changes.done),
+            label:
+              w.changes.total > w.changes.done
+                ? `of ${n(w.changes.total)} changes written`
+                : 'changes written'
+          },
+          { n: n(w.books.done), label: 'books changed' }
+        ]
+      : []),
+    ...(done && p?.counts
+      ? [
+          {
+            n: n(p.counts.books),
+            label: stage.mode === 'on' ? 'books still to change' : 'books listed, not written'
+          }
+        ]
+      : [])
+  ];
+  $: below = p?.gate?.below ?? [];
+  $: otherPauses = (status?.fieldPauses ?? []).filter((f) => !byCheck(f.reason));
+  // Every status line that is not in a block above.
+  $: tech = [
+    ...lines.map((text) => ({ text, testid: 'cleanup-stage-5-count-line' })),
+    ...(typeof p?.costUsd === 'number'
+      ? [{ text: `AI cost: $${p.costUsd.toFixed(2)}`, testid: '' }]
+      : []),
+    ...(written && !writeProgress ? [{ text: written, testid: 'cleanup-stage-5-written' }] : [])
+  ];
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-5">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">5 · {stage.name}</h3>
-    <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 5">
-      {#each ['off', 'analyse', 'on'] as mode (mode)}
-        <button
-          class="c-btn {stage.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-          role="radio"
-          aria-checked={stage.mode === mode}
-          disabled={mode === 'on' && stage.mode !== 'on' && !done}
-          title={mode === 'on' && stage.mode !== 'on' && !done
-            ? 'Waits for the Preview to finish'
-            : undefined}
-          on:click={() => setMode(stage, mode === 'off' ? 'off' : mode === 'on' ? 'on' : 'analyse')}
-          data-testid="cleanup-stage-5-{mode}"
-        >
-          {mode === 'off' ? 'Off' : mode === 'on' ? 'On' : 'Preview'}
-        </button>
-      {/each}
-    </div>
-  </div>
-  <p class="text-sm text-c-muted">
-    Two models read each book's store pages and its own subjects; a genre, subject or story tag is
-    kept only when both give it. Preview changes nothing in Calibre; On adds the English labels to
-    the books' tags in batches.
-  </p>
+<div class="flex flex-col gap-4" data-testid="cleanup-stage-5">
   {#if stage.mode !== 'off' && status}
     {#if p?.error}
-      <p class="c-notice text-sm" role="alert">The analysis failed: {p.error}</p>
+      <p class="c-notice text-sm" role="alert">Genres and tags failed: {p.error}</p>
     {/if}
-    {#if status.waiting}
-      <p class="text-sm text-c-muted" data-testid="cleanup-waiting-5">{status.waiting}</p>
-    {/if}
-    {#if p?.wait}
-      <p class="text-sm text-c-muted">{p.wait}</p>
-    {/if}
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="cleanup-stage-5-progress">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {/if}
-    {#each lines as line}
-      <p class="text-sm" data-testid="cleanup-stage-5-count-line">{line}</p>
+    {#each status.fieldPauses.filter((f) => byCheck(f.reason)) as pause (pause.field)}
+      <StepNote
+        kind="held"
+        text={en5PauseLine(pause)}
+        testid="cleanup-stage-5-pause-{pause.field}"
+      />
     {/each}
-    {#if typeof p?.costUsd === 'number'}
-      <p class="text-sm text-c-muted">AI cost: ${p.costUsd.toFixed(2)}</p>
-    {/if}
-    {#each status.fieldPauses as pause (pause.field)}
-      <p class="text-sm" data-testid="cleanup-stage-5-pause-{pause.field}">
-        {en5PauseLine(pause)}
-      </p>
-    {/each}
-    {#if gate.length}
-      <CleanupDetails id="cleanup-en5-gate" label="Check on the labeled books">
-        <table class="text-sm">
-          <thead
-            ><tr
-              ><th class="pr-4 text-left">Field</th><th class="pr-4">Right</th><th class="pr-4"
-                >Found</th
-              ><th>Books</th></tr
-            ></thead
-          >
-          <tbody>
-            {#each gate as r (r.field)}
-              <tr>
-                <td class="pr-4">{r.name}{r.paused ? ' · paused' : ''}</td>
-                <td class="pr-4 text-right">{r.right}</td>
-                <td class="pr-4 text-right">{r.found}</td>
-                <td class="text-right">{n(r.books)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-        <p class="text-xs text-c-muted">The held-out half of the labeled books.</p>
-        {#each p?.gate?.below ?? [] as line}
-          <p class="text-sm">{line}</p>
+
+    {#if status.waiting || p?.wait || bar || writeProgress || otherPauses.length}
+      <StepBlock title="Where it stands">
+        {#if status.waiting}
+          <p class="text-sm text-c-muted" data-testid="cleanup-waiting-5">{status.waiting}</p>
+        {/if}
+        {#if p?.wait}
+          <p class="text-sm text-c-muted">{p.wait}</p>
+        {/if}
+        {#each otherPauses as pause (pause.field)}
+          <p class="text-sm" data-testid="cleanup-stage-5-pause-{pause.field}">
+            {en5PauseLine(pause)}
+          </p>
         {/each}
-      </CleanupDetails>
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="cleanup-stage-5-progress">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}</span>
+              <span>{Math.floor(bar.fraction * 100)} %</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={bar.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
+          </div>
+        {/if}
+        {#if writeProgress}
+          <div class="flex flex-col gap-1" data-testid="cleanup-stage-5-write">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{writeProgress.label}</span>
+              <span
+                >{Math.floor(writeProgress.fraction * 100)} %{writeProgress.eta
+                  ? ` · ${writeProgress.eta}`
+                  : ''}</span
+              >
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={writeProgress.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(writeProgress.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {writeProgress.fraction * 100}%" />
+            </div>
+          </div>
+        {/if}
+      </StepBlock>
     {/if}
-    {#if writeProgress}
-      <div class="flex flex-col gap-1" data-testid="cleanup-stage-5-write">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{writeProgress.label}</span>
-          <span
-            >{Math.floor(writeProgress.fraction * 100)} %{writeProgress.eta
-              ? ` · ${writeProgress.eta}`
-              : ''}</span
-          >
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={writeProgress.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(writeProgress.fraction * 100)}
+
+    {#if stats.length}
+      <StepBlock title="All your books so far">
+        <StepStats items={stats} />
+      </StepBlock>
+    {/if}
+
+    {#if gate.length}
+      <StepBlock title="Its lists">
+        <StepList
+          name="Checked on the labeled books"
+          sub="The held-out half of the labeled books."
+          testid="cleanup-stage-5-gate-list"
         >
-          <div class="h-full bg-c-fill" style="width: {writeProgress.fraction * 100}%" />
-        </div>
-      </div>
-    {:else if written}
-      <p class="text-sm" data-testid="cleanup-stage-5-written">{written}</p>
+          <table class="text-sm">
+            <thead
+              ><tr
+                ><th class="pr-4 text-left">Field</th><th class="pr-4">Right</th><th class="pr-4"
+                  >Found</th
+                ><th>Books</th></tr
+              ></thead
+            >
+            <tbody>
+              {#each gate as r (r.field)}
+                <tr>
+                  <td class="pr-4">{r.name}{r.paused ? ' · paused' : ''}</td>
+                  <td class="pr-4 text-right">{r.right}</td>
+                  <td class="pr-4 text-right">{r.found}</td>
+                  <td class="text-right">{n(r.books)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          {#each below as line}
+            <p class="text-sm">{line}</p>
+          {/each}
+        </StepList>
+      </StepBlock>
+
+      <StepBlock title="Can it be trusted?">
+        <StepCheck
+          ok={below.length === 0}
+          text={below.length
+            ? `On the labeled books: ${below.join('; ')}`
+            : `On the labeled books: ${gate
+                .map((r) => `${r.name.toLowerCase()} ${r.right} right`)
+                .join(', ')}.`}
+        />
+      </StepBlock>
     {/if}
+  {/if}
+
+  <StepBlock title="Its switch">
+    <StepSwitch
+      label="Genres and tags"
+      value={stage.mode}
+      testid="cleanup-stage-5"
+      options={[
+        {
+          value: 'off',
+          label: 'Off',
+          what: 'Does nothing, and the daily run waits at this step.'
+        },
+        {
+          value: 'analyse',
+          label: 'Preview',
+          what: 'Among the books you already had: lists the genres and tags it would add or take off. Writes none of it.'
+        },
+        {
+          value: 'on',
+          label: 'On',
+          what: 'Among the books you already had: writes them too, a batch at a time. Each batch can be undone.',
+          disabled: !done,
+          why: 'Waits for the Preview to finish.'
+        }
+      ]}
+      on:pick={(e) => setMode(stage, asMode(e.detail))}
+    />
+    <p class="text-sm text-c-muted">
+      New books in the daily run get their changes either way: for them Preview and On are the same.
+    </p>
+  </StepBlock>
+
+  {#if stage.mode !== 'off' && status}
     {#if done}
-      <button class="c-btn c-btn-secondary c-btn-sm self-start" on:click={() => analyseAgain(5)}>
-        Decide again
-      </button>
+      <StepBlock title="Run it again">
+        <StepTool
+          title="Run again over every book"
+          what="Decides every book again. Only books with no stored answer are sent to the models. New books never need this: the daily run does it for them."
+        >
+          <button class="c-btn c-btn-secondary c-btn-sm" on:click={() => analyseAgain(5)}>
+            Decide again
+          </button>
+        </StepTool>
+      </StepBlock>
+    {/if}
+
+    {#if tech.length}
+      <details class="text-sm">
+        <summary class="cursor-pointer">Every number of this step ({n(tech.length)})</summary>
+        {#each tech as line (line.text)}
+          <p class="mt-1" data-testid={line.testid || undefined}>{line.text}</p>
+        {/each}
+      </details>
     {/if}
   {/if}
 </div>

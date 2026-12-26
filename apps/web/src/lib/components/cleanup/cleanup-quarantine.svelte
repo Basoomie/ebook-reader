@@ -13,21 +13,25 @@
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import { bytesText, n } from '$lib/cleanup/cleanup-text';
-  import { TRASH_MODE_LABELS, diskLine, type TrashMode } from '$lib/cleanup/trash-text';
+  import { diskLine, type TrashMode } from '$lib/cleanup/trash-text';
   import {
-    QUARANTINE_HINTS,
     dueLine,
-    holdsLine,
     keptLines,
     quarantineBar,
     type QuarantineStatus
   } from '$lib/cleanup/quarantine-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { quarantineOnCopy } from '$lib/confirm/confirm-copy';
+  import StepBlock from './step/step-block.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: TrashMode[] = ['off', 'analyse', 'on'];
+  const asMode = (v: string) => v as TrashMode;
   const POLL_MS = 5000;
 
   let status: QuarantineStatus | null = null;
@@ -38,6 +42,19 @@
 
   $: bar = quarantineBar(status);
   $: disk = diskLine(status?.disk);
+  $: holds = status
+    ? [
+        { n: n(status.folders), label: `batch folders kept (${bytesText(status.bytes)})` },
+        ...(status.deleted.folders
+          ? [
+              {
+                n: n(status.deleted.folders),
+                label: `folders deleted so far (${bytesText(status.deleted.freedBytes)} freed)`
+              }
+            ]
+          : [])
+      ]
+    : [];
 
   async function refresh() {
     clearTimeout(timer);
@@ -84,102 +101,136 @@
   }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="quarantine-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">Cleanup quarantine</h3>
-    {#if status}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Cleanup quarantine">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy}
-            on:click={() => setMode(mode)}
-            data-testid="quarantine-mode-{mode}">{TRASH_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
+<div class="flex flex-col gap-4" data-testid="quarantine-card">
+  <div>
+    <p class="font-bold">The cleanup’s safety folder</p>
+    <p class="text-sm text-c-muted">
+      Every batch that removes or changes books keeps the old files here, so the batch can be
+      undone.
+    </p>
   </div>
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">{QUARANTINE_HINTS[status.mode]}</p>
     {#if status.pause}
-      <div class="c-notice flex flex-wrap items-center gap-2 text-sm" role="alert">
-        <span>Paused: {status.pause.detail ?? status.pause.reason}</span>
+      <StepNote text={status.pause.detail ?? status.pause.reason}>
         <button
-          class="c-btn c-btn-secondary c-btn-sm"
+          class="c-btn c-btn-primary c-btn-sm"
           disabled={busy}
           on:click={() => act(() => api.quarantineResume())}
           data-testid="quarantine-resume">Resume</button
         >
-      </div>
+      </StepNote>
     {/if}
-    {#if status.waiting && !status.pause}
-      <p class="text-sm text-c-muted" data-testid="quarantine-waiting">{status.waiting}</p>
+
+    {#if (status.waiting && !status.pause) || status.listing || bar}
+      <StepBlock title="Where it stands">
+        {#if status.waiting && !status.pause}
+          <p class="text-sm text-c-muted" data-testid="quarantine-waiting">{status.waiting}</p>
+        {/if}
+        {#if status.listing}
+          <p class="text-sm" data-testid="quarantine-listing">
+            Listing the safety folder: {n(status.listing.folders)} folders so far
+          </p>
+        {/if}
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="quarantine-bar">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}{bar.eta ? ` · ${bar.eta}` : ''}</span>
+              <span>{Math.floor(bar.fraction * 100)} %</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label="Safety folder deleted"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
+          </div>
+        {/if}
+      </StepBlock>
     {/if}
-    {#if status.listing}
-      <p class="text-sm" data-testid="quarantine-listing">
-        Listing the quarantine: {n(status.listing.folders)} folders so far
-      </p>
-    {/if}
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="quarantine-bar">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}{bar.eta ? ` · ${bar.eta}` : ''}</span>
-          <span>{Math.floor(bar.fraction * 100)} %</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label="Cleanup quarantine deleted"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {/if}
+
     {#if status.mode !== 'off' && status.listedAt}
-      <p class="text-sm" data-testid="quarantine-holds">{holdsLine(status)}</p>
-      <p class="text-sm" data-testid="quarantine-due">To delete: {dueLine(status)}</p>
-      {#each keptLines(status) as line}
-        <p class="text-sm text-c-muted">{line}</p>
-      {/each}
-      {#if status.deleted.folders}
-        <p class="text-sm">
-          Deleted so far: {n(status.deleted.folders)} folders ({bytesText(
-            status.deleted.freedBytes
-          )} freed)
-        </p>
-      {/if}
-      <p class="text-sm text-c-muted">
-        Listed {new Date(status.listedAt).toLocaleString()} · a batch’s folder is deleted {status.keepDays}
-        days after the batch finished (Settings › Deleting on disk1)
-      </p>
-    {/if}
-    {#if status.failures.length}
-      <details>
-        <summary class="cursor-pointer text-sm"
-          >Could not be deleted ({n(status.failures.length)})</summary
-        >
-        {#each status.failures as x}
-          <p class="text-sm">{x.name}: {x.error ?? 'failed'}</p>
+      <StepBlock title="What it holds" testid="quarantine-holds">
+        <StepStats items={holds} />
+        <p class="text-sm" data-testid="quarantine-due">To delete: {dueLine(status)}</p>
+        {#each keptLines(status) as line}
+          <p class="text-sm text-c-muted">{line}</p>
         {/each}
+        <p class="text-sm text-c-muted">
+          Listed {new Date(status.listedAt).toLocaleString()} · a batch’s folder is deleted {status.keepDays}
+          days after the batch finished (Settings › Deleting on disk1)
+        </p>
+      </StepBlock>
+    {/if}
+
+    {#if status.failures.length}
+      <StepBlock title="Its lists">
+        <StepList
+          name="Could not be deleted"
+          count={status.failures.length}
+          testid="quarantine-failures"
+        >
+          {#each status.failures as x}
+            <p class="text-sm">{x.name}: {x.error ?? 'failed'}</p>
+          {/each}
+        </StepList>
+      </StepBlock>
+    {/if}
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="The safety folder"
+        value={status.mode}
+        {busy}
+        testid="quarantine-mode"
+        options={[
+          {
+            value: 'off',
+            label: 'Off',
+            what: 'Nothing is read or deleted. Every batch keeps its folder for good.'
+          },
+          {
+            value: 'analyse',
+            label: 'Preview',
+            what: 'Lists the folders and shows what would be deleted. Deletes nothing.'
+          },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Deletes folders of batches finished longer ago than the days set, a few GB at a time.'
+          }
+        ]}
+        on:pick={(e) => setMode(asMode(e.detail))}
+      />
+    </StepBlock>
+
+    {#if status.mode !== 'off' && !status.listing}
+      <StepBlock title="Run it again">
+        <StepTool
+          title="List it again"
+          what="Reads the safety folder now instead of waiting for the daily listing."
+        >
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            disabled={busy}
+            on:click={() => act(() => api.quarantineAgain())}
+            data-testid="quarantine-again">List it again</button
+          >
+        </StepTool>
+      </StepBlock>
+    {/if}
+
+    {#if disk && status.mode !== 'off'}
+      <details class="text-sm">
+        <summary class="cursor-pointer">Every number of the safety folder (1)</summary>
+        <p class="mt-1">{disk}</p>
       </details>
     {/if}
-    {#if disk && status.mode !== 'off'}<p class="text-sm text-c-muted">{disk}</p>{/if}
-    {#if status.mode !== 'off' && !status.listing}
-      <div>
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={busy}
-          on:click={() => act(() => api.quarantineAgain())}
-          data-testid="quarantine-again">List it again</button
-        >
-      </div>
-    {/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>

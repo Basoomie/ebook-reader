@@ -15,7 +15,6 @@
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
-    LANG_MOVE_HINTS,
     LANG_MOVE_PHASES,
     LANG_REVIEW_REASONS,
     langBookLine,
@@ -23,21 +22,28 @@
     langFactsLine,
     langMoveBar,
     langMoveLines,
-    langMoveTitle,
     langReviewLine,
+    langSpotLine,
     type LangMoveBook,
     type LangMoveStatus,
     type LangOtherBook
   } from '$lib/cleanup/lang-move-text';
-  import { MOVE_MODE_LABELS, type MoveMode } from '$lib/cleanup/move-text';
+  import type { MoveMode } from '$lib/cleanup/move-text';
   import { n } from '$lib/cleanup/cleanup-text';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { langMoveOnCopy } from '$lib/confirm/confirm-copy';
+  import StepBlock from './step/step-block.svelte';
+  import StepCheck from './step/step-check.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: MoveMode[] = ['off', 'analyse', 'on'];
+  const asMode = (v: string) => v as MoveMode;
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -58,6 +64,15 @@
   // Books that couldn't be read are among them (reason "unreadable").
   $: otherCount = status ? Object.values(status.counts.other).reduce((a, b) => a + (b ?? 0), 0) : 0;
   $: spotOpen = status !== null && status.phase !== 'write' && status.phase !== 'done';
+  // Why Preview and On are closed while not exactly one cleanup library is in English (the lines' first).
+  $: targetLine = status && status.targets.length !== 1 ? (lines[0] ?? '') : '';
+  // The check has its own block.
+  $: spotLine = status && status.spot.total > 0 ? langSpotLine(status) : '';
+  // What stopped it and what must be rebuilt are said at the top, not among the numbers.
+  $: notices = lines.filter(
+    (l) => l.startsWith('Stopped: ') || l.startsWith('The cleanup sidecar')
+  );
+  $: rest = lines.filter((l) => l !== targetLine && l !== spotLine && !notices.includes(l));
 
   async function refresh() {
     clearTimeout(timer);
@@ -159,156 +174,86 @@
     id ? `/library/book?id=${encodeURIComponent(id)}` : null;
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="lang-move-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">{langMoveTitle(status)}</h3>
-    {#if status}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Move books in English">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy ||
-              (mode !== 'off' && status.targets.length !== 1) ||
-              (mode === 'on' && status.mode !== 'on' && !status.spotPassed)}
-            title={mode === 'on' && !status.spotPassed
-              ? 'On waits for the spot check: every book marked, none wrong'
-              : undefined}
-            on:click={() => setMode(mode)}
-            data-testid="lang-move-mode-{mode}">{MOVE_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
-  </div>
+<div class="flex flex-col gap-4" data-testid="lang-move-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">{LANG_MOVE_HINTS[status.mode]}</p>
+    {#each notices as line}
+      <p class="c-notice text-sm" role="alert" data-testid="lang-move-line">{line}</p>
+    {/each}
     {#if status.pausedReason}
-      <div class="c-notice flex flex-wrap items-center gap-2 text-sm" role="alert">
-        <span>Paused: {status.pausedDetail ?? status.pausedReason}</span>
+      <StepNote text={status.pausedDetail ?? status.pausedReason}>
         {#if status.pausedReason === 'library_changed'}
+          <!-- Resuming would plan the same changed books again: the way on is a new read. -->
           <button
-            class="c-btn c-btn-secondary c-btn-sm"
+            class="c-btn c-btn-primary c-btn-sm"
             disabled={busy}
             on:click={startOver}
             data-testid="lang-move-again-paused">Read again</button
           >
         {:else}
           <button
-            class="c-btn c-btn-secondary c-btn-sm"
+            class="c-btn c-btn-primary c-btn-sm"
             disabled={busy}
             on:click={() => act(() => api.langMoveResume())}
             data-testid="lang-move-resume">Resume</button
           >
         {/if}
-      </div>
+      </StepNote>
     {/if}
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="lang-move-progress">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {:else if status.mode !== 'off'}
-      <p class="text-sm" data-testid="lang-move-phase">
-        {status.mode === 'analyse' && status.phase === 'spot'
-          ? 'Done: the books wait for the spot check and On'
-          : LANG_MOVE_PHASES[status.phase]}
-      </p>
-    {/if}
-    {#if status.waiting && status.mode !== 'off'}
-      <p class="text-sm text-c-muted" data-testid="lang-move-waiting">{status.waiting}</p>
-    {/if}
-    {#each lines as line}<p class="text-sm" data-testid="lang-move-line">{line}</p>{/each}
-    {#if status.mode !== 'off' && status.phase !== 'write' && status.phase !== 'read'}
-      <div>
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={busy}
-          on:click={startOver}
-          data-testid="lang-move-again">Read again</button
-        >
-      </div>
-    {/if}
-    {#if status.spot.total > 0}
-      <details
-        on:toggle={(e) => {
-          if (e.currentTarget.open && !spot) void loadSpot();
-        }}
-        data-testid="lang-move-spot"
-      >
-        <summary class="cursor-pointer text-sm"
-          >The spot check ({n(status.spot.total - status.spot.open)} of {n(status.spot.total)} marked)</summary
-        >
-        <p class="mt-1 text-sm text-c-muted">
-          Open each book and mark it: Right when its text is in English and it belongs in the
-          English library, Wrong when it is a Japanese book (or mostly Japanese).
-        </p>
-        {#if spot}
-          <ul class="mt-1 flex flex-col gap-2">
-            {#each spot as book (book.uuid)}
-              <li
-                class="c-tile flex flex-col gap-1 rounded p-2 text-sm"
-                data-testid="lang-move-spot-book"
-              >
-                {#if bookHref(book.readerBookId)}
-                  <a
-                    class="font-bold underline"
-                    href={bookHref(book.readerBookId)}
-                    target="_blank"
-                    rel="noopener">{langBookLine(book)}</a
-                  >
-                {:else}
-                  <span class="font-bold">{langBookLine(book)}</span>
-                {/if}
-                <span class="text-c-muted">{langFactsLine(book)}</span>
-                {#if book.sampleEn}<q class="break-words text-c-muted">{book.sampleEn}</q>{/if}
-                {#if book.sampleJa}<q class="break-words text-c-muted" lang="ja">{book.sampleJa}</q
-                  >{/if}
-                <div class="flex flex-wrap gap-2">
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={book.verdict === 'right'}
-                    disabled={busy || !spotOpen}
-                    on:click={() => verdict(book, 'right')}
-                    data-testid="lang-move-right">Right</button
-                  >
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={book.verdict === 'wrong'}
-                    disabled={busy || !spotOpen}
-                    on:click={() => verdict(book, 'wrong')}
-                    data-testid="lang-move-wrong">Wrong</button
-                  >
-                </div>
-              </li>
-            {/each}
-          </ul>
+
+    {#if status.mode !== 'off'}
+      <StepBlock title="Where it stands">
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="lang-move-progress">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}</span>
+              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={bar.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
+          </div>
+        {:else}
+          <p class="font-bold" data-testid="lang-move-phase">
+            {status.phase === 'spot'
+              ? status.mode === 'analyse'
+                ? 'Done: the books wait for your check and On'
+                : 'Your check of the books'
+              : LANG_MOVE_PHASES[status.phase]}
+          </p>
         {/if}
-      </details>
+        {#if status.waiting}
+          <p class="text-sm text-c-muted" data-testid="lang-move-waiting">{status.waiting}</p>
+        {/if}
+      </StepBlock>
     {/if}
+
+    <StepBlock title="All your books so far">
+      <StepStats
+        items={[
+          { n: n(status.moved), label: 'moved' },
+          { n: n(otherCount), label: 'listed only' }
+        ]}
+      />
+    </StepBlock>
+
     {#if reviewCount > 0}
-      <details
-        on:toggle={(e) => {
-          if (e.currentTarget.open && !review) void loadReview();
-        }}
-        data-testid="lang-move-review"
-      >
-        <summary class="cursor-pointer text-sm">For you to look at ({n(reviewCount)})</summary>
-        <div class="mt-1 flex flex-col gap-2">
+      <StepBlock title="Waiting on you">
+        <StepList
+          name="Books that may be English"
+          count={reviewCount}
+          need="Until you decide, they stay in this library."
+          sub="The cleanup is not sure these are in English, or something keeps them from moving."
+          testid="lang-move-review"
+          on:open={() => void loadReview()}
+        >
           <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
             <button
               class="c-chip c-chip-sm"
@@ -393,23 +338,77 @@
                 >
               </div>
             {/if}
+          {:else}
+            <p class="text-sm text-c-muted">Loading…</p>
           {/if}
-        </div>
-      </details>
+        </StepList>
+      </StepBlock>
     {/if}
-    {#if otherCount > 0}
-      <details
-        on:toggle={(e) => {
-          if (e.currentTarget.open && !other) void loadOther();
-        }}
-        data-testid="lang-move-other"
+
+    <StepBlock title="Its lists">
+      {#if status.spot.total > 0}
+        <StepList
+          name="Your check of {n(status.spot.total)} {status.spot.total === 1 ? 'book' : 'books'}"
+          count={status.spot.total}
+          sub="Open each book and mark it: Right when its text is in English and it belongs in the English library, Wrong when it is a Japanese book (or mostly Japanese)."
+          testid="lang-move-spot"
+          on:open={() => void loadSpot()}
+        >
+          {#if spot}
+            <ul class="flex flex-col gap-2">
+              {#each spot as book (book.uuid)}
+                <li
+                  class="c-tile flex flex-col gap-1 rounded p-2 text-sm"
+                  data-testid="lang-move-spot-book"
+                >
+                  {#if bookHref(book.readerBookId)}
+                    <a
+                      class="font-bold underline"
+                      href={bookHref(book.readerBookId)}
+                      target="_blank"
+                      rel="noopener">{langBookLine(book)}</a
+                    >
+                  {:else}
+                    <span class="font-bold">{langBookLine(book)}</span>
+                  {/if}
+                  <span class="text-c-muted">{langFactsLine(book)}</span>
+                  {#if book.sampleEn}<q class="break-words text-c-muted">{book.sampleEn}</q>{/if}
+                  {#if book.sampleJa}<q class="break-words text-c-muted" lang="ja"
+                      >{book.sampleJa}</q
+                    >{/if}
+                  <div class="flex flex-wrap gap-2">
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={book.verdict === 'right'}
+                      disabled={busy || !spotOpen}
+                      on:click={() => verdict(book, 'right')}
+                      data-testid="lang-move-right">Right</button
+                    >
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={book.verdict === 'wrong'}
+                      disabled={busy || !spotOpen}
+                      on:click={() => verdict(book, 'wrong')}
+                      data-testid="lang-move-wrong">Wrong</button
+                    >
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="text-sm text-c-muted">Loading…</p>
+          {/if}
+        </StepList>
+      {/if}
+      <StepList
+        name="Listed only"
+        count={otherCount}
+        sub="Books in another language than English or Japanese, or that couldn’t be read: never moved."
+        testid="lang-move-other"
+        on:open={() => void loadOther()}
       >
-        <summary class="cursor-pointer text-sm">Listed only ({n(otherCount)})</summary>
-        <p class="mt-1 text-sm text-c-muted">
-          Books in another language than English or Japanese, or that couldn’t be read: never moved.
-        </p>
         {#if other}
-          <ul class="mt-1 flex flex-col gap-2">
+          <ul class="flex flex-col gap-2">
             {#each other.books as book (book.libraryId + book.uuid)}
               <li
                 class="c-tile flex flex-col gap-1 rounded p-2 text-sm"
@@ -453,8 +452,78 @@
               >
             </div>
           {/if}
+        {:else}
+          <p class="text-sm text-c-muted">Loading…</p>
         {/if}
+      </StepList>
+    </StepBlock>
+
+    {#if status.spot.total > 0}
+      <StepBlock title="Can it be trusted?">
+        <StepCheck
+          ok={status.spotPassed}
+          text={status.spot.wrong > 0
+            ? `Your check: ${n(status.spot.wrong)} of ${n(status.spot.total)} marked wrong. On stays closed until none is wrong.`
+            : status.spot.open > 0
+              ? `Your check: ${n(status.spot.total - status.spot.open)} of ${n(status.spot.total)} marked so far. On opens when every one is marked and none is wrong.`
+              : `Your check: ${n(status.spot.right)} of ${n(status.spot.total)} marked right.`}
+        />
+      </StepBlock>
+    {/if}
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="Move books in English"
+        value={status.mode}
+        {busy}
+        testid="lang-move-mode"
+        options={[
+          { value: 'off', label: 'Off', what: 'Nothing runs.' },
+          {
+            value: 'analyse',
+            label: 'Preview',
+            what: 'Reads every book, lists the ones in English and draws some for you to check. Moves nothing.',
+            disabled: status.targets.length !== 1,
+            why: targetLine
+          },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Moves the books a batch at a time: each is added there, checked, then removed here. Each batch can be undone.',
+            disabled: status.targets.length !== 1 || !status.spotPassed,
+            why:
+              status.targets.length !== 1
+                ? targetLine
+                : 'On opens when your check is done: every book marked, none wrong.'
+          }
+        ]}
+        on:pick={(e) => setMode(asMode(e.detail))}
+      />
+    </StepBlock>
+
+    {#if status.mode !== 'off' && status.phase !== 'write' && status.phase !== 'read'}
+      <StepBlock title="Run it again">
+        <StepTool
+          title="Read again"
+          what="Reads the text of every book again. Asks first: it clears the check marks you made."
+        >
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            disabled={busy}
+            on:click={startOver}
+            data-testid="lang-move-again">Read again</button
+          >
+        </StepTool>
+      </StepBlock>
+    {/if}
+
+    {#if rest.length}
+      <details class="text-sm">
+        <summary class="cursor-pointer">Every number of this step ({n(rest.length)})</summary>
+        {#each rest as line}<p class="mt-1" data-testid="lang-move-line">{line}</p>{/each}
       </details>
     {/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>

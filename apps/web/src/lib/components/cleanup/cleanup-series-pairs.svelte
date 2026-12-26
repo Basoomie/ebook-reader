@@ -14,10 +14,7 @@
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
-    SERIES_PAIRS_HINTS,
-    SERIES_PAIRS_MODE_LABELS,
     SERIES_PAIRS_PHASES,
-    SERIES_PAIRS_VIEWS,
     seriesPairsBar,
     seriesPairsLines,
     type SeriesPair,
@@ -29,11 +26,21 @@
   import { n } from '$lib/cleanup/cleanup-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { seriesPairsOnCopy } from '$lib/confirm/confirm-copy';
+  import { STEP } from '$lib/cleanup/run-steps';
   import SeriesPairRow from './cleanup-series-pair-row.svelte';
+  import StepBlock from './step/step-block.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: SeriesPairsMode[] = ['off', 'analyse', 'on'];
+  const asMode = (v: string) => v as SeriesPairsMode;
+  /** The step this one waits for, by the name its panel has. */
+  const STORES = STEP.s4.n;
+  const WAITS = `Opens when “${STORES}” has finished.`;
+  /** The helper's two lines that name that step by its number: said here by its name instead. */
+  const BY_NUMBER = 'Stage 4’s ';
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -44,10 +51,63 @@
   let destroyed = false;
   let view: SeriesPairsView = 'review';
   let list: { total: number; pairs: SeriesPair[]; offset: number } | null = null;
-  let open = false;
+  /** The list whose panel is open: its row stays while it is, whatever its count becomes. */
+  let opened: SeriesPairsView | null = null;
 
   $: bar = seriesPairsBar(status);
-  $: lines = seriesPairsLines(status);
+  $: lines = seriesPairsLines(status).filter((l) => !l.startsWith(BY_NUMBER));
+  $: stopped = lines.filter((l) => l.startsWith('Stopped: '));
+  $: numbers = lines.filter((l) => !l.startsWith('Stopped: '));
+  $: followed = status ? status.progress.write.closed + status.progress.write.repointed : 0;
+  $: counts = status?.progress.counts ?? { merge: 0, separate: 0, review: 0 };
+  $: hasPairs = (status?.progress.pairs ?? 0) > 0;
+  $: groups = (
+    hasPairs
+      ? [
+          {
+            title: 'Waiting on you',
+            rows:
+              counts.review > 0 || opened === 'review'
+                ? [
+                    {
+                      view: 'review' as SeriesPairsView,
+                      name: 'Series under two names',
+                      count: counts.review as number | null,
+                      need: 'Until you decide, they stay two series.',
+                      sub: 'One series may be stored under two names. The stores do not settle it.'
+                    }
+                  ]
+                : []
+          },
+          {
+            title: 'Its lists',
+            rows: [
+              {
+                view: 'merge' as SeriesPairsView,
+                name: 'Merged',
+                count: counts.merge as number | null,
+                need: '',
+                sub: ''
+              },
+              {
+                view: 'separate' as SeriesPairsView,
+                name: 'Kept separate',
+                count: counts.separate as number | null,
+                need: '',
+                sub: ''
+              },
+              {
+                view: 'decided' as SeriesPairsView,
+                name: 'Your choices',
+                count: null as number | null,
+                need: '',
+                sub: 'The pairs you decided yourself.'
+              }
+            ]
+          }
+        ]
+      : []
+  ).filter((g) => g.rows.length > 0);
 
   async function refresh() {
     clearTimeout(timer);
@@ -102,14 +162,16 @@
     }
   }
 
-  function toggled(e: Event) {
-    open = (e.currentTarget as HTMLDetailsElement).open;
-    if (open && !list) void load();
-  }
-
   function pickView(v: SeriesPairsView) {
     view = v;
     void load(0);
+  }
+
+  /** A list's panel opens: its own rows, never the list shown before. */
+  function openView(v: SeriesPairsView) {
+    opened = v;
+    list = null;
+    pickView(v);
   }
 
   async function decide(e: CustomEvent<{ pair: SeriesPair; choice: SeriesPairChoice }>) {
@@ -127,102 +189,152 @@
   }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="series-pairs-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">Series under two names</h3>
-    {#if status}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Series under two names">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy || !status.stage4Done}
-            title={!status.stage4Done ? 'Waits until stage 4 has finished' : undefined}
-            on:click={() => setMode(mode)}
-            data-testid="series-pairs-mode-{mode}">{SERIES_PAIRS_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
-  </div>
+<div class="flex flex-col gap-4" data-testid="series-pairs-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">{SERIES_PAIRS_HINTS[status.mode]}</p>
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="series-pairs-progress">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {:else if status.mode !== 'off'}
-      <p class="text-sm" data-testid="series-pairs-phase">
-        {status.mode === 'analyse' && status.progress.phase === 'write'
-          ? 'Done: the merges wait for On'
-          : SERIES_PAIRS_PHASES[status.progress.phase]}
-      </p>
-    {/if}
-    {#if status.progress.write.waiting && status.progress.phase === 'write' && status.mode === 'on'}
-      <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
-    {/if}
-    {#each lines as line}<p class="text-sm" data-testid="series-pairs-line">{line}</p>{/each}
-    {#if status.progress.pairs > 0}
-      <details on:toggle={toggled} data-testid="series-pairs-list">
-        <summary class="cursor-pointer text-sm"
-          >The pairs{list ? ` (${n(list.total)})` : ''}</summary
-        >
-        <div class="mt-1 flex flex-col gap-2">
-          <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
-            {#each SERIES_PAIRS_VIEWS as v (v.view)}
-              <button
-                class="c-chip c-chip-sm"
-                aria-pressed={view === v.view}
-                data-testid="series-pairs-view-{v.view}"
-                on:click={() => pickView(v.view)}>{v.label}</button
-              >
-            {/each}
+    {#each stopped as line}
+      <p class="c-notice text-sm" role="alert" data-testid="series-pairs-line">{line}</p>
+    {/each}
+
+    {#if bar || status.mode !== 'off'}
+      <StepBlock title="Where it stands">
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="series-pairs-progress">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}</span>
+              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={bar.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
           </div>
-          {#if list}
-            <ul class="flex flex-col gap-2">
-              {#each list.pairs as pair (pair.id)}
-                <SeriesPairRow {pair} {busy} on:decide={decide} />
-              {:else}
-                <li class="text-sm text-c-muted">Nothing here.</li>
-              {/each}
-            </ul>
-            {#if list.total > PAGE}
-              <div class="flex items-center gap-2 text-sm">
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  disabled={list.offset === 0}
-                  on:click={() => load(Math.max(0, (list?.offset ?? 0) - PAGE))}>Previous</button
-                >
-                <span
-                  >{n(list.offset + 1)}-{n(Math.min(list.total, list.offset + PAGE))} of {n(
-                    list.total
-                  )}</span
-                >
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  disabled={list.offset + PAGE >= list.total}
-                  on:click={() => load((list?.offset ?? 0) + PAGE)}>Next</button
-                >
-              </div>
+        {:else}
+          <p class="font-bold" data-testid="series-pairs-phase">
+            {status.mode === 'analyse' && status.progress.phase === 'write'
+              ? 'Done: the merges wait for On'
+              : SERIES_PAIRS_PHASES[status.progress.phase]}
+          </p>
+        {/if}
+        {#if status.progress.write.waiting && status.progress.phase === 'write' && status.mode === 'on'}
+          <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
+        {/if}
+      </StepBlock>
+    {/if}
+
+    {#if hasPairs}
+      <StepBlock title="All your books so far">
+        <StepStats
+          items={[
+            { n: n(counts.merge), label: 'pairs to merge' },
+            { n: n(counts.separate), label: 'kept separate' },
+            { n: n(counts.review), label: 'for you to decide' }
+          ]}
+        />
+      </StepBlock>
+    {/if}
+
+    {#each groups as group (group.title)}
+      <StepBlock title={group.title}>
+        {#each group.rows as row (row.view)}
+          <StepList
+            name={row.name}
+            count={row.count}
+            need={row.need}
+            sub={row.sub}
+            testid="series-pairs-view-{row.view}"
+            on:open={() => openView(row.view)}
+            on:close={() => (opened = null)}
+          >
+            {#if list && view === row.view}
+              <ul class="flex flex-col gap-2" data-testid="series-pairs-list">
+                {#each list.pairs as pair (pair.id)}
+                  <SeriesPairRow {pair} {busy} on:decide={decide} />
+                {:else}
+                  <li class="text-sm text-c-muted">Nothing here.</li>
+                {/each}
+              </ul>
+              {#if list.total > PAGE}
+                <div class="flex items-center gap-2 text-sm">
+                  <button
+                    class="c-btn c-btn-ghost c-btn-sm"
+                    disabled={list.offset === 0}
+                    on:click={() => load(Math.max(0, (list?.offset ?? 0) - PAGE))}>Previous</button
+                  >
+                  <span
+                    >{n(list.offset + 1)}-{n(Math.min(list.total, list.offset + PAGE))} of {n(
+                      list.total
+                    )}</span
+                  >
+                  <button
+                    class="c-btn c-btn-ghost c-btn-sm"
+                    disabled={list.offset + PAGE >= list.total}
+                    on:click={() => load((list?.offset ?? 0) + PAGE)}>Next</button
+                  >
+                </div>
+              {/if}
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
             {/if}
-          {/if}
-        </div>
+          </StepList>
+        {/each}
+      </StepBlock>
+    {/each}
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="Series under two names"
+        value={status.mode}
+        {busy}
+        testid="series-pairs-mode"
+        options={[
+          {
+            value: 'off',
+            label: 'Off',
+            what: 'Nothing runs.',
+            disabled: !status.stage4Done,
+            why: WAITS
+          },
+          {
+            value: 'analyse',
+            label: 'Preview',
+            what: 'Finds the pairs and lists the merges. Changes nothing in Calibre.',
+            disabled: !status.stage4Done,
+            why: WAITS
+          },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Writes the merges. Each batch can be undone.',
+            disabled: !status.stage4Done,
+            why: WAITS
+          }
+        ]}
+        on:pick={(e) => setMode(asMode(e.detail))}
+      />
+    </StepBlock>
+
+    {#if numbers.length + (followed > 0 ? 1 : 0) > 0}
+      <details class="text-sm">
+        <summary class="cursor-pointer"
+          >Every number of this step ({n(numbers.length + (followed > 0 ? 1 : 0))})</summary
+        >
+        {#each numbers as line}<p class="mt-1" data-testid="series-pairs-line">{line}</p>{/each}
+        {#if followed > 0}
+          <p class="mt-1" data-testid="series-pairs-line">
+            Open series changes of those books from “{STORES}”: {n(status.progress.write.closed)} done
+            by the merge, {n(status.progress.write.repointed)} now name the kept series.
+          </p>
+        {/if}
       </details>
     {/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>

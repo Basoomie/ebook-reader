@@ -6,15 +6,14 @@
    */
 
   /**
-   * Replaced books on /cleanup: the library books a new arrival replaced, and the values each new
-   * copy takes over from the book it replaced. Off / Preview / On (On asks first), the write's
-   * bar with the time left, the counts per field, and the list (paged).
+   * Replaced books on /cleanup, as the body of its step panel: the library books a new arrival
+   * replaced, and the values each new copy takes over from the book it replaced. The write's bar
+   * with the time left, the totals, the list (paged), Off / Preview / On (On asks first) and the
+   * counts per field.
    */
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
-    INHERIT_HINTS,
-    INHERIT_MODE_LABELS,
     inheritBar,
     inheritItemLine,
     inheritLines,
@@ -25,10 +24,14 @@
   import { n } from '$lib/cleanup/cleanup-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { inheritOnCopy } from '$lib/confirm/confirm-copy';
+  import StepBlock from './step/step-block.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: InheritMode[] = ['off', 'analyse', 'on'];
+  const asMode = (v: string) => v as InheritMode;
   const POLL_MS = 5000;
   const PAGE = 50;
 
@@ -41,6 +44,15 @@
 
   $: bar = inheritBar(status);
   $: lines = inheritLines(status);
+  $: toWrite = status ? (status.counts.proposed ?? 0) + (status.counts.queued ?? 0) : 0;
+  $: stats = status
+    ? [
+        { n: n(status.counts.applied ?? 0), label: 'values written' },
+        ...(toWrite > 0 ? [{ n: n(toWrite), label: 'values listed, not written' }] : []),
+        { n: n(status.books.proposed ?? 0), label: 'books with values to take over' },
+        { n: n(status.books.nothing ?? 0), label: 'had nothing missing' }
+      ]
+    : [];
 
   async function refresh() {
     clearTimeout(timer);
@@ -87,62 +99,49 @@
   }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="inherit-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">Replaced books</h3>
-    {#if status}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Replaced books">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy}
-            on:click={() => setMode(mode)}
-            data-testid="inherit-mode-{mode}">{INHERIT_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
-  </div>
+<div class="flex flex-col gap-4" data-testid="inherit-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">
-      A new arrival kept over a library book of the same text gets the values the old book had and
-      the new copy lacks: its series, store ids, publisher, languages, illustrators, tags, published
-      date and rating. A value the new copy has is never replaced.
-    </p>
-    <p class="text-sm text-c-muted">{INHERIT_HINTS[status.mode]}</p>
-    {#if status.waiting && status.mode === 'on'}
-      <p class="text-sm" data-testid="inherit-waiting">Waiting: {status.waiting}</p>
+    {#if bar || (status.waiting && status.mode === 'on')}
+      <StepBlock title="Where it stands">
+        {#if status.waiting && status.mode === 'on'}
+          <p class="text-sm" data-testid="inherit-waiting">Waiting: {status.waiting}</p>
+        {/if}
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="inherit-progress">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}</span>
+              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={bar.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
+          </div>
+        {/if}
+      </StepBlock>
     {/if}
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="inherit-progress">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {/if}
-    <ul class="text-sm" data-testid="inherit-lines">
-      {#each lines as line (line)}<li>{line}</li>{/each}
-    </ul>
-    {#if status.total > 0}
-      <details data-testid="inherit-list">
-        <summary class="cursor-pointer text-sm">The values ({n(status.total)})</summary>
-        <ul class="mt-2 flex flex-col gap-1 text-sm">
+
+    <StepBlock title="All your books so far">
+      <StepStats items={stats} />
+    </StepBlock>
+
+    <StepBlock title="Its lists">
+      <StepList
+        name="The values"
+        count={status.total}
+        sub="One value per row: what the new copy has, what it gets from the book it replaced, and whether it is written."
+        testid="inherit-list"
+      >
+        <ul class="flex flex-col gap-2 text-sm">
           {#each status.items as item (item.id)}
-            <li class="flex flex-col">
+            <li class="c-tile flex flex-col gap-0.5 rounded p-2">
               <span class="font-bold"
                 >{item.title} <span class="text-c-muted">({item.calibreId})</span></span
               >
@@ -151,7 +150,7 @@
           {/each}
         </ul>
         {#if status.total > PAGE}
-          <div class="mt-2 flex items-center gap-2 text-sm">
+          <div class="flex items-center gap-2 text-sm">
             <button
               class="c-btn c-btn-ghost c-btn-sm"
               disabled={offset === 0}
@@ -167,7 +166,41 @@
             >
           </div>
         {/if}
+      </StepList>
+    </StepBlock>
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="Replaced books keep their details"
+        value={status.mode}
+        {busy}
+        testid="inherit-mode"
+        options={[
+          { value: 'off', label: 'Off', what: 'Replaced books are not looked at.' },
+          {
+            value: 'analyse',
+            label: 'Preview',
+            what: 'Lists the values each new copy lacks. Writes nothing.'
+          },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Writes the listed values to the new copies. Each batch can be undone.'
+          }
+        ]}
+        on:pick={(e) => setMode(asMode(e.detail))}
+      />
+    </StepBlock>
+
+    {#if lines.length}
+      <details class="text-sm">
+        <summary class="cursor-pointer">Every number of this step ({n(lines.length)})</summary>
+        <ul data-testid="inherit-lines">
+          {#each lines as line (line)}<li class="mt-1">{line}</li>{/each}
+        </ul>
       </details>
     {/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>

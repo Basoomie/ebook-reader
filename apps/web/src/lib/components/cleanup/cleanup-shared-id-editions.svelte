@@ -26,6 +26,7 @@
   import { n } from '$lib/cleanup/cleanup-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { sharedIdsChoicesCopy } from '$lib/confirm/confirm-copy';
+  import StepList from './step/step-list.svelte';
 
   export let api: CleanupApi;
   export let status: SidStatus;
@@ -53,8 +54,8 @@
     }
   }
 
-  function toggled(e: Event) {
-    if ((e.currentTarget as HTMLDetailsElement).open && !list) void load(0);
+  function opened() {
+    if (!list) void load(0);
   }
 
   const booksOf = (s: SidChoiceSet) => s.books.map((b) => b.uuid);
@@ -117,139 +118,136 @@
   }
 </script>
 
-{#if count.sets > 0}
-  <details on:toggle={toggled} data-testid="sid-editions">
-    <summary class="cursor-pointer text-sm"
-      >Two editions of one work: choose each id's book ({n(count.sets)}
-      {count.sets === 1 ? 'set' : 'sets'}{count.chosen
-        ? `, ${n(count.chosen)} chosen`
-        : ''})</summary
-    >
-    <p class="mt-1 text-sm text-c-muted">
-      These books are editions that split a work differently, or a collection and a work in it. They
-      may share a series number but never a store id. Open each id's page and choose the book it is.
-      Nothing is written until you press Write my choices.
-    </p>
-    {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
-    {#if list}
-      <div class="mt-1 flex flex-col">
-        {#each list.items as s (booksOf(s).join(','))}
-          <div class="c-row flex flex-col gap-2 border-b border-c-line py-2" data-testid="sid-set">
-            <ul class="flex flex-col gap-0.5 text-sm">
-              {#each s.books as b, i (b.uuid)}
-                <li>
-                  <b>{bookLetter(i)}</b> · {b.title ?? '(not in the library now)'}
-                  {#if sidSeriesText(b)}<span class="text-c-muted"> · {sidSeriesText(b)}</span>{/if}
-                  {#if b.chars !== null}<span class="text-c-muted">
-                      · {n(b.chars)} characters</span
-                    >{/if}
-                  {#if b.calibreId !== null}<span class="text-c-muted">
-                      · Calibre {b.calibreId}</span
-                    >{/if}
-                </li>
-              {/each}
-            </ul>
-            {#each s.ids as id (id.key + id.value)}
-              <div class="flex flex-col gap-1 text-sm" data-testid="sid-choice">
-                <div>
-                  <b>{keyLabel(id.key)}</b>
-                  {#if idPageUrl(id.key, id.value)}<a
-                      class="underline"
-                      href={idPageUrl(id.key, id.value)}
-                      target="_blank"
-                      rel="noreferrer noopener">{id.value}</a
-                    >{:else}{id.value}{/if}
-                  <span class="text-c-muted"> · {choiceIdOrigin(id, s.books)}</span>
-                  {#if choiceStatusText(id.status)}<span class="text-c-muted">
-                      · {choiceStatusText(id.status)}</span
-                    >{/if}
-                </div>
-                {#if id.record?.length}<div class="text-c-muted">
-                    Its page: {id.record.join(' / ')}
-                  </div>{/if}
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="text-c-muted">It is:</span>
-                  {#each s.books as b, i (b.uuid)}
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={!!id.owners?.includes(b.uuid)}
-                      disabled={busy || writing}
-                      on:click={() => toggleBook(s, id, b.uuid)}
-                      data-testid="sid-choice-book">{bookLetter(i)}</button
-                    >
-                  {/each}
+<StepList
+  name="Two editions sharing an id"
+  count={count.sets}
+  need="Until you choose, both books keep the id."
+  sub="These books are editions that split a work differently, or a collection and a work in it. They may share a series number but never a store id. Open each id’s page and choose the book it is. Nothing is written until you press Write my choices."
+  testid="sid-editions"
+  on:open={opened}
+>
+  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
+  {#if list}
+    <div class="flex flex-col">
+      {#each list.items as s (booksOf(s).join(','))}
+        <div class="c-row flex flex-col gap-2 border-b border-c-line py-2" data-testid="sid-set">
+          <ul class="flex flex-col gap-0.5 text-sm">
+            {#each s.books as b, i (b.uuid)}
+              <li>
+                <b>{bookLetter(i)}</b> · {b.title ?? '(not in the library now)'}
+                {#if sidSeriesText(b)}<span class="text-c-muted"> · {sidSeriesText(b)}</span>{/if}
+                {#if b.chars !== null}<span class="text-c-muted">
+                    · {n(b.chars)} characters</span
+                  >{/if}
+                {#if b.calibreId !== null}<span class="text-c-muted">
+                    · Calibre {b.calibreId}</span
+                  >{/if}
+              </li>
+            {/each}
+          </ul>
+          {#each s.ids as id (id.key + id.value)}
+            <div class="flex flex-col gap-1 text-sm" data-testid="sid-choice">
+              <div>
+                <b>{keyLabel(id.key)}</b>
+                {#if idPageUrl(id.key, id.value)}<a
+                    class="underline"
+                    href={idPageUrl(id.key, id.value)}
+                    target="_blank"
+                    rel="noreferrer noopener">{id.value}</a
+                  >{:else}{id.value}{/if}
+                <span class="text-c-muted"> · {choiceIdOrigin(id, s.books)}</span>
+                {#if choiceStatusText(id.status)}<span class="text-c-muted">
+                    · {choiceStatusText(id.status)}</span
+                  >{/if}
+              </div>
+              {#if id.record?.length}<div class="text-c-muted">
+                  Its page: {id.record.join(' / ')}
+                </div>{/if}
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-c-muted">It is:</span>
+                {#each s.books as b, i (b.uuid)}
                   <button
                     class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={!!id.owners && id.owners.length === 0}
+                    aria-pressed={!!id.owners?.includes(b.uuid)}
                     disabled={busy || writing}
-                    on:click={() => choose(s, id, id.owners?.length === 0 ? null : [])}
-                    data-testid="sid-choice-none">None of them</button
+                    on:click={() => toggleBook(s, id, b.uuid)}
+                    data-testid="sid-choice-book">{bookLetter(i)}</button
                   >
-                </div>
+                {/each}
+                <button
+                  class="c-btn c-btn-secondary c-btn-sm"
+                  aria-pressed={!!id.owners && id.owners.length === 0}
+                  disabled={busy || writing}
+                  on:click={() => choose(s, id, id.owners?.length === 0 ? null : [])}
+                  data-testid="sid-choice-none">None of them</button
+                >
               </div>
-            {/each}
-            <div class="flex flex-wrap items-center gap-2 text-sm">
-              <input
-                class="c-input min-w-0 flex-1"
-                type="text"
-                placeholder="Add an id: paste a link to the right edition's page"
-                aria-label="A link to the right edition's page"
-                value={paste[s.books[0].uuid]?.link ?? ''}
-                on:input={(e) => setPaste(s.books[0].uuid, 'link', e.currentTarget.value)}
-                data-testid="sid-add-link"
-              />
-              <select
-                class="c-input"
-                aria-label="The book it is"
-                value={paste[s.books[0].uuid]?.owner ?? ''}
-                on:change={(e) => setPaste(s.books[0].uuid, 'owner', e.currentTarget.value)}
-                data-testid="sid-add-owner"
-              >
-                <option value="">Its book…</option>
-                {#each s.books as b, i (b.uuid)}<option value={b.uuid}>{bookLetter(i)}</option
-                  >{/each}
-              </select>
-              <button
-                class="c-btn c-btn-secondary c-btn-sm"
-                disabled={busy ||
-                  writing ||
-                  !paste[s.books[0].uuid]?.link.trim() ||
-                  !paste[s.books[0].uuid]?.owner}
-                on:click={() => add(s)}
-                data-testid="sid-add">Add</button
-              >
             </div>
-          </div>
-        {/each}
-        {#if list.total > PAGE}
-          <div class="flex items-center gap-2 text-sm">
+          {/each}
+          <div class="flex flex-wrap items-center gap-2 text-sm">
+            <input
+              class="c-input min-w-0 flex-1"
+              type="text"
+              placeholder="Add an id: paste a link to the right edition's page"
+              aria-label="A link to the right edition's page"
+              value={paste[s.books[0].uuid]?.link ?? ''}
+              on:input={(e) => setPaste(s.books[0].uuid, 'link', e.currentTarget.value)}
+              data-testid="sid-add-link"
+            />
+            <select
+              class="c-input"
+              aria-label="The book it is"
+              value={paste[s.books[0].uuid]?.owner ?? ''}
+              on:change={(e) => setPaste(s.books[0].uuid, 'owner', e.currentTarget.value)}
+              data-testid="sid-add-owner"
+            >
+              <option value="">Its book…</option>
+              {#each s.books as b, i (b.uuid)}<option value={b.uuid}>{bookLetter(i)}</option>{/each}
+            </select>
             <button
-              class="c-btn c-btn-ghost c-btn-sm"
-              disabled={list.offset === 0}
-              on:click={() => load(Math.max(0, (list?.offset ?? 0) - PAGE))}>Previous</button
-            >
-            <span
-              >{n(list.offset + 1)}-{n(Math.min(list.total, list.offset + PAGE))} of {n(
-                list.total
-              )}</span
-            >
-            <button
-              class="c-btn c-btn-ghost c-btn-sm"
-              disabled={list.offset + PAGE >= list.total}
-              on:click={() => load((list?.offset ?? 0) + PAGE)}>Next</button
+              class="c-btn c-btn-secondary c-btn-sm"
+              disabled={busy ||
+                writing ||
+                !paste[s.books[0].uuid]?.link.trim() ||
+                !paste[s.books[0].uuid]?.owner}
+              on:click={() => add(s)}
+              data-testid="sid-add">Add</button
             >
           </div>
-        {/if}
+        </div>
+      {/each}
+    </div>
+    {#if list.total > PAGE}
+      <div class="flex items-center gap-2 text-sm">
+        <button
+          class="c-btn c-btn-ghost c-btn-sm"
+          disabled={list.offset === 0}
+          on:click={() => load(Math.max(0, (list?.offset ?? 0) - PAGE))}>Previous</button
+        >
+        <span
+          >{n(list.offset + 1)}-{n(Math.min(list.total, list.offset + PAGE))} of {n(
+            list.total
+          )}</span
+        >
+        <button
+          class="c-btn c-btn-ghost c-btn-sm"
+          disabled={list.offset + PAGE >= list.total}
+          on:click={() => load((list?.offset ?? 0) + PAGE)}>Next</button
+        >
       </div>
     {/if}
-    <div class="mt-2 flex flex-wrap items-center gap-2">
-      <button
-        class="c-btn c-btn-primary c-btn-sm"
-        disabled={busy || writing || count.chosen === 0}
-        on:click={write}
-        data-testid="sid-write-choices">Write my choices</button
-      >
-      {#if writeLine}<span class="text-sm" data-testid="sid-choices-line">{writeLine}</span>{/if}
-    </div>
-  </details>
-{/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
+  {/if}
+  <div class="flex flex-wrap items-center gap-2">
+    <button
+      class="c-btn c-btn-primary c-btn-sm"
+      disabled={busy || writing || count.chosen === 0}
+      on:click={write}
+      data-testid="sid-write-choices">Write my choices</button
+    >
+    {#if count.chosen}<span class="text-sm">{n(count.chosen)} chosen</span>{/if}
+  </div>
+  {#if writeLine}<p class="text-sm" data-testid="sid-choices-line">{writeLine}</p>{/if}
+</StepList>
+{#if writeLine}<p class="text-sm text-c-muted">{writeLine}</p>{/if}

@@ -15,8 +15,6 @@
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
     KEY_LABELS,
-    WV_HINTS,
-    WV_MODE_LABELS,
     WV_PHASES,
     idUrl,
     wvBar,
@@ -36,10 +34,16 @@
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { wrongVolumeOnCopy } from '$lib/confirm/confirm-copy';
+  import StepBlock from './step/step-block.svelte';
+  import StepCheck from './step/step-check.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepStats from './step/step-stats.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
 
-  const MODES: WvMode[] = ['off', 'analyse', 'on'];
+  const asMode = (v: string) => v as WvMode;
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -52,12 +56,23 @@
   let shown: Record<string, { total: number; items: WvRemoval[]; offset: number }> = {};
   const SECTIONS: { id: string; wrong: boolean; label: string }[] = [
     { id: 'wrong', wrong: true, label: 'Books with an id of another book' },
-    { id: 'unknown', wrong: false, label: 'ISBNs that can’t be told (left as they are)' }
+    { id: 'unknown', wrong: false, label: 'ISBNs that cannot be told, left as they are' }
   ];
 
   $: bar = wvBar(status);
   $: lines = wvLines(status);
   $: spotText = wvSpotLine(status);
+  $: checkText = !status
+    ? ''
+    : status.spot.size === 0
+      ? spotText
+      : status.spot.wrong > 0
+        ? `Your check: ${n(status.spot.wrong)} of ${n(status.spot.size)} marked wrong. On stays closed until none is wrong.`
+        : status.spot.open > 0
+          ? `Your check: ${n(status.spot.size - status.spot.open)} of ${n(status.spot.size)} marked so far. On opens when every one is marked and none is wrong.`
+          : `Your check: ${n(status.spot.right)} of ${n(status.spot.size)} marked right.`;
+  $: daily = status ? dailyIdsLines(status.mode, status.rules, status.daily) : [];
+  $: more = daily.slice(1);
   $: v = status?.progress.verdicts ?? {};
   $: sections = SECTIONS.map((x) => ({
     ...x,
@@ -132,8 +147,8 @@
     }
   }
 
-  function spotToggled(e: Event) {
-    if ((e.currentTarget as HTMLDetailsElement).open && !spot) void loadSpot();
+  function openSpot() {
+    if (!spot) void loadSpot();
   }
 
   async function mark(m: WvSpotItem, verdict: 'right' | 'wrong') {
@@ -160,161 +175,210 @@
     }
   }
 
-  function toggled(id: string, wrong: boolean) {
-    return (e: Event) => {
-      if ((e.currentTarget as HTMLDetailsElement).open && !shown[id]) void load(id, wrong);
-    };
+  function openList(id: string, wrong: boolean) {
+    if (!shown[id]) void load(id, wrong);
   }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="wv-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">Ids of another volume</h3>
-    {#if status}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Ids of another volume">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy ||
-              (mode === 'on' && status.mode !== 'on' && !status.spot.passed && !status.emptyLook)}
-            title={mode === 'on' && !status.spot.passed && !status.emptyLook
-              ? 'On needs the spot check first (every one marked, none wrong)'
-              : undefined}
-            on:click={() => setMode(mode)}
-            data-testid="wv-mode-{mode}">{WV_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
-  </div>
+<div class="flex flex-col gap-4" data-testid="wv-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">{WV_HINTS[status.mode]}</p>
-    {#if bar}
-      <div class="flex flex-col gap-1" data-testid="wv-progress">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
-    {:else if status.mode !== 'off'}
-      <p class="text-sm" data-testid="wv-phase">{WV_PHASES[status.progress.phase]}</p>
-    {/if}
-    {#if status.progress.write.waiting && status.progress.phase === 'write'}
-      <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
-    {/if}
-    {#each lines as line}<p class="text-sm" data-testid="wv-line">{line}</p>{/each}
-    {#each dailyIdsLines(status.mode, status.rules, status.daily) as line}
-      <p class="text-sm text-c-muted" data-testid="wv-daily">{line}</p>
-    {/each}
-    {#if spotText}<p class="text-sm" data-testid="wv-spot-line">{spotText}</p>{/if}
-    {#if status.spot.size > 0}
-      <details on:toggle={spotToggled} data-testid="wv-spot">
-        <summary class="cursor-pointer text-sm">The spot check ({n(status.spot.size)} ids)</summary>
-        <p class="mt-1 text-sm text-c-muted">
-          Right: the id is another volume’s, the other kind of edition’s or another author’s book,
-          not this book’s (open its page); for an ISBN put back, it is this book’s own; a
-          読書メーター listing put in is this book’s own listing. Wrong: otherwise (or you can’t
-          tell).
-        </p>
-        {#if spot}
-          <div class="mt-1 flex flex-col">
-            {#each spot as m, i (m.book.uuid + m.key)}
-              <div
-                class="c-row flex flex-col gap-1 border-b border-c-line py-2"
-                data-testid="wv-spot-item"
-              >
-                <span class="text-xs text-c-muted">{i + 1} · {KEY_LABELS[m.key] ?? m.key}</span>
-                <span class="text-sm font-bold">{wvBookLine(m.book)}</span>
-                <span class="text-sm">{wvSpotRecordLine(m.book, m.key)}</span>
-                {#if idUrl(m.key, wvSpotValue(m.book, m.key))}
-                  <a
-                    class="text-sm underline"
-                    href={idUrl(m.key, wvSpotValue(m.book, m.key))}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    >{KEY_LABELS[m.key] ?? m.key} {wvSpotValue(m.book, m.key)}</a
-                  >
-                {/if}
-                <div class="flex flex-wrap gap-2">
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'right'}
-                    on:click={() => mark(m, 'right')}
-                    data-testid="wv-right">Right</button
-                  >
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={m.verdict === 'wrong'}
-                    on:click={() => mark(m, 'wrong')}
-                    data-testid="wv-wrong">Wrong</button
-                  >
-                </div>
-              </div>
-            {/each}
+    {#if status.mode !== 'off'}
+      <StepBlock title="Where it stands">
+        {#if bar}
+          <div class="flex flex-col gap-1" data-testid="wv-progress">
+            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+              <span>{bar.label}</span>
+              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+            </div>
+            <div
+              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              role="progressbar"
+              aria-label={bar.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.floor(bar.fraction * 100)}
+            >
+              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+            </div>
           </div>
+        {:else}
+          <p class="font-bold" data-testid="wv-phase">
+            {status.progress.phase === 'spot'
+              ? 'Your check waits for you'
+              : WV_PHASES[status.progress.phase]}
+          </p>
         {/if}
-      </details>
+        {#if status.progress.write.waiting && status.progress.phase === 'write'}
+          <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
+        {/if}
+      </StepBlock>
     {/if}
-    {#each sections as sec (sec.id)}
-      {#if sec.count > 0}
-        <details on:toggle={toggled(sec.id, sec.wrong)} data-testid="wv-list-{sec.id}">
-          <summary class="cursor-pointer text-sm">{sec.label} ({n(sec.count)})</summary>
+
+    <StepBlock title="All your books so far">
+      <StepStats
+        items={[
+          { n: n(v.wrong ?? 0), label: 'books with an id of another book' },
+          { n: n(v.right ?? 0), label: 'have their own ids' },
+          { n: n(v.unknown ?? 0), label: 'cannot be told' }
+        ]}
+      />
+    </StepBlock>
+
+    <StepBlock title="Its lists">
+      {#each sections as sec (sec.id)}
+        <StepList
+          name={sec.label}
+          count={sec.count}
+          testid="wv-list-{sec.id}"
+          on:open={() => openList(sec.id, sec.wrong)}
+        >
           {#if sec.list}
-            <div class="mt-1 flex flex-col">
+            <div class="flex flex-col">
               {#each sec.list.items as b (b.uuid)}
                 <div class="c-row flex flex-col border-b border-c-line py-2 text-sm">
                   <span>{wvBookLine(b)}</span>
                   <span class="text-c-muted">{wvListLine(b)}</span>
                 </div>
               {/each}
-              {#if sec.list.total > PAGE}
-                <div class="flex items-center gap-2 text-sm">
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={sec.list.offset === 0}
-                    on:click={() =>
-                      load(sec.id, sec.wrong, Math.max(0, (sec.list?.offset ?? 0) - PAGE))}
-                    >Previous</button
-                  >
-                  <span
-                    >{n(sec.list.offset + 1)}-{n(Math.min(sec.list.total, sec.list.offset + PAGE))} of
-                    {n(sec.list.total)}</span
-                  >
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={sec.list.offset + PAGE >= sec.list.total}
-                    on:click={() => load(sec.id, sec.wrong, (sec.list?.offset ?? 0) + PAGE)}
-                    >Next</button
-                  >
-                </div>
-              {/if}
             </div>
+            {#if sec.list.total > PAGE}
+              <div class="flex items-center gap-2 text-sm">
+                <button
+                  class="c-btn c-btn-ghost c-btn-sm"
+                  disabled={sec.list.offset === 0}
+                  on:click={() =>
+                    load(sec.id, sec.wrong, Math.max(0, (sec.list?.offset ?? 0) - PAGE))}
+                  >Previous</button
+                >
+                <span
+                  >{n(sec.list.offset + 1)}-{n(Math.min(sec.list.total, sec.list.offset + PAGE))} of
+                  {n(sec.list.total)}</span
+                >
+                <button
+                  class="c-btn c-btn-ghost c-btn-sm"
+                  disabled={sec.list.offset + PAGE >= sec.list.total}
+                  on:click={() => load(sec.id, sec.wrong, (sec.list?.offset ?? 0) + PAGE)}
+                  >Next</button
+                >
+              </div>
+            {/if}
+          {:else}
+            <p class="text-sm text-c-muted">Loading…</p>
           {/if}
-        </details>
-      {/if}
-    {/each}
-    {#if canLookAgain}
-      <div>
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={busy}
-          on:click={lookAgain}
-          data-testid="wv-again">Look again from the start</button
+        </StepList>
+      {/each}
+      {#if status.spot.size > 0}
+        <StepList
+          name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'id' : 'ids'}"
+          count={status.spot.size}
+          sub="Right: the id is another volume’s, the other kind of edition’s or another author’s book, not this book’s (open its page); for an ISBN put back, it is this book’s own; a 読書メーター listing put in is this book’s own listing. Wrong: otherwise (or you can’t tell)."
+          testid="wv-spot"
+          on:open={openSpot}
         >
-      </div>
+          {#if spot}
+            <div class="flex flex-col">
+              {#each spot as m, i (m.book.uuid + m.key)}
+                <div
+                  class="c-row flex flex-col gap-1 border-b border-c-line py-2"
+                  data-testid="wv-spot-item"
+                >
+                  <span class="text-xs text-c-muted">{i + 1} · {KEY_LABELS[m.key] ?? m.key}</span>
+                  <span class="text-sm font-bold">{wvBookLine(m.book)}</span>
+                  <span class="text-sm">{wvSpotRecordLine(m.book, m.key)}</span>
+                  {#if idUrl(m.key, wvSpotValue(m.book, m.key))}
+                    <a
+                      class="text-sm underline"
+                      href={idUrl(m.key, wvSpotValue(m.book, m.key))}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      >{KEY_LABELS[m.key] ?? m.key} {wvSpotValue(m.book, m.key)}</a
+                    >
+                  {/if}
+                  <div class="flex flex-wrap gap-2">
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={m.verdict === 'right'}
+                      on:click={() => mark(m, 'right')}
+                      data-testid="wv-right">Right</button
+                    >
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={m.verdict === 'wrong'}
+                      on:click={() => mark(m, 'wrong')}
+                      data-testid="wv-wrong">Wrong</button
+                    >
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="text-sm text-c-muted">Loading…</p>
+          {/if}
+        </StepList>
+      {/if}
+    </StepBlock>
+
+    {#if checkText}
+      <StepBlock title="Can it be trusted?" testid="wv-spot-line">
+        <StepCheck ok={status.spot.passed || !!status.emptyLook} text={checkText} />
+      </StepBlock>
     {/if}
+
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label="Ids of another volume"
+        value={status.mode}
+        {busy}
+        testid="wv-mode"
+        options={[
+          { value: 'off', label: 'Off', what: 'Those ids are not looked at.' },
+          {
+            value: 'analyse',
+            label: 'Preview',
+            what: 'Lists the books whose id belongs to another book. Writes nothing.'
+          },
+          {
+            value: 'on',
+            label: 'On',
+            what: 'Takes those ids off the books. Each batch can be undone.',
+            disabled: !status.spot.passed && !status.emptyLook,
+            why: 'On opens when your check is done: every one marked, none wrong.'
+          }
+        ]}
+        on:pick={(e) => setMode(asMode(e.detail))}
+      />
+      {#if daily.length}
+        <p class="text-sm text-c-muted" data-testid="wv-daily">{daily[0]}</p>
+      {/if}
+    </StepBlock>
+
+    {#if canLookAgain}
+      <StepBlock title="Run it again">
+        <StepTool
+          title="Look again from the start"
+          what="Checks every book again from the start. Asks first: it clears the check marks you made. New books never need this: the daily run does it for them."
+        >
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            disabled={busy}
+            on:click={lookAgain}
+            data-testid="wv-again">Look again from the start</button
+          >
+        </StepTool>
+      </StepBlock>
+    {/if}
+
+    {#if lines.length + more.length > 0}
+      <details class="text-sm">
+        <summary class="cursor-pointer"
+          >Every number of this step ({n(lines.length + more.length)})</summary
+        >
+        {#each lines as line}<p class="mt-1" data-testid="wv-line">{line}</p>{/each}
+        {#each more as line}<p class="mt-1" data-testid="wv-daily">{line}</p>{/each}
+      </details>
+    {/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>
