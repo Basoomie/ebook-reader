@@ -97,12 +97,14 @@ export interface CardEvidence {
  * beside the card until they accept it, and never travels into Anki before that.
  */
 export interface CardSuggestion {
-  field: 'action' | 'caution' | 'terms' | 'evidence';
+  /** 'card': a card of its own for a question the reader's note asked. */
+  field: 'action' | 'caution' | 'terms' | 'evidence' | 'card';
   text: string;
   /** The line it would take the place of. */
   replaces?: string;
   term?: CardTerm;
   evidence?: CardEvidence;
+  card?: { front: string; back: string; quote: string };
 }
 
 /** A card that passed the code checks, with what travels into Anki. */
@@ -131,6 +133,8 @@ export interface Card {
   reverse?: string;
   /** Lines the reader didn't ask for, waiting for their yes: no part of the card. */
   suggestions?: CardSuggestion[];
+  /** Made at the reader's wish from a question on another card (that card's question): the last steps leave it as it is. */
+  from?: string;
   /** A term's own card: its answer comes from this source, not from the book. */
   outside?: CardTerm;
   cites: string[];

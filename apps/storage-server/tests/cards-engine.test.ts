@@ -947,10 +947,31 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
               term: x[1],
               what: `explain ${x[1]}`,
             })),
+            ...(m[2].includes('why')
+              ? [{ kind: 'question', term: '', what: 'Why is it useful?' }]
+              : []),
             ...(m[2].includes('picture')
               ? [{ kind: 'card-type', term: '', what: 'add a picture' }]
               : []),
           ],
+        })),
+      };
+    if (name === 'note_answers')
+      return {
+        answers: [...u.matchAll(/^CARD (\S+)\nQUESTION: What is an? (\w+)\?/gm)].map((m) => ({
+          id: m[1],
+          context: m[2] === 'ghost' ? 'It haunts.' : 'It warms the air.',
+          // Not in the texts given: nobody's answer.
+          quote: m[2] === 'ghost' ? 'It haunts the house.' : 'It warms the air.',
+          front: `Why is a ${m[2]} useful?`,
+          back: m[2] === 'lung' ? 'UNSURE' : 'It warms the air.',
+        })),
+      };
+    if (name === 'note_answer_verdicts')
+      return {
+        verdicts: [...u.matchAll(/^CARD (\S+)\n[^]*?^OWN CARD: (.*)$/gm)].map((m) => ({
+          id: m[1],
+          wrong: m[2].includes('UNSURE') ? 'the texts do not say so' : '',
         })),
       };
     if (name === 'card_actions') {
@@ -1766,6 +1787,126 @@ describe('a run through the shared layer', () => {
       ['term', 'fever', true],
     ]);
     expect(out.get('c')!.terms).toBe('as the reader kept it');
+  });
+
+  it('a question on a word card: answered as context, a card of its own only at the reader’s yes', async () => {
+    const { runner } = env({ calls: [] });
+    const word = (term: string): Card =>
+      ({
+        id: term,
+        kind: 'concept',
+        front: `What is a ${term}?`,
+        back: 'An air-filled space.',
+        explanation: '',
+        example: '',
+        context: '',
+        cites: [],
+        mentions: [],
+        quote: '',
+        chapter: 0,
+        chapterTitle: '',
+        position: 0,
+        importance: 1,
+        topic: '',
+        outside: {
+          term,
+          meaning: 'An air-filled space.',
+          question: `What is a ${term}?`,
+          quote: '',
+          source: 'Wikipedia',
+          sourceTitle: term,
+          url: term,
+        },
+      }) as Card;
+    const cards = [word('sinus'), word('ghost'), word('lung'), word('still')];
+    const go = (from: Card[], remarks: (typeof OPTIONS)['remarks']) =>
+      finishRun(
+        { runner, pump: pumpOf(runner), runId: 'r1' },
+        { ...INPUT, key: 'asked', title: 'Asked' },
+        { ...CARD_SETUPS.ideas, evidence: undefined },
+        'ideas',
+        { cards: from, facts: [], leftOut: [], rewordings: [], rewrites: [], report: {} as never },
+        { ...OPTIONS, remarks },
+        () => {},
+        {
+          pages: async (titles) =>
+            new Map(
+              titles.map((t) => [
+                t,
+                {
+                  site: 'Wikipedia',
+                  title: t,
+                  url: t,
+                  text: `A ${t} is a space. It warms the air.`,
+                },
+              ]),
+            ),
+          search: async () => [],
+          entry: async () => null,
+        },
+        null,
+      );
+    const marks = cards.map((c) => ({
+      front: c.front,
+      back: c.back,
+      kept: true,
+      remark: c.id === 'still' ? '' : 'why is it useful?',
+    }));
+    const first = await go(cards, marks);
+    const by = new Map(first.cards.map((c) => [c.id, c]));
+    // The answer never changes; the context holds the answer to the question.
+    expect([by.get('sinus')!.back, by.get('sinus')!.context]).toEqual([
+      'An air-filled space.',
+      'It warms the air.',
+    ]);
+    expect(by.get('sinus')!.suggestions!.map((x) => [x.field, x.text])).toEqual([
+      ['card', 'Why is a sinus useful? / It warms the air.'],
+    ]);
+    // A quote the texts don't hold, and an answer the check refuses: the card stays as it was.
+    for (const id of ['ghost', 'lung', 'still'])
+      expect([by.get(id)!.context, by.get(id)!.suggestions]).toEqual(['', undefined]);
+    expect(first.cards).toHaveLength(4);
+    expect(first.report.notes!.map((n) => [n.front, n.kind, n.done])).toEqual([
+      ['What is a sinus?', 'question', true],
+      ['What is a ghost?', 'question', false],
+      ['What is a lung?', 'question', false],
+    ]);
+    // The reader's yes makes the card, right behind the one the question stood on; a no makes none.
+    const yes = await go(
+      first.cards,
+      first.cards.map((c) => ({
+        front: c.front,
+        back: c.back,
+        kept: true,
+        remark: '',
+        accepted: c.id === 'sinus' ? ['Why is a sinus useful? / It warms the air.'] : [],
+      })),
+    );
+    expect(yes.cards.map((c) => [c.front, c.back, c.from])).toEqual([
+      ['What is a sinus?', 'An air-filled space.', undefined],
+      ['Why is a sinus useful?', 'It warms the air.', 'What is a sinus?'],
+      ['What is a ghost?', 'An air-filled space.', undefined],
+      ['What is a lung?', 'An air-filled space.', undefined],
+      ['What is a still?', 'An air-filled space.', undefined],
+    ]);
+    expect(yes.cards[0].suggestions).toBeUndefined();
+    // It passes a later run as it is.
+    const again = await go(yes.cards, []);
+    expect(again.cards.filter((c) => c.from).map((c) => c.front)).toEqual([
+      'Why is a sinus useful?',
+    ]);
+    const no = await go(
+      first.cards,
+      first.cards.map((c) => ({
+        front: c.front,
+        back: c.back,
+        kept: true,
+        remark: '',
+        dismissed: ['Why is a sinus useful? / It warms the air.'],
+      })),
+    );
+    expect(no.cards.map((c) => c.front)).toHaveLength(4);
+    expect(no.cards[0].suggestions).toBeUndefined();
   });
 
   it('the worth check: what stays, what is mended, what goes', () => {

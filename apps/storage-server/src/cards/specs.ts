@@ -2643,7 +2643,14 @@ Plainer words for the same thing are right, and so is a rounded number that says
 
 // What a reader's note on a card they kept asks for: that is done, and nothing else on the card.
 
-export type NoteAskKind = 'wording' | 'action' | 'caution' | 'term' | 'evidence' | 'card-type';
+export type NoteAskKind =
+  | 'wording'
+  | 'action'
+  | 'caution'
+  | 'term'
+  | 'evidence'
+  | 'card-type'
+  | 'question';
 export interface NoteAsk {
   kind: NoteAskKind;
   /** For a term: the word that needs a meaning or a card. */
@@ -2666,11 +2673,19 @@ export interface NotesEvidence {
     note: string;
   }[];
 }
-const NOTE_KINDS: NoteAskKind[] = ['wording', 'action', 'caution', 'term', 'evidence', 'card-type'];
+const NOTE_KINDS: NoteAskKind[] = [
+  'wording',
+  'action',
+  'caution',
+  'term',
+  'evidence',
+  'card-type',
+  'question',
+];
 
 export const NOTES_SPEC: AiStageSpec<NotesEvidence, ModelRole> = {
   stage: 'cards.notes',
-  promptVersion: `n1.0.${EFFORT}`,
+  promptVersion: `n1.1.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `A reader went through flashcards made from a non-fiction book, kept these, and left a note on each (THE READER). For each card, list what the note asks to have changed on THAT card. The program then does exactly that and leaves everything else on the card as the reader kept it, so what you list is binding: something the note asks for and you leave out is not done, and something you add changes a card the reader was content with.
 One entry for each thing the note asks:
@@ -2678,9 +2693,10 @@ One entry for each thing the note asks:
 - kind "action": the card should say what to do, or what its Action line says is doubted or wrong.
 - kind "caution": the card should carry a warning, or something on it is a warning and should stand as one. A warning that stands in the context is two entries: "caution", and "wording" for the context that is to lose it.
 - kind "term": a word needs a meaning on the card or a card of its own. term is that word as the reader writes it, in its base form; one entry for each word.
+- kind "question": only on a word's own card: the reader asks something about the thing itself that its meaning doesn't say (why it matters, what it is for, how it comes about). what is that question in the reader's sense, as a question. Asking what a word means is "term", not this.
 - kind "evidence": the note is about the lines from outside the book.
 - kind "card-type": a picture, a sound, a new field, the layout, the order of the cards: the form of the card, which no wording gives.
-- what: at most 15 words that say what is to be done, as an instruction ("say which of the diseases the claim is about"). term is "" for every kind but "term".
+- what: at most 15 words that say what is to be done, as an instruction ("say which of the diseases the claim is about"). term is "" for every kind but "term"; for "question" what is the question itself.
 Don't read more into a note than it says. Praise, a note that the card is fine, and anything the note itself takes back ask for nothing. A note that speaks of all cards of a kind is listed for this card only. A note that asks for a card on another subject is not about this card: nothing.
 Give every card's id exactly once, with asks [] when the note asks for nothing.`,
   userText: (e) =>
@@ -2741,8 +2757,136 @@ Give every card's id exactly once, with asks [] when the note asks for nothing.`
   request: WORTH_SPEC.request,
 };
 
+// A question the reader wrote on a word's own card: answered beside the meaning, never in it.
+
+export interface NoteAnswerEvidence {
+  title: string;
+  cards: {
+    id: string;
+    term: string;
+    front: string;
+    back: string;
+    questions: string[];
+    /** Articles and the book's lines, each under its name. */
+    texts: { name: string; text: string }[];
+  }[];
+}
+export interface NoteAnswer {
+  id: string;
+  context: string;
+  quote: string;
+  front: string;
+  back: string;
+}
+const noteAnswerText = (e: NoteAnswerEvidence, a?: Map<string, NoteAnswer>): string =>
+  `BOOK: ${e.title}\n\n${e.cards
+    .map(
+      (c) =>
+        `CARD ${c.id}\nQUESTION: ${c.front}\nANSWER: ${c.back}\nTHE READER ASKS: ${c.questions.join(' ')}${a ? `\nCONTEXT LINE: ${a.get(c.id)?.context ?? ''}\nOWN CARD: ${a.get(c.id)?.front ?? ''} / ${a.get(c.id)?.back ?? ''}` : ''}\n${c.texts.map((t) => `${t.name}:\n${t.text}`).join('\n\n')}`,
+    )
+    .join('\n\n---\n\n')}`;
+
+export const NOTE_ANSWER_SPEC: AiStageSpec<NoteAnswerEvidence, ModelRole> = {
+  stage: 'cards.note-answer',
+  promptVersion: `q1.0.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `A reader keeps a flashcard that says what a word means, and asked something more about the thing (THE READER ASKS). The card's answer stays as it is: one card, one thing. Answer the reader's question from the texts given, and only from them, twice:
+- context: one or two plain sentences, at most 35 words, that answer it. It stands under the answer as background and is read after the card is turned: it doesn't say the meaning again and doesn't begin with the word's definition.
+- front and back: the same as a flashcard of its own. front asks the reader's question so that it is clear without the other card (it names the thing). back answers in at most 25 words, one thing only.
+- quote: one sentence copied word for word from the texts that shows the answer.
+Say nothing the texts don't say: no number, cause or use from what you know yourself. Where the reader asks several things, answer what the texts answer. Where the texts answer none of it, give "" for all four.
+Give every card's id exactly once.`,
+  userText: (e) => noteAnswerText(e),
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['answers'],
+    properties: {
+      answers: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'context', 'quote', 'front', 'back'],
+          properties: {
+            id: { type: 'string' },
+            context: { type: 'string' },
+            quote: { type: 'string' },
+            front: { type: 'string' },
+            back: { type: 'string' },
+          },
+        },
+      },
+    },
+  },
+  schemaName: 'note_answers',
+  parseAnswer: (raw) => {
+    const r = raw as { answers?: unknown };
+    if (!r || !Array.isArray(r.answers)) return null;
+    return {
+      answers: (r.answers as Record<string, unknown>[])
+        .filter((v) => v && typeof v.id === 'string')
+        .map((v) => ({
+          id: v.id as string,
+          context: str(v.context),
+          quote: str(v.quote),
+          front: str(v.front),
+          back: str(v.back),
+        })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: WORTH_SPEC.request,
+};
+
+export interface NoteAnswerCheckEvidence extends NoteAnswerEvidence {
+  answers: NoteAnswer[];
+}
+
+export const NOTE_ANSWER_CHECK_SPEC: AiStageSpec<NoteAnswerCheckEvidence, ModelRole> = {
+  stage: 'cards.note-answer-check',
+  promptVersion: `q1.0.${EFFORT}`,
+  tasks: CARD_TASKS,
+  system: `A reader asked something about a flashcard that says what a word means (THE READER ASKS). Someone answered it from the texts given: as a CONTEXT LINE under the card, and as a card of its own (OWN CARD, question / answer). The reader will learn both for years. Read every word of both against the texts. For each card:
+- wrong: what the context line or the own card says that the texts don't say, or say differently: another cause, use, number or amount, something said surer or wider than the texts. Also when it doesn't answer what the reader asked, or the own card's question can't be understood without the other card. "" when all of it stands in the texts and answers the question.
+Plainer words for the same thing are right. Give every card's id exactly once.`,
+  userText: (e) => noteAnswerText(e, new Map(e.answers.map((a) => [a.id, a]))),
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['verdicts'],
+    properties: {
+      verdicts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'wrong'],
+          properties: { id: { type: 'string' }, wrong: { type: 'string' } },
+        },
+      },
+    },
+  },
+  schemaName: 'note_answer_verdicts',
+  parseAnswer: (raw) => {
+    const r = raw as { verdicts?: unknown };
+    if (!r || !Array.isArray(r.verdicts)) return null;
+    return {
+      verdicts: (r.verdicts as Record<string, unknown>[])
+        .filter((v) => v && typeof v.id === 'string')
+        .map((v) => ({ id: v.id as string, wrong: str(v.wrong) })),
+    };
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: WORTH_SPEC.request,
+};
+
 export const CARD_SPECS = [
   NOTES_SPEC,
+  NOTE_ANSWER_SPEC,
+  NOTE_ANSWER_CHECK_SPEC,
   READ_SPEC,
   READ_CHAPTER_SPEC,
   READ_AGAIN_SPEC,

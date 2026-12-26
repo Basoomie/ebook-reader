@@ -56,11 +56,13 @@ import {
   type OtherAnswers,
   type ReadCheck,
   type RefusedCard,
+  cardId,
 } from './pipeline';
 import {
   cleanTerms,
   checkDefined,
   BOOK_SOURCE,
+  bookLines,
   bookSentence,
   bookSource,
   defineEvidence,
@@ -114,6 +116,9 @@ import {
   ACTIONS_SPEC,
   type ActionsEvidence,
   NOTES_SPEC,
+  NOTE_ANSWER_SPEC,
+  NOTE_ANSWER_CHECK_SPEC,
+  type NoteAnswer,
   type NoteAsk,
   APPLY_SPEC,
   POINTS_SPEC,
@@ -2665,6 +2670,16 @@ export async function explainCards(
 const plainLine = (s: string | undefined): string =>
   (s ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, '').toLowerCase();
 
+const NO_TERM: CardTerm = {
+  term: '',
+  meaning: '',
+  question: '',
+  quote: '',
+  source: '',
+  sourceTitle: '',
+  url: '',
+};
+
 /** A suggestion the reader took becomes part of the card. */
 function takeSuggestion(c: Card, s: CardSuggestion): Card {
   if (s.field === 'action') return { ...c, action: s.text };
@@ -2748,11 +2763,17 @@ export async function finishRun(
   const kept = new Map<string, Kept>();
   const removed: CardTerm[] = [];
   const input: Card[] = [];
+  /** Cards made from a question on another card: they pass as they are, behind that card. */
+  const asked4: Card[] = [];
   for (const c of run.cards) {
     const m = said.get(`${c.front}\n${c.back}`);
     // A card the reader removed doesn't come back.
     if (m?.kept === false) {
       if (c.outside) removed.push(c.outside);
+      continue;
+    }
+    if (c.from) {
+      asked4.push(c);
       continue;
     }
     if (!m) {
@@ -2763,7 +2784,20 @@ export async function finishRun(
     // down are gone, the others still wait.
     let card = c;
     for (const s of c.suggestions ?? [])
-      if (m.accepted?.includes(s.text)) card = takeSuggestion(card, s);
+      if (m.accepted?.includes(s.text)) {
+        card = takeSuggestion(card, s);
+        if (s.field === 'card' && s.card)
+          asked4.push({
+            ...termCard(c.outside ?? { ...NO_TERM, url: c.id }, c, ''),
+            id: cardId([c.id], s.card.front, s.card.back),
+            front: s.card.front,
+            back: s.card.back,
+            quote: s.card.quote,
+            reverse: '',
+            outside: undefined,
+            from: c.front,
+          });
+      }
     const waiting = (c.suggestions ?? []).filter(
       (s) => !m.accepted?.includes(s.text) && !m.dismissed?.includes(s.text),
     );
@@ -2798,6 +2832,94 @@ export async function finishRun(
     k.now = { ...k.now, suggestions: [...have, s] };
   };
 
+  // 0. A question on a word's own card: its answer goes under the meaning as context, never into
+  // it, and a card of its own for it waits as a suggestion.
+  const asking = notedCards.filter((k) => k.old.outside && wants(k, 'question'));
+  if (asking.length) {
+    const evCards = await Promise.all(
+      asking.map(async (k) => {
+        const t = k.old.outside!;
+        const titles = [...new Set([t.sourceTitle, t.term].filter((x) => x && x !== BOOK_SOURCE))];
+        const pages = lookup
+          ? await sourcePages(lookup, titles).catch(() => new Map<string, null>())
+          : new Map<string, null>();
+        const texts = titles.flatMap((n) => {
+          const p = pages.get(n);
+          return p ? [{ name: `ARTICLE "${p.title}"`, text: p.text.slice(0, 8000) }] : [];
+        });
+        const lines = [t.term, ...(t.also ?? [])].flatMap((n) =>
+          bookLines(book, n, k.old.chapter, 5, 500),
+        );
+        if (lines.length) texts.push({ name: 'THE BOOK', text: lines.join('\n') });
+        return {
+          id: k.old.id,
+          term: t.term,
+          front: k.old.front,
+          back: k.old.back,
+          questions: k.asks.filter((a) => a.kind === 'question').map((a) => a.what),
+          texts,
+        };
+      }),
+    );
+    const ev = { title: b.title, cards: evCards.filter((c) => c.texts.length) };
+    const answers = new Map<string, NoteAnswer>();
+    if (ev.cards.length)
+      await askAll(
+        dd,
+        NOTE_ANSWER_SPEC,
+        conf.writer,
+        [{ key: `${b.key}|${at}|note-answer`, evidence: ev }],
+        refusals,
+        `answering the reader's questions (${conf.writer})`,
+        progress,
+        (a) => {
+          for (const x of (a as unknown as { answers: NoteAnswer[] }).answers) {
+            const c = ev.cards.find((y) => y.id === x.id);
+            // The quote stands in the texts given, word for word; else the answer is nobody's.
+            const all = evidenceForm(c?.texts.map((y) => y.text).join('\n') ?? '');
+            if (c && x.context.trim() && x.quote.trim() && all.includes(evidenceForm(x.quote)))
+              answers.set(x.id, x);
+          }
+        },
+      );
+    const ok = new Set<string>();
+    if (answers.size)
+      await askAll(
+        dd,
+        NOTE_ANSWER_CHECK_SPEC,
+        conf.checker,
+        [
+          {
+            key: `${b.key}|${at}|note-answer-check`,
+            evidence: {
+              title: b.title,
+              cards: ev.cards.filter((c) => answers.has(c.id)),
+              answers: [...answers.values()],
+            },
+          },
+        ],
+        refusals,
+        `checking the answers to the reader's questions (${conf.checker})`,
+        progress,
+        (a) => {
+          for (const v of (a as unknown as { verdicts: { id: string; wrong: string }[] }).verdicts)
+            if (answers.has(v.id) && !v.wrong.trim()) ok.add(v.id);
+        },
+      );
+    for (const k of asking) {
+      const a = answers.get(k.old.id);
+      if (!a || !ok.has(a.id)) continue;
+      const context = [k.now.context.trim(), a.context.trim()].filter(Boolean).join(' ');
+      k.now = { ...k.now, context };
+      k.got.add('question');
+      if (a.front.trim() && a.back.trim())
+        suggest(k, {
+          field: 'card',
+          text: `${a.front.trim()} / ${a.back.trim()}`,
+          card: { front: a.front.trim(), back: a.back.trim(), quote: a.quote.trim() },
+        });
+    }
+  }
   // 1. A note about the question, the answer or the context: the card is mended from its own
   // facts and checked against the book again. When that fails, the card stays as it was.
   await Promise.all(
@@ -3004,6 +3126,11 @@ export async function finishRun(
     ...[...kept.values()].filter((k) => k.now.outside).map((k) => k.now),
     ...ownActed.cards.filter((c) => !kept.has(c.id)),
   ];
+  // A card made from a question stands behind the card the question was written on.
+  for (const c of asked4) {
+    const i = cards.findIndex((x) => x.front === c.from);
+    cards.splice(i < 0 ? cards.length : i + 1, 0, c);
+  }
   // What each note asked for, and whether it was done: nothing asked goes missing silently.
   const notes: NonNullable<CardRunReport['notes']> = [
     ...unread.map((k) => ({
@@ -3029,13 +3156,15 @@ export async function finishRun(
             ? 'the form of the card (picture, sound, field, order): it comes with the card type'
             : a.kind === 'term'
               ? 'the words step gave no meaning for it that passed the check'
-              : a.kind === 'wording'
-                ? k.now.outside
-                  ? "a word's own card is not worded again in this step"
-                  : 'no mended card passed the check against the book'
-                : a.kind === 'evidence'
-                  ? 'no evidence line passed the check'
-                  : 'the book gave no such line that passed the check';
+              : a.kind === 'question'
+                ? 'neither the article nor the book gave an answer that passed the check'
+                : a.kind === 'wording'
+                  ? k.now.outside
+                    ? "a word's own card is not worded again in this step"
+                    : 'no mended card passed the check against the book'
+                  : a.kind === 'evidence'
+                    ? 'no evidence line passed the check'
+                    : 'the book gave no such line that passed the check';
         return {
           id: k.now.id,
           front: k.now.front,
