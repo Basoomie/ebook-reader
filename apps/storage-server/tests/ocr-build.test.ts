@@ -827,3 +827,103 @@ describe('12b: reading some pages of a book not in the library', () => {
     expect(t.e.db.prepare('SELECT COUNT(*) AS n FROM ocr_files').get()).toEqual({ n: 0 });
   });
 });
+
+// ---- 1.10.1: the page listing the job runs, and a book one script draws ----------------------
+
+import { spawnSync } from 'child_process';
+import { stagePagesProgram } from '../../gpu-worker/src/ocr';
+import { image, makeZip, type ZipInput } from './helpers/epub-fixture';
+
+describe('the page listing the PC job runs', () => {
+  const PAGES_PY = path.join(__dirname, '..', '..', 'gpu-worker', 'ocr', 'pages.py');
+  const python = ['python', 'python3'].find(
+    (p) => spawnSync(p, ['--version'], { windowsHide: true }).status === 0,
+  );
+  const dirs: string[] = [];
+  const temp = () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ttsu-pagespy-'));
+    dirs.push(d);
+    return d;
+  };
+  afterEach(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  it('is the copy installed beside the program, else the one built into the image', async () => {
+    const job = temp();
+    const app = temp();
+    expect(await stagePagesProgram(job, app)).toBe('/opt/ttsu/pages.py');
+    expect(fs.existsSync(path.join(job, 'pages.py'))).toBe(false);
+    fs.mkdirSync(path.join(app, 'ocr'));
+    fs.writeFileSync(path.join(app, 'ocr', 'pages.py'), '# the listing\n');
+    expect(await stagePagesProgram(job, app)).toBe('/work/pages.py');
+    expect(fs.readFileSync(path.join(job, 'pages.py'), 'utf8')).toBe('# the listing\n');
+  });
+
+  const list = (entries: ZipInput[]) => {
+    const dir = temp();
+    fs.writeFileSync(path.join(dir, 'book.epub'), makeZip(entries));
+    const r = spawnSync(python!, [PAGES_PY, path.join(dir, 'book.epub'), path.join(dir, 'out')], {
+      windowsHide: true,
+      encoding: 'utf8',
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return JSON.parse(fs.readFileSync(path.join(dir, 'out', 'manifest.json'), 'utf8')) as {
+      opf: string;
+      pages: { page: number; path: string; doc: string | null; file: string }[];
+    };
+  };
+  const container = (files: string[]) =>
+    `<?xml version="1.0"?><container><rootfiles>${files
+      .map((f) => `<rootfile full-path="${f}" media-type="application/oebps-package+xml"/>`)
+      .join('')}</rootfiles></container>`;
+  const pictures: ZipInput[] = [1, 2, 3].map((i) => ({
+    name: `OPS/images/${i}.jpg`,
+    data: image(i, 400 + i),
+  }));
+
+  it.skipIf(!python)('lists the pages of a book one script draws from its second package', () => {
+    const advanced = `<package><manifest><item id="pages" href="pages.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="pages"/></spine></package>`;
+    const standard = `<package><manifest>${[1, 2, 3]
+      .map((i) => `<item id="i${i}" href="images/${i}.jpg" media-type="image/jpeg"/>`)
+      .join(
+        '',
+      )}</manifest><spine><itemref idref="i2"/><itemref idref="i1"/><itemref idref="i3"/></spine></package>`;
+    const m = list([
+      { name: 'mimetype', data: 'application/epub+zip' },
+      {
+        name: 'META-INF/container.xml',
+        data: container(['OPS/advanced.opf', 'OPS/standard.opf']),
+      },
+      { name: 'OPS/advanced.opf', data: advanced, deflate: true },
+      { name: 'OPS/standard.opf', data: standard, deflate: true },
+      {
+        name: 'OPS/pages.xhtml',
+        data: '<html><body><canvas id="c"></canvas><script src="content.js"></script></body></html>',
+        deflate: true,
+      },
+      ...pictures,
+    ]);
+    expect(m.opf).toBe('OPS/standard.opf');
+    expect(m.pages.map((p) => [p.page, p.path, p.doc, p.file])).toEqual([
+      [1, 'OPS/images/2.jpg', null, '0001.jpg'],
+      [2, 'OPS/images/1.jpg', null, '0002.jpg'],
+      [3, 'OPS/images/3.jpg', null, '0003.jpg'],
+    ]);
+  });
+
+  it.skipIf(!python)('keeps to the first package when it shows a page', () => {
+    const first = `<package><manifest><item id="p" href="p.xhtml" media-type="application/xhtml+xml"/><item id="i3" href="images/3.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="p"/><itemref idref="i3"/></spine></package>`;
+    const second = `<package><manifest><item id="i1" href="images/1.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="i1"/></spine></package>`;
+    const m = list([
+      { name: 'mimetype', data: 'application/epub+zip' },
+      { name: 'META-INF/container.xml', data: container(['OPS/a.opf', 'OPS/b.opf']) },
+      { name: 'OPS/a.opf', data: first, deflate: true },
+      { name: 'OPS/b.opf', data: second, deflate: true },
+      { name: 'OPS/p.xhtml', data: '<html><body><img src="images/2.jpg"/></body></html>' },
+      ...pictures,
+    ]);
+    expect(m.opf).toBe('OPS/a.opf');
+    expect(m.pages.map((p) => [p.path, p.doc])).toEqual([['OPS/images/2.jpg', 'OPS/p.xhtml']]);
+  });
+});

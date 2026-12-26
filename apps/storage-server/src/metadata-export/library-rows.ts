@@ -7,6 +7,7 @@
  */
 import Database from 'better-sqlite3';
 import { parseCalibreDate } from '../calibre/ingest';
+import { sharedId, sharedTag, sharedText } from './share';
 
 /** A day (`YYYY-MM-DD`), kept apart from text so a spreadsheet can store a real date. */
 export interface DayCell {
@@ -41,6 +42,8 @@ export interface TableShape {
   /** Identifier types found on the exported books, most used first. */
   idTypes: string[];
   descriptions: boolean;
+  /** A copy for someone else (share.ts): nothing about the user's own copy. */
+  share?: boolean;
 }
 
 /** Books read per query. */
@@ -265,6 +268,8 @@ export class LibraryRows {
         `SELECT l.book, v.${value} AS v FROM books_${table}_link l
            JOIN ${table} v ON v.id = l.${column} WHERE l.book IN (${list}) ORDER BY l.book, ${order}`,
       );
+    const words = (v: unknown): string | null =>
+      text(shape.share && typeof v === 'string' ? sharedText(v) : v);
     const books = all<{
       id: number;
       uuid: string | null;
@@ -297,6 +302,7 @@ export class LibraryRows {
       for (const r of all<{ book: number; type: string; val: string }>(
         `SELECT book, type, val FROM identifiers WHERE book IN (${list})`,
       )) {
+        if (shape.share && !sharedId(r.type, r.val)) continue;
         identifiers.set(`${r.book} ${r.type}`, r.val);
       }
     }
@@ -314,8 +320,9 @@ export class LibraryRows {
       const inSeries = series.get(b.id)?.[0] ?? null;
       const rating = Number(ratings.get(b.id)?.[0] ?? 0);
       const comment = comments.get(b.id)?.[0];
+      const tagged = tags.get(b.id)?.filter((t) => !shape.share || sharedTag(t));
       return [
-        text(b.title),
+        words(b.title),
         authors.get(b.id)?.map(personName).join(' & ') ?? null,
         inSeries,
         inSeries === null ? null : (b.series_index ?? 1),
@@ -323,20 +330,18 @@ export class LibraryRows {
         publishers.get(b.id)?.[0] ?? null,
         day(b.pubdate),
         languages.get(b.id)?.map(languageName).join(', ') ?? null,
-        tags.get(b.id)?.join(', ') ?? null,
+        tagged?.length ? tagged.join(', ') : null,
         // Calibre keeps half stars as 1-10.
-        rating > 0 ? rating / 2 : null,
-        formats.get(b.id)?.join(', ') ?? null,
-        ...(shape.descriptions ? [comment ? text(descriptionText(comment)) : null] : []),
+        ...(shape.share
+          ? []
+          : [rating > 0 ? rating / 2 : null, formats.get(b.id)?.join(', ') ?? null]),
+        ...(shape.descriptions ? [comment ? words(descriptionText(comment)) : null] : []),
         ...shape.idTypes.map((t) => text(identifiers.get(`${b.id} ${t}`))),
-        text(b.sort),
+        words(b.sort),
         text(b.author_sort),
-        day(b.timestamp),
-        day(b.last_modified),
-        this.source.name,
-        b.id,
-        text(b.uuid),
-        copied,
+        ...(shape.share
+          ? []
+          : [day(b.timestamp), day(b.last_modified), this.source.name, b.id, text(b.uuid), copied]),
       ];
     });
   }
@@ -412,17 +417,13 @@ export function headerOf(shape: TableShape): string[] {
     'Published',
     'Languages',
     'Tags',
-    'Rating (stars)',
-    'Formats',
+    ...(shape.share ? [] : ['Rating (stars)', 'Formats']),
     ...(shape.descriptions ? ['Description'] : []),
     ...shape.idTypes.map((t) => `ID: ${t}`),
     'Title sort',
     'Author sort',
-    'Added',
-    'Changed',
-    'Library',
-    'Calibre ID',
-    'Calibre UUID',
-    'Read from Calibre',
+    ...(shape.share
+      ? []
+      : ['Added', 'Changed', 'Library', 'Calibre ID', 'Calibre UUID', 'Read from Calibre']),
   ];
 }

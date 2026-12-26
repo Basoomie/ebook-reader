@@ -43,6 +43,7 @@
   let ticked = new Set<string>();
   let format: MetadataFormat = 'xlsx';
   let descriptions = true;
+  let share = false;
   let error = '';
   /** Books the finished file doesn't hold: said here, so the dialog stays open. */
   let leftOut = '';
@@ -89,6 +90,7 @@
       const started = await api.startMetadata({
         format,
         descriptions,
+        share: share && format !== 'calibre',
         ...(ids ? { ids } : { libraries: [...ticked] })
       });
       if (ctl.signal.aborted) {
@@ -186,7 +188,7 @@
         {/each}
       </div>
     </ModalSection>
-    <ModalSection title="Descriptions">
+    <ModalSection title="What it holds">
       <label class="flex items-start gap-3 py-2" class:opacity-60={format === 'calibre'}>
         {#if format === 'calibre'}
           <input type="checkbox" class="mt-1" checked disabled />
@@ -204,6 +206,21 @@
             {format === 'calibre'
               ? 'Calibre’s database always has them.'
               : 'Without them the file is much smaller.'}
+          </span>
+        </span>
+      </label>
+      <label class="flex items-start gap-3 py-2" class:opacity-60={format === 'calibre'}>
+        {#if format === 'calibre'}
+          <input type="checkbox" class="mt-1" disabled />
+        {:else}
+          <input type="checkbox" class="mt-1" bind:checked={share} data-testid="metadata-share" />
+        {/if}
+        <span class="min-w-0">
+          <span class="block font-medium">Copy to share</span>
+          <span class="block text-sm text-c-muted">
+            {format === 'calibre'
+              ? 'Not possible: it is an exact copy of your own library file.'
+              : 'For someone else: leaves out your ratings, own tags, file formats and when you added a book, and IDs that can show where a file came from.'}
           </span>
         </span>
       </label>
