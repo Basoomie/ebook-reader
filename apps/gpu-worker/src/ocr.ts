@@ -27,6 +27,24 @@ export class OcrStopped extends Error {
   }
 }
 
+/**
+ * 1.10.1: the page listing program the job runs, as the container sees it. The program's own copy
+ * (`ocr/pages.py` beside the app, put there by every install) is copied into the job's folder,
+ * so a newer listing needs no new image in any Windows account; without that copy the one built
+ * into the image is used, as before.
+ */
+export async function stagePagesProgram(
+  jobDir: string,
+  appDir: string = __dirname,
+): Promise<string> {
+  try {
+    await fsp.copyFile(path.join(appDir, 'ocr', 'pages.py'), path.join(jobDir, 'pages.py'));
+    return '/work/pages.py';
+  } catch {
+    return '/opt/ttsu/pages.py';
+  }
+}
+
 export function ocrContainerName(jobId: number): string {
   return `ttsu-ocr-${jobId}`;
 }
@@ -258,7 +276,7 @@ export async function runOcrJob({
       s.ndlocrImage,
       false,
       {},
-      ['/opt/ttsu/pages.py', '/work/book.epub', '/work/book'],
+      [await stagePagesProgram(jobDir), '/work/book.epub', '/work/book'],
       'python',
     );
     const manifest = JSON.parse(

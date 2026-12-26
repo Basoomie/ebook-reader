@@ -62,8 +62,10 @@ const TTS_KINDS: JobKind[] = [
  * words of their clips written down while idle (voice-words.ts).
  * 1.9.0: the Discord status can show the book's cover.
  * 1.10.0: described voices in other languages, and voice models the user added (voices image 2).
+ * 1.10.1: a manga whose pages one script draws (Open Manga Format) can be read: the page listing
+ * reads its second package, and the job runs the listing installed beside the app (ocr.ts).
  */
-export const WORKER_VERSION = '1.10.0';
+export const WORKER_VERSION = '1.10.1';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
