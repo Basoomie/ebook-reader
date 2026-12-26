@@ -974,6 +974,7 @@
                   {bookId}
                   compact={open !== 'tts'}
                   bind:count={characterCount}
+                  on:changed={(e) => jobPanel?.speakersChanged(e.detail)}
                 />
               {/if}
               <BookPronunciationPanel

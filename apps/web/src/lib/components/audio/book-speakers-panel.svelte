@@ -16,7 +16,7 @@
    * 2026-11-20 redesign: a folded part of the Text-to-speech row (no box of its own); with the
    * row closed (`compact`) only a running job's status shows; the list is shown 10 a page.
    */
-  import { onDestroy } from 'svelte';
+  import { createEventDispatcher, onDestroy } from 'svelte';
   import type { GpuWorkerStatus } from '$lib/audio/audio-types';
   import type { SpeakerCharacter, SpeakerOverview } from '$lib/audio/speakers/speaker-types';
   import {
@@ -56,6 +56,9 @@
   const PAGE_SIZE = 10;
 
   const selectClasses = 'c-input mt-1 block min-h-[3rem] w-full max-w-[18rem] text-base';
+
+  /** The book's speakers were read again: "Make an audiobook" shows how many have a voice. */
+  const dispatch = createEventDispatcher<{ changed: SpeakerOverview }>();
 
   let overview: SpeakerOverview | null = null;
   let voices: VoicePreset[] = [];
@@ -100,6 +103,7 @@
   onDestroy(() => {
     destroyed = true;
     if (timer) clearTimeout(timer);
+    if (wordTimer) clearTimeout(wordTimer);
   });
 
   $: language = overview?.language ?? 'ja';
@@ -116,6 +120,19 @@
     language === 'ja'
       ? undefined
       : voices.find((v) => !v.words && overview?.characters.some((c) => c.voiceId === v.id));
+
+  // The PC writes the words down within seconds: look again while the page says it still has to.
+  let wordTimer: ReturnType<typeof setTimeout> | null = null;
+  $: if (wordless && open && !compact) watchWords();
+  function watchWords() {
+    if (wordTimer) clearTimeout(wordTimer);
+    wordTimer = setTimeout(async () => {
+      const list = await api.voices().catch(() => null);
+      if (destroyed) return;
+      if (list) voices = list.voices;
+      else watchWords();
+    }, 5000);
+  }
 
   function describe(err: unknown): string {
     if (err instanceof LibraryApiError && (err.kind === 'unreachable' || err.kind === 'timeout')) {
@@ -142,6 +159,7 @@
       ]);
       if (destroyed || id !== bookId) return;
       overview = o;
+      dispatch('changed', o);
       if (v) voices = v.voices;
       worker = w;
       now = Date.now();
