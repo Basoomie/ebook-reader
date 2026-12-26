@@ -79,7 +79,26 @@ describe('dialogue in a language with spaces', () => {
     ['His speech: “Kendall—Biographical,” in Tore Frängsmyr, ed., The Nobel Prizes.', []],
     ['She said to him softly, “no.”', ['“no.”']],
     ['It is identified as, e.g., “tr. Watson.”', []],
-    ['She whispered, “no.”', ['“no.”']]
+    ['She whispered, “no.”', ['“no.”']],
+    ['They exclaimed “Oh, how lovely!” and left.', ['“Oh, how lovely!”']],
+    [
+      'The first would say, “I can’t drink now” and the other, “I don’t.”',
+      ['“I can’t drink now”', '“I don’t.”']
+    ],
+    [
+      'He recalled him saying, “I asked them. ‘Is there honey nearby.’”',
+      ['“I asked them. ‘Is there honey nearby.’”']
+    ],
+    ['The picture hangs in the alcove.4 “Kyūichi!”', ['“Kyūichi!”']],
+    ['It is what he said “in the bank” that matters.', []],
+    [
+      '11. Maurie Backman, “Work-Related Stress: Is Your Job Making You Sick?” USA Today, February 10, 2018.',
+      []
+    ],
+    [
+      'Damian Reeves, et al.: “The Quantcast File System ,” Proceedings of the VLDB , volume 6, pages 1092–1101.',
+      []
+    ]
   ])('%s', (text, expected) => {
     expect(speech(text)).toEqual(expected);
   });

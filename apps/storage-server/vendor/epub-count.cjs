@@ -4,7 +4,7 @@
  * Rebuild with `pnpm build:server-counter` in apps/web after changing that code.
  * epub-count-version: 1
  * word-count-version: 1
- * build: f652bb691b300252
+ * build: 74e9a47abb4bdefc
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -15441,13 +15441,15 @@ var AUTHOR_BEFORE = new RegExp(
 );
 var YEAR_BEFORE = new RegExp(`\\(${YEAR}[a-z]?\\)[.,:]\\s*$`, "u");
 var SOURCE_AFTER = new RegExp(
-  `\\([^()]*\\b${YEAR}\\b[^()]*\\)|, ${YEAR}\\b|https?:|www\\.|\\bvol\\.|\\bno\\. ?\\d|\\bpp?\\. ?\\d|\\d ?\\(\\d|\\d: ?\\d`,
+  `\\([^()]*\\b${YEAR}\\b[^()]*\\)|, ${YEAR}\\b|https?:|www\\.|\\bvol(?:\\.|ume \\d)|\\bpages \\d|\\bno\\. ?\\d|\\bpp?\\. ?\\d|\\d ?\\(\\d|\\d: ?\\d`,
   "iu"
 );
 var CHAPTER_BEFORE = /\bchapter \d+[,:]\s*$/iu;
 var EDITED_AFTER = /^\s*in \p{Lu}[^.]{0,80}(?:\p{Lu}\.[^.]{0,40})*,? eds?\./u;
 var NARRATION = /\b(?:I|he|she|it|we|they|you|his|her|their|was|were|had|is|are|has|did)\b/iu;
-var SAID = /\b(?:sa(?:id|ys?|ying)|ask(?:ed|s|ing)?|whisper|shout|yell|mutter|murmur|scream|call|answer|repl(?:y|ied)|cried|cry|told|tell|add(?:ed|s|ing)|continued|began|went on|repeat|insist|finish|snap|growl|sigh|laugh|mumbl|stammer|breath|hiss|joke)[^.!?”"’]*$/iu;
+var SAID = /\b(?:sa(?:id|ys?|ying)|ask(?:ed|s|ing)?|whisper|shout|yell|mutter|murmur|scream|call|answer|repl(?:y|ied)|cried|cry|told|tell|add(?:ed|s|ing)|continued|began|went on|repeat|insist|finish|exclaim|snap|growl|sigh|laugh|mumbl|stammer|breath|hiss|joke)[^.!?”"’]*$/iu;
+var SAID_HERE = /\b(?:sa(?:id|ys?|ying)|ask(?:ed|s|ing)?|exclaim(?:ed|s|ing)?|whisper(?:ed|s|ing)?|shout(?:ed|s|ing)?|yell(?:ed|s|ing)?|mutter(?:ed|s|ing)?|murmur(?:ed|s|ing)?|scream(?:ed|s|ing)?|answer(?:ed|s|ing)?|repl(?:ied|ies|ying)|cried|told (?:me|you|him|her|us|them))(?: to (?:me|you|him|her|us|them|myself|yourself|himself|herself))?(?: (?:any|some)thing like)?[,:]?\s*$/iu;
+var NOTE_BEFORE = /[.,!?…”"’]\d{1,3}\s*$/u;
 var BROKEN_OFF = /[”"’'][—–][^”"]*[—–]$/u;
 var NEAR = 300;
 function goesOn(display, p0, p1) {
@@ -15457,13 +15459,14 @@ function goesOn(display, p0, p1) {
   return false;
 }
 function isReference(before, quote, after) {
-  if (!/[.,]$/u.test(quote) || /\bI\b/u.test(quote)) return false;
+  if (!/[.,?]$/u.test(quote) || /\bI\b/u.test(quote)) return false;
   if (CHAPTER_BEFORE.test(before) || EDITED_AFTER.test(after)) return true;
   if (!/^\s*(?:in\b|[\p{Lu}(*\d])/u.test(after)) return false;
   if (YEAR_BEFORE.test(before)) return true;
   const source = SOURCE_AFTER.exec(after.slice(0, 200));
   if (!source || NARRATION.test(after.slice(0, source.index))) return false;
   const titled = quote.split(/\s+/u).every((w) => w.length < 5 || !/^\p{Ll}/u.test(w));
+  if (quote.endsWith("?") && !titled) return false;
   return AUTHOR_BEFORE.test(before) || titled && !/\p{L}/u.test(before);
 }
 function paragraphQuotes(display, p0, p1) {
@@ -15505,7 +15508,12 @@ function paragraphQuotes(display, p0, p1) {
     while (b >= p0 && SPACE.test(display[b])) b -= 1;
     const before = text(Math.max(p0, k - NEAR), k);
     const takenOver = b >= p0 && !out.length && /\p{Ll}/u.test(display[k + 1] ?? "") && !/[?!…]/u.test(display[c - 1] ?? "") && !SAID.test(before) && !BROKEN_OFF.test(before) && !afterSpeech;
-    if ((b < p0 || BEFORE_SPEECH.test(display[b])) && (!closed || ENDS_SPEECH.test(display[c - 1])) && !takenOver && !(closed && isReference(before, text(k + 1, c), text(c + 1, Math.min(p1, c + 1 + NEAR))))) {
+    let e = c - 1;
+    while (e > k + 1 && /[’”'"]/u.test(display[e])) e -= 1;
+    const ends = !closed || ENDS_SPEECH.test(display[e]);
+    const starts = b < p0 || BEFORE_SPEECH.test(display[b]) || NOTE_BEFORE.test(before);
+    const said = SAID_HERE.test(before) && (ends || /\p{Lu}/u.test(display[k + 1] ?? "")) && /\s/u.test(text(k + 1, Math.min(c, k + NEAR)).trim());
+    if ((said || starts && ends) && !takenOver && !(closed && isReference(before, text(k + 1, c), text(c + 1, Math.min(p1, c + 1 + NEAR))))) {
       out.push({ start: k, end: closed ? c + 1 : c });
     }
     k = closed ? c + 1 : c;

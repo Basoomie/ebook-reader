@@ -132,7 +132,7 @@ const AUTHOR_BEFORE = new RegExp(
 const YEAR_BEFORE = new RegExp(`\\(${YEAR}[a-z]?\\)[.,:]\\s*$`, 'u');
 /** What follows it: where it was printed. */
 const SOURCE_AFTER = new RegExp(
-  `\\([^()]*\\b${YEAR}\\b[^()]*\\)|, ${YEAR}\\b|https?:|www\\.|\\bvol\\.|\\bno\\. ?\\d|\\bpp?\\. ?\\d|\\d ?\\(\\d|\\d: ?\\d`,
+  `\\([^()]*\\b${YEAR}\\b[^()]*\\)|, ${YEAR}\\b|https?:|www\\.|\\bvol(?:\\.|ume \\d)|\\bpages \\d|\\bno\\. ?\\d|\\bpp?\\. ?\\d|\\d ?\\(\\d|\\d: ?\\d`,
   'iu'
 );
 /** A chapter named by its number, or a piece in a book somebody edited. */
@@ -142,7 +142,12 @@ const EDITED_AFTER = /^\s*in \p{Lu}[^.]{0,80}(?:\p{Lu}\.[^.]{0,40})*,? eds?\./u;
 const NARRATION = /\b(?:I|he|she|it|we|they|you|his|her|their|was|were|had|is|are|has|did)\b/iu;
 /** A speaking verb in the sentence before a quote: she said softly, “no.” */
 const SAID =
-  /\b(?:sa(?:id|ys?|ying)|ask(?:ed|s|ing)?|whisper|shout|yell|mutter|murmur|scream|call|answer|repl(?:y|ied)|cried|cry|told|tell|add(?:ed|s|ing)|continued|began|went on|repeat|insist|finish|snap|growl|sigh|laugh|mumbl|stammer|breath|hiss|joke)[^.!?”"’]*$/iu;
+  /\b(?:sa(?:id|ys?|ying)|ask(?:ed|s|ing)?|whisper|shout|yell|mutter|murmur|scream|call|answer|repl(?:y|ied)|cried|cry|told|tell|add(?:ed|s|ing)|continued|began|went on|repeat|insist|finish|exclaim|snap|growl|sigh|laugh|mumbl|stammer|breath|hiss|joke)[^.!?”"’]*$/iu;
+/** A speaking verb right before the quote, with or without a comma: they exclaimed “Oh, my!” */
+const SAID_HERE =
+  /\b(?:sa(?:id|ys?|ying)|ask(?:ed|s|ing)?|exclaim(?:ed|s|ing)?|whisper(?:ed|s|ing)?|shout(?:ed|s|ing)?|yell(?:ed|s|ing)?|mutter(?:ed|s|ing)?|murmur(?:ed|s|ing)?|scream(?:ed|s|ing)?|answer(?:ed|s|ing)?|repl(?:ied|ies|ying)|cried|told (?:me|you|him|her|us|them))(?: to (?:me|you|him|her|us|them|myself|yourself|himself|herself))?(?: (?:any|some)thing like)?[,:]?\s*$/iu;
+/** A footnote's number between the sentence before and the quote: … Jizō.29 “He should be off.” */
+const NOTE_BEFORE = /[.,!?…”"’]\d{1,3}\s*$/u;
 /** Speech broken off by an action: “The mine”—his eyes darted—“took me along once.” */
 const BROKEN_OFF = /[”"’'][—–][^”"]*[—–]$/u;
 
@@ -163,7 +168,7 @@ function goesOn(display: string[], p0: number, p1: number): boolean {
 
 /** Whether a quote is the title of an article in a list of references. */
 function isReference(before: string, quote: string, after: string): boolean {
-  if (!/[.,]$/u.test(quote) || /\bI\b/u.test(quote)) return false;
+  if (!/[.,?]$/u.test(quote) || /\bI\b/u.test(quote)) return false;
   if (CHAPTER_BEFORE.test(before) || EDITED_AFTER.test(after)) return true;
   if (!/^\s*(?:in\b|[\p{Lu}(*\d])/u.test(after)) return false;
   if (YEAR_BEFORE.test(before)) return true;
@@ -173,6 +178,9 @@ function isReference(before: string, quote: string, after: string): boolean {
   if (!source || NARRATION.test(after.slice(0, source.index))) return false;
 
   const titled = quote.split(/\s+/u).every((w) => w.length < 5 || !/^\p{Ll}/u.test(w));
+
+  // A title can be a question; one that isn't written as a title is somebody asking.
+  if (quote.endsWith('?') && !titled) return false;
 
   return AUTHOR_BEFORE.test(before) || (titled && !/\p{L}/u.test(before));
 }
@@ -251,9 +259,21 @@ function paragraphQuotes(display: string[], p0: number, p1: number) {
       !BROKEN_OFF.test(before) &&
       !afterSpeech;
 
+    let e = c - 1;
+
+    // A quote inside the speech can end with it: “I asked. ‘Please tell me.’”
+    while (e > k + 1 && /[’”'"]/u.test(display[e])) e -= 1;
+
+    const ends = !closed || ENDS_SPEECH.test(display[e]);
+    const starts = b < p0 || BEFORE_SPEECH.test(display[b]) || NOTE_BEFORE.test(before);
+    // He said “You’re right” and left: said aloud, whatever stands around it.
+    const said =
+      SAID_HERE.test(before) &&
+      (ends || /\p{Lu}/u.test(display[k + 1] ?? '')) &&
+      /\s/u.test(text(k + 1, Math.min(c, k + NEAR)).trim());
+
     if (
-      (b < p0 || BEFORE_SPEECH.test(display[b])) &&
-      (!closed || ENDS_SPEECH.test(display[c - 1])) &&
+      (said || (starts && ends)) &&
       !takenOver &&
       !(closed && isReference(before, text(k + 1, c), text(c + 1, Math.min(p1, c + 1 + NEAR))))
     ) {
