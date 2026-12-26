@@ -174,6 +174,14 @@ describe('a run over an English book', () => {
     // Also in the part the model took for third person: its narration says "I".
     for (const text of n.asked) expect(text).toContain('"I" is C2');
     expect(saysI(speakerBook(book, 'en').paragraphs)).toBe(true);
+    // Every part says Ishmael is the "I", but the narration looks at him: somebody else tells it.
+    for (const s of sentences) s.text = '“Go on,” I said to Ishmael.';
+    const told = play([I('Ishmael'), I('Ishmael'), I('Ishmael'), I('Ishmael')], '+interlocutor');
+    expect(told.characters.map((c) => [c.name, c.narrator])).toEqual([
+      ['Ishmael', false],
+      ['Narrator', true],
+    ]);
+    for (const text of told.asked) expect(text).toContain('"I" is C2');
     expect(saysI([{ text: '“I know,” he said.', quotes: [{ start: 0, end: 9 }] } as never])).toBe(
       false,
     );

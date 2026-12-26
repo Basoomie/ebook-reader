@@ -24,7 +24,7 @@ import {
   tokenProbs,
   type SpeakerAnswer,
 } from './speaker-parse';
-import { ENGLISH_SPEAKERS, isNarrator, saysI } from './speaker-english';
+import { ENGLISH_SPEAKERS, isNarrator, isToldOf, saysI } from './speaker-english';
 import type { SpeakerBook, SpeakerParagraph } from './speaker-text';
 
 /** Bumped when the prompts or the windows change (recorded with each run). */
@@ -314,6 +314,18 @@ export class SpeakerRun {
     }
     // One entry per name (2026-11-17): renames by the most common name can make two.
     merger.joinSameNames();
+
+    // English: a name the narration itself uses beside its "I" is somebody else's (Ishmael).
+    if (this.english) {
+      for (const name of new Set(narration.map((n) => n?.name))) {
+        if (!name) continue;
+        const theirs = narration.flatMap((n, w) =>
+          n?.firstPerson && n.name === name ? this.charWindows[w].paragraphs : [],
+        );
+        if (!isToldOf(theirs, name)) continue;
+        for (const n of narration) if (n?.firstPerson && n.name === name) n.name = null;
+      }
+    }
 
     // The narrator: the name most windows with first-person narration give.
     const firstPersonWindows = narration.filter((n) => n?.firstPerson);

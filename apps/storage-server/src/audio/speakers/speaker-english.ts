@@ -122,20 +122,48 @@ export function englishNameIsIn(text: string, names: string[]): boolean {
   });
 }
 
+/** "Unknown interlocutor", "listener": the model couldn't name them, so nobody new. */
+const NOBODY_NEW = /^(?:the |an? )?(?:(?:unknown|unnamed) )?(?:interlocutor|listener|speaker)$/i;
+
 /** Any wording for the narrator: "I", "the narrator", "Unnamed Narrator". */
 export const isNarrator = (name: string) => /^\s*I\s*$|\bnarrator\b/i.test(name);
 
-/** Whether the narration (the text outside the quotes) says "I". */
+/** A paragraph's narration: its text outside the quotes. */
+function narrationOf(p: SpeakerParagraph): string {
+  let out = '';
+  let at = 0;
+  for (const q of p.quotes) {
+    out += p.text.slice(at, q.start) + ' ';
+    at = q.end;
+  }
+  return out + p.text.slice(at);
+}
+
+const I_WORD = /(?:^|[\s—–(])I(?=[\s,'’—–]|$)/u;
+
+/** Whether the narration says "I". */
 export function saysI(paragraphs: SpeakerParagraph[]): boolean {
-  return paragraphs.some((p) => {
-    let out = '';
-    let at = 0;
-    for (const q of p.quotes) {
-      out += p.text.slice(at, q.start) + ' ';
-      at = q.end;
-    }
-    return /(?:^|[\s—–(])I(?=[\s,'’—–]|$)/u.test(out + p.text.slice(at));
-  });
+  return paragraphs.some((p) => I_WORD.test(narrationOf(p)));
+}
+
+/**
+ * Whether `name` can't be the "I" of these paragraphs: a narrator hardly ever calls themself by
+ * name, so "I looked at Ishmael" is told by someone else. Measured on six novels (2026-12-25):
+ * Ishmael is named in 38 of 366 such paragraphs, the real narrator Hikigaya in 3 of 820.
+ */
+export function isToldOf(paragraphs: SpeakerParagraph[], name: string): boolean {
+  const key = normalizeName(name);
+  const first = key.split(' ').find((w) => !FAMILY_TITLES.has(w) && !GENERIC.has(w));
+  if (!first) return false;
+  let says = 0;
+  let named = 0;
+  for (const p of paragraphs) {
+    const text = narrationOf(p);
+    if (!I_WORD.test(text)) continue;
+    says++;
+    if (words(text).includes(first)) named++;
+  }
+  return named >= 3 && named >= says * 0.05;
 }
 
 /** A name as the model wrote it, without a note in brackets or after a comma. */
@@ -147,7 +175,13 @@ function cleanName(raw: string): string | null {
     .replace(/\s+/gu, ' ')
     .trim();
   // "Unnamed Narrator", "Ishmael's Narrator": the narrator is one character, not one per wording.
-  if (!s || NOT_A_NAME.has(s.toLowerCase()) || isNarrator(s) || !/[\p{L}\p{N}]/u.test(s))
+  if (
+    !s ||
+    NOT_A_NAME.has(s.toLowerCase()) ||
+    NOBODY_NEW.test(s) ||
+    isNarrator(s) ||
+    !/[\p{L}\p{N}]/u.test(s)
+  )
     return null;
   return s;
 }
@@ -217,7 +251,7 @@ const CHARACTER_SCHEMA = {
 
 export const ENGLISH_SPEAKERS = {
   /** Raised when the prompts or the windows below change; apart from Japanese's numbers. */
-  version: 102,
+  version: 103,
   /** A letter says less than a kana: longer windows, about as many tokens. */
   options: { charWindow: 20000, speakerWindow: 6000, contextChars: 3000 } as Partial<RunOptions>,
   nameLength: 40,
