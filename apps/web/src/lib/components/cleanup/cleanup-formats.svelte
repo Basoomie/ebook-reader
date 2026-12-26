@@ -65,6 +65,8 @@
 
   let status: FormatsStatus | null = null;
   let error = '';
+  /** A list that could not be read says so itself: `error` is cleared by the next status. */
+  let listError = '';
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
@@ -214,19 +216,21 @@
   }
 
   async function loadSpot() {
+    listError = '';
     try {
       spot = (await api.formatsSpot()).books;
     } catch (err) {
-      error = (err as Error).message;
+      error = listError = (err as Error).message;
     }
   }
 
   async function loadList(which: FormatsList, offset = 0) {
+    listError = '';
     try {
       const r = await api.formatsBooks(which, which === 'listed' ? reason : null, offset, PAGE);
       list = { which, ...r, offset };
     } catch (err) {
-      error = (err as Error).message;
+      error = listError = (err as Error).message;
     }
   }
 
@@ -391,8 +395,8 @@
                   {/each}
                 </ul>
               {:else}
-                {#if error}
-                  <p class="c-notice text-sm" role="alert">{error}</p>
+                {#if listError}
+                  <p class="c-notice text-sm" role="alert">{listError}</p>
                 {:else}
                   <p class="text-sm text-c-muted">Loading…</p>
                 {/if}
@@ -501,8 +505,8 @@
                 {/if}
               </div>
             {:else}
-              {#if error}
-                <p class="c-notice text-sm" role="alert">{error}</p>
+              {#if listError}
+                <p class="c-notice text-sm" role="alert">{listError}</p>
               {:else}
                 <p class="text-sm text-c-muted">Loading…</p>
               {/if}

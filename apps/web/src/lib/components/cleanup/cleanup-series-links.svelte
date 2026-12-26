@@ -54,6 +54,8 @@
 
   let status: SlStatus | null = null;
   let error = '';
+  /** A list that could not be read says so itself: `error` is cleared by the next status. */
+  let listError = '';
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
@@ -167,10 +169,11 @@
   }
 
   async function loadSpot() {
+    listError = '';
     try {
       spot = (await api.seriesLinksSpot()).items;
     } catch (err) {
-      error = (err as Error).message;
+      error = listError = (err as Error).message;
     }
   }
 
@@ -190,11 +193,12 @@
   }
 
   async function load(id: string, found: boolean, offset = 0) {
+    listError = '';
     try {
       const r = await api.seriesLinksList(null, found, offset, PAGE);
       shown = { ...shown, [id]: { ...r, offset } };
     } catch (err) {
-      error = (err as Error).message;
+      error = listError = (err as Error).message;
     }
   }
 
@@ -306,8 +310,8 @@
               </div>
             {/if}
           {:else}
-            {#if error}
-              <p class="c-notice text-sm" role="alert">{error}</p>
+            {#if listError}
+              <p class="c-notice text-sm" role="alert">{listError}</p>
             {:else}
               <p class="text-sm text-c-muted">Loading…</p>
             {/if}
@@ -390,8 +394,8 @@
               {/each}
             </div>
           {:else}
-            {#if error}
-              <p class="c-notice text-sm" role="alert">{error}</p>
+            {#if listError}
+              <p class="c-notice text-sm" role="alert">{listError}</p>
             {:else}
               <p class="text-sm text-c-muted">Loading…</p>
             {/if}

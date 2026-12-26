@@ -50,6 +50,8 @@
 
   let status: LangMoveStatus | null = null;
   let error = '';
+  /** A list that could not be read says so itself: `error` is cleared by the next status. */
+  let listError = '';
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
@@ -129,28 +131,31 @@
   }
 
   async function loadSpot() {
+    listError = '';
     try {
       spot = (await api.langMoveSpot()).books;
     } catch (err) {
-      error = (err as Error).message;
+      error = listError = (err as Error).message;
     }
   }
 
   async function loadReview(offset = 0) {
+    listError = '';
     try {
       const r = await api.langMoveReview(reason, offset, PAGE);
       review = { ...r, offset };
     } catch (err) {
-      error = (err as Error).message;
+      error = listError = (err as Error).message;
     }
   }
 
   async function loadOther(offset = 0) {
+    listError = '';
     try {
       const r = await api.langMoveOther(offset, PAGE);
       other = { ...r, offset };
     } catch (err) {
-      error = (err as Error).message;
+      error = listError = (err as Error).message;
     }
   }
 
@@ -338,8 +343,8 @@
               </div>
             {/if}
           {:else}
-            {#if error}
-              <p class="c-notice text-sm" role="alert">{error}</p>
+            {#if listError}
+              <p class="c-notice text-sm" role="alert">{listError}</p>
             {:else}
               <p class="text-sm text-c-muted">Loading…</p>
             {/if}
@@ -399,8 +404,8 @@
               {/each}
             </ul>
           {:else}
-            {#if error}
-              <p class="c-notice text-sm" role="alert">{error}</p>
+            {#if listError}
+              <p class="c-notice text-sm" role="alert">{listError}</p>
             {:else}
               <p class="text-sm text-c-muted">Loading…</p>
             {/if}
@@ -460,8 +465,8 @@
             </div>
           {/if}
         {:else}
-          {#if error}
-            <p class="c-notice text-sm" role="alert">{error}</p>
+          {#if listError}
+            <p class="c-notice text-sm" role="alert">{listError}</p>
           {:else}
             <p class="text-sm text-c-muted">Loading…</p>
           {/if}

@@ -53,6 +53,8 @@
   const dispatch = createEventDispatcher<{ changed: void }>();
   let spot: En4SpotItem[] | null = null;
   let error = '';
+  /** A list that could not be read says so itself: `error` is cleared by the next status. */
+  let listError = '';
 
   // The step's own pause (a batch that needs a look, Calibre changed under the next books).
   let resuming = false;
@@ -83,10 +85,11 @@
   }
 
   async function loadSpot() {
+    listError = '';
     try {
       spot = (await api.en4Spot()).items;
     } catch (err) {
-      error = (err as Error).message;
+      error = listError = (err as Error).message;
     }
   }
 
@@ -350,8 +353,8 @@
               {/each}
             </div>
           {:else if !error}
-            {#if error}
-              <p class="c-notice text-sm" role="alert">{error}</p>
+            {#if listError}
+              <p class="c-notice text-sm" role="alert">{listError}</p>
             {:else}
               <p class="text-sm text-c-muted">Loading…</p>
             {/if}

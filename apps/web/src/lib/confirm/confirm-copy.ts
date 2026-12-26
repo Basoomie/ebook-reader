@@ -845,7 +845,7 @@ export function turnOnIdenticalFilesCopy(toRemove: number | null): ConfirmCopy {
   return {
     title: `Remove ${what} from Calibre?`,
     message: [
-      'From now on this runs on its own, in batches: each copy is first saved to the quarantine folder, then moved to Calibre’s trash. The copy with more of your tags (or the older one) stays, and gets the removed copy’s own tags too.',
+      'From now on this runs on its own, in batches: each copy is first saved to the cleanup’s safety folder, then moved to Calibre’s trash. The copy with more of your tags (or the older one) stays, and gets the removed copy’s own tags too.',
       'Reading data of a removed copy stays: when only the removed copy has any, it shows on the kept copy. Each batch can be undone on this page.'
     ],
     confirmLabel: 'Turn on and remove copies'
@@ -857,9 +857,9 @@ export function undoCleanupBatchCopy(count: number): ConfirmCopy {
   return {
     title: `Bring back ${books(count)} removed in this batch?`,
     message: [
-      'They are restored in Calibre, from Calibre’s trash when they are still there, otherwise added again from the quarantine folder (then with a new Calibre id). Reading data that moved to the kept copy moves back.',
+      'They are restored in Calibre, from Calibre’s trash when they are still there, otherwise added again from the cleanup’s safety folder (then with a new Calibre id). Reading data that moved to the kept copy moves back.',
       'With many books in Calibre’s trash, Calibre takes a few minutes before the first one is back.',
-      'The quarantine folder stays as it is.'
+      'The cleanup’s safety folder stays as it is.'
     ],
     confirmLabel: 'Undo this batch',
     danger: false
@@ -1018,8 +1018,8 @@ export function undoFileMetadataBatchCopy(count: number): ConfirmCopy {
   return {
     title: `Put back the old values of ${count.toLocaleString('en-US')} ${count === 1 ? 'change' : 'changes'} in this batch?`,
     message: [
-      'Titles, authors, Amazon ids, publishers, languages and illustrators get their old values again, and replaced covers their old picture (kept in the quarantine folder).',
-      'A cover added where Calibre had none stays: the content server can’t remove a cover. A value changed in Calibre since is left as it is.'
+      'Titles, authors, Amazon ids, publishers, languages and illustrators get their old values again, and replaced covers their old picture (kept in the cleanup’s safety folder).',
+      'A cover added where Calibre had none stays: Calibre’s server can’t remove a cover. A value changed in Calibre since is left as it is.'
     ],
     confirmLabel: 'Undo this batch',
     danger: false
@@ -1031,8 +1031,8 @@ export function undoOnlineSourcesBatchCopy(count: number): ConfirmCopy {
   return {
     title: `Put back the old values of ${count.toLocaleString('en-US')} ${count === 1 ? 'change' : 'changes'} in this batch?`,
     message: [
-      'Titles, authors and their readings, illustrators, series and numbers, descriptions and store links get their old values again, and replaced covers their old picture (kept in the quarantine folder).',
-      'A cover added where Calibre had none stays: the content server can’t remove a cover. A value changed in Calibre since is left as it is.'
+      'Titles, authors and their readings, illustrators, series and numbers, descriptions and store links get their old values again, and replaced covers their old picture (kept in the cleanup’s safety folder).',
+      'A cover added where Calibre had none stays: Calibre’s server can’t remove a cover. A value changed in Calibre since is left as it is.'
     ],
     confirmLabel: 'Undo this batch',
     danger: false
@@ -1135,7 +1135,7 @@ export function buildOnCopy(plan: string | null): ConfirmCopy {
     title: 'Build japanese-new now?',
     message: [
       ...(plan ? [plan] : []),
-      'The linking sidecar makes new folders, hard links to the torrents’ files and each book’s metadata.json in media/audiobooks/japanese-new/ and japanese-generated-new/. The live library, the torrents, Audiobookshelf and the reader are not changed.',
+      'The helper that links files makes new folders, hard links to the torrents’ files and each book’s metadata.json in media/audiobooks/japanese-new/ and japanese-generated-new/. The live library, the torrents, Audiobookshelf and the reader are not changed.',
       'It waits for the Calibre cleanup whenever that uses the disk. The check runs when it is done.'
     ],
     confirmLabel: 'Build it',
@@ -1149,7 +1149,7 @@ export function arrivalsOnCopy(lastPlan: string | null): ConfirmCopy {
     title: 'Add new audiobooks to the library every day?',
     message: [
       ...(lastPlan ? [lastPlan] : []),
-      'From the next run on (daily, or Run now), the linking sidecar adds each new book to media/audiobooks/japanese as new folders with hard links to the torrents’ files and its metadata.json. Audiobookshelf then shows them. Books already in the library change only when Settings > Audiobooks > Changes to books already in the library is On.'
+      'From the next run on (daily, or Run now), the helper that links files adds each new book to media/audiobooks/japanese as new folders with hard links to the torrents’ files and its metadata.json. Audiobookshelf then shows them. Books already in the library change only when Settings > Audiobooks > Changes to books already in the library is On.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1172,7 +1172,7 @@ export function ebooksOnCopy(preview: string | null): ConfirmCopy {
 /** WP20g: the Calibre library's new arrivals switched On. */
 export function booksArrivalsOnCopy(lastRun: string | null): ConfirmCopy {
   return {
-    title: 'Add new books to Calibre and run them through stages 1-5?',
+    title: 'Add new books to Calibre and clean them like the rest of the library?',
     message: [
       ...(lastRun ? [lastRun] : []),
       'From the next run on (daily, Run now, or a book you add in Calibre), new EPUBs from the source folders that are not copies of library books are added to Calibre with calibredb add (copies; nothing under /torrents changes but _extracted/), and every new book goes through stages 1-5 with their changes written. A folder adds only after its first run (a Preview of every file in it) has finished. Each batch can be undone.'
@@ -1188,7 +1188,7 @@ export function booksArrivalsRunNowCopy(mode: 'analyse' | 'on'): ConfirmCopy {
     title: 'Run the new arrivals now?',
     message: [
       mode === 'on'
-        ? 'The source folders are checked, new books are added to Calibre (from folders whose first run has finished) and go through stages 1-5, their changes written.'
+        ? 'The source folders are checked, new books are added to Calibre (from folders whose first run has finished) and are cleaned like the rest of the library, their changes written.'
         : 'Preview: the source folders are checked and new books compared with the library; nothing is added or written.'
     ],
     confirmLabel: 'Run now',
@@ -1201,7 +1201,7 @@ export function booksArrivalsUndoCopy(books: number): ConfirmCopy {
   return {
     title: `Take the ${books} added books out of Calibre again?`,
     message: [
-      'Each is exported into the quarantine first, then moved to Calibre’s trash (14 days). Their files are not added again by themselves.'
+      'Each is saved to the cleanup’s safety folder first, then moved to Calibre’s trash (14 days). Their files are not added again by themselves.'
     ],
     confirmLabel: 'Undo',
     irreversible: false
@@ -1228,8 +1228,8 @@ export function arrivalsRunNowCopy(
     message: [
       'Stages 1-5 run again (hashes, checks and answers already there are kept), new archives are unpacked into torrents/…/_extracted/, and the new books are planned.',
       mode === 'on'
-        ? 'Stage 7 is On: the new books are added to the library.'
-        : 'Stage 7 is in Preview: nothing is added to the library.',
+        ? 'Adding new audiobooks is On: the new books are added to the library.'
+        : 'Adding new audiobooks is in Preview: nothing is added to the library.',
       ...changes
     ],
     confirmLabel: 'Run now',
@@ -1267,7 +1267,7 @@ export function deleteOldCopy(size: string | null): ConfirmCopy {
   return {
     title: 'Delete japanese-old?',
     message: [
-      `The old library is deleted${size ? ` (${size})` : ''}, after stage 6’s check runs again, its PDFs and archives are read again against their torrent twins and the old copy script’s files are kept in _inventory/old-copy-script. Anything not as the build listed it stops the deletion.`,
+      `The old library is deleted${size ? ` (${size})` : ''}, after the built library’s check runs again, its PDFs and archives are read again against their torrent twins and the old copy script’s files are kept in _inventory/old-copy-script. Anything not as the build listed it stops the deletion.`,
       'Afterwards the switch can’t be undone either. The new library and the torrents are not touched.'
     ],
     confirmLabel: 'Delete japanese-old',
@@ -1356,7 +1356,7 @@ export function bookmeterOnCopy(books: number): ConfirmCopy {
     title: 'Write the new Bookmeter store links to Calibre?',
     message: [
       `${books.toLocaleString()} books get their Bookmeter id and the store ids from its store list (ISBN, Rakuten, honto, ebookjapan, U-NEXT, BOOK☆WALKER, Natively) added to their identifiers. An id Calibre already has is never replaced, and store links you edited are never touched.`,
-      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+      'They are written in batches; each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1371,7 +1371,7 @@ export function linksOnCopy(books: number): ConfirmCopy {
       title: 'Switch More direct links On?',
       message: [
         'This look listed no link, so nothing is written now.',
-        'From now on each daily run writes the Amazon, RanobeDB and BOOK☆WALKER ids it finds for new books, in batches through stage 4; each batch can be undone from the batches list.'
+        'From now on each daily run writes the Amazon, RanobeDB and BOOK☆WALKER ids it finds for new books, in batches; each batch can be undone under “Changes made”.'
       ],
       confirmLabel: 'Switch it On',
       irreversible: false
@@ -1380,7 +1380,7 @@ export function linksOnCopy(books: number): ConfirmCopy {
     title: 'Write the new direct links to Calibre?',
     message: [
       `${books.toLocaleString()} ${books === 1 ? 'book gets' : 'books get'} the Amazon, RanobeDB and BOOK☆WALKER ids found for them (and the Natively id that follows from a new Amazon id) added to their identifiers. An id Calibre already has is never replaced, and store links you edited are never touched.`,
-      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+      'They are written in batches; each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1395,7 +1395,7 @@ export function sharedIdsOnCopy(books: number): ConfirmCopy {
       title: 'Switch Ids on several books On?',
       message: [
         'This look left nothing to write, so nothing is written now.',
-        'From now on each daily run takes off a new book’s store id or ISBN that belongs to another book of the library, in batches through stage 4; each batch can be undone from the batches list.'
+        'From now on each daily run takes off a new book’s store id or ISBN that belongs to another book of the library, in batches; each batch can be undone under “Changes made”.'
       ],
       confirmLabel: 'Switch it On',
       irreversible: false
@@ -1404,7 +1404,7 @@ export function sharedIdsOnCopy(books: number): ConfirmCopy {
     title: 'Take the ids off the books they do not belong to?',
     message: [
       `${books.toLocaleString()} ${books === 1 ? 'book loses' : 'books lose'} a store id or ISBN that another book of the library holds and that belongs to that other book (by the books' own pages, their printed ISBN, or the id's own record). Nothing is added, an id no record settles is left as it is, and store links you edited are never touched.`,
-      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+      'They are written in batches; each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1417,7 +1417,7 @@ export function sharedIdsChoicesCopy(chosen: number): ConfirmCopy {
     title: 'Write your choices to Calibre?',
     message: [
       `Each of the ${chosen.toLocaleString()} ${chosen === 1 ? 'id' : 'ids'} you chose goes to the book you chose for it: it comes off the other books of its set, and goes on the chosen book where that book has no other value of that store. Store links you edited are never touched, and nothing else changes.`,
-      'They are written in one batch through stage 4; the batch can be undone from the batches list.'
+      'They are written in one batch; the batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Write them',
     irreversible: false
@@ -1432,7 +1432,7 @@ export function rdbSeriesOnCopy(books: number): ConfirmCopy {
       title: 'Switch Series from RanobeDB On?',
       message: [
         'This look left nothing to write, so nothing is written now.',
-        'From now on each daily run puts the new books it looks at in the series RanobeDB lists them in, in batches through stage 4; each batch can be undone from the batches list.'
+        'From now on each daily run puts the new books it looks at in the series RanobeDB lists them in, in batches; each batch can be undone under “Changes made”.'
       ],
       confirmLabel: 'Switch it On',
       irreversible: false
@@ -1441,7 +1441,7 @@ export function rdbSeriesOnCopy(books: number): ConfirmCopy {
     title: 'Put the books in their RanobeDB series?',
     message: [
       `${books.toLocaleString()} ${books === 1 ? 'book gets' : 'books get'} the series RanobeDB lists it in, matched by the book's own title: books with no series join theirs, fanbooks, short story collections and side stories go to their own series, and one series under two spellings takes one. Series you edited are never touched.`,
-      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+      'They are written in batches; each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1456,7 +1456,7 @@ export function wrongVolumeOnCopy(books: number): ConfirmCopy {
       title: 'Switch Ids of another volume On?',
       message: [
         'This look left nothing to write, so nothing is written now.',
-        'From now on each daily run takes off a new book’s ISBN whose own record is another volume or the other kind of edition, with the ids that came with it, in batches through stage 4; each batch can be undone from the batches list.'
+        'From now on each daily run takes off a new book’s ISBN whose own record is another volume or the other kind of edition, with the ids that came with it, in batches; each batch can be undone under “Changes made”.'
       ],
       confirmLabel: 'Switch it On',
       irreversible: false
@@ -1465,7 +1465,7 @@ export function wrongVolumeOnCopy(books: number): ConfirmCopy {
     title: 'Take off the ids of another volume?',
     message: [
       `${books.toLocaleString()} ${books === 1 ? 'book loses' : 'books lose'} the ISBN whose own record (openBD) is another volume of its series or the other kind of edition (a manga’s on a novel, a novel’s on a manga), and the ids that came with it. A book whose title prints no number and whose own RanobeDB entry lists its ISBN gets that ISBN in place of the wrong one; nothing else is added, and store links you edited are never touched.`,
-      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+      'They are written in batches; each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1480,7 +1480,7 @@ export function seriesLinksOnCopy(books: number): ConfirmCopy {
       title: 'Switch Store links in a series On?',
       message: [
         'This look left nothing to write, so nothing is written now.',
-        'From now on each daily run adds to a new book the store links its series-mates have, in batches through stage 4; each batch can be undone from the batches list.'
+        'From now on each daily run adds to a new book the store links its series-mates have, in batches; each batch can be undone under “Changes made”.'
       ],
       confirmLabel: 'Switch it On',
       irreversible: false
@@ -1489,7 +1489,7 @@ export function seriesLinksOnCopy(books: number): ConfirmCopy {
     title: 'Add the missing store links?',
     message: [
       `${books.toLocaleString()} ${books === 1 ? 'book gets' : 'books get'} the store links its series-mates have (from its 読書メーター listing's store list, Amazon's Kindle search or the series' Natively page). A link a book has is never changed, a value another book holds is never added, and store links you edited are never touched.`,
-      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+      'They are written in batches; each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1504,7 +1504,7 @@ export function listingsOnCopy(books: number): ConfirmCopy {
       title: 'Switch Bookmeter links On?',
       message: [
         'This look left nothing to write, so nothing is written now.',
-        'From now on each daily pass changes a new book’s 読書メーター id to the listing most readers registered, in batches through stage 4; each batch can be undone from the batches list.'
+        'From now on each daily pass changes a new book’s 読書メーター id to the listing most readers registered, in batches; each batch can be undone under “Changes made”.'
       ],
       confirmLabel: 'Switch it On',
       irreversible: false
@@ -1513,7 +1513,7 @@ export function listingsOnCopy(books: number): ConfirmCopy {
     title: 'Write the changed 読書メーター links to Calibre?',
     message: [
       `${books.toLocaleString()} ${books === 1 ? 'book gets its' : 'books get their'} 読書メーター id changed to the listing most readers registered. No other id is added, changed or removed, and store links you edited are never touched.`,
-      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+      'They are written in batches; each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1526,7 +1526,7 @@ export function seriesPairsOnCopy(books: number, pairs: number): ConfirmCopy {
     title: 'Merge the series under two names in Calibre?',
     message: [
       `${books.toLocaleString()} ${books === 1 ? 'book' : 'books'} in ${pairs.toLocaleString()} ${pairs === 1 ? 'pair' : 'pairs'} move into the series' kept name and keep their numbers. No merge puts two books on one number, and a series you edited is never touched.`,
-      'They are written in batches through stage 4; each batch can be undone from the batches list.'
+      'They are written in batches; each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1542,7 +1542,7 @@ export function moveOnCopy(books: number, withData: number, target: string): Con
       withData > 0
         ? `${withData.toLocaleString()} of them have your reading data. It stays with each book: the reader keeps the very same book.`
         : 'The reader keeps the very same books.',
-      'Books held for review are not moved. Each batch can be undone from the batches list (the books come back here).'
+      'Books held for review are not moved. Each batch can be undone under “Changes made” (the books come back here).'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1558,7 +1558,7 @@ export function langMoveOnCopy(books: number, withData: number, target: string):
       withData > 0
         ? `${withData.toLocaleString()} of them have your reading data. It stays with each book: the reader keeps the very same book.`
         : 'The reader keeps the very same books.',
-      `The English library's own stages then decide their metadata. Books listed for you to look at are not moved. Each batch can be undone from the batches list (the books come back).`
+      `The English library's own steps then decide their details. Books listed for you to look at are not moved. Each batch can be undone under “Changes made” (the books come back).`
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1572,7 +1572,7 @@ export function inheritOnCopy(values: number, books: number): ConfirmCopy {
     message: [
       `${books.toLocaleString()} new ${books === 1 ? 'copy gets' : 'copies get'} the values the library ${books === 1 ? 'book' : 'books'} they replaced had and they lack (series, store ids, publisher, languages, illustrators, your tags, the published date, the rating). A value a copy has is never replaced; a store id is only added.`,
       'Each On new-arrivals run then does the same for its own replacements before its stages read the new copies.',
-      'Each batch can be undone from the batches list.'
+      'Each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1586,7 +1586,7 @@ export function formatsOnCopy(convert: number, fold: number): ConfirmCopy {
     message: [
       `${convert.toLocaleString()} checked ${convert === 1 ? 'EPUB is' : 'EPUBs are'} added to their own Calibre books; each book's original file stays.`,
       `${fold.toLocaleString()} ${fold === 1 ? 'copy' : 'copies'} proven to be the same book as an EPUB book ${fold === 1 ? 'is' : 'are'} folded into it: the copy's file is added to that book when it has none of that format, the copy's own tags go with it, and the copy is removed the usual way (kept in the quarantine and in Calibre's trash).`,
-      'The next new-arrivals run takes the converted books in (duplicates, metadata, store look-ups, genres and tags; picture books move to the manga library). Each batch can be undone from the batches list.'
+      'The next daily run takes the converted books in (duplicates, metadata, store look-ups, genres and tags; picture books move to the manga library). Each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1654,7 +1654,7 @@ export function undoMoveBatchCopy(count: number): ConfirmCopy {
   return {
     title: `Move ${books(count)} back?`,
     message: [
-      'Each book comes back here: from Calibre’s trash while it is still there, otherwise added again from the quarantine folder (then with a new Calibre id). Changes made to it in the other library since the move come with it.',
+      'Each book comes back here: from Calibre’s trash while it is still there, otherwise added again from the cleanup’s safety folder (then with a new Calibre id). Changes made to it in the other library since the move come with it.',
       'Its copy in the other library is saved to the quarantine and removed there. Your reading data stays with the book.'
     ],
     confirmLabel: 'Undo this batch',
@@ -1799,7 +1799,7 @@ export function placeholdersOnCopy(values: number): ConfirmCopy {
     message: [
       "Each title, author, language and cover the cleanup took from a converted book's placeholder is put back as it was before (a cover from the cover archive; a picture book that had none gets its own first page). A value changed in Calibre since stays.",
       'Stage 4 then looks each book up again under its own title.',
-      'Each batch can be undone from the batches list.'
+      'Each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
