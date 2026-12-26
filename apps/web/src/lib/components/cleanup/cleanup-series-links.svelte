@@ -11,7 +11,7 @@
    * new link with its book and the store's page, marked Right or Wrong), the folded lists of the
    * new links and of the books no link was found for.
    */
-  import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
+  import { dailyIdsLines, NEW_BOOKS, WAITS_FOR_STORES } from '$lib/cleanup/daily-ids-text';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
@@ -27,12 +27,15 @@
     type SlStatus
   } from '$lib/cleanup/series-links-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { STEP } from '$lib/cleanup/run-steps';
+  import { formatWhen } from '$lib/notes/notes-format';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { seriesLinksOnCopy } from '$lib/confirm/confirm-copy';
   import StepBlock from './step/step-block.svelte';
   import StepCheck from './step/step-check.svelte';
   import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
   import StepTool from './step/step-tool.svelte';
@@ -40,6 +43,11 @@
   export let api: CleanupApi;
 
   const asMode = (v: string) => v as SlMode;
+  /** What the step reads and does that its switch does not say. */
+  const FACTS = [
+    'The links looked for are the ones the other books of the series have: ISBN, honto, ebookjapan, U-NEXT, Rakuten, BOOK☆WALKER, Amazon and Natively.',
+    'Where they are read from: the store list of the book’s 読書メーター listing; for Amazon, its Kindle search; for Natively, the series’ Natively page.'
+  ];
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -63,9 +71,11 @@
   $: bar = slBar(status);
   $: lines = slLines(status);
   $: dailyLines = status ? dailyIdsLines(status.mode, status.rules, status.daily) : [];
-  $: newBooks = dailyLines.filter((l) => l.startsWith('New books: '));
-  $: runLines = dailyLines.filter((l) => !l.startsWith('New books: '));
-  $: numbers = lines;
+  $: newBooks = dailyLines.filter((l) => l.startsWith(NEW_BOOKS));
+  $: runLines = dailyLines.filter((l) => !l.startsWith(NEW_BOOKS));
+  /** The step waits for the stores' step: said at the top, so not again among the numbers. */
+  $: waitsForStores = status?.stage4Done === false && status.mode !== 'off';
+  $: numbers = lines.filter((l) => l !== WAITS_FOR_STORES);
   $: spotText = slSpotLine(status);
   $: toWrite = status ? (status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0) : 0;
   $: checkText = !status
@@ -87,6 +97,8 @@
     count: counts[x.id] ?? 0,
     list: shown[x.id] ?? null
   }));
+  /** The marks are final once the changes are being written or were written: the server takes no more. */
+  $: spotClosed = !!status && ['write', 'done'].includes(status.progress.phase);
   $: canLookAgain =
     !!status && status.mode !== 'off' && ['spot', 'done'].includes(status.progress.phase);
 
@@ -186,6 +198,9 @@
 <div class="flex flex-col gap-4" data-testid="sl-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
+    {#if waitsForStores}
+      <StepNote kind="held" text="Waits for “{STEP.s4.n}” to finish." />
+    {/if}
     {#if bar || status.mode !== 'off'}
       <StepBlock title="Where it stands">
         {#if bar}
@@ -212,6 +227,12 @@
               : SL_PHASES[status.progress.phase]}
           </p>
         {/if}
+        {#if status.progress.phase === 'done' && status.progress.finishedAt}<p
+            class="text-sm text-c-muted"
+            data-testid="sl-finished"
+          >
+            This look over every book finished {formatWhen(status.progress.finishedAt)}.
+          </p>{/if}
         {#if status.progress.write.waiting && status.progress.phase === 'write'}
           <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
         {/if}
@@ -312,20 +333,26 @@
                       <span class="text-sm">{k.label} {k.id}</span>
                     {/if}
                   {/each}
-                  <div class="flex flex-wrap gap-2">
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'right'}
-                      on:click={() => mark(m, 'right')}
-                      data-testid="sl-right">Right</button
-                    >
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'wrong'}
-                      on:click={() => mark(m, 'wrong')}
-                      data-testid="sl-wrong">Wrong</button
-                    >
-                  </div>
+                  {#if spotClosed}<span class="text-sm text-c-muted" data-testid="sl-marked"
+                      >{m.verdict === 'right'
+                        ? 'You marked it right.'
+                        : m.verdict === 'wrong'
+                          ? 'You marked it wrong.'
+                          : 'Not marked.'}</span
+                    >{:else}<div class="flex flex-wrap gap-2">
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'right'}
+                        on:click={() => mark(m, 'right')}
+                        data-testid="sl-right">Right</button
+                      >
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'wrong'}
+                        on:click={() => mark(m, 'wrong')}
+                        data-testid="sl-wrong">Wrong</button
+                      >
+                    </div>{/if}
                 </div>
               {/each}
             </div>
@@ -384,15 +411,16 @@
       </StepBlock>
     {/if}
 
-    {#if numbers.length + runLines.length > 0}
-      <details class="text-sm">
-        <summary class="cursor-pointer"
-          >Every number of this step ({n(numbers.length + runLines.length)})</summary
-        >
-        {#each numbers as line}<p class="mt-1" data-testid="sl-line">{line}</p>{/each}
-        {#each runLines as line}<p class="mt-1" data-testid="sl-daily">{line}</p>{/each}
-      </details>
-    {/if}
+    <details class="text-sm">
+      <summary class="cursor-pointer"
+        >Every number of this step{#if numbers.length + runLines.length > 0}{' '}({n(
+            numbers.length + runLines.length
+          )}){/if}</summary
+      >
+      {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
+      {#each numbers as line}<p class="mt-1" data-testid="sl-line">{line}</p>{/each}
+      {#each runLines as line}<p class="mt-1" data-testid="sl-daily">{line}</p>{/each}
+    </details>
   {:else if !error}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}

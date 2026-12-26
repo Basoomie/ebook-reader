@@ -11,8 +11,9 @@
    * check on the labeled books (held-out half), its switch (On waits for the Preview to finish),
    * Run again and every other number.
    */
-  import type { CleanupStage, StageMode } from '$lib/cleanup/cleanup-api';
-  import { n } from '$lib/cleanup/cleanup-text';
+  import { createEventDispatcher } from 'svelte';
+  import type { CleanupApi, CleanupStage, StageMode } from '$lib/cleanup/cleanup-api';
+  import { n, pauseTitle } from '$lib/cleanup/cleanup-text';
   import { writeBar, writtenLine } from '$lib/cleanup/stage4-text';
   import {
     en5Bar,
@@ -29,6 +30,8 @@
   import StepSwitch from './step/step-switch.svelte';
   import StepTool from './step/step-tool.svelte';
 
+  /** For Resume; a page that does not pass it shows the pause without the button. */
+  export let api: CleanupApi | null = null;
   export let stage: CleanupStage;
   export let status: En5Status | null;
   export let setMode: (stage: CleanupStage, mode: StageMode) => void;
@@ -41,6 +44,29 @@
   $: gate = en5GateRows(p?.gate ?? null);
   $: writeProgress = writeBar(status?.write, stage.mode);
   $: written = writtenLine(status?.write, stage.mode);
+
+  const dispatch = createEventDispatcher<{ changed: void }>();
+  /** What the step does that its switch does not say. */
+  const FACTS = [
+    'The models read each book’s store pages and its own subjects. What can be kept is a genre, a subject or a story tag, added to the book’s tags under its English name.'
+  ];
+
+  // The step's own pause (a batch that needs a look, Calibre changed under the next books).
+  let resuming = false;
+  let resumeError = '';
+  async function resumeStage() {
+    if (!api) return;
+    resuming = true;
+    resumeError = '';
+    try {
+      await api.resumeStage(5);
+      dispatch('changed');
+    } catch (err) {
+      resumeError = (err as Error).message;
+    } finally {
+      resuming = false;
+    }
+  }
 
   const asMode = (v: string) => v as StageMode;
   // A pause its check lifts by itself; any other pause is a plain line.
@@ -71,6 +97,8 @@
   ];
   $: below = p?.gate?.below ?? [];
   $: otherPauses = (status?.fieldPauses ?? []).filter((f) => !byCheck(f.reason));
+  // A failed run says so in its own notice: not a second time as what the step waits for.
+  $: showWaiting = !!status?.waiting && !p?.error;
   // Every status line that is not in a block above.
   $: tech = [
     ...lines.map((text) => ({ text, testid: 'cleanup-stage-5-count-line' })),
@@ -82,6 +110,19 @@
 </script>
 
 <div class="flex flex-col gap-4" data-testid="cleanup-stage-5">
+  {#if stage.mode !== 'off' && stage.pauseReason}
+    <StepNote
+      text="{pauseTitle(stage.pauseReason)}. {stage.pauseDetail ?? ''}"
+      testid="cleanup-paused-5"
+    >
+      {#if api}
+        <button class="c-btn c-btn-primary c-btn-sm" disabled={resuming} on:click={resumeStage}>
+          Resume
+        </button>
+      {/if}
+    </StepNote>
+    {#if resumeError}<p class="c-notice text-sm" role="alert">{resumeError}</p>{/if}
+  {/if}
   {#if stage.mode !== 'off' && status}
     {#if p?.error}
       <p class="c-notice text-sm" role="alert">Genres and tags failed: {p.error}</p>
@@ -94,9 +135,9 @@
       />
     {/each}
 
-    {#if status.waiting || p?.wait || bar || writeProgress || otherPauses.length}
+    {#if showWaiting || p?.wait || bar || writeProgress || otherPauses.length}
       <StepBlock title="Where it stands">
-        {#if status.waiting}
+        {#if showWaiting}
           <p class="text-sm text-c-muted" data-testid="cleanup-waiting-5">{status.waiting}</p>
         {/if}
         {#if p?.wait}
@@ -245,14 +286,19 @@
         </StepTool>
       </StepBlock>
     {/if}
-
-    {#if tech.length}
-      <details class="text-sm">
-        <summary class="cursor-pointer">Every number of this step ({n(tech.length)})</summary>
-        {#each tech as line (line.text)}
-          <p class="mt-1" data-testid={line.testid || undefined}>{line.text}</p>
-        {/each}
-      </details>
-    {/if}
   {/if}
+
+  <details class="text-sm">
+    <summary class="cursor-pointer"
+      >Every number of this step{#if stage.mode !== 'off' && status && tech.length > 0}{' '}({n(
+          tech.length
+        )}){/if}</summary
+    >
+    {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
+    {#if stage.mode !== 'off' && status}
+      {#each tech as line (line.text)}
+        <p class="mt-1" data-testid={line.testid || undefined}>{line.text}</p>
+      {/each}
+    {/if}
+  </details>
 </div>

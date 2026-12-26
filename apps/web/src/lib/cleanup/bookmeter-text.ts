@@ -8,6 +8,8 @@
  * More Bookmeter coverage (step 2): the card's types and words on /cleanup. The server's pass is
  * stage4/bookmeter-more.ts (GET /cleanup/bookmeter, its lists and the spot check).
  */
+import { LABELED_BOOKS, NEW_BOOKS, WAITS_FOR_STORES } from './daily-ids-text';
+import { STEP } from './run-steps';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 
 export type BookmeterMode = 'off' | 'analyse' | 'on';
@@ -40,7 +42,7 @@ export interface BookmeterStatus {
       before: number;
       yours: number;
       hasId: number;
-      /** A look again: books this card wrote a match to before, or whose match was undone. */
+      /** A look again: books this step wrote a match to before, or whose match was undone. */
       earlier?: number;
       notSearched: number;
       leftOut: number;
@@ -187,7 +189,7 @@ export const BOOKMETER_PHASES: Record<BookmeterPhase, string> = {
   second: 'Searching again for books with no results',
   stores: 'Reading the store lists',
   propose: 'Proposing the store links',
-  spot: 'The spot check',
+  spot: 'Your check',
   write: 'Writing to Calibre',
   done: 'Done'
 };
@@ -230,8 +232,7 @@ export function bookmeterLines(s: BookmeterStatus | null): string[] {
   const p = s.progress;
   const c = p.counts;
   const out: string[] = [];
-  if (!s.stage4Done && s.mode !== 'off')
-    out.push('Waits for stage 4 (its analysis and the AI check) to finish.');
+  if (!s.stage4Done && s.mode !== 'off') out.push(WAITS_FOR_STORES);
   if (c.looked > 0)
     out.push(
       `Looked at ${n(c.looked)} of ${n(p.books)} books: ${n(c.before)} already matched (kept), ` +
@@ -241,7 +242,7 @@ export function bookmeterLines(s: BookmeterStatus | null): string[] {
   const left = [
     c.yours ? `${n(c.yours)} with store links you edited` : null,
     c.hasId ? `${n(c.hasId)} with a Bookmeter id already` : null,
-    c.earlier ? `${n(c.earlier)} this card wrote a match to before (or you undid it)` : null,
+    c.earlier ? `${n(c.earlier)} this step wrote a match to before (or you undid it)` : null,
     c.leftOut ? `${n(c.leftOut)} bonus stories or omnibus editions (not searched again)` : null,
     c.notSearched ? `${n(c.notSearched)} never searched` : null
   ].filter((x): x is string => x !== null);
@@ -263,7 +264,7 @@ export function bookmeterLines(s: BookmeterStatus | null): string[] {
   const pr = s.proposals;
   if ((pr.proposed ?? 0) + (pr.applied ?? 0) + (pr.queued ?? 0) > 0)
     out.push(
-      `Store links: ${n(pr.proposed ?? 0)} books to write, ${n(pr.applied ?? 0)} written` +
+      `Store links: ${n((pr.proposed ?? 0) + (pr.queued ?? 0))} books to write, ${n(pr.applied ?? 0)} written` +
         ((pr.skipped ?? 0) ? `, ${n(pr.skipped)} set aside` : '') +
         ((pr.undone ?? 0) ? `, ${n(pr.undone)} undone` : '') +
         '.'
@@ -284,7 +285,7 @@ export function bookmeterLines(s: BookmeterStatus | null): string[] {
     );
   if (p.labeled)
     out.push(
-      `Labeled books: ${n(p.labeled.matches)} new matches; ${n(p.labeled.flagged.length)} flagged by the checker for a look.`
+      `${LABELED_BOOKS}${n(p.labeled.matches)} new matches; ${n(p.labeled.flagged.length)} flagged by the checker for a look.`
     );
   return out;
 }
@@ -324,10 +325,12 @@ export function spotMaxText(s: BookmeterStatus | null): string {
 export function spotLine(s: BookmeterStatus | null): string {
   if (!s || s.spot.size === 0) return '';
   const marked = s.spot.size - s.spot.open;
-  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  const base = `Your check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.open > 0) return `${base} On needs every book marked and ${spotMaxText(s)} wrong.`;
   return s.spotPassed
-    ? `${base} Passed: On can be switched on.`
+    ? s.mode === 'on'
+      ? `${base} Passed.`
+      : `${base} Passed: On can be switched on.`
     : `${base} ${s.spotMaxWrong === 0 ? 'One was wrong' : 'More than 1 wrong'}: On stays off (the rules are looked at again).`;
 }
 
@@ -353,14 +356,14 @@ export function dailyListed(s: BookmeterStatus | null): number {
 /** The card's lines about new books; none for a server from before the daily pass. */
 export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
   if (!s || s.daily === undefined) return [];
-  if (s.mode === 'off') return ['New books: not looked at while this card is Off.'];
+  if (s.mode === 'off') return [`${NEW_BOOKS}not looked at while this step is Off.`];
   const d = s.daily;
   const proofWord =
     'A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree)';
   const out = [
     d?.writes === undefined
-      ? 'New books: each daily run hands its books to this card. Their matches are listed below and none is written: no rule has been shown yet to write none wrong.'
-      : `New books: each daily run hands its books to this card. ${proofWord}${
+      ? `${NEW_BOOKS}each daily run hands its books to this step. Their matches are listed below and none is written: no rule has been shown yet to write none wrong.`
+      : `${NEW_BOOKS}each daily run hands its books to this step. ${proofWord}${
           d.listed.plain === undefined
             ? ''
             : ', or one whose listing has the book’s own title, number and one of its authors (a comic’s listing for a manga, a text book’s for a text book),'
@@ -368,7 +371,7 @@ export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
           d.writes === 'on'
             ? 'is written by itself'
             : d.writes === 'card-not-on'
-              ? 'is written by itself only while this card is On; now it is listed'
+              ? 'is written by itself only while this step is On; now it is listed'
               : 'is listed: that rule changed since it was checked, and writes again once checked'
         }. Every other match, and one whose listing may be another edition’s, is listed below and not written.`
   ];
@@ -403,7 +406,7 @@ export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
   if (d.queued) waits.push(`${count(d.queued, 'book waits', 'books wait')} for the next look`);
   if (d.pending)
     waits.push(
-      `${count(d.pending, 'book waits', 'books wait')} until the cleanup’s online lookup (stage 4) has finished with ${d.pending === 1 ? 'it' : 'them'}`
+      `${count(d.pending, 'book waits', 'books wait')} until “${STEP.s4.n}” has finished with ${d.pending === 1 ? 'it' : 'them'}`
     );
   if (waits.length) out.push(`${waits.join('; ')}.`);
   return out;

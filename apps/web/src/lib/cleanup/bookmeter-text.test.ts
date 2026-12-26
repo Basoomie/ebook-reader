@@ -79,7 +79,7 @@ describe('More Bookmeter matches: the lines about new books', () => {
   it('says nothing for a server from before the daily pass, and that an Off card looks at nothing', () => {
     expect(bookmeterDailyLines(status())).toEqual([]);
     expect(bookmeterDailyLines(status({ mode: 'off', daily }))).toEqual([
-      'New books: not looked at while this card is Off.'
+      'New books: not looked at while this step is Off.'
     ]);
   });
 
@@ -111,7 +111,7 @@ describe('More Bookmeter matches: the lines about new books', () => {
       'Looking at 60 new books now: the AI check on the near misses (the daily limit).'
     );
     expect(lines[3]).toBe(
-      '12 books wait for the next look; 1 book waits until the cleanup’s online lookup (stage 4) has finished with it.'
+      '12 books wait for the next look; 1 book waits until “Details from the stores” has finished with it.'
     );
   });
 
@@ -119,7 +119,7 @@ describe('More Bookmeter matches: the lines about new books', () => {
     const proven = { ...daily, listed: { ...daily.listed, proof: 153 }, written: 150 };
     const on = bookmeterDailyLines(status({ mode: 'on', daily: { ...proven, writes: 'on' } }));
     expect(on[0]).toBe(
-      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree) is written by itself. Every other match, and one whose listing may be another edition’s, is listed below and not written.'
+      'New books: each daily run hands its books to this step. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree) is written by itself. Every other match, and one whose listing may be another edition’s, is listed below and not written.'
     );
     expect(on[1]).toMatch(/^New books so far: 153 matches proven twice, 150 of them written; 748 /);
     expect(dailyListed(status({ daily: proven }))).toBe(901);
@@ -127,7 +127,7 @@ describe('More Bookmeter matches: the lines about new books', () => {
       bookmeterDailyLines(
         status({ mode: 'analyse', daily: { ...proven, writes: 'card-not-on' } })
       )[0]
-    ).toMatch(/written by itself only while this card is On; now it is listed\./);
+    ).toMatch(/written by itself only while this step is On; now it is listed\./);
     expect(
       bookmeterDailyLines(
         status({ mode: 'on', daily: { ...proven, writes: 'rules-not-approved' } })
@@ -139,7 +139,7 @@ describe('More Bookmeter matches: the lines about new books', () => {
     const both = { ...daily, listed: { ...daily.listed, proof: 153, plain: 461 }, written: 600 };
     const on = bookmeterDailyLines(status({ mode: 'on', daily: { ...both, writes: 'on' } }));
     expect(on[0]).toBe(
-      'New books: each daily run hands its books to this card. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree), or one whose listing has the book’s own title, number and one of its authors (a comic’s listing for a manga, a text book’s for a text book), is written by itself. Every other match, and one whose listing may be another edition’s, is listed below and not written.'
+      'New books: each daily run hands its books to this step. A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree), or one whose listing has the book’s own title, number and one of its authors (a comic’s listing for a manga, a text book’s for a text book), is written by itself. Every other match, and one whose listing may be another edition’s, is listed below and not written.'
     );
     expect(on[1]).toMatch(
       /^New books so far: 153 matches proven twice and 461 of the same title, number and author, 600 of them written; 748 /
@@ -227,7 +227,7 @@ describe('More Bookmeter matches: the card text', () => {
     s.bar = { phase: 'proof', done: 10, total: 20, leftMs: null, measured: false };
     expect(bookmeterBar(s)?.label).toMatch(/^Step 2 of 6: .*\(10 of 20\)$/);
     const lines = bookmeterLines(s).join('\n');
-    expect(lines).toContain('12 this card wrote a match to before (or you undid it)');
+    expect(lines).toContain('12 this step wrote a match to before (or you undid it)');
     expect(lines).toContain('40 listed, not written');
     expect(lines).toContain('5 not written: a review found');
     expect(spotLine(s)).toContain('every book marked and none wrong');
@@ -239,11 +239,11 @@ describe('More Bookmeter matches: the card text', () => {
   it("says the spot check's state and when On can be switched on", () => {
     expect(spotLine(status())).toBe('');
     expect(spotLine(status({ spot: { size: 50, right: 40, wrong: 1, open: 9 } }))).toBe(
-      'Spot check: 41 of 50 marked, 1 wrong. On needs every book marked and at most 1 wrong.'
+      'Your check: 41 of 50 marked, 1 wrong. On needs every book marked and at most 1 wrong.'
     );
     expect(
       spotLine(status({ spot: { size: 50, right: 49, wrong: 1, open: 0 }, spotPassed: true }))
-    ).toBe('Spot check: 50 of 50 marked, 1 wrong. Passed: On can be switched on.');
+    ).toBe('Your check: 50 of 50 marked, 1 wrong. Passed: On can be switched on.');
     expect(spotLine(status({ spot: { size: 50, right: 48, wrong: 2, open: 0 } }))).toContain(
       'On stays off'
     );
@@ -292,5 +292,25 @@ describe('More Bookmeter matches: the card text', () => {
     expect(addedText({ ...m, proposal: null })).toBe(
       'nothing (store links you edited, or nothing new for this book)'
     );
+  });
+});
+
+describe('more Bookmeter matches: what is counted and said once On', () => {
+  it('counts the books being written among those to write', () => {
+    expect(bookmeterLines(status({ proposals: { proposed: 3, queued: 2, applied: 1 } }))).toContain(
+      'Store links: 5 books to write, 1 written.'
+    );
+  });
+
+  it('a passed check does not offer On when already On', () => {
+    expect(
+      spotLine(
+        status({
+          mode: 'on',
+          spot: { size: 50, right: 50, wrong: 0, open: 0 },
+          spotPassed: true
+        })
+      )
+    ).toBe('Your check: 50 of 50 marked, 0 wrong. Passed.');
   });
 });

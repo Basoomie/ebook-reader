@@ -16,5 +16,5 @@ export function waitingLookLine(p: {
   if (p.phase !== 'done' || p.propose.proposed > 0) return '';
   const waiting = (p.propose.held ?? 0) + (p.propose.noepub ?? 0);
   if (waiting === 0) return '';
-  return 'On needs a look that lists the changes that wait: run Look again from the start once what they wait for is written, then mark its spot check.';
+  return 'On needs a look that lists the changes that wait: run Look again from the start once what they wait for is written, then do your check of it.';
 }

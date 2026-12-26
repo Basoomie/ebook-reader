@@ -9,7 +9,7 @@
  * words, its bar with the time left, and the new links' store pages. Pure.
  */
 import { n } from './cleanup-text';
-import type { DailyIds, IdRules } from './daily-ids-text';
+import { WAITS_FOR_STORES, type DailyIds, type IdRules } from './daily-ids-text';
 import { waitingLookLine } from './empty-look-text';
 
 export type SlMode = 'off' | 'analyse' | 'on';
@@ -18,6 +18,8 @@ export type SlPart = 'isbn' | 'amazon' | 'natively';
 
 export interface SlStatus {
   mode: SlMode;
+  /** The stores' step has finished with every book: the look starts only then (absent: an older server). */
+  stage4Done?: boolean;
   progress: {
     run: number;
     phase: SlPhase;
@@ -83,7 +85,7 @@ export const SL_PHASES: Record<SlPhase, string> = {
   ask: 'Step 2 of 4: Reading 読書メーター’s store lists, Amazon’s searches and Natively’s series pages',
   decide: 'Step 3 of 4: Working out each link',
   propose: 'Step 4 of 4: Making the changes',
-  spot: 'The spot check waits for you',
+  spot: 'Your check waits for you',
   write: 'Writing the links to Calibre',
   done: 'Done'
 };
@@ -187,6 +189,7 @@ export function slLines(s: SlStatus | null): string[] {
   if (!s || s.mode === 'off') return [];
   const p = s.progress;
   const out: string[] = [];
+  if (s.stage4Done === false) out.push(WAITS_FOR_STORES);
   const sel = p.select;
   if (sel.isbn + sel.amazon + (sel.natively ?? 0) > 0)
     out.push(
@@ -234,7 +237,9 @@ export function slSpotLine(s: SlStatus | null): string {
       : 'This look left nothing to write, so there is nothing to check: On can be switched on.';
   }
   const marked = s.spot.size - s.spot.open;
-  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
-  if (s.spot.passed) return `${base} Passed: On can be switched on.`;
-  return `${base} On needs every one marked and none wrong.`;
+  const base = `Your check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  if (s.spot.wrong > 0)
+    return `${base} A wrong one was found: On stays off (the rules are looked at again).`;
+  if (s.spot.open > 0) return `${base} On needs every one marked and none wrong.`;
+  return s.mode === 'on' ? `${base} Passed.` : `${base} Passed: On can be switched on.`;
 }

@@ -30,6 +30,7 @@
   } from '$lib/cleanup/lang-move-text';
   import type { MoveMode } from '$lib/cleanup/move-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { SIDECAR_NOTICE, STOPPED } from '$lib/cleanup/daily-ids-text';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { langMoveOnCopy } from '$lib/confirm/confirm-copy';
@@ -69,9 +70,7 @@
   // The check has its own block.
   $: spotLine = status && status.spot.total > 0 ? langSpotLine(status) : '';
   // What stopped it and what must be rebuilt are said at the top, not among the numbers.
-  $: notices = lines.filter(
-    (l) => l.startsWith('Stopped: ') || l.startsWith('The cleanup sidecar')
-  );
+  $: notices = lines.filter((l) => l.startsWith(STOPPED) || l.startsWith(SIDECAR_NOTICE));
   $: rest = lines.filter((l) => l !== targetLine && l !== spotLine && !notices.includes(l));
 
   async function refresh() {
@@ -517,12 +516,13 @@
       </StepBlock>
     {/if}
 
-    {#if rest.length}
-      <details class="text-sm">
-        <summary class="cursor-pointer">Every number of this step ({n(rest.length)})</summary>
-        {#each rest as line}<p class="mt-1" data-testid="lang-move-line">{line}</p>{/each}
-      </details>
-    {/if}
+    <details class="text-sm">
+      <summary class="cursor-pointer"
+        >Every number of this step{#if rest.length > 0}{' '}({n(rest.length)}){/if}</summary
+      >
+      <p class="mt-1">Only books with an EPUB are read; picture books are not.</p>
+      {#each rest as line}<p class="mt-1" data-testid="lang-move-line">{line}</p>{/each}
+    </details>
   {:else if !error}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}

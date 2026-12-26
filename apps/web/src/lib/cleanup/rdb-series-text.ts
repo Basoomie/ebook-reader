@@ -8,6 +8,7 @@
  * Books follow RanobeDB's series: the card's types and words on /cleanup. The server's pass is
  * cleanup/rdb-series/pass.ts (GET /cleanup/rdb-series, its lists and the spot check).
  */
+import { WAITS_FOR_STORES } from './daily-ids-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import { waitingLookLine } from './empty-look-text';
@@ -101,7 +102,7 @@ export const RDB_PHASES: Record<RdbPhase, string> = {
   match: 'Matching the books by their own titles',
   decide: 'Working out each book’s series',
   propose: 'Preparing the changes',
-  spot: 'The spot check waits for you',
+  spot: 'Your check waits for you',
   write: 'Writing the changes to Calibre',
   done: 'Done'
 };
@@ -143,8 +144,7 @@ export function rdbLines(s: RdbStatus | null): string[] {
   const p = s.progress;
   const o = p.outcomes;
   const out: string[] = [];
-  if (!s.stage4Done && s.mode !== 'off')
-    out.push('Waits for stage 4 (its analysis and the AI check) to finish.');
+  if (!s.stage4Done && s.mode !== 'off') out.push(WAITS_FOR_STORES);
   if (p.lists.read > 0)
     out.push(
       `RanobeDB series lists: ${n(p.lists.read)} read` +
@@ -198,7 +198,7 @@ export function rdbSpotLine(s: RdbStatus | null): string {
       : 'This look left nothing to write, so there is nothing to check: On can be switched on.';
   }
   const marked = s.spot.size - s.spot.open;
-  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  const base = `Your check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.wrong > 0)
     return `${base} A wrong one was found: On stays off (the rules are looked at again).`;
   if (s.spot.open > 0) return `${base} On needs every one marked and none wrong.`;

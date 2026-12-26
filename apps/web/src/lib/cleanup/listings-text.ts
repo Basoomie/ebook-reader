@@ -8,6 +8,8 @@
  * Bookmeter links: the card's types and words on /cleanup. The server's pass is
  * stage4/bookmeter-listing.ts (GET /cleanup/bookmeter-links, its lists and the spot check).
  */
+import { LABELED_BOOKS, WAITS_FOR_STORES } from './daily-ids-text';
+import { STEP } from './run-steps';
 import type { DailyIds, IdRules } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import { waitingLookLine } from './empty-look-text';
@@ -117,7 +119,7 @@ export const LISTINGS_HINTS: Record<ListingsMode, string> = {
 export const LISTINGS_PHASES: Record<ListingsPhase, string> = {
   search: 'Reading the authors’ listings on 読書メーター',
   propose: 'Preparing the changes',
-  spot: 'The spot check waits for you',
+  spot: 'Your check waits for you',
   write: 'Writing the links to Calibre',
   done: 'Done'
 };
@@ -181,15 +183,19 @@ export function listingsBar(s: ListingsStatus | null): ProgressBar | null {
   };
 }
 
+/** Bookmeter cannot be asked now (a pause after refusals): one wording wherever it is said. */
+export function bookmeterWaitLine(why: string): string {
+  return `Bookmeter is not asked now: ${why}.`;
+}
+
 /** The card's lines: what was looked at, what changes, what is left alone and why. */
 export function listingsLines(s: ListingsStatus | null): string[] {
   if (!s) return [];
   const p = s.progress;
   const c = (k: ListingState) => s.books[k] ?? 0;
   const out: string[] = [];
-  if (!s.stage4Done && s.mode !== 'off')
-    out.push('Waits for stage 4 (its analysis and the AI check) to finish.');
-  if (s.siteWait && p.phase === 'search') out.push(`読書メーター's requests wait: ${s.siteWait}.`);
+  if (!s.stage4Done && s.mode !== 'off') out.push(WAITS_FOR_STORES);
+  if (s.siteWait && p.phase === 'search') out.push(bookmeterWaitLine(s.siteWait));
   // A run made before the second look (no author walks) keeps its own line.
   const walks = p.search.authors !== undefined || p.search.decided !== undefined;
   if (p.search.looked > 0)
@@ -204,7 +210,7 @@ export function listingsLines(s: ListingsStatus | null): string[] {
     );
   if (s.refusedOpen)
     out.push(
-      `${n(s.refusedOpen)} ${s.refusedOpen === 1 ? 'author’s page was' : 'authors’ pages were'} refused by 読書メーター and ${s.refusedOpen === 1 ? 'waits' : 'wait'} to be asked again (10 minutes, then longer each time). No book is decided until its author’s listings are read.`
+      `${n(s.refusedOpen)} ${s.refusedOpen === 1 ? 'author’s page was' : 'authors’ pages were'} refused by 読書メーター and ${s.refusedOpen === 1 ? 'waits' : 'wait'} to be asked again (after 10 minutes, then twice as long each time, up to 2 hours). No book is decided until its author’s listings are read.`
     );
   if (p.search.noAuthor)
     out.push(
@@ -224,7 +230,7 @@ export function listingsLines(s: ListingsStatus | null): string[] {
   const left = [
     c('ai') ? `${n(c('ai'))} the AI check matched` : null,
     c('yours') ? `${n(c('yours'))} with store links you edited` : null,
-    c('nofacts') ? `${n(c('nofacts'))} without stage 4's answers` : null
+    c('nofacts') ? `${n(c('nofacts'))} without answers from “${STEP.s4.n}”` : null
   ].filter((x): x is string => x !== null);
   if (left.length) out.push(`Left alone: ${left.join(', ')}.`);
   const pr = s.proposals;
@@ -245,7 +251,7 @@ export function listingsLines(s: ListingsStatus | null): string[] {
     );
   if (p.labeled)
     out.push(
-      `Labeled books: ${n(p.labeled.changes)} links change; ${n(p.labeled.flagged.length)} flagged by the checker for a look.`
+      `${LABELED_BOOKS}${n(p.labeled.changes)} links change; ${n(p.labeled.flagged.length)} flagged by the checker for a look.`
     );
   return out;
 }
@@ -260,7 +266,7 @@ export function listingsSpotLine(s: ListingsStatus | null): string {
       : 'This look left nothing to write, so there is nothing to check: On can be switched on.';
   }
   const marked = s.spot.size - s.spot.open;
-  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  const base = `Your check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.wrong > 0)
     return `${base} A wrong change was found: On stays off (the rules are looked at again).`;
   if (s.spot.open > 0) return `${base} On needs every book marked and none wrong.`;

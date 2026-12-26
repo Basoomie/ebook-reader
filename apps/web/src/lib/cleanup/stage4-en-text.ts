@@ -101,6 +101,35 @@ export interface En4Status {
   write?: En4Write | null;
 }
 
+/** The AI models' check of an English library's lookups (the stage's `progress.en4ai`). */
+export interface En4Ai {
+  phase?: string;
+  items?: number;
+  decided?: number;
+  cost?: { costUsd?: number } | null;
+  wait?: string | null;
+  error?: string | null;
+}
+
+const EN4_AI_PHASES: Record<string, string> = {
+  evidence: 'gathering what the models read',
+  models: 'asking both models',
+  decide: 'deciding every field',
+  gate: 'checking the labeled books',
+  done: 'done'
+};
+
+/** The AI models' check in one line: where it is, the books decided, what it has cost. */
+export function en4AiLine(ai: En4Ai | null | undefined): string | null {
+  if (!ai?.phase) return null;
+  const parts = [`The AI models’ check: ${EN4_AI_PHASES[ai.phase] ?? ai.phase}`];
+  if (ai.items && (ai.phase === 'decide' || ai.phase === 'gate' || ai.phase === 'done'))
+    parts.push(`${n(ai.decided ?? 0)} of ${n(ai.items)} books decided`);
+  const usd = ai.cost?.costUsd;
+  if (typeof usd === 'number' && usd > 0) parts.push(`$${usd.toFixed(2)} spent`);
+  return parts.join(' · ');
+}
+
 /** Part E: the proposals made from the decided changes and the spot check of their store ids. */
 export interface En4Write {
   progress: {
@@ -198,10 +227,10 @@ export function en4SpotLine(w: En4Write | null | undefined): string | null {
   if (!w?.progress || w.spot.size === 0) return null;
   const s = w.spot;
   if (s.wrong > 0)
-    return `Spot check: ${n(s.wrong)} marked wrong. On stays off until the cause is fixed and the run proposed again.`;
+    return `Your check: ${n(s.wrong)} marked wrong. On stays off until the cause is fixed and the changes are listed again.`;
   if (s.open > 0)
-    return `Spot check: ${n(s.right)} of ${n(s.size)} store ids marked right. Open each link and mark it; On needs every one right.`;
-  return `Spot check passed: all ${n(s.size)} store ids right.`;
+    return `Your check: ${n(s.right)} of ${n(s.size)} store ids marked right. Open each link and mark it; On needs every one right.`;
+  return `Your check passed: all ${n(s.size)} store ids right.`;
 }
 
 /** Whether a stage-4 status is an English library's. */

@@ -41,6 +41,8 @@ export interface WvStatus {
       restored?: number;
     };
     write: { waiting: string | null; finishedAt: number | null };
+    /** When the look over every book finished (absent: an older server). */
+    finishedAt?: number | null;
   };
   bar: { phase: WvPhase; done: number; total: number | null; leftMs: number | null } | null;
   proposals: Record<string, number>;
@@ -88,7 +90,7 @@ export const WV_PHASES: Record<WvPhase, string> = {
   ask: 'Step 2 of 4: Reading openBD’s records',
   decide: 'Step 3 of 4: Checking each ISBN against its record',
   propose: 'Step 4 of 4: Making the changes',
-  spot: 'The spot check waits for you',
+  spot: 'Your check waits for you',
   write: 'Taking the ids off in Calibre',
   done: 'Done'
 };
@@ -286,7 +288,9 @@ export function wvSpotLine(s: WvStatus | null): string {
       : 'This look left nothing to write, so there is nothing to check: On can be switched on.';
   }
   const marked = s.spot.size - s.spot.open;
-  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
-  if (s.spot.passed) return `${base} Passed: On can be switched on.`;
-  return `${base} On needs every one marked and none wrong.`;
+  const base = `Your check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  if (s.spot.wrong > 0)
+    return `${base} A wrong one was found: On stays off (the rules are looked at again).`;
+  if (s.spot.open > 0) return `${base} On needs every one marked and none wrong.`;
+  return s.mode === 'on' ? `${base} Passed.` : `${base} Passed: On can be switched on.`;
 }

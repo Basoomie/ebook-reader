@@ -88,7 +88,7 @@ describe('Ids on several books: the card', () => {
 
   it('the spot check line and the record pages', () => {
     expect(sidSpotLine(status())).toBe(
-      'Spot check: 20 of 50 marked, 0 wrong. On needs every one marked and none wrong.'
+      'Your check: 20 of 50 marked, 0 wrong. On needs every one marked and none wrong.'
     );
     // A look that listed nothing: nothing to check, On can be switched on.
     const none = { spot: { size: 0, right: 0, wrong: 0, open: 0 } };

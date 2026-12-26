@@ -8,6 +8,7 @@
  * Ids on several books: the card's types and words on /cleanup. The server's pass is
  * cleanup/shared-ids/pass.ts (GET /cleanup/shared-ids, its lists and the spot check).
  */
+import { WAITS_FOR_STORES } from './daily-ids-text';
 import { BOOK_LINKS } from '$lib/book-links/links';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
@@ -144,7 +145,7 @@ export const SID_PHASES: Record<SidPhase, string> = {
   decide: 'Working out whose each id is',
   lookup: 'Looking up the ids’ own records',
   propose: 'Preparing the changes',
-  spot: 'The spot check waits for you',
+  spot: 'Your check waits for you',
   write: 'Writing the changes to Calibre',
   done: 'Done'
 };
@@ -261,8 +262,7 @@ export function sidLines(s: SidStatus | null): string[] {
   const p = s.progress;
   const o = p.outcomes;
   const out: string[] = [];
-  if (!s.stage4Done && s.mode !== 'off')
-    out.push('Waits for stage 4 (its analysis and the AI check) to finish.');
+  if (!s.stage4Done && s.mode !== 'off') out.push(WAITS_FOR_STORES);
   if (p.groups.values > 0) out.push(`${n(p.groups.values)} ids are held by two or more books.`);
   const settled =
     (o['settled:evidence'] ?? 0) + (o['settled:record'] ?? 0) + (o['settled:elsewhere'] ?? 0);
@@ -313,7 +313,7 @@ export function sidSpotLine(s: SidStatus | null): string {
       : 'This look left nothing to write, so there is nothing to check: On can be switched on.';
   }
   const marked = s.spot.size - s.spot.open;
-  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  const base = `Your check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.wrong > 0)
     return `${base} A wrong one was found: On stays off (the rules are looked at again).`;
   if (s.spot.open > 0) return `${base} On needs every one marked and none wrong.`;

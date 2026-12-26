@@ -62,7 +62,7 @@ describe('store links in a series: the card', () => {
       'Left alone: 3 wait: another change of their store links is open, 2 with store links you edited.'
     ]);
     expect(slSpotLine(s)).toBe(
-      'Spot check: 10 of 50 marked, 0 wrong. On needs every one marked and none wrong.'
+      'Your check: 10 of 50 marked, 0 wrong. On needs every one marked and none wrong.'
     );
   });
 });
@@ -111,5 +111,27 @@ describe('store links in a series: Natively', () => {
     const lines = slLines(s);
     expect(lines[0]).toContain('40 without the Natively id');
     expect(lines[1]).toContain('Natively 35 (5 not found).');
+  });
+});
+
+describe('store links in a series: the wait and your check', () => {
+  it('says it waits for the stores’ step, and nothing on a server that does not tell', () => {
+    expect(slLines(base({}, { stage4Done: false }))[0]).toBe(
+      'Waits for “Details from the stores” to finish (its lookups and the AI models’ check).'
+    );
+    expect(slLines(base({}, { stage4Done: true })).join(' ')).not.toMatch(/Waits for/);
+    expect(slLines(base()).join(' ')).not.toMatch(/Waits for/);
+  });
+
+  it('a wrong mark says so, and a passed check does not offer On when already On', () => {
+    const spot = { size: 50, right: 49, wrong: 1, open: 0, passed: false };
+    expect(slSpotLine(base({}, { spot }))).toBe(
+      'Your check: 50 of 50 marked, 1 wrong. A wrong one was found: On stays off (the rules are looked at again).'
+    );
+    const passed = { size: 50, right: 50, wrong: 0, open: 0, passed: true };
+    expect(slSpotLine(base({}, { spot: passed, mode: 'on' }))).toBe(
+      'Your check: 50 of 50 marked, 0 wrong. Passed.'
+    );
+    expect(slSpotLine(base({}, { spot: passed }))).toMatch(/Passed: On can be switched on\.$/);
   });
 });

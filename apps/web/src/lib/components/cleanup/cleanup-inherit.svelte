@@ -192,14 +192,24 @@
       />
     </StepBlock>
 
-    {#if lines.length}
-      <details class="text-sm">
-        <summary class="cursor-pointer">Every number of this step ({n(lines.length)})</summary>
+    <details class="text-sm">
+      <summary class="cursor-pointer"
+        >Every number of this step{#if lines.length > 0}{' '}({n(lines.length)}){/if}</summary
+      >
+      <p class="mt-1">
+        The values taken over: series, store ids, publisher, languages, illustrators, tags,
+        published date and rating.
+      </p>
+      <p class="mt-1">
+        While On, each daily run gives the books it replaced theirs before its later steps read
+        them.
+      </p>
+      {#if lines.length}
         <ul data-testid="inherit-lines">
           {#each lines as line (line)}<li class="mt-1">{line}</li>{/each}
         </ul>
-      </details>
-    {/if}
+      {/if}
+    </details>
   {:else if !error}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}

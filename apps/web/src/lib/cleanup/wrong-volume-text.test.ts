@@ -60,7 +60,7 @@ describe('ids of another volume: the card', () => {
     ]);
     expect(wvLines({ ...status(), mode: 'off' })).toEqual([]);
     expect(wvSpotLine(status())).toBe(
-      'Spot check: 4 of 4 marked, 0 wrong. Passed: On can be switched on.'
+      'Your check: 4 of 4 marked, 0 wrong. Passed: On can be switched on.'
     );
   });
 
@@ -218,5 +218,18 @@ describe('ids of another volume: an ISBN put back', () => {
     expect(wvSpotValue(b, 'restore')).toBe('9784041131466');
     expect(idUrl('restore', '9784041131466')).toContain('ndlsearch.ndl.go.jp');
     expect(wvSpotRecordLine(b, 'restore')).toBe('openBD: 小説機動戦士ガンダム水星の魔女 1');
+  });
+});
+
+describe('ids of another volume: your check', () => {
+  it('a wrong mark says so, and a passed check does not offer On when already On', () => {
+    const wrong = { size: 4, right: 3, wrong: 1, open: 0, passed: false };
+    expect(wvSpotLine({ ...status(), spot: wrong })).toBe(
+      'Your check: 4 of 4 marked, 1 wrong. A wrong one was found: On stays off (the rules are looked at again).'
+    );
+    const passed = { size: 4, right: 4, wrong: 0, open: 0, passed: true };
+    expect(wvSpotLine({ ...status(), spot: passed, mode: 'on' })).toBe(
+      'Your check: 4 of 4 marked, 0 wrong. Passed.'
+    );
   });
 });

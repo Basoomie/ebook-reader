@@ -51,7 +51,7 @@ describe('the books-without-an-EPUB card', () => {
     expect(formatsLines(status())).toEqual([
       '1,083 books without an EPUB: 950 to convert or compare, 133 listed and left.',
       'To write: 600 EPUBs for their own books, 300 copies folded into their EPUB book; 5 near copies for you to look at.',
-      'The spot check: 10 of 30 marked. On waits for every book marked and none wrong.'
+      'Your check: 10 of 30 marked. On waits for every book marked and none wrong.'
     ]);
     expect(formatsLines(status({ sidecar: { ready: false, need: '1.8.0' } }))[0]).toMatch(
       /sidecar must be 1\.8\.0/

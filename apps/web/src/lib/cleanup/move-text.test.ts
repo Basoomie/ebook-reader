@@ -43,7 +43,7 @@ describe('the move card', () => {
     expect(moveLines(status())).toEqual([
       '1,725 books tagged マンガ or 画像のみ: 1,700 to move, 25 held for you to look at.',
       '31 of them have your reading data; it stays with each book (the same book in the reader).',
-      'Spot check: 10 of 30 marked. Mark every book before On.'
+      'Your check: 10 of 30 marked. Mark every book before On.'
     ]);
     expect(moveLines(status({ mode: 'off' }))).toEqual([]);
   });
@@ -57,7 +57,7 @@ describe('the move card', () => {
   it('the spot check: passed, wrong, open', () => {
     expect(
       spotLine(status({ spotPassed: true, spot: { total: 30, right: 30, wrong: 0, open: 0 } }))
-    ).toBe('Spot check passed: 30 of 30 marked right.');
+    ).toBe('Your check passed: 30 of 30 marked right.');
     expect(spotLine(status({ spot: { total: 30, right: 29, wrong: 1, open: 0 } }))).toMatch(
       /1 marked wrong/
     );

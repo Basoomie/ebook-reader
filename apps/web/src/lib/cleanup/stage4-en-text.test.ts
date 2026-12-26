@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { en4SpotLine, en4WriteLines, type En4Write } from './stage4-en-text';
+import { en4AiLine, en4SpotLine, en4WriteLines, type En4Write } from './stage4-en-text';
 
 const w = (over: Partial<En4Write> = {}): En4Write => ({
   progress: {
@@ -51,6 +51,18 @@ describe('English stage 4 On: the card’s lines', () => {
     );
     expect(
       en4SpotLine(w({ spot: { size: 50, right: 50, wrong: 0, open: 0 }, spotPassed: true }))
-    ).toBe('Spot check passed: all 50 store ids right.');
+    ).toBe('Your check passed: all 50 store ids right.');
+  });
+});
+
+describe('English stage 4: the AI models’ check in one line', () => {
+  it('says where it is, the books decided and the cost', () => {
+    expect(en4AiLine(null)).toBeNull();
+    expect(en4AiLine({ phase: 'models', items: 200, decided: 0 })).toBe(
+      'The AI models’ check: asking both models'
+    );
+    expect(
+      en4AiLine({ phase: 'done', items: 200, decided: 200, cost: { costUsd: 1.5 }, wait: null })
+    ).toBe('The AI models’ check: done · 200 of 200 books decided · $1.50 spent');
   });
 });

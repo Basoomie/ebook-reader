@@ -16,7 +16,7 @@ describe('an id card’s lines about new books', () => {
 
   it('Off: new books are not checked', () => {
     expect(dailyIdsLines('off', { version: 1, approved: 1 }, daily)).toEqual([
-      'New books: not checked while this card is Off.'
+      'New books: not checked while this step is Off.'
     ]);
   });
 

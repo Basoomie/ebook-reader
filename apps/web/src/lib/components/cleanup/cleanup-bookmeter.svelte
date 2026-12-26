@@ -28,6 +28,9 @@
     type BookmeterStatus
   } from '$lib/cleanup/bookmeter-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { LABELED_BOOKS, WAITS_FOR_STORES } from '$lib/cleanup/daily-ids-text';
+  import { bookmeterWaitLine } from '$lib/cleanup/listings-text';
+  import { formatWhen } from '$lib/notes/notes-format';
   import { STEP } from '$lib/cleanup/run-steps';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -44,6 +47,10 @@
   export let api: CleanupApi;
 
   const asMode = (v: string) => v as BookmeterMode;
+  /** What the step reads and does that its switch does not say. */
+  const FACTS = [
+    'For each new match the store list of its 読書メーター listing is read too: the new store links come from it.'
+  ];
   const POLL_MS = 5000;
   const PAGE = 20;
   const SOURCES: BookmeterSource[] = ['rules', 'ai', 'second'];
@@ -95,9 +102,7 @@
       (!!status.progress.ai.wait && status.progress.phase === 'ai') ||
       (!!status.progress.write.waiting && status.progress.phase === 'write'));
   // The lines the blocks above do not already say.
-  $: restLines = lines.filter(
-    (l) => !l.startsWith('Waits for stage 4') && !l.startsWith('Labeled books:')
-  );
+  $: restLines = lines.filter((l) => l !== WAITS_FOR_STORES && !l.startsWith(LABELED_BOOKS));
 
   /** The user's check in one sentence, and whether it lets On be chosen. */
   function checkOf(s: BookmeterStatus | null): { ok: boolean; text: string } | null {
@@ -151,7 +156,9 @@
     if (!status || status.mode === mode || busy) return;
     if (
       mode === 'on' &&
-      !(await confirmDestructive(bookmeterOnCopy(status.proposals.proposed ?? 0)))
+      !(await confirmDestructive(
+        bookmeterOnCopy((status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0))
+      ))
     )
       return;
     error = '';
@@ -280,18 +287,24 @@
               : BOOKMETER_PHASES[status.progress.phase]}
           </p>
         {/if}
+        {#if status.progress.phase === 'done' && status.progress.finishedAt}<p
+            class="text-sm text-c-muted"
+            data-testid="bookmeter-finished"
+          >
+            This look over every book finished {formatWhen(status.progress.finishedAt)}.
+          </p>{/if}
         {#if waitsStores}
           <p class="text-sm text-c-muted">Waits for “{STEP.s4.n}” to finish.</p>
         {/if}
         {#if status.siteWait && status.mode !== 'off'}
           <p class="text-sm text-c-muted" data-testid="bookmeter-site-wait">
-            Bookmeter is not asked now: {status.siteWait}
+            {bookmeterWaitLine(status.siteWait)}
           </p>
         {/if}
         {#each batchLines as line}
           <p class="text-sm text-c-muted" data-testid="bookmeter-ai-batch">{line}</p>
         {/each}
-        {#if status.progress.ai.wait && status.progress.phase === 'ai'}
+        {#if status.progress.ai.wait && status.progress.phase === 'ai' && !status.pausedReason}
           <p class="text-sm text-c-muted">{status.progress.ai.wait}</p>
         {/if}
         {#if status.progress.write.waiting && status.progress.phase === 'write'}
@@ -527,19 +540,18 @@
       </StepBlock>
     {/if}
 
-    {#if restLines.length + Math.max(0, dailyLines.length - 1) > 0}
-      <details class="text-sm">
-        <summary class="cursor-pointer"
-          >Every number of this step ({n(
+    <details class="text-sm">
+      <summary class="cursor-pointer"
+        >Every number of this step{#if restLines.length + Math.max(0, dailyLines.length - 1) > 0}{' '}({n(
             restLines.length + Math.max(0, dailyLines.length - 1)
-          )})</summary
-        >
-        {#each restLines as line}<p class="mt-1" data-testid="bookmeter-line">{line}</p>{/each}
-        {#each dailyLines.slice(1) as line}
-          <p class="mt-1" data-testid="bookmeter-daily">{line}</p>
-        {/each}
-      </details>
-    {/if}
+          )}){/if}</summary
+      >
+      {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
+      {#each restLines as line}<p class="mt-1" data-testid="bookmeter-line">{line}</p>{/each}
+      {#each dailyLines.slice(1) as line}
+        <p class="mt-1" data-testid="bookmeter-daily">{line}</p>
+      {/each}
+    </details>
   {:else if !error}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}

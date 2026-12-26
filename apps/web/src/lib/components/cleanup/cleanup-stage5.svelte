@@ -19,7 +19,7 @@
     Stage5Status,
     StageMode
   } from '$lib/cleanup/cleanup-api';
-  import { n } from '$lib/cleanup/cleanup-text';
+  import { n, pauseTitle } from '$lib/cleanup/cleanup-text';
   import { writeBar, writtenLine } from '$lib/cleanup/stage4-text';
   import {
     formatCounts,
@@ -55,6 +55,29 @@
   // Once nothing is being written: what was written, in one line (as stage 4's card).
   $: written = writtenLine(status?.write, stage.mode);
   $: labelOf = new Map((status?.terms ?? []).map((t) => [t.ja, t]));
+
+  /** What the step does that its switch does not say. */
+  const FACTS = [
+    'RanobeDB and the stores’ categories add their genres too. Each book gets its own.',
+    'On also adds the book’s format to its tags, and takes off the Google Books categories and the old workflow tags.'
+  ];
+
+  // The step's own pause (a batch that needs a look, Calibre changed under the next books).
+  let resuming = false;
+  let resumeError = '';
+  async function resumeStage() {
+    if (!api) return;
+    resuming = true;
+    resumeError = '';
+    try {
+      await api.resumeStage(5);
+      dispatch('changed');
+    } catch (err) {
+      resumeError = (err as Error).message;
+    } finally {
+      resuming = false;
+    }
+  }
 
   let message = '';
   let askingAgain = false;
@@ -182,6 +205,8 @@
     ? 'No labeled books to check against: nothing is written.'
     : stage5GateSummary(gate);
   $: gaveUp = p?.answers?.failed ?? 0;
+  // A failed run says so in its own notice: not a second time as what the step waits for.
+  $: showWaiting = !!status?.waiting && !p?.error;
   // Every status line that is not in a block above.
   $: tech = (
     p
@@ -204,6 +229,22 @@
 
 <div class="flex flex-col gap-4" data-testid="cleanup-stage-5">
   {#if stage.mode !== 'off'}
+    {#if stage.pauseReason}
+      <StepNote
+        text="{pauseTitle(stage.pauseReason)}. {stage.pauseDetail ?? ''}"
+        testid="cleanup-paused-5"
+      >
+        <button class="c-btn c-btn-primary c-btn-sm" disabled={resuming} on:click={resumeStage}>
+          Resume
+        </button>
+        {#if stage.pauseReason === 'library_changed'}
+          <button class="c-btn c-btn-secondary c-btn-sm" on:click={() => analyseAgain(5)}>
+            Run again over every book
+          </button>
+        {/if}
+      </StepNote>
+    {/if}
+    {#if resumeError}<p class="c-notice text-sm" role="alert">{resumeError}</p>{/if}
     {#if p?.error}
       <p class="c-notice text-sm" role="alert">Genres and tags failed: {p.error}</p>
     {/if}
@@ -219,10 +260,10 @@
       />
     {/if}
 
-    {#if status?.waiting || (p && !done) || writeProgress}
+    {#if showWaiting || (p && !done) || writeProgress}
       <StepBlock title="Where it stands">
-        {#if status?.waiting}
-          <p class="text-sm text-c-muted" data-testid="cleanup-waiting-5">{status.waiting}</p>
+        {#if showWaiting}
+          <p class="text-sm text-c-muted" data-testid="cleanup-waiting-5">{status?.waiting}</p>
         {/if}
         {#if p && !done}
           <p class="text-sm" data-testid="cleanup-stage-5-line">{stage5Line(p)}</p>
@@ -474,14 +515,19 @@
         >
       </StepTool>
     </StepBlock>
-
-    {#if tech.length}
-      <details class="text-sm" data-testid="cleanup-details-5">
-        <summary class="cursor-pointer">Every number of this step ({n(tech.length)})</summary>
-        {#each tech as line (line.text)}
-          <p class="mt-1" data-testid={line.testid || undefined}>{line.text}</p>
-        {/each}
-      </details>
-    {/if}
   {/if}
+
+  <details class="text-sm" data-testid="cleanup-details-5">
+    <summary class="cursor-pointer"
+      >Every number of this step{#if stage.mode !== 'off' && tech.length > 0}{' '}({n(
+          tech.length
+        )}){/if}</summary
+    >
+    {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
+    {#if stage.mode !== 'off'}
+      {#each tech as line (line.text)}
+        <p class="mt-1" data-testid={line.testid || undefined}>{line.text}</p>
+      {/each}
+    {/if}
+  </details>
 </div>

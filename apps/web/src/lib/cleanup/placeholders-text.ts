@@ -10,6 +10,7 @@
  * language and cover written over their own by stage 2; this pass puts back what was there and
  * has stage 4 look them up again. The card's words and lines.
  */
+import { STEP } from './run-steps';
 import { n } from './cleanup-text';
 
 export type PlaceholderMode = 'off' | 'analyse' | 'on';
@@ -193,6 +194,6 @@ export function placeholderLines(st: PlaceholderStatus | null): string[] {
     out.push(`${PLACEHOLDER_FIELDS[field] ?? field}: ${parts.join(', ')}`);
   }
   if (st.relook.total)
-    out.push(`Looked up again by stage 4: ${n(st.relook.done)} of ${n(st.relook.total)}`);
+    out.push(`Looked up again by “${STEP.s4.n}”: ${n(st.relook.done)} of ${n(st.relook.total)}`);
   return out;
 }

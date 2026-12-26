@@ -1068,7 +1068,14 @@
       <!-- another piece is shown -->
     {:else if stage5 && api && isEn5Status(status.stage5)}
       <!-- English books part F: an English library's stage 5. -->
-      <Stage5EnCard stage={stage5} status={status.stage5} {setMode} {analyseAgain} />
+      <Stage5EnCard
+        {api}
+        stage={stage5}
+        status={status.stage5}
+        {setMode}
+        {analyseAgain}
+        on:changed={refresh}
+      />
     {:else if stage5 && api}
       <Stage5Card
         {api}
@@ -1451,7 +1458,7 @@
       always={!!only}
       id="spot"
       jp="抜き取り検査"
-      title={only ? 'Your check of a sample' : 'Spot check'}
+      title="Your check of a sample"
       testid="cleanup-spot"
     >
       <p class="max-w-prose text-sm text-c-muted">

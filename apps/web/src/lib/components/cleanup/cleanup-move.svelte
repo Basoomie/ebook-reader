@@ -26,6 +26,7 @@
     type MoveStatus
   } from '$lib/cleanup/move-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { formatWhen } from '$lib/notes/notes-format';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { moveOnCopy } from '$lib/confirm/confirm-copy';
@@ -200,6 +201,11 @@
             {status.mode === 'analyse' && status.progress.phase === 'spot'
               ? 'Done: the books wait for your check and On'
               : MOVE_PHASES[status.progress.phase]}
+          </p>
+        {/if}
+        {#if status.progress.phase === 'done' && status.progress.finishedAt}
+          <p class="text-sm text-c-muted" data-testid="move-finished">
+            This look over every book finished {formatWhen(status.progress.finishedAt)}.
           </p>
         {/if}
         {#if status.progress.write.waiting && (status.mode === 'on' ? status.progress.phase !== 'spot' : status.progress.phase === 'select' || status.progress.phase === 'done')}

@@ -19,13 +19,15 @@
     listingsBar,
     listingsLines,
     listingsSpotLine,
+    bookmeterWaitLine,
     type ListingItem,
     type ListingState,
     type ListingsMode,
     type ListingsStatus
   } from '$lib/cleanup/listings-text';
   import { n } from '$lib/cleanup/cleanup-text';
-  import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
+  import { formatWhen } from '$lib/notes/notes-format';
+  import { dailyIdsLines, LABELED_BOOKS, WAITS_FOR_STORES } from '$lib/cleanup/daily-ids-text';
   import { STEP } from '$lib/cleanup/run-steps';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -34,7 +36,6 @@
   import StepBlock from './step/step-block.svelte';
   import StepCheck from './step/step-check.svelte';
   import StepList from './step/step-list.svelte';
-  import StepNote from './step/step-note.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
   import StepTool from './step/step-tool.svelte';
@@ -63,20 +64,20 @@
     count: status?.books[l.state] ?? 0,
     cur: lists[l.state] ?? null
   }));
+  /** The marks are final once the changes are being written or were written: the server takes no more. */
+  $: spotClosed = !!status && ['write', 'done'].includes(status.progress.phase);
   $: canLookAgain =
     !!status && status.mode !== 'off' && ['spot', 'done'].includes(status.progress.phase);
   $: toWrite = status ? (status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0) : 0;
   $: waitsStores = !!status && !status.stage4Done && status.mode !== 'off';
   $: siteWaits = !!status && !!status.siteWait && status.progress.phase === 'search';
+  $: siteWaitLine = status?.siteWait ? bookmeterWaitLine(status.siteWait) : '';
   $: dailyLines = status ? dailyIdsLines(status.mode, status.rules, status.daily) : [];
   $: check = checkOf(status);
   $: labeled = status?.progress.labeled ?? null;
   // The lines the blocks above do not already say.
   $: restLines = lines.filter(
-    (l) =>
-      !l.startsWith('Waits for stage 4') &&
-      !l.startsWith('Labeled books:') &&
-      !l.startsWith("読書メーター's requests wait:")
+    (l) => l !== WAITS_FOR_STORES && !l.startsWith(LABELED_BOOKS) && l !== siteWaitLine
   );
 
   /** The user's check in one sentence, and whether it lets On be chosen. */
@@ -209,10 +210,6 @@
 <div class="flex flex-col gap-4" data-testid="listings-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    {#if status.pausedReason}
-      <StepNote text={status.pausedDetail ?? status.pausedReason} testid="listings-paused" />
-    {/if}
-
     {#if status.mode !== 'off' || (status.progress.write.waiting && status.progress.phase === 'write')}
       <StepBlock title="Where it stands">
         {#if bar}
@@ -241,11 +238,17 @@
               : LISTINGS_PHASES[status.progress.phase]}
           </p>
         {/if}
+        {#if status.progress.phase === 'done' && status.progress.finishedAt}<p
+            class="text-sm text-c-muted"
+            data-testid="listings-finished"
+          >
+            This look over every book finished {formatWhen(status.progress.finishedAt)}.
+          </p>{/if}
         {#if waitsStores}
           <p class="text-sm text-c-muted">Waits for “{STEP.s4.n}” to finish.</p>
         {/if}
         {#if siteWaits}
-          <p class="text-sm text-c-muted">Bookmeter is not asked now: {status.siteWait}</p>
+          <p class="text-sm text-c-muted">{siteWaitLine}</p>
         {/if}
         {#if status.progress.write.waiting && status.progress.phase === 'write'}
           <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
@@ -323,20 +326,26 @@
                 >
                   <span class="text-xs text-c-muted">{i + 1}</span>
                   <CleanupListingItem {m} />
-                  <div class="flex flex-wrap gap-2">
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'right'}
-                      on:click={() => mark(m, 'right')}
-                      data-testid="listings-right">Right</button
-                    >
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'wrong'}
-                      on:click={() => mark(m, 'wrong')}
-                      data-testid="listings-wrong">Wrong</button
-                    >
-                  </div>
+                  {#if spotClosed}<span class="text-sm text-c-muted" data-testid="listings-marked"
+                      >{m.verdict === 'right'
+                        ? 'You marked it right.'
+                        : m.verdict === 'wrong'
+                          ? 'You marked it wrong.'
+                          : 'Not marked.'}</span
+                    >{:else}<div class="flex flex-wrap gap-2">
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'right'}
+                        on:click={() => mark(m, 'right')}
+                        data-testid="listings-right">Right</button
+                      >
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'wrong'}
+                        on:click={() => mark(m, 'wrong')}
+                        data-testid="listings-wrong">Wrong</button
+                      >
+                    </div>{/if}
                 </div>
               {/each}
             </div>

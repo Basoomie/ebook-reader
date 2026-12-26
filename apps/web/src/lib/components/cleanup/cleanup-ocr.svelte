@@ -191,6 +191,9 @@
       <StepList
         name="Could not be read"
         count={status.failedBooks.length ? status.counts.failed : 0}
+        sub={status.failedBooks.length < status.counts.failed
+          ? `${n(status.failedBooks.length)} of the ${n(status.counts.failed)} are shown.`
+          : ''}
         testid="ocr-failed"
       >
         {#each status.failedBooks as b (b.id)}

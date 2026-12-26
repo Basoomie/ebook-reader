@@ -24,6 +24,9 @@
     type SeriesPairsView
   } from '$lib/cleanup/series-pairs-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { formatWhen } from '$lib/notes/notes-format';
+  import { STOPPED } from '$lib/cleanup/daily-ids-text';
+  import { confirmStartOver, type StartOverCard } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { seriesPairsOnCopy } from '$lib/confirm/confirm-copy';
   import { STEP } from '$lib/cleanup/run-steps';
@@ -32,6 +35,7 @@
   import StepList from './step/step-list.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
 
@@ -39,8 +43,8 @@
   /** The step this one waits for, by the name its panel has. */
   const STORES = STEP.s4.n;
   const WAITS = `Opens when “${STORES}” has finished.`;
-  /** The helper's two lines that name that step by its number: said here by its name instead. */
-  const BY_NUMBER = 'Stage 4’s ';
+  /** The server counts what starting over loses under this name; the shared list of names lacks it. */
+  const START_OVER = 'series-pairs';
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -55,10 +59,11 @@
   let opened: SeriesPairsView | null = null;
 
   $: bar = seriesPairsBar(status);
-  $: lines = seriesPairsLines(status).filter((l) => !l.startsWith(BY_NUMBER));
-  $: stopped = lines.filter((l) => l.startsWith('Stopped: '));
-  $: numbers = lines.filter((l) => !l.startsWith('Stopped: '));
-  $: followed = status ? status.progress.write.closed + status.progress.write.repointed : 0;
+  $: lines = seriesPairsLines(status);
+  $: stopped = lines.filter((l) => l.startsWith(STOPPED));
+  $: numbers = lines.filter((l) => !l.startsWith(STOPPED));
+  $: canLookAgain =
+    !!status && status.mode !== 'off' && ['write', 'done'].includes(status.progress.phase);
   $: counts = status?.progress.counts ?? { merge: 0, separate: 0, review: 0 };
   $: hasPairs = (status?.progress.pairs ?? 0) > 0;
   $: groups = (
@@ -153,6 +158,21 @@
     }
   }
 
+  async function lookAgain() {
+    if (busy) return;
+    error = '';
+    busy = true;
+    try {
+      if (!(await confirmStartOver(api, START_OVER, 'Look again from the start'))) return;
+      status = await api.seriesPairsAgain();
+      list = null;
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+
   async function load(offset = 0) {
     try {
       const r = await api.seriesPairList(view, offset, PAGE);
@@ -220,6 +240,11 @@
             {status.mode === 'analyse' && status.progress.phase === 'write'
               ? 'Done: the merges wait for On'
               : SERIES_PAIRS_PHASES[status.progress.phase]}
+          </p>
+        {/if}
+        {#if status.progress.phase === 'done' && status.progress.finishedAt}
+          <p class="text-sm text-c-muted" data-testid="series-pairs-finished">
+            This look over every book finished {formatWhen(status.progress.finishedAt)}.
           </p>
         {/if}
         {#if status.progress.write.waiting && status.progress.phase === 'write' && status.mode === 'on'}
@@ -297,9 +322,7 @@
           {
             value: 'off',
             label: 'Off',
-            what: 'Nothing runs.',
-            disabled: !status.stage4Done,
-            why: WAITS
+            what: 'Nothing runs.'
           },
           {
             value: 'analyse',
@@ -320,18 +343,26 @@
       />
     </StepBlock>
 
-    {#if numbers.length + (followed > 0 ? 1 : 0) > 0}
-      <details class="text-sm">
-        <summary class="cursor-pointer"
-          >Every number of this step ({n(numbers.length + (followed > 0 ? 1 : 0))})</summary
+    {#if canLookAgain}
+      <StepBlock title="Run it again">
+        <StepTool
+          title="Look again from the start"
+          what="Finds the pairs again from the books as they are now. Merges already written stay written; merges listed and not yet written are listed again if they still hold. Your own choices stay."
         >
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            disabled={busy}
+            on:click={lookAgain}
+            data-testid="series-pairs-again">Look again from the start</button
+          >
+        </StepTool>
+      </StepBlock>
+    {/if}
+
+    {#if numbers.length > 0}
+      <details class="text-sm">
+        <summary class="cursor-pointer">Every number of this step ({n(numbers.length)})</summary>
         {#each numbers as line}<p class="mt-1" data-testid="series-pairs-line">{line}</p>{/each}
-        {#if followed > 0}
-          <p class="mt-1" data-testid="series-pairs-line">
-            Open series changes of those books from “{STORES}”: {n(status.progress.write.closed)} done
-            by the merge, {n(status.progress.write.repointed)} now name the kept series.
-          </p>
-        {/if}
       </details>
     {/if}
   {:else if !error}

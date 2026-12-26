@@ -99,7 +99,7 @@ export const MOVE_HINTS: Record<MoveMode, string> = {
 
 export const MOVE_PHASES: Record<MovePhase, string> = {
   select: 'Finding the books',
-  spot: 'The spot check',
+  spot: 'Your check',
   write: 'Moving the books',
   done: 'Done'
 };
@@ -147,10 +147,10 @@ export function moveLines(s: MoveStatus | null): string[] {
 /** The spot check's line (On waits for it). */
 export function spotLine(s: MoveStatus): string {
   const c = s.spot;
-  if (s.spotPassed) return `Spot check passed: ${n(c.right)} of ${n(c.total)} marked right.`;
+  if (s.spotPassed) return `Your check passed: ${n(c.right)} of ${n(c.total)} marked right.`;
   if (c.wrong > 0)
-    return `Spot check: ${n(c.wrong)} marked wrong. On stays off until none is wrong.`;
-  return `Spot check: ${n(c.total - c.open)} of ${n(c.total)} marked. Mark every book before On.`;
+    return `Your check: ${n(c.wrong)} marked wrong. On stays off until none is wrong.`;
+  return `Your check: ${n(c.total - c.open)} of ${n(c.total)} marked. Mark every book before On.`;
 }
 
 /** The bar: label, fraction and the time left. */

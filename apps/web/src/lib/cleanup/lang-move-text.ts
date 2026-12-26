@@ -9,6 +9,7 @@
  * bars). Pure: the server's answers in, text out.
  */
 
+import { SIDECAR_NOTICE, STOPPED } from './daily-ids-text';
 import { etaText } from './cleanup-text';
 import type { MoveMode } from './move-text';
 
@@ -116,7 +117,7 @@ export const LANG_MOVE_HINTS: Record<MoveMode, string> = {
 export const LANG_MOVE_PHASES: Record<LangMovePhase, string> = {
   read: 'Reading the books',
   select: 'Deciding each book',
-  spot: 'The spot check',
+  spot: 'Your check',
   write: 'Moving the books',
   done: 'Done'
 };
@@ -165,9 +166,9 @@ export function langMoveLines(s: LangMoveStatus | null): string[] {
   if (s.mode === 'off') return out;
   if (s.sources.length)
     out.push(`Reads the books of ${s.sources.map((x) => x.name).join(' and ')}.`);
-  if (s.error) out.push(`Stopped: ${s.error}`);
+  if (s.error) out.push(`${STOPPED}${s.error}`);
   if (!s.sidecarReady && s.mode === 'on')
-    out.push('The cleanup sidecar is older than 1.9.3: rebuild ttsu-cleanup-apply before On.');
+    out.push(`${SIDECAR_NOTICE} is older than 1.9.3: rebuild ttsu-cleanup-apply before On.`);
   if (s.phase === 'spot' || s.phase === 'write' || s.phase === 'done') {
     const review = sum(s.counts.review) + sum(s.counts.held);
     const other = sum(s.counts.other);
@@ -217,10 +218,10 @@ export function mangaWaitsLine(s: LangMoveStatus): string {
 /** The spot check's line (On waits for it). */
 export function langSpotLine(s: LangMoveStatus): string {
   const c = s.spot;
-  if (s.spotPassed) return `Spot check passed: ${n(c.right)} of ${n(c.total)} marked right.`;
+  if (s.spotPassed) return `Your check passed: ${n(c.right)} of ${n(c.total)} marked right.`;
   if (c.wrong > 0)
-    return `Spot check: ${n(c.wrong)} marked wrong. On stays off until none is wrong.`;
-  return `Spot check: ${n(c.total - c.open)} of ${n(c.total)} marked. Mark every book before On.`;
+    return `Your check: ${n(c.wrong)} marked wrong. On stays off until none is wrong.`;
+  return `Your check: ${n(c.total - c.open)} of ${n(c.total)} marked. Mark every book before On.`;
 }
 
 /** The bar of the step under way (the read, the decisions, the moves). */

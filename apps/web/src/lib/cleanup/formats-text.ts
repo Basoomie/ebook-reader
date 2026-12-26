@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { SIDECAR_NOTICE, STOPPED } from './daily-ids-text';
 import { etaText } from './cleanup-text';
 
 /**
@@ -92,6 +93,9 @@ export const FORMATS_MODE_LABELS: Record<FormatsMode, string> = {
   on: 'On'
 };
 
+/** How the line about the user's check of the converted books opens (the panel shows that check in a block of its own). */
+export const FORMATS_CHECK = 'Your check';
+
 export const FORMATS_HINTS: Record<FormatsMode, string> = {
   off: 'Nothing runs.',
   analyse:
@@ -104,7 +108,7 @@ export const FORMATS_PHASES: Record<FormatsPhase, string> = {
   convert: 'Converting and checking the books',
   compare: 'Comparing copies with their EPUB books',
   propose: 'Making the proposals',
-  spot: 'The spot check',
+  spot: 'Your check',
   write: 'Writing to Calibre',
   done: 'Done'
 };
@@ -135,10 +139,10 @@ export function formatsLines(s: FormatsStatus | null): string[] {
   if (!s || !s.counts) return [];
   const out: string[] = [];
   const p = s.progress;
-  if (p.error) out.push(`Stopped: ${p.error}`);
+  if (p.error) out.push(`${STOPPED}${p.error}`);
   if (!s.sidecar.ready)
     out.push(
-      `The cleanup sidecar must be ${s.sidecar.need} or newer (rebuild ttsu-cleanup-apply) before books are converted.`
+      `${SIDECAR_NOTICE} must be ${s.sidecar.need} or newer (rebuild ttsu-cleanup-apply) before books are converted.`
     );
   const c = s.counts;
   const books = Object.values(c.byState).reduce((a, x) => a + x, 0);
@@ -165,8 +169,8 @@ export function formatsLines(s: FormatsStatus | null): string[] {
   if (s.spot.total > 0 && p.phase !== 'write' && p.phase !== 'done')
     out.push(
       s.spotPassed
-        ? `The spot check passed (${n(s.spot.right)} right, ${n(s.spot.wrong)} wrong): On can be switched on.`
-        : `The spot check: ${n(s.spot.total - s.spot.open)} of ${n(s.spot.total)} marked${s.spot.wrong ? `, ${n(s.spot.wrong)} wrong` : ''}. On waits for every book marked and none wrong.`
+        ? `${FORMATS_CHECK} passed (${n(s.spot.right)} right, ${n(s.spot.wrong)} wrong)${s.mode === 'on' ? '.' : ': On can be switched on.'}`
+        : `${FORMATS_CHECK}: ${n(s.spot.total - s.spot.open)} of ${n(s.spot.total)} marked${s.spot.wrong ? `, ${n(s.spot.wrong)} wrong` : ''}. On waits for every book marked and none wrong.`
     );
   return out;
 }

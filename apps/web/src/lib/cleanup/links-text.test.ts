@@ -114,14 +114,16 @@ describe('More direct links: the card’s words', () => {
   });
 
   it('waits for stage 4 in so many words', () => {
-    expect(linksLines(status({ stage4Done: false }))[0]).toMatch(/Waits for stage 4/);
+    expect(linksLines(status({ stage4Done: false }))[0]).toMatch(
+      /Waits for “Details from the stores”/
+    );
     expect(linksLines(status({ stage4Done: false, mode: 'off' }))).toEqual([]);
   });
 
   it('needs every link of the spot check marked and none wrong', () => {
     expect(linksSpotLine(status())).toBe('');
     expect(linksSpotLine(status({ spot: { size: 50, right: 10, wrong: 0, open: 40 } }))).toBe(
-      'Spot check: 10 of 50 marked, 0 wrong. On needs every link marked and none wrong.'
+      'Your check: 10 of 50 marked, 0 wrong. On needs every link marked and none wrong.'
     );
     expect(linksSpotLine(status({ spot: { size: 50, right: 49, wrong: 1, open: 0 } }))).toMatch(
       /A wrong link was found: On stays off/

@@ -4,6 +4,19 @@
  * All rights reserved.
  */
 
+import { STEP } from './run-steps';
+
+/**
+ * How lines of the steps' helpers open. A panel shows some of these lines in a block of their own
+ * and picks them out by these words: change them here, never in a panel.
+ */
+export const NEW_BOOKS = 'New books: ';
+export const STOPPED = 'Stopped: ';
+export const SIDECAR_NOTICE = 'The cleanup sidecar';
+export const LABELED_BOOKS = 'Labeled books: ';
+/** A step that starts only once the stores' step has finished with every book. */
+export const WAITS_FOR_STORES = `Waits for “${STEP.s4.n}” to finish (its lookups and the AI models’ check).`;
+
 export interface DailyIds {
   /** The last new-arrivals run that went through the card (null: none yet). */
   run: number | null;
@@ -43,19 +56,19 @@ export function dailyIdsLines(
   if (!rules) return [];
   const out: string[] = [];
   if (mode === 'off') {
-    out.push('New books: not checked while this card is Off.');
+    out.push(`${NEW_BOOKS}not checked while this step is Off.`);
     return out;
   }
   const approved = rules.approved === rules.version;
   if (mode === 'on' && approved)
-    out.push('New books: each daily run checks its books here and writes what it finds.');
+    out.push(`${NEW_BOOKS}each daily run checks its books here and writes what it finds.`);
   else if (mode === 'on')
     out.push(
-      'New books: each daily run checks its books here and only lists what it finds. It writes once a whole-library check passes with today’s rules: “Look again from the start”, mark the spot check, then On.'
+      `${NEW_BOOKS}each daily run checks its books here and only lists what it finds. It writes once a look over every book passes with today’s rules: “Look again from the start”, do your check, then On.`
     );
   else
     out.push(
-      'New books: each daily run checks its books here and only lists what it finds (Preview).'
+      `${NEW_BOOKS}each daily run checks its books here and only lists what it finds (Preview).`
     );
   if (daily && daily.run !== null) {
     const parts = [n(daily.books, 'book', 'books') + ' looked at'];

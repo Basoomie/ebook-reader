@@ -30,6 +30,7 @@
     type WvStatus
   } from '$lib/cleanup/wrong-volume-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { formatWhen } from '$lib/notes/notes-format';
   import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -44,6 +45,12 @@
   export let api: CleanupApi;
 
   const asMode = (v: string) => v as WvMode;
+  /** What the step reads and does that its switch does not say. */
+  const FACTS = [
+    'What it reads: openBD’s record of each ISBN (the publisher’s registration) and the Amazon and Natively pages already stored.',
+    'It also finds a BOOK☆WALKER id of another author’s book with the same title, and a 読書メーター listing of the same work’s other form (the novel’s on a manga, the manga’s on a novel) with the store ids that listing’s store list gave.',
+    'On puts in two things only: the ISBN RanobeDB lists for a book whose title prints no number, in place of the wrong one, and the book’s own 読書メーター listing where the saved answers prove it. The other ids come back through “Store links in a series”.'
+  ];
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -79,6 +86,8 @@
     count: (x.wrong ? v.wrong : v.unknown) ?? 0,
     list: shown[x.id] ?? null
   }));
+  /** The marks are final once the changes are being written or were written: the server takes no more. */
+  $: spotClosed = !!status && ['write', 'done'].includes(status.progress.phase);
   $: canLookAgain =
     !!status && status.mode !== 'off' && ['spot', 'done'].includes(status.progress.phase);
 
@@ -209,6 +218,12 @@
               : WV_PHASES[status.progress.phase]}
           </p>
         {/if}
+        {#if status.progress.phase === 'done' && status.progress.finishedAt}<p
+            class="text-sm text-c-muted"
+            data-testid="wv-finished"
+          >
+            This look over every book finished {formatWhen(status.progress.finishedAt)}.
+          </p>{/if}
         {#if status.progress.write.waiting && status.progress.phase === 'write'}
           <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
         {/if}
@@ -295,20 +310,26 @@
                       >{KEY_LABELS[m.key] ?? m.key} {wvSpotValue(m.book, m.key)}</a
                     >
                   {/if}
-                  <div class="flex flex-wrap gap-2">
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'right'}
-                      on:click={() => mark(m, 'right')}
-                      data-testid="wv-right">Right</button
-                    >
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'wrong'}
-                      on:click={() => mark(m, 'wrong')}
-                      data-testid="wv-wrong">Wrong</button
-                    >
-                  </div>
+                  {#if spotClosed}<span class="text-sm text-c-muted" data-testid="wv-marked"
+                      >{m.verdict === 'right'
+                        ? 'You marked it right.'
+                        : m.verdict === 'wrong'
+                          ? 'You marked it wrong.'
+                          : 'Not marked.'}</span
+                    >{:else}<div class="flex flex-wrap gap-2">
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'right'}
+                        on:click={() => mark(m, 'right')}
+                        data-testid="wv-right">Right</button
+                      >
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'wrong'}
+                        on:click={() => mark(m, 'wrong')}
+                        data-testid="wv-wrong">Wrong</button
+                      >
+                    </div>{/if}
                 </div>
               {/each}
             </div>
@@ -369,15 +390,16 @@
       </StepBlock>
     {/if}
 
-    {#if lines.length + more.length > 0}
-      <details class="text-sm">
-        <summary class="cursor-pointer"
-          >Every number of this step ({n(lines.length + more.length)})</summary
-        >
-        {#each lines as line}<p class="mt-1" data-testid="wv-line">{line}</p>{/each}
-        {#each more as line}<p class="mt-1" data-testid="wv-daily">{line}</p>{/each}
-      </details>
-    {/if}
+    <details class="text-sm">
+      <summary class="cursor-pointer"
+        >Every number of this step{#if lines.length + more.length > 0}{' '}({n(
+            lines.length + more.length
+          )}){/if}</summary
+      >
+      {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
+      {#each lines as line}<p class="mt-1" data-testid="wv-line">{line}</p>{/each}
+      {#each more as line}<p class="mt-1" data-testid="wv-daily">{line}</p>{/each}
+    </details>
   {:else if !error}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}

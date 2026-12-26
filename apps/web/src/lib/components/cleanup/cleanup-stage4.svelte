@@ -192,9 +192,13 @@
   let readingState = 'generated';
   let readings: AuthorReading[] = [];
   let readingsTotal = 0;
-  async function loadReadings() {
+  // The server gives the names 100 at a time.
+  const READINGS_PAGE = 100;
+  let readingsOffset = 0;
+  async function loadReadings(offset = 0) {
+    readingsOffset = offset;
     try {
-      const r = await api.stage4Readings(readingState);
+      const r = await api.stage4Readings(readingState, offset);
       readings = r.items;
       readingsTotal = r.total;
     } catch (err) {
@@ -207,13 +211,17 @@
   const percentText = (v: number | null) => (v === null ? '–' : `${v.toFixed(1)} %`);
 
   $: off = stage.mode === 'off';
+  $: timeLeft = status && !off ? timeLeftLine(status) : '';
+  // The lookups' bar ends with the same time as the line above it: said once, by the line.
   $: bars = [
     { id: 'write', bar: writeProgress },
     { id: 'reread', bar: rereadProgress },
-    { id: 'lookup', bar: lookupProgress },
+    {
+      id: 'lookup',
+      bar: lookupProgress && timeLeft ? { ...lookupProgress, eta: null } : lookupProgress
+    },
     { id: 'ai', bar: aiProgress }
   ].flatMap((b) => (b.bar ? [{ id: b.id, bar: b.bar }] : []));
-  $: timeLeft = status && !off ? timeLeftLine(status) : '';
   $: reading = status && !off && progress.phase === 'read' ? readingLine(status) : '';
   $: aiWorking = !!status?.ai && status.ai.phase !== 'done';
   $: standing =
@@ -260,6 +268,15 @@
       : `${n(names.length)} fields are below their bar on the labeled books: ${names.join(', ')}, ${n(books)} checked. Only those fields are held back.`;
   }
 
+  /** What the step does that its switch does not say. */
+  const FACTS = [
+    'The stores are asked through the VPN.',
+    'A book’s format and edition are not written by this step: “Genres and tags” writes them.'
+  ];
+  /** What happens to a value no source confirms: said the same way wherever it is said. */
+  const BEST_GUESS_RULE =
+    'A best guess is not written: it waits for you in Review. The one exception is a title change that only drops a series tag or an edition word, which is written.';
+
   /** Every remaining status line, for "Every number of this step". */
   function techLines(s: Stage4Status | null, writtenText: string | null, series: string | null) {
     const lines: { id: string; text: string }[] = [];
@@ -284,7 +301,7 @@
     add(
       'cleanup-fetcher',
       [
-        `Fetch container: ${f.online ? 'running' : 'not running'}`,
+        `The program that asks the stores: ${f.online ? 'running' : 'not running'}`,
         f.lastSeenAt ? `last seen ${formatWhen(f.lastSeenAt)}` : '',
         f.version ?? '',
         f.sudachi ?? '',
@@ -334,7 +351,7 @@
     {/if}
     {#if status && !status.fetcher.online}
       <StepNote
-        text="The fetch container is not running: nothing is looked up until it is back."
+        text="The program that asks the stores is not running: nothing is looked up until it is back."
         testid="cleanup-fetcher-offline"
       />
     {/if}
@@ -371,7 +388,7 @@
       {#if reading}
         <p class="text-sm" data-testid="cleanup-stage-4-reading">{reading}</p>
       {/if}
-      {#if status.waiting}
+      {#if status.waiting && !progress.error}
         <p class="text-sm text-c-muted" data-testid="cleanup-waiting-4">{status.waiting}</p>
       {/if}
       {#if status.ai && aiWorking}
@@ -445,7 +462,7 @@
             <span class="text-c-muted"
               >{p.class === 'auto'
                 ? p.evidence?.unconfirmed
-                  ? 'Unconfirmed (written as the best guess)'
+                  ? 'Best guess, written'
                   : 'Automatic'
                 : 'For review'} · from {sourceName(p.source)}{p.reason
                 ? ` · ${p.reason}`
@@ -474,7 +491,7 @@
     <StepList
       name="Best guesses"
       count={unconfirmedTotal || null}
-      sub="Values no source confirms. Best guesses are no longer written: they wait in Review (those an earlier run wrote stay marked). Series are shown whole, in their order, with each guessed number marked."
+      sub="Values no source confirms. {BEST_GUESS_RULE} Those an earlier run wrote stay marked. Series are shown whole, in their order, with each guessed number marked."
       testid="cleanup-stage-4-guesses"
       on:open={() => loadGuesses()}
     >
@@ -558,7 +575,7 @@
     >
       <label class="flex flex-col text-sm"
         >Show
-        <select class="c-input" bind:value={readingState} on:change={loadReadings}>
+        <select class="c-input" bind:value={readingState} on:change={() => loadReadings()}>
           <option value="generated">Generated (to check by eye)</option>
           <option value="found">From Web NDL Authorities</option>
           <option value="none">Without a reading</option>
@@ -575,6 +592,25 @@
           </li>
         {/each}
       </ul>
+      {#if readingsTotal > READINGS_PAGE}
+        <div class="flex items-center gap-2 text-sm">
+          <button
+            class="c-btn c-btn-ghost c-btn-sm"
+            disabled={readingsOffset === 0}
+            on:click={() => loadReadings(Math.max(0, readingsOffset - READINGS_PAGE))}
+            >Previous</button
+          >
+          <span
+            >{n(readingsOffset + 1)}-{n(Math.min(readingsTotal, readingsOffset + READINGS_PAGE))} of
+            {n(readingsTotal)}</span
+          >
+          <button
+            class="c-btn c-btn-ghost c-btn-sm"
+            disabled={readingsOffset + READINGS_PAGE >= readingsTotal}
+            on:click={() => loadReadings(readingsOffset + READINGS_PAGE)}>Next</button
+          >
+        </div>
+      {/if}
     </StepList>
 
     {#if status}
@@ -798,12 +834,13 @@
     </StepBlock>
   {/if}
 
-  {#if tech.length}
-    <details class="text-sm" data-testid="cleanup-details-4">
-      <summary class="cursor-pointer">Every number of this step ({n(tech.length)})</summary>
-      {#each tech as line}
-        <p class="mt-1" data-testid={line.id || undefined}>{line.text}</p>
-      {/each}
-    </details>
-  {/if}
+  <details class="text-sm" data-testid="cleanup-details-4">
+    <summary class="cursor-pointer"
+      >Every number of this step{#if tech.length > 0}{' '}({n(tech.length)}){/if}</summary
+    >
+    {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
+    {#each tech as line}
+      <p class="mt-1" data-testid={line.id || undefined}>{line.text}</p>
+    {/each}
+  </details>
 </div>

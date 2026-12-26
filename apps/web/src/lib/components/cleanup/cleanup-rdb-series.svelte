@@ -29,7 +29,8 @@
     type RdbStatus
   } from '$lib/cleanup/rdb-series-text';
   import { n } from '$lib/cleanup/cleanup-text';
-  import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
+  import { formatWhen } from '$lib/notes/notes-format';
+  import { dailyIdsLines, NEW_BOOKS, WAITS_FOR_STORES } from '$lib/cleanup/daily-ids-text';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { rdbSeriesOnCopy } from '$lib/confirm/confirm-copy';
@@ -37,7 +38,6 @@
   import StepBlock from './step/step-block.svelte';
   import StepCheck from './step/step-check.svelte';
   import StepList from './step/step-list.svelte';
-  import StepNote from './step/step-note.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
   import StepTool from './step/step-tool.svelte';
@@ -45,8 +45,6 @@
   export let api: CleanupApi;
 
   const asMode = (v: string) => v as RdbMode;
-  /** The helper's line that names the step it waits for by its number: said here by its name. */
-  const BY_NUMBER = 'Waits for stage 4 ';
   /** A list's name where the approved wording differs from the helper's label. */
   const LIST_NAMES: Partial<Record<RdbOutcome, string>> = {
     onename: 'Books of one series under another spelling',
@@ -54,6 +52,11 @@
     leave: 'Books left in your own grouping'
   };
   const OUTCOMES: RdbOutcome[] = ['join', 'move', 'onename', 'edition', 'review', 'leave'];
+  /** What the step reads and does that its switch does not say. */
+  const FACTS = [
+    'Each book is matched by its own title to RanobeDB’s series lists, side stories and spin-offs included.',
+    'What On changes: a book with no series joins its series; fanbooks, short story collections and side stories go to their own series; one series under two spellings takes one spelling.'
+  ];
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -67,10 +70,10 @@
 
   $: bar = rdbBar(status);
   $: lines = rdbLines(status);
-  $: numbers = lines.filter((l) => !l.startsWith(BY_NUMBER));
+  $: numbers = lines.filter((l) => l !== WAITS_FOR_STORES);
   $: dailyLines = status ? dailyIdsLines(status.mode, status.rules, status.daily) : [];
-  $: newBooks = dailyLines.filter((l) => l.startsWith('New books: '));
-  $: runLines = dailyLines.filter((l) => !l.startsWith('New books: '));
+  $: newBooks = dailyLines.filter((l) => l.startsWith(NEW_BOOKS));
+  $: runLines = dailyLines.filter((l) => !l.startsWith(NEW_BOOKS));
   $: spotText = rdbSpotLine(status);
   $: toWrite = status ? (status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0) : 0;
   $: checkText = !status
@@ -88,6 +91,8 @@
     count: status?.progress.outcomes[o] ?? 0,
     list: shown[o] ?? null
   }));
+  /** The marks are final once the changes are being written or were written: the server takes no more. */
+  $: spotClosed = !!status && ['write', 'done'].includes(status.progress.phase);
   $: canLookAgain =
     !!status && status.mode !== 'off' && ['spot', 'done'].includes(status.progress.phase);
 
@@ -182,10 +187,6 @@
 <div class="flex flex-col gap-4" data-testid="rdb-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    {#if status.pausedReason}
-      <StepNote text={status.pausedDetail ?? status.pausedReason} testid="rdb-paused" />
-    {/if}
-
     {#if bar || status.mode !== 'off'}
       <StepBlock title="Where it stands">
         {#if bar}
@@ -212,6 +213,12 @@
               : RDB_PHASES[status.progress.phase]}
           </p>
         {/if}
+        {#if status.progress.phase === 'done' && status.progress.finishedAt}<p
+            class="text-sm text-c-muted"
+            data-testid="rdb-finished"
+          >
+            This look over every book finished {formatWhen(status.progress.finishedAt)}.
+          </p>{/if}
         {#if !status.stage4Done && status.mode !== 'off'}
           <p class="text-sm text-c-muted" data-testid="rdb-line">
             Waits for “{STEP.s4.n}” to finish.
@@ -332,20 +339,26 @@
                       >
                     {/if}
                   {/if}
-                  <div class="flex flex-wrap gap-2">
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'right'}
-                      on:click={() => mark(m, 'right')}
-                      data-testid="rdb-right">Right</button
-                    >
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'wrong'}
-                      on:click={() => mark(m, 'wrong')}
-                      data-testid="rdb-wrong">Wrong</button
-                    >
-                  </div>
+                  {#if spotClosed}<span class="text-sm text-c-muted" data-testid="rdb-marked"
+                      >{m.verdict === 'right'
+                        ? 'You marked it right.'
+                        : m.verdict === 'wrong'
+                          ? 'You marked it wrong.'
+                          : 'Not marked.'}</span
+                    >{:else}<div class="flex flex-wrap gap-2">
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'right'}
+                        on:click={() => mark(m, 'right')}
+                        data-testid="rdb-right">Right</button
+                      >
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'wrong'}
+                        on:click={() => mark(m, 'wrong')}
+                        data-testid="rdb-wrong">Wrong</button
+                      >
+                    </div>{/if}
                 </div>
               {/each}
             </div>
@@ -408,15 +421,16 @@
       </StepBlock>
     {/if}
 
-    {#if numbers.length + runLines.length > 0}
-      <details class="text-sm">
-        <summary class="cursor-pointer"
-          >Every number of this step ({n(numbers.length + runLines.length)})</summary
-        >
-        {#each numbers as line}<p class="mt-1" data-testid="rdb-line">{line}</p>{/each}
-        {#each runLines as line}<p class="mt-1" data-testid="rdb-daily">{line}</p>{/each}
-      </details>
-    {/if}
+    <details class="text-sm">
+      <summary class="cursor-pointer"
+        >Every number of this step{#if numbers.length + runLines.length > 0}{' '}({n(
+            numbers.length + runLines.length
+          )}){/if}</summary
+      >
+      {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
+      {#each numbers as line}<p class="mt-1" data-testid="rdb-line">{line}</p>{/each}
+      {#each runLines as line}<p class="mt-1" data-testid="rdb-daily">{line}</p>{/each}
+    </details>
   {:else if !error}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}

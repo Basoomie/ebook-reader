@@ -94,7 +94,7 @@ describe('the language move card', () => {
       '1,200 books decided: 95 in English to move, 16 for you to look at, 2 listed only.'
     );
     expect(lines.join(' ')).toMatch(/4 of them have your reading data/);
-    expect(lines).toContain('Spot check: 90 of 95 marked. Mark every book before On.');
+    expect(lines).toContain('Your check: 90 of 95 marked. Mark every book before On.');
     expect(langMoveLines(status({ targets: [], target: null, mode: 'off' }))[0]).toMatch(
       /No cleanup library is in English/
     );
@@ -123,7 +123,7 @@ describe('the language move card', () => {
   it('the spot check line', () => {
     expect(
       langSpotLine(status({ spotPassed: true, spot: { total: 95, right: 95, wrong: 0, open: 0 } }))
-    ).toBe('Spot check passed: 95 of 95 marked right.');
+    ).toBe('Your check passed: 95 of 95 marked right.');
     expect(langSpotLine(status({ spot: { total: 95, right: 93, wrong: 2, open: 0 } }))).toMatch(
       /2 marked wrong/
     );

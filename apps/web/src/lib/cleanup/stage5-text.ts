@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { STEP } from './run-steps';
 import type {
   Stage5Counts,
   Stage5Gate,
@@ -111,7 +112,7 @@ function mangaLine(name: string, s: Stage5SetScore): string {
 export function stage5GateSummary(g: Stage5Gate | null | undefined): string | null {
   if (!g) return null;
   if (g.books.genres === 0 && g.books.tags === 0)
-    return 'No labeled books for the gate: nothing is written';
+    return 'No labeled books to check against: nothing is written';
   const f = g.final;
   const base = `On the labeled books: genres ${pct(f.genres.rightPercent)} right, ${pct(f.genres.foundPercent)} found; tags ${pct(f.tags.rightPercent)} right, ${pct(f.tags.foundPercent)} found`;
   const below = [...g.below, ...(g.manga?.below ?? []).map((b) => `manga ${b}`)];
@@ -127,12 +128,12 @@ export function stage5CountsLine(c: Stage5Counts): string {
   ];
   if (c.outside > 0)
     parts.push(
-      `${n(c.outside)} books stage 4 never read (old tags taken off only: ${n(c.outsideChanged)})`
+      `${n(c.outside)} books “${STEP.s4.n}” never read (old tags taken off only: ${n(c.outsideChanged)})`
     );
   if (c.inBatch > 0) parts.push(`${n(c.inBatch)} books in a batch now (left as they are)`);
   if ((c.arrivals ?? 0) > 0)
     parts.push(
-      `${n(c.arrivals ?? 0)} books whose new-arrivals change is still waiting (left for it)`
+      `${n(c.arrivals ?? 0)} books whose change from the daily run is still waiting (left for it)`
     );
   return parts.join(' · ');
 }

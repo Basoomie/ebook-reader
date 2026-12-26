@@ -115,7 +115,7 @@ describe('stage 4 wording', () => {
       '1,600 of 2,002 books looked up · 400 waiting for the sites · 2 couldn’t be read'
     );
     expect(readingsLine(status)).toBe(
-      'Author readings: 90 from Web NDL Authorities · 8 generated (spot check) · 2 without a reading · 5 to look up'
+      'Author readings: 90 from Web NDL Authorities · 8 generated (to check by eye) · 2 without a reading · 5 to look up'
     );
     // Against every book with an EPUB, not only the books read so far.
     const reading = {
@@ -225,7 +225,7 @@ describe('stage 4 wording', () => {
     expect(gateRows(gate)[0]).toMatchObject({
       field: 'Title',
       percent: '98.0 % right (bar 95 %)',
-      the600: 'the 600: 98.3 % (measured 98.2 %)'
+      the600: 'first labeled set: 98.3 % (measured 98.2 %)'
     });
   });
 });
@@ -286,7 +286,7 @@ describe('the AI check on the stage-4 card (WP20e)', () => {
     expect(rows[0].confirmed).toBe('98.9 % of 190 confirmed right');
     expect(rows[1]).toMatchObject({ field: 'Authors', below: true });
     expect(aiBooksLine(g)).toBe(
-      'Books with every field right, no review: the 600 95.0 % (589), check D 95.0 % (200)'
+      'Books with every field right, no review: first labeled set 95.0 % (589), second labeled set 95.0 % (200)'
     );
   });
   it('asks before stage 4 writes, with the changes and the best guesses', () => {

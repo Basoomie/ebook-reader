@@ -9,6 +9,12 @@
  * review list's lines. Pure: the server's answers in, text out.
  */
 
+import { STEP } from './run-steps';
+import { STOPPED } from './daily-ids-text';
+
+/** How the line about the stores' step's own open series changes opens (the panel words it itself). */
+export const SERIES_PAIRS_FOLLOWED = `Open series changes “${STEP.s4.n}” had for those books: `;
+
 export type SeriesPairsMode = 'off' | 'analyse' | 'on';
 export type SeriesPairsPhase = 'pairs' | 'signals' | 'propose' | 'write' | 'done';
 export type SeriesPairsView = 'review' | 'merge' | 'separate' | 'decided';
@@ -117,7 +123,7 @@ export function seriesPairsLines(s: SeriesPairsStatus | null): string[] {
   if (!s || s.mode === 'off') return [];
   const p = s.progress;
   const out: string[] = [];
-  if (p.error) out.push(`Stopped: ${p.error}`);
+  if (p.error) out.push(`${STOPPED}${p.error}`);
   if (p.phase !== 'pairs' && p.pairs > 0) {
     const c = p.counts;
     out.push(
@@ -132,7 +138,7 @@ export function seriesPairsLines(s: SeriesPairsStatus | null): string[] {
     );
   if (p.write.closed + p.write.repointed > 0)
     out.push(
-      `Stage 4’s open series changes of those books: ${n(p.write.closed)} done by the merge, ${n(p.write.repointed)} now name the kept series.`
+      `${SERIES_PAIRS_FOLLOWED}${n(p.write.closed)} done by the merge, ${n(p.write.repointed)} now name the kept series.`
     );
   return out;
 }

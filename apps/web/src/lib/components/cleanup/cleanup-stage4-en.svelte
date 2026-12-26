@@ -15,6 +15,7 @@
   import type { CleanupApi, CleanupStage, StageMode } from '$lib/cleanup/cleanup-api';
   import { n, pauseTitle } from '$lib/cleanup/cleanup-text';
   import {
+    en4AiLine,
     en4Bar,
     en4ChangeRows,
     en4GateRows,
@@ -23,6 +24,7 @@
     EN4_FIELD_NAMES,
     EN4_SITE_NAMES,
     EN4_SPOT_KIND_NAMES,
+    type En4Ai,
     type En4SpotItem,
     type En4Status
   } from '$lib/cleanup/stage4-en-text';
@@ -51,6 +53,34 @@
   const dispatch = createEventDispatcher<{ changed: void }>();
   let spot: En4SpotItem[] | null = null;
   let error = '';
+
+  // The step's own pause (a batch that needs a look, Calibre changed under the next books).
+  let resuming = false;
+  async function resumeStage() {
+    resuming = true;
+    error = '';
+    try {
+      await api.resumeStage(4);
+      dispatch('changed');
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      resuming = false;
+    }
+  }
+  let busySite = '';
+  async function resumeSite(site: string) {
+    busySite = site;
+    error = '';
+    try {
+      await api.resumeSite(site);
+      dispatch('changed');
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      busySite = '';
+    }
+  }
 
   async function loadSpot() {
     try {
@@ -84,7 +114,14 @@
   $: slowSites = (status?.sites ?? []).filter(
     (s) => s.paused || (s.waitingUntil ?? 0) > Date.now()
   );
-  $: standing = !off && !!status && !!(status.waiting || bar || slowSites.length);
+  // The AI models' check runs after the lookups: where it is, what it waits for, what it cost.
+  $: ai = (stage.progress as { en4ai?: En4Ai }).en4ai ?? null;
+  $: aiText = en4AiLine(ai);
+  $: aiWorking = !!ai && ai.phase !== 'done';
+  // A failed run says so in its own notice: not a second time as what the step waits for.
+  $: showWaiting = !!status?.waiting && !progress?.error;
+  $: standing =
+    !off && !!status && !!(showWaiting || bar || slowSites.length || aiWorking || ai?.wait);
   $: changeCount = changes.reduce((a, r) => a + r.changes, 0);
   $: heldBack = gate.filter((r) => !r.ok).map((r) => r.name);
   $: totals = write
@@ -116,6 +153,7 @@
           }
         ]
       : []),
+    ...(!off && aiText && !aiWorking ? [{ id: 'cleanup-stage-4-ai', text: `${aiText}.` }] : []),
     ...(off ? [] : writeLines.map((text) => ({ id: 'cleanup-en4-write-line', text })))
   ];
 
@@ -130,10 +168,20 @@
 
 <div class="flex flex-col gap-4" data-testid="cleanup-stage-4">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
+  {#if !off && stage.pauseReason}
+    <StepNote
+      text="{pauseTitle(stage.pauseReason)}. {stage.pauseDetail ?? ''}"
+      testid="cleanup-paused-4"
+    >
+      <button class="c-btn c-btn-primary c-btn-sm" disabled={resuming} on:click={resumeStage}>
+        Resume
+      </button>
+    </StepNote>
+  {/if}
   {#if !off && status}
     {#if !status.fetcherOnline}
       <StepNote
-        text="The fetch container is not running: nothing is looked up until it is back."
+        text="The program that asks the stores is not running: nothing is looked up until it is back."
         testid="cleanup-fetcher-offline"
       />
     {/if}
@@ -147,11 +195,22 @@
     {#if progress?.error}
       <p class="c-notice text-sm" role="alert">This step failed: {progress.error}</p>
     {/if}
+    {#if ai?.error}
+      <p class="c-notice text-sm" role="alert">The AI models’ check failed: {ai.error}</p>
+    {/if}
 
     {#if standing}
       <StepBlock title="Where it stands">
-        {#if status.waiting}
+        {#if showWaiting}
           <p class="text-sm text-c-muted" data-testid="cleanup-waiting-4">{status.waiting}</p>
+        {/if}
+        {#if aiWorking && aiText}
+          <p class="text-sm" data-testid="cleanup-stage-4-ai">{aiText}</p>
+        {/if}
+        {#if ai?.wait}
+          <p class="c-notice text-sm" role="alert" data-testid="cleanup-stage-4-ai-wait">
+            {ai.wait}
+          </p>
         {/if}
         {#if bar}
           <div class="flex flex-col gap-1" data-testid="cleanup-stage-4-lookup-progress">
@@ -172,7 +231,16 @@
           </div>
         {/if}
         {#each slowSites as s (s.site)}
-          <p class="text-sm" data-testid="cleanup-site-problem-{s.site}">{en4SiteLine(s)}</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <p class="text-sm" data-testid="cleanup-site-problem-{s.site}">{en4SiteLine(s)}</p>
+            {#if s.paused}
+              <button
+                class="c-btn c-btn-secondary c-btn-sm"
+                disabled={busySite === s.site}
+                on:click={() => resumeSite(s.site)}>Resume</button
+              >
+            {/if}
+          </div>
         {/each}
       </StepBlock>
     {/if}
@@ -220,6 +288,13 @@
         {#each status.sites as s (s.site)}
           <StepTool title={EN4_SITE_NAMES[s.site] ?? s.site} what={en4SiteLine(s)}>
             <p slot="more" class="text-sm font-bold">{s.paused ? 'Stopped' : 'Working'}</p>
+            {#if s.paused}
+              <button
+                class="c-btn c-btn-secondary c-btn-sm"
+                disabled={busySite === s.site}
+                on:click={() => resumeSite(s.site)}>Resume</button
+              >
+            {/if}
           </StepTool>
         {/each}
       </StepList>

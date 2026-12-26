@@ -26,7 +26,8 @@
     type SidStatus
   } from '$lib/cleanup/shared-ids-text';
   import { n } from '$lib/cleanup/cleanup-text';
-  import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
+  import { formatWhen } from '$lib/notes/notes-format';
+  import { dailyIdsLines, WAITS_FOR_STORES } from '$lib/cleanup/daily-ids-text';
   import { STEP } from '$lib/cleanup/run-steps';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -44,6 +45,10 @@
   export let api: CleanupApi;
 
   const asMode = (v: string) => v as SidMode;
+  /** What the step reads and does that its switch does not say. */
+  const FACTS = [
+    'Whose an id is comes from the books’ own pages, the ISBN printed in the book, or the id’s own record (NDL Search, Google Books, Amazon).'
+  ];
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -75,7 +80,7 @@
   $: more = daily.slice(1);
   /** The step waits for the stores' step: said at the top, so not again among the numbers. */
   $: waitsForStores = !!status && !status.stage4Done && status.mode !== 'off';
-  $: numbers = lines.filter((l) => !l.startsWith('Waits for stage 4'));
+  $: numbers = lines.filter((l) => l !== WAITS_FOR_STORES);
   $: settled = status
     ? (status.progress.outcomes['settled:evidence'] ?? 0) +
       (status.progress.outcomes['settled:record'] ?? 0) +
@@ -87,6 +92,8 @@
     count: x.o === 'settled' ? settled : review,
     list: shown[x.o] ?? null
   }));
+  /** The marks are final once the changes are being written or were written: the server takes no more. */
+  $: spotClosed = !!status && ['write', 'done'].includes(status.progress.phase);
   $: canLookAgain =
     !!status && status.mode !== 'off' && ['spot', 'done'].includes(status.progress.phase);
 
@@ -191,9 +198,6 @@
 <div class="flex flex-col gap-4" data-testid="sid-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    {#if status.pausedReason}
-      <StepNote text={status.pausedDetail ?? status.pausedReason} testid="sid-paused" />
-    {/if}
     {#if waitsForStores}
       <StepNote kind="held" text="Waits for “{STEP.s4.n}” to finish." />
     {/if}
@@ -224,6 +228,12 @@
               : SID_PHASES[status.progress.phase]}
           </p>
         {/if}
+        {#if status.progress.phase === 'done' && status.progress.finishedAt}<p
+            class="text-sm text-c-muted"
+            data-testid="sid-finished"
+          >
+            This look over every book finished {formatWhen(status.progress.finishedAt)}.
+          </p>{/if}
         {#if status.progress.write.waiting && status.progress.phase === 'write'}
           <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
         {/if}
@@ -304,20 +314,26 @@
                 >
                   <span class="text-xs text-c-muted">{i + 1} · {keyLabel(m.key)}</span>
                   {#if m.group}<GroupItem g={m.group} focus={m.uuid} />{/if}
-                  <div class="flex flex-wrap gap-2">
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'right'}
-                      on:click={() => mark(m, 'right')}
-                      data-testid="sid-right">Right</button
-                    >
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'wrong'}
-                      on:click={() => mark(m, 'wrong')}
-                      data-testid="sid-wrong">Wrong</button
-                    >
-                  </div>
+                  {#if spotClosed}<span class="text-sm text-c-muted" data-testid="sid-marked"
+                      >{m.verdict === 'right'
+                        ? 'You marked it right.'
+                        : m.verdict === 'wrong'
+                          ? 'You marked it wrong.'
+                          : 'Not marked.'}</span
+                    >{:else}<div class="flex flex-wrap gap-2">
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'right'}
+                        on:click={() => mark(m, 'right')}
+                        data-testid="sid-right">Right</button
+                      >
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'wrong'}
+                        on:click={() => mark(m, 'wrong')}
+                        data-testid="sid-wrong">Wrong</button
+                      >
+                    </div>{/if}
                 </div>
               {/each}
             </div>
@@ -378,15 +394,16 @@
       </StepBlock>
     {/if}
 
-    {#if numbers.length + more.length > 0}
-      <details class="text-sm">
-        <summary class="cursor-pointer"
-          >Every number of this step ({n(numbers.length + more.length)})</summary
-        >
-        {#each numbers as line}<p class="mt-1" data-testid="sid-line">{line}</p>{/each}
-        {#each more as line}<p class="mt-1" data-testid="sid-daily">{line}</p>{/each}
-      </details>
-    {/if}
+    <details class="text-sm">
+      <summary class="cursor-pointer"
+        >Every number of this step{#if numbers.length + more.length > 0}{' '}({n(
+            numbers.length + more.length
+          )}){/if}</summary
+      >
+      {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
+      {#each numbers as line}<p class="mt-1" data-testid="sid-line">{line}</p>{/each}
+      {#each more as line}<p class="mt-1" data-testid="sid-daily">{line}</p>{/each}
+    </details>
   {:else if !error}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}

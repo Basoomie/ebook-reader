@@ -8,6 +8,7 @@
  * More direct links: the card's types and words on /cleanup. The server's pass is
  * stage4/link-discovery.ts (GET /cleanup/links, its lists and the spot check).
  */
+import { LABELED_BOOKS, WAITS_FOR_STORES } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
 import { waitingLookLine } from './empty-look-text';
@@ -119,7 +120,7 @@ export const LINKS_PHASES: Record<LinksPhase, string> = {
   series: 'Checking the lists of each series',
   settle: 'Setting aside pages two books claim',
   propose: 'Preparing the links',
-  spot: 'The spot check waits for you',
+  spot: 'Your check waits for you',
   write: 'Writing the links to Calibre',
   done: 'Done'
 };
@@ -164,8 +165,7 @@ export function linksLines(s: LinksStatus | null): string[] {
   if (!s) return [];
   const p = s.progress;
   const out: string[] = [];
-  if (!s.stage4Done && s.mode !== 'off')
-    out.push('Waits for stage 4 (its analysis and the AI check) to finish.');
+  if (!s.stage4Done && s.mode !== 'off') out.push(WAITS_FOR_STORES);
   if (p.record.looked > 0)
     out.push(
       `Looked at ${n(p.record.looked)} of ${n(p.books)} books. From the page found for the book: ${perSiteText(p.record.picked)}.`
@@ -210,7 +210,7 @@ export function linksLines(s: LinksStatus | null): string[] {
     );
   if (p.labeled)
     out.push(
-      `Labeled books: ${n(p.labeled.links)} new links; ${n(p.labeled.flagged.length)} flagged by the checker for a look.`
+      `${LABELED_BOOKS}${n(p.labeled.links)} new links; ${n(p.labeled.flagged.length)} flagged by the checker for a look.`
     );
   return out;
 }
@@ -225,7 +225,7 @@ export function linksSpotLine(s: LinksStatus | null): string {
       : 'This look listed no link, so there is nothing to check: On can be switched on.';
   }
   const marked = s.spot.size - s.spot.open;
-  const base = `Spot check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
+  const base = `Your check: ${n(marked)} of ${n(s.spot.size)} marked, ${n(s.spot.wrong)} wrong.`;
   if (s.spot.wrong > 0)
     return `${base} A wrong link was found: On stays off (the rules are looked at again).`;
   if (s.spot.open > 0) return `${base} On needs every link marked and none wrong.`;

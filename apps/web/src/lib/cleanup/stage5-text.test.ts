@@ -141,7 +141,7 @@ describe('stage 5 on the page', () => {
     });
     expect(removalCounts(counts())[0]).toEqual({ tag: 'needs-metadata', n: 26442 });
     expect(stage5CountsLine(counts())).toBe(
-      '52,500 books get a change: 260,000 tags added, 61,000 taken off · 812 books with no genre · 1,127 books stage 4 never read (old tags taken off only: 640)'
+      '52,500 books get a change: 260,000 tags added, 61,000 taken off · 812 books with no genre · 1,127 books “Details from the stores” never read (old tags taken off only: 640)'
     );
     expect(sourceText({ from: ['models', 'ranobedb'], books: 3 })).toBe(
       'both models, RanobeDB · 3 volumes'

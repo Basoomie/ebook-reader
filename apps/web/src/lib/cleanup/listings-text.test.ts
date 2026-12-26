@@ -111,7 +111,7 @@ describe('Bookmeter links: the card', () => {
   it('says that refused pages are asked again, never decided', () => {
     const lines = listingsLines(status({ refusedOpen: 12 }));
     expect(lines).toContain(
-      '12 authors’ pages were refused by 読書メーター and wait to be asked again (10 minutes, then longer each time). No book is decided until its author’s listings are read.'
+      '12 authors’ pages were refused by 読書メーター and wait to be asked again (after 10 minutes, then twice as long each time, up to 2 hours). No book is decided until its author’s listings are read.'
     );
     expect(listingsLines(status({ books: { keep: 5, unsearched: 2 } }))).toContain(
       'Decided: 0 to change, 5 already the listing most readers registered, 2 読書メーター could not search.'

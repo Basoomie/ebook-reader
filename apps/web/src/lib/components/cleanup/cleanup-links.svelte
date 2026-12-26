@@ -11,7 +11,7 @@
    * whether it can be trusted, its switch (On only after the check passed, and it asks first)
    * and "Look again from the start".
    */
-  import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
+  import { dailyIdsLines, LABELED_BOOKS, WAITS_FOR_STORES } from '$lib/cleanup/daily-ids-text';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
@@ -29,6 +29,7 @@
     type LinksStatus
   } from '$lib/cleanup/links-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { formatWhen } from '$lib/notes/notes-format';
   import { STEP } from '$lib/cleanup/run-steps';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -37,7 +38,6 @@
   import StepBlock from './step/step-block.svelte';
   import StepCheck from './step/step-check.svelte';
   import StepList from './step/step-list.svelte';
-  import StepNote from './step/step-note.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
   import StepTool from './step/step-tool.svelte';
@@ -62,6 +62,8 @@
   $: bar = linksBar(status);
   $: lines = linksLines(status);
   $: found = status ? picksOf(status, 'ok') : null;
+  /** The marks are final once the changes are being written or were written: the server takes no more. */
+  $: spotClosed = !!status && ['write', 'done'].includes(status.progress.phase);
   $: canLookAgain =
     !!status && status.mode !== 'off' && ['spot', 'done'].includes(status.progress.phase);
   $: toWrite = status ? (status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0) : 0;
@@ -73,9 +75,7 @@
   $: check = checkOf(status);
   $: labeled = status?.progress.labeled ?? null;
   // The lines the blocks above do not already say.
-  $: restLines = lines.filter(
-    (l) => !l.startsWith('Waits for stage 4') && !l.startsWith('Labeled books:')
-  );
+  $: restLines = lines.filter((l) => l !== WAITS_FOR_STORES && !l.startsWith(LABELED_BOOKS));
 
   /** The user's check in one sentence, and whether it lets On be chosen. */
   function checkOf(s: LinksStatus | null): { ok: boolean; text: string } | null {
@@ -217,10 +217,6 @@
 <div class="flex flex-col gap-4" data-testid="links-card">
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    {#if status.pausedReason}
-      <StepNote text={status.pausedDetail ?? status.pausedReason} testid="links-paused" />
-    {/if}
-
     {#if status.mode !== 'off' || (status.progress.write.waiting && status.progress.phase === 'write')}
       <StepBlock title="Where it stands">
         {#if bar}
@@ -249,6 +245,12 @@
               : LINKS_PHASES[status.progress.phase]}
           </p>
         {/if}
+        {#if status.progress.phase === 'done' && status.progress.finishedAt}<p
+            class="text-sm text-c-muted"
+            data-testid="links-finished"
+          >
+            This look over every book finished {formatWhen(status.progress.finishedAt)}.
+          </p>{/if}
         {#if waitsStores}
           <p class="text-sm text-c-muted">Waits for “{STEP.s4.n}” to finish.</p>
         {/if}
@@ -373,20 +375,26 @@
                     >{i + 1} · {SITE_LABELS[m.site]} · from {HOW_LABELS[m.how]}</span
                   >
                   <CleanupLinkItem {m} />
-                  <div class="flex flex-wrap gap-2">
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'right'}
-                      on:click={() => mark(m, 'right')}
-                      data-testid="links-right">Right</button
-                    >
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={m.verdict === 'wrong'}
-                      on:click={() => mark(m, 'wrong')}
-                      data-testid="links-wrong">Wrong</button
-                    >
-                  </div>
+                  {#if spotClosed}<span class="text-sm text-c-muted" data-testid="links-marked"
+                      >{m.verdict === 'right'
+                        ? 'You marked it right.'
+                        : m.verdict === 'wrong'
+                          ? 'You marked it wrong.'
+                          : 'Not marked.'}</span
+                    >{:else}<div class="flex flex-wrap gap-2">
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'right'}
+                        on:click={() => mark(m, 'right')}
+                        data-testid="links-right">Right</button
+                      >
+                      <button
+                        class="c-btn c-btn-secondary c-btn-sm"
+                        aria-pressed={m.verdict === 'wrong'}
+                        on:click={() => mark(m, 'wrong')}
+                        data-testid="links-wrong">Wrong</button
+                      >
+                    </div>{/if}
                 </div>
               {/each}
             </div>

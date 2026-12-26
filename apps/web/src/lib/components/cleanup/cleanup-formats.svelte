@@ -15,6 +15,7 @@
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
+    FORMATS_CHECK,
     FORMATS_PHASES,
     barFraction,
     barLine,
@@ -27,6 +28,8 @@
     type FormatsStatus
   } from '$lib/cleanup/formats-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { SIDECAR_NOTICE, STOPPED } from '$lib/cleanup/daily-ids-text';
+  import { formatWhen } from '$lib/notes/notes-format';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { formatsOnCopy } from '$lib/confirm/confirm-copy';
@@ -51,6 +54,12 @@
     sub: string;
     testid: string;
   };
+  /** What the step does that its switch does not say. */
+  const FACTS = [
+    'A copy of an EPUB book is found by comparing the two books’ text.',
+    'On also folds each proven copy into its EPUB book: the copy’s file is kept there, and the copy is removed the way every copy is.',
+    'The next daily run takes the converted books in.'
+  ];
   const POLL_MS = 5000;
   const PAGE = 20;
 
@@ -74,10 +83,10 @@
     .filter(([k]) => k.startsWith('fold:review:proposed'))
     .reduce((a, [, v]) => a + v, 0);
   // What stopped it and what must be rebuilt are said at the top; the check has its own block.
-  $: notices = lines.filter(
-    (l) => l.startsWith('Stopped: ') || l.startsWith('The cleanup sidecar')
-  );
-  $: rest = lines.filter((l) => !notices.includes(l) && !l.startsWith('The spot check'));
+  $: notices = lines.filter((l) => l.startsWith(STOPPED) || l.startsWith(SIDECAR_NOTICE));
+  $: rest = lines.filter((l) => !notices.includes(l) && !l.startsWith(FORMATS_CHECK));
+  // The bars are for work under way: none while the step is Off or once it is done.
+  $: bars = status && status.mode !== 'off' && status.progress.phase !== 'done' ? status.bars : [];
   $: spotRow =
     status && status.spot.total > 0
       ? [
@@ -282,18 +291,21 @@
       </StepNote>
     {/if}
 
-    {#if status.mode !== 'off' || status.bars.length}
+    {#if status.mode !== 'off'}
       <StepBlock title="Where it stands">
-        {#if status.mode !== 'off'}
-          <p class="font-bold" data-testid="formats-phase">
-            {status.progress.phase === 'spot'
-              ? status.mode === 'analyse'
-                ? 'Done: the books wait for your check and On'
-                : 'Your check of the books'
-              : FORMATS_PHASES[status.progress.phase]}
+        <p class="font-bold" data-testid="formats-phase">
+          {status.progress.phase === 'spot'
+            ? status.mode === 'analyse'
+              ? 'Done: the books wait for your check and On'
+              : 'Your check of the books'
+            : FORMATS_PHASES[status.progress.phase]}
+        </p>
+        {#if status.progress.phase === 'done' && status.progress.finishedAt}
+          <p class="text-sm text-c-muted" data-testid="formats-finished">
+            This look over every book finished {formatWhen(status.progress.finishedAt)}.
           </p>
         {/if}
-        {#each status.bars as bar (bar.phase)}
+        {#each bars as bar (bar.phase)}
           <div class="flex flex-col gap-1" data-testid="formats-bar-{bar.phase}">
             <div class="flex flex-wrap justify-between gap-x-4 text-sm">
               <span>{barLine(bar)}</span>
@@ -546,12 +558,13 @@
       </StepBlock>
     {/if}
 
-    {#if rest.length}
-      <details class="text-sm">
-        <summary class="cursor-pointer">Every number of this step ({n(rest.length)})</summary>
-        {#each rest as line}<p class="mt-1" data-testid="formats-line">{line}</p>{/each}
-      </details>
-    {/if}
+    <details class="text-sm">
+      <summary class="cursor-pointer"
+        >Every number of this step{#if rest.length > 0}{' '}({n(rest.length)}){/if}</summary
+      >
+      {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
+      {#each rest as line}<p class="mt-1" data-testid="formats-line">{line}</p>{/each}
+    </details>
   {:else if !error}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}

@@ -224,12 +224,13 @@
       </StepBlock>
     {/if}
 
-    {#if disk && status.mode !== 'off'}
-      <details class="text-sm">
-        <summary class="cursor-pointer">Every number of the safety folder (1)</summary>
-        <p class="mt-1">{disk}</p>
-      </details>
-    {/if}
+    <details class="text-sm">
+      <summary class="cursor-pointer"
+        >Every number of the safety folder{#if disk && status.mode !== 'off'}{' '}(1){/if}</summary
+      >
+      <p class="mt-1">A folder deleted from the safety folder is gone for good.</p>
+      {#if disk && status.mode !== 'off'}<p class="mt-1">{disk}</p>{/if}
+    </details>
   {:else if !error}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}

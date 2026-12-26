@@ -23,6 +23,10 @@ export const STAGE4_MODE_HINTS: Record<StageMode, string> = {
   on: 'Writes the confirmed values into Calibre in batches, after the AI check; best guesses wait in Review; format and edition wait for stage 5.'
 };
 
+/** The two sets of labeled books the step is graded on (the server's `the600` and `checkD`). */
+const FIRST_SET = 'first labeled set';
+const SECOND_SET = 'second labeled set';
+
 const AI_PHASES: Record<string, string> = {
   evidence: 'gathering what the models read',
   models: 'asking both models',
@@ -127,7 +131,7 @@ export function aiGateRows(ai: Stage4AiStatus): {
     field: GATE_LABELS[FIELD_KEY[f] ?? f] ?? f,
     confirmed: `${pct(s.autoPercent)} of ${n(s.auto)} confirmed right`,
     all: `${pct(s.allPercent)} right with no review (${n(s.scored)})`,
-    checkD: `check D: ${pct(g.checkD.fields[f]?.allPercent ?? null)}`,
+    checkD: `${SECOND_SET}: ${pct(g.checkD.fields[f]?.allPercent ?? null)}`,
     below: g.below.includes(FIELD_KEY[f] ?? f)
   }));
 }
@@ -163,7 +167,7 @@ const FIELD_KEY: Record<string, string> = {
 export function aiBooksLine(ai: Stage4AiStatus): string | null {
   const g = ai.gate;
   if (!g) return null;
-  return `Books with every field right, no review: the 600 ${pct(g.the600.everyFieldPercent)} (${n(g.the600.books)}), check D ${pct(g.checkD.everyFieldPercent)} (${n(g.checkD.books)})`;
+  return `Books with every field right, no review: ${FIRST_SET} ${pct(g.the600.everyFieldPercent)} (${n(g.the600.books)}), ${SECOND_SET} ${pct(g.checkD.everyFieldPercent)} (${n(g.checkD.books)})`;
 }
 
 export const SITE_NAMES: Record<string, string> = {
@@ -208,7 +212,7 @@ export const SOURCE_NAMES: Record<string, string> = {
   colophon: 'The book’s colophon',
   file: 'The file',
   ndl: 'Web NDL Authorities',
-  generated: 'Generated (spot check)',
+  generated: 'Generated (to check by eye)',
   rules: 'The rules',
   spelling: 'The series’ spelling on most books',
   'series-order': 'The order of the series'
@@ -425,7 +429,7 @@ export function readingsLine(status: Stage4Status): string {
   const c = (s: string) => status.readings.find((r) => r.state === s)?.n ?? 0;
   const total = status.readings.reduce((a, r) => a + r.n, 0);
   if (!total) return '';
-  return `Author readings: ${n(c('found'))} from Web NDL Authorities · ${n(c('generated'))} generated (spot check) · ${n(c('none'))} without a reading · ${n(c('queued') + c('asked') + c('not_found') + c('generating'))} to look up`;
+  return `Author readings: ${n(c('found'))} from Web NDL Authorities · ${n(c('generated'))} generated (to check by eye) · ${n(c('none'))} without a reading · ${n(c('queued') + c('asked') + c('not_found') + c('generating'))} to look up`;
 }
 
 export function nativelyLine(status: Stage4Status): string {
@@ -459,8 +463,8 @@ export function gateRows(gate: Stage4Gate): GateRow[] {
     field: GATE_LABELS[field] ?? field,
     percent: `${pct(f.percent)} right (bar ${f.bar} %)`,
     auto: `${n(f.auto)} of ${n(f.scored)} applied automatically`,
-    the600: `the 600: ${pct(f.the600.percent)} (measured ${f.the600.measured} %)`,
-    checkD: `check D: ${pct(f.checkD.percent)} (measured ${f.checkD.measured} %)`,
+    the600: `${FIRST_SET}: ${pct(f.the600.percent)} (measured ${f.the600.measured} %)`,
+    checkD: `${SECOND_SET}: ${pct(f.checkD.percent)} (measured ${f.checkD.measured} %)`,
     below: f.below
   }));
 }

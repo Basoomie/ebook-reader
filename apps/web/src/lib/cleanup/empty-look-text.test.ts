@@ -50,7 +50,7 @@ describe('the repair cards: a look that lists nothing (2026-12-22)', () => {
       );
       // A look whose changes wait: On stays off, and the card says what it waits for.
       expect(line(card({ held: 3 }))).toBe(
-        'On needs a look that lists the changes that wait: run Look again from the start once what they wait for is written, then mark its spot check.'
+        'On needs a look that lists the changes that wait: run Look again from the start once what they wait for is written, then do your check of it.'
       );
       // A look still going, or one with nothing at all from an older server: no line.
       expect(line(card({ held: 3, phase: 'propose' }))).toBe('');

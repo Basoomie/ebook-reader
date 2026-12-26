@@ -264,19 +264,20 @@
       </StepBlock>
     {/if}
 
-    {#if kept.length + (disk ? 1 : 0) > 0}
-      <details class="text-sm">
-        <summary class="cursor-pointer"
-          >Every number of Calibre’s trash ({n(kept.length + (disk ? 1 : 0))})</summary
-        >
-        {#each kept as f (f.folder)}
-          <p class="mt-1" data-testid="trash-folder-{f.folder}">
-            {folderLine(f, status.keepDays)}
-          </p>
-        {/each}
-        {#if disk}<p class="mt-1" data-testid="trash-disk">{disk}</p>{/if}
-      </details>
-    {/if}
+    <details class="text-sm">
+      <summary class="cursor-pointer"
+        >Every number of Calibre’s trash{#if kept.length + (disk ? 1 : 0) > 0}{' '}({n(
+            kept.length + (disk ? 1 : 0)
+          )}){/if}</summary
+      >
+      <p class="mt-1">A book deleted from the trash is gone for good.</p>
+      {#each kept as f (f.folder)}
+        <p class="mt-1" data-testid="trash-folder-{f.folder}">
+          {folderLine(f, status.keepDays)}
+        </p>
+      {/each}
+      {#if disk}<p class="mt-1" data-testid="trash-disk">{disk}</p>{/if}
+    </details>
   {:else if !error}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}
