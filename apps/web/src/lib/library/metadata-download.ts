@@ -22,10 +22,12 @@ export interface MetadataLibrary {
   behind: boolean;
 }
 
-export type MetadataRequest = { format: MetadataFormat; descriptions: boolean } & (
-  | { libraries: string[] }
-  | { ids: string[] }
-);
+export type MetadataRequest = {
+  format: MetadataFormat;
+  descriptions: boolean;
+  /** Without anything about the user's own copy; never for Calibre's database. */
+  share: boolean;
+} & ({ libraries: string[] } | { ids: string[] });
 
 export interface FormatChoice {
   id: MetadataFormat;

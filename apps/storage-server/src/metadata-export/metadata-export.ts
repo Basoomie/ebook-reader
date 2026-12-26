@@ -34,10 +34,12 @@ export interface ExportLibrary {
   behind: boolean;
 }
 
-export type MetadataRequest = { format: MetadataFormat; descriptions: boolean } & (
-  | { libraries: string[] }
-  | { ids: string[] }
-);
+export type MetadataRequest = {
+  format: MetadataFormat;
+  descriptions: boolean;
+  /** Without anything about the user's own copy (share.ts); never for Calibre's database. */
+  share: boolean;
+} & ({ libraries: string[] } | { ids: string[] });
 
 export interface PreparedFile {
   fileName: string;
@@ -169,20 +171,28 @@ export class MetadataExport {
     const out = path.join(this.dir, `${randomUUID()}.${format}`);
     try {
       const result = await this.run<TableResult>(
-        { kind: 'table', sources, format, descriptions: request.descriptions, timeZone, out },
+        {
+          kind: 'table',
+          sources,
+          format,
+          descriptions: request.descriptions,
+          share: request.share,
+          timeZone,
+          out,
+        },
         (m) => (m.type === 'table' ? m.result : null),
         signal,
         onProgress,
       );
       if (!result.books) throw new ExportRefused('There are no books to put in the file.');
       const what =
-        'ids' in request
+        'ids' in request || request.share
           ? `${result.books} ${result.books === 1 ? 'book' : 'books'}`
           : sources.length === 1
             ? safeName(sources[0].name)
             : 'Calibre libraries';
       return {
-        fileName: `${what} details ${stampIn(Date.now(), timeZone).slice(0, 10)}.${format}`,
+        fileName: `${what} details${request.share ? ' to share' : ''} ${stampIn(Date.now(), timeZone).slice(0, 10)}.${format}`,
         file: { path: out, type: TYPES[format], size: (await fs.promises.stat(out)).size },
         count: result.books,
         skipped: this.titles(result.missing),

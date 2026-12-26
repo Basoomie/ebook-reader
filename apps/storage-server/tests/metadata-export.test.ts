@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { crc32, inflateRawSync } from 'zlib';
 import { snapshotFile } from '../src/calibre/indexer';
 import { descriptionText, LibraryRows } from '../src/metadata-export/library-rows';
+import { sharedText } from '../src/metadata-export/share';
 import { CalibreRoot, fingerprint } from './helpers/calibre-fixture';
 import { enableLibrary, type IndexerEnv, makeIndexerEnv } from './helpers/indexer-env';
 import { addStage2Tables, setStage2Fields } from './helpers/stage2-fixture';
@@ -191,6 +192,78 @@ describe('Calibre metadata download', () => {
     t.e.db.prepare('UPDATE book_sources SET calibre_id = 2 WHERE book_id = ?').run(first);
     const both = await t.prepare({ format: 'csv', ids: [first, id('漫画')] });
     expect(both).toMatchObject({ state: 'ready', count: 1, skipped: ['=SUM("魔女", 1) & <旅>'] });
+  });
+
+  it('a copy to share holds only what is on its lists', async () => {
+    const t = await makeEnv();
+    const lib = t.root.library('own');
+    addStage2Tables(lib);
+    const own = await lib.addBook({
+      title: '本',
+      authors: ['人'],
+      tags: ['TMW-collection-1', 'my_rip', 'ファンタジー', 'Self-help', 'Romance', 'Read'],
+    });
+    const uuid = 'c7e65b2e-c75f-4b53-9e6d-43053fbb9b85';
+    setStage2Fields(lib, own, {
+      illustrators: ['絵師'],
+      identifiers: {
+        isbn: uuid,
+        amazon_jp: 'B00HIKI6ME',
+        bookwalker: uuid,
+        'mobi-asin': 'B006QV7YN8',
+        'book-hacker': '1',
+        url: 'https://a.example/1',
+      },
+    });
+    await t.e.indexer.tick();
+    const id = enableLibrary(t.e.db, 'own');
+    await t.e.indexer.tick();
+    const made = await t.prepare({ format: 'xlsx', share: true, libraries: [id, t.japanese] });
+    expect(made.fileName).toMatch(/^3 books details to share \d{4}-\d\d-\d\d\.xlsx$/);
+    const rows = readSheet(await t.fetch(made.url));
+    const book = rows.find((r) => r.Title === '本')!;
+    const { Tags, ...rest } = book;
+    expect(String(Tags).split(', ').sort()).toEqual(['Romance', 'Self-help', 'ファンタジー']);
+    const [name] = Object.keys(rest).filter((k) => /illustrator/i.test(k));
+    expect(rest).toMatchObject({
+      Authors: '人',
+      [name]: '絵師',
+      'ID: amazon_jp': 'B00HIKI6ME',
+      'ID: bookwalker': uuid,
+    });
+    // Every other book's columns too: nothing about the user's own copy.
+    expect([...new Set(rows.flatMap((r) => Object.keys(r)))].sort()).toEqual(
+      [
+        'Title',
+        'Authors',
+        'Series',
+        'Series number',
+        name,
+        'Publisher',
+        'Published',
+        'Languages',
+        'Tags',
+        'Description',
+        'ID: isbn',
+        'ID: amazon_jp',
+        'ID: bookwalker',
+        'Title sort',
+        'Author sort',
+      ]
+        .filter((c) => rows.some((r) => c in r))
+        .sort(),
+    );
+    expect(rows.find((r) => r.Title !== '本' && 'ID: isbn' in r)).toMatchObject({
+      'ID: isbn': '9784000000000',
+      Series: '魔女の旅々',
+    });
+    expect((await t.post({ format: 'calibre', share: true, libraries: [id] })).status).toBe(400);
+    // Notes about the file go from a title or description; other text is left as it is.
+    expect(sharedText('文法 (Akane) (z-library.sk, 1lib.sk, z-lib.sk)')).toBe('文法 (Akane)');
+    expect(sharedText('A story.\nJun 2023 - epub format revised by x.\nMore.')).toBe(
+      'A story.\n\nMore.',
+    );
+    expect(sharedText(' EPUBの本 (第1巻) ')).toBe(' EPUBの本 (第1巻) ');
   });
 
   it("Calibre's database is the copy byte for byte, and goes when the download ends", async () => {

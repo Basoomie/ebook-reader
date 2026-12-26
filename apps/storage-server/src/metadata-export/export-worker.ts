@@ -4,6 +4,7 @@
  */
 import { parentPort, workerData } from 'worker_threads';
 import { BATCH, headerOf, LibraryRows, type LibrarySource, type TableShape } from './library-rows';
+import { sharedColumn, sharedIdType } from './share';
 import { csvWriter, excelWriter, type TableWriter } from './table-files';
 
 export interface TableJob {
@@ -11,6 +12,7 @@ export interface TableJob {
   sources: LibrarySource[];
   format: 'xlsx' | 'csv';
   descriptions: boolean;
+  share: boolean;
   timeZone: string;
   out: string;
 }
@@ -48,8 +50,14 @@ export async function writeTable(
       for (const m of found.missing) missing.push({ libraryId: source.id, id: m.id });
       const used = rows.usage(found.ids);
       // Libraries share a column of the same lookup name (#illustrator).
-      for (const c of used.custom) if (!custom.has(c.label)) custom.set(c.label, c.name);
-      for (const [type, n] of used.idTypes) idTypes.set(type, (idTypes.get(type) ?? 0) + n);
+      for (const c of used.custom) {
+        if (job.share && !sharedColumn(c.label)) continue;
+        if (!custom.has(c.label)) custom.set(c.label, c.name);
+      }
+      for (const [type, n] of used.idTypes) {
+        if (job.share && !sharedIdType(type)) continue;
+        idTypes.set(type, (idTypes.get(type) ?? 0) + n);
+      }
     }
     const total = open.reduce((n, o) => n + o.ids.length, 0);
     if (!total) return { books: 0, missing };
@@ -57,6 +65,7 @@ export async function writeTable(
       custom: [...custom].map(([label, name]) => ({ label, name })),
       idTypes: [...idTypes].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([t]) => t),
       descriptions: job.descriptions,
+      share: job.share,
     };
     const header = headerOf(shape);
     writer =

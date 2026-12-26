@@ -264,7 +264,7 @@ export function createBulkDownloadRouter(
   return router;
 }
 
-/** `{format, descriptions, libraries: [id]}` or `{format, descriptions, ids: [book id]}`. */
+/** `{format, descriptions, share, libraries: [id]}`, or `ids: [book id]` for `libraries`. */
 function metadataRequest(body: unknown): MetadataRequest {
   const b = (body ?? {}) as Record<string, unknown>;
   const format = b.format as MetadataFormat;
@@ -276,6 +276,14 @@ function metadataRequest(body: unknown): MetadataRequest {
     );
   }
   const descriptions = b.descriptions !== false;
+  const share = b.share === true;
+  if (share && format === 'calibre') {
+    throw new ApiError(
+      400,
+      'invalid_format',
+      "Calibre's database is an exact copy of your own, so it can't be a copy to share",
+    );
+  }
   if (b.libraries !== undefined) {
     const libraries = b.libraries;
     if (
@@ -285,12 +293,12 @@ function metadataRequest(body: unknown): MetadataRequest {
     ) {
       throw new ApiError(400, 'invalid_libraries', 'libraries must be a list of library ids');
     }
-    return { format, descriptions, libraries: libraries as string[] };
+    return { format, descriptions, share, libraries: libraries as string[] };
   }
   if (format === 'calibre') {
     throw new ApiError(400, 'invalid_format', "Calibre's database is of whole libraries only");
   }
-  return { format, descriptions, ids: idsFrom(body) };
+  return { format, descriptions, share, ids: idsFrom(body) };
 }
 
 async function runMetadataJob(
