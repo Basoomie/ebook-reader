@@ -299,7 +299,7 @@
         >
           <ul data-testid="diag-devices">
             {#each rows as d (d.id)}
-              <li class="s-item" data-testid="diag-device">
+              <li class="s-item c-hover-row" data-testid="diag-device">
                 <div class="s-item-main">
                   <span class="s-item-title">{deviceName(d.name)}</span>
                   {#if d.current}<span class="c-count ml-2">This device</span>{/if}
@@ -416,7 +416,7 @@
             >
               <ul data-testid="diag-open-problems">
                 {#each rows as p (p.event + p.since + (p.summary ?? ''))}
-                  <li class="s-item" data-testid="diag-open-problem">
+                  <li class="s-item c-hover-row" data-testid="diag-open-problem">
                     <div class="s-item-main">
                       <span class="block">{p.summary ?? p.label}</span>
                       <span class="s-item-meta block">since {formatTime(p.since)}</span>
@@ -452,7 +452,7 @@
             >
               <ul data-testid="diag-notify-log">
                 {#each rows as row (row.id)}
-                  <li class="s-item" data-testid="diag-notify-log-row">
+                  <li class="s-item c-hover-row" data-testid="diag-notify-log-row">
                     <div class="s-item-main">
                       <span class="s-item-meta block"
                         >{formatTime(row.at)} · {CHANNEL_NAMES[row.channel]} · {logKindText(

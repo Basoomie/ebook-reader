@@ -56,6 +56,7 @@
   class="s-row s-{layout}"
   class:s-child={child}
   class:s-disabled={disabled}
+  class:c-hover-row={!disabled}
   id={id ? settingDomId(id) : undefined}
   data-testid={testid || undefined}
 >

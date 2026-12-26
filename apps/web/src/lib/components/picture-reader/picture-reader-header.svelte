@@ -38,6 +38,10 @@
   export let hasBookState = false;
   /** The book's pages are read: the overview of all pages can open. */
   export let hasPages = false;
+  /** The book's pages have text (package 2): the search can open. */
+  export let hasPageText = false;
+  /** Enrich last Anki card can run (the book's pages have text; package 4). */
+  export let canEnrich = false;
 
   const dispatch = createEventDispatcher<Record<HeaderEvent, void>>();
 
@@ -56,6 +60,11 @@
     jump: { label: 'Jump to page', title: 'Jump to a page' },
     toc: { label: 'Contents and bookmarks', title: 'Chapters and bookmarks' },
     images: { label: 'All pages', title: 'All pages of this book, small' },
+    search: { label: 'Search', title: 'Search the text of this book’s pages' },
+    appearance: {
+      label: 'Appearance',
+      title: 'Page view: one or two pages, strip, zoom, the look'
+    },
     otherReader: {
       label: 'Open in the text reader',
       title: 'Open this book in the text reader, from now on'
@@ -65,8 +74,8 @@
   let availability: Record<TopId, boolean>;
   $: availability = {
     toc: hasChapterData,
-    appearance: false,
-    search: false,
+    appearance: true,
+    search: hasPageText,
     notes: false,
     jumpBackForward: false,
     returnMarker: false,
@@ -87,7 +96,7 @@
     readingPoint: false,
     completeBook: true,
     statistics: true,
-    ankiEnrich: false,
+    ankiEnrich: canEnrich,
     bookStatus: hasBookState,
     addToCollection: hasBookState,
     zen: true,

@@ -411,7 +411,11 @@ export class PageService {
         const file = resolveRef(page.doc, ref);
         return stems.get(file) ?? stems.get(file.replace(/\.[^./]+$/, ''));
       });
-      return { ok: true, kind: 'text', blocks };
+      // Pictures the document shows as a background are named nowhere in it: they come first.
+      const behind = Math.min(page.backgrounds ?? 0, shows.length);
+      const first: TextBlock[] = [];
+      for (let k = shows.length - behind; k < shows.length; k++) first.push({ kind: 'picture', k });
+      return { ok: true, kind: 'text', blocks: first.length ? [...first, ...blocks] : blocks };
     } catch (err) {
       return { ok: false, problem: 'unreadable', message: (err as Error).message };
     }
@@ -657,7 +661,8 @@ export class PageService {
       this.keepFacts(bookId, sourceKey, src.identity, facts);
       // A book that is mostly pictures: its list is kept now, so its first open on a device
       // does not wait for this read. (Read whole: nothing was left out of the list.)
-      if (facts.complete && facts.singleDocs * 2 >= facts.docs && facts.singleDocs > 0) {
+      const pictureDocs = facts.singleDocs + facts.multiDocs;
+      if (facts.complete && pictureDocs * 2 >= facts.docs && pictureDocs > 0) {
         await this.keepList(bookId, made).catch((err) =>
           this.opts.logError?.(`Pages: book ${bookId}'s page list could not be kept:`, err),
         );

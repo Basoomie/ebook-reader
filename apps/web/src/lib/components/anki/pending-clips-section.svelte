@@ -126,7 +126,7 @@
     >
       <ul data-testid="anki-pending-list">
         {#each rows as clip (clip.id)}
-          <li class="s-item" data-testid="anki-pending-row">
+          <li class="s-item c-hover-row" data-testid="anki-pending-row">
             <div class="s-item-main">
               <p class="break-words">
                 <span class="font-medium">「{clip.word || 'card'}」</span>

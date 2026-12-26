@@ -95,10 +95,11 @@ const CLEANUP: SettingEntry[] = [
   },
   {
     key: 'cleanup.calibreLibraryId',
-    label: 'Calibre library id (old setting)',
-    role: 'internal',
-    startsAs: 'Empty',
-    why: 'Before the libraries list the content server library was named here; now each library names its own.',
+    label: 'Calibre content server library of the first library',
+    role: 'works',
+    startsAs: 'Empty (found by the library’s folder name)',
+    why: 'Found automatically: the content server library named like the folder, else the only one it has. A name set here is used instead.',
+    href: cleanup('content-server'),
   },
   {
     key: 'cleanup.targetLibraryId',
@@ -290,11 +291,10 @@ const CLEANUP: SettingEntry[] = [
   },
   {
     key: 'cleanup.audiobooks.arrivalsTimeZone',
-    label: 'Audiobook new arrivals’ time zone',
-    role: 'works',
-    startsAs: 'Empty (the server’s time zone)',
-    why: 'The daily run follows the server’s clock until you name a zone.',
-    href: cleanup('audiobooks'),
+    label: 'Audiobook new arrivals’ time zone (old setting)',
+    role: 'internal',
+    startsAs: 'The books’',
+    why: 'Books and audiobooks share one daily schedule, under New arrivals.',
   },
   {
     key: 'cleanup.audiobooks.arrivalsAbsNudge',
@@ -369,9 +369,9 @@ const CLEANUP: SettingEntry[] = [
   },
   {
     key: 'cleanup.arrivals',
-    label: 'New arrivals (books)',
+    label: 'New arrivals (books and audiobooks)',
     role: 'works',
-    why: 'The daily import’s time and quiet hours.',
+    why: 'The daily run’s time and quiet hours, one schedule for both.',
     href: cleanup('arrivals'),
   },
   {
@@ -385,7 +385,7 @@ const CLEANUP: SettingEntry[] = [
   },
   {
     key: 'cleanup.arrivals.timeZone',
-    label: 'New arrivals’ time zone',
+    label: 'New arrivals’ time zone (books and audiobooks)',
     role: 'works',
     startsAs: 'Empty (the server’s time zone)',
     why: 'The daily run follows the server’s clock until you name a zone.',

@@ -21,6 +21,7 @@ import type {
 import type { ServerSort } from '$lib/library/sort';
 import type { NameCount, NameField } from '$lib/library/query/suggest';
 import type { DownloadKind, DownloadPlan, ZipStatus } from '$lib/library/bulk-download';
+import type { MetadataLibrary, MetadataRequest } from '$lib/library/metadata-download';
 import type {
   QuoteFilter,
   SpeakerCharacter,
@@ -30,6 +31,7 @@ import type {
 } from '$lib/audio/speakers/speaker-types';
 import type { ServerIllustrationList } from '$lib/library/illustrations/types';
 import type { ServerPageList } from '$lib/picture-reader/page-list';
+import type { ServerPageText } from '$lib/picture-reader/page-text';
 import type { PagesPassStatus } from '$lib/picture-reader/rule-status';
 import type {
   AudioCandidates,
@@ -989,6 +991,16 @@ export class LibraryApi {
     return body.token;
   }
 
+  /** The Calibre libraries whose metadata can be downloaded. */
+  async metadataLibraries(options?: RequestOptions): Promise<MetadataLibrary[]> {
+    return (await (await this.get('/metadata-export/libraries', options)).json()).libraries;
+  }
+
+  /** Starts a metadata file; `zipStatus` and `cancelZip` follow it like a ZIP. */
+  async startMetadata(request: MetadataRequest, options?: RequestOptions): Promise<string> {
+    return (await (await this.post('/metadata-export', request, options)).json()).token;
+  }
+
   async zipStatus(token: string, options?: RequestOptions): Promise<ZipStatus> {
     return (await this.get(`/books/download-zip/${encodeURIComponent(token)}`, options)).json();
   }
@@ -1408,6 +1420,11 @@ export class LibraryApi {
    */
   async pages(id: string, options?: RequestOptions): Promise<ServerPageList> {
     return (await this.get(`/books/${encodeURIComponent(id)}/pages`, options)).json();
+  }
+
+  /** Picture reader: the text over the book's pages (null `text`: its pages are not read). */
+  async pageText(id: string, options?: RequestOptions): Promise<ServerPageText> {
+    return (await this.get(`/books/${encodeURIComponent(id)}/ocr/text`, options)).json();
   }
 
   /** Picture reader: how far the server is with looking at the library's books' pages. */

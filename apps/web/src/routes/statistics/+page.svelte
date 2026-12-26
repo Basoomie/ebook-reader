@@ -242,6 +242,7 @@
     'wordSpeed',
     'pages',
     'pageSpeed',
+    'pageCharSpeed',
     'booksCompleted',
     'lookups',
     'daysRead'
@@ -258,6 +259,8 @@
     // Picture reader: shown only when the reading shown has pages read there.
     { key: 'pages', label: 'Pages', id: 'pages' },
     { key: 'pageSpeed', label: 'Pages an hour', id: 'page-speed' },
+    // Only when some of it was read on pages whose text is known (package 5).
+    { key: 'pageCharSpeed', label: 'Characters an hour (picture books)', id: 'page-char-speed' },
     { key: 'booksCompleted', label: 'Books completed', id: 'completed' },
     { key: 'lookups', label: 'Dictionary lookups', id: 'lookups' },
     { key: 'daysRead', label: 'Days read', id: 'days' }
@@ -275,6 +278,7 @@
       case 'wordSpeed':
       case 'pages':
       case 'pageSpeed':
+      case 'pageCharSpeed':
         return formatSummaryValue(key, summary[key] ?? 0);
       case 'lookups':
         return formatNumber(summary.lookups);
@@ -770,7 +774,7 @@
   {:else}
     <!-- Totals -->
     <dl class="c-tiles" data-testid="stats-summary" aria-label="Totals for {label}">
-      {#each TILES.filter((t) => (hasWords || (t.key !== 'words' && t.key !== 'wordSpeed')) && (hasPages || (t.key !== 'pages' && t.key !== 'pageSpeed'))) as tile (tile.key)}
+      {#each TILES.filter((t) => (hasWords || (t.key !== 'words' && t.key !== 'wordSpeed')) && (hasPages || (t.key !== 'pages' && t.key !== 'pageSpeed')) && (t.key !== 'pageCharSpeed' || view.summary.pageCharSpeed !== undefined)) as tile (tile.key)}
         <div class="c-tile-box">
           <dt class="text-xs font-semibold uppercase tracking-wider text-c-muted">{tile.label}</dt>
           <dd class="c-tile-value" data-testid="stats-total-{tile.id}">

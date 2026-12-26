@@ -42,6 +42,8 @@ export interface ArrivalsReport {
   existingSeriesChanges: number;
   aiCost: number;
   check: { fields: number; same: number; differ: { calibreId: number; field: string }[] } | null;
+  /** Copies the run was to remove and kept, because a file changed meanwhile (first 100 named). */
+  keptChanged?: { total: number; books: { calibreId: number; title: string; why: string }[] };
   estimate: { books: number; aiUsd: number; seconds: number } | null;
 }
 
@@ -311,6 +313,15 @@ export function arrivalsReportLines(s: ArrivalsStatus | null): string[] {
         ? `Checked against Calibre: ${n(r.check.same)} of ${n(r.check.fields)} as written; ${n(r.check.differ.length)} differ (listed in the run).`
         : `Checked against Calibre: all ${n(r.check.fields)} written fields as written.`
     );
+  const kept = r.keptChanged;
+  if (kept?.total) {
+    lines.push(
+      `Kept, not removed: ${n(kept.total)} ${kept.total === 1 ? 'copy that' : 'copies that'} changed after the run looked at ${kept.total === 1 ? 'it' : 'them'}.`
+    );
+    for (const b of kept.books) lines.push(`${b.title} (Calibre #${b.calibreId}): ${b.why}.`);
+    if (kept.total > kept.books.length)
+      lines.push(`And ${n(kept.total - kept.books.length)} more.`);
+  }
   if (r.bestGuesses)
     lines.push(
       `${n(r.bestGuesses)} series numbers are best guesses (stage 4’s Best guesses list).`

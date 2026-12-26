@@ -1353,7 +1353,7 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     section: 'reader-pictures',
     title: 'A picture book has at least this share of picture pages',
     description:
-      'Of the book’s pages, how many must be one picture and nothing else. 90 % leaves room for a title page, a table of contents and an afterword.',
+      'Of the book’s pages, how many must be pictures and nothing else. 90 % leaves room for a title page, a table of contents and an afterword.',
     keywords: 'rule share percent picture pages manga'
   },
   {
@@ -1379,6 +1379,59 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     description:
       'How a page is fitted to the screen. Whole page shows all of it; with the others the page is moved by scrolling, and the wheel and a sideways drag no longer turn it.',
     keywords: 'fit width height original size zoom whole page'
+  },
+  {
+    id: 'picture-view',
+    section: 'reader-pictures',
+    title: 'View',
+    description:
+      'One page, two pages side by side, or Strip: every page in one strip you scroll. Automatic: two pages on a screen wider than tall, one page on a tall one, and a long-strip book (a webtoon) as a strip. A book can keep its own view: the reader’s Appearance button.',
+    keywords: 'single double two pages spread continuous strip webtoon scroll view'
+  },
+  {
+    id: 'picture-keep-zoom',
+    section: 'reader-pictures',
+    title: 'Keep the zoom when the page turns',
+    description:
+      'Zoom by pinching, a double tap or double click in the middle of the page, Ctrl and the wheel, or the + and - keys (0: whole page again). Off: every page starts whole.',
+    keywords: 'zoom pinch magnify double tap'
+  },
+  {
+    id: 'picture-invert',
+    section: 'reader-pictures',
+    title: 'Invert the pages',
+    description: 'White becomes black and black white: easier on the eyes in the dark.',
+    keywords: 'invert negative dark night'
+  },
+  {
+    id: 'picture-greyscale',
+    section: 'reader-pictures',
+    title: 'Show the pages in greys',
+    description: 'Colour pages are shown without colour.',
+    keywords: 'greyscale grayscale black white colour color'
+  },
+  {
+    id: 'picture-dim',
+    section: 'reader-pictures',
+    title: 'Dim the pages',
+    description: 'Makes the pages darker by this much. 0: as they are.',
+    keywords: 'dim dimmer brightness dark'
+  },
+  {
+    id: 'picture-page-text',
+    section: 'reader-pictures',
+    title: 'Text over the pages',
+    description:
+      'A book whose pages have been read ("Text from the pages" on the book’s page) has its text laid over each speech bubble, so a dictionary finds the words. Shown when the pointer is over a bubble or it is tapped, always, or never.',
+    keywords: 'mokuro ocr text bubble yomitan dictionary lookup hover overlay'
+  },
+  {
+    id: 'picture-page-text-size',
+    section: 'reader-pictures',
+    title: 'Smallest size of the text over the pages',
+    description:
+      'The text is as large as the print. On a small screen that can be too small to read: letters are never shown smaller than this. 0: always as large as the print.',
+    keywords: 'mokuro ocr text size font small bubble'
   },
   {
     id: 'picture-ahead',
@@ -1448,6 +1501,14 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     description:
       'One readable file (JSON) with everything synced for you: places, statuses and times read, highlights, notes, bookmarks, collections, statistics and every device’s settings. Book and font files are not in it.',
     keywords: 'download backup json'
+  },
+  {
+    id: 'calibre-metadata',
+    section: 'data-device',
+    title: 'Calibre metadata',
+    description:
+      'The details of every book in the libraries you pick: titles, authors, series, tags, descriptions, store IDs and more, as an Excel or CSV file or as Calibre’s own database. Book files and covers are not in it.',
+    keywords: 'download export library excel xlsx csv spreadsheet backup metadata.db details'
   },
   {
     id: 'persistent-storage',
@@ -2013,6 +2074,21 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     title: 'Before the title tag',
     description:
       'Cards get the book’s title as a tag. For example book:: gives book::タイトル; empty gives the title alone.'
+  },
+  {
+    id: 'anki-picture-side',
+    section: 'anki-enrich',
+    title: 'Picture of the page: longest side',
+    description:
+      'In the picture reader a card can get the page it was made on (the field “Picture of the page” under Fields). The picture is made no larger than this.',
+    keywords: 'manga picture image page screenshot size'
+  },
+  {
+    id: 'anki-picture-quality',
+    section: 'anki-enrich',
+    title: 'Picture of the page: quality',
+    description: 'JPEG quality. Higher looks better and takes more room in Anki.',
+    keywords: 'manga picture image page jpeg quality'
   },
   { id: 'anki-audio-max', section: 'anki-audio', title: 'Longest sentence audio' },
   {

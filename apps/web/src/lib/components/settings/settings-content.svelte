@@ -57,6 +57,7 @@
   import SettingField from '$lib/components/settings/setting-field.svelte';
   import ThemePicker from '$lib/components/settings/theme-picker.svelte';
   import AnkiSettings from '$lib/components/anki/anki-settings.svelte';
+  import SettingsCalibreMetadata from '$lib/components/settings/settings-calibre-metadata.svelte';
   import SettingsExportData from '$lib/components/settings/settings-export-data.svelte';
   import SettingsCopyDevice from '$lib/components/settings/settings-copy-device.svelte';
   import LibraryConnectionSettings from '$lib/components/library/library-connection-settings.svelte';
@@ -105,11 +106,31 @@
     pictureBookMinSharePercent$,
     pictureBooksAutomatic$,
     pictureReaderDirection$,
+    pictureReaderDim$,
     pictureReaderFit$,
+    pictureReaderGreyscale$,
+    pictureReaderInvert$,
+    pictureReaderKeepZoom$,
+    pictureReaderPageText$,
+    pictureReaderPageTextMinSize$,
     pictureReaderPagesAhead$,
+    pictureReaderView$,
     ruleNumberOf,
     type PictureFit
   } from '$lib/picture-reader/settings';
+  import {
+    DIM_MAX,
+    dimOf,
+    PICTURE_VIEW_LABELS,
+    type PictureViewChoice
+  } from '$lib/picture-reader/views';
+  import {
+    PAGE_TEXT_MIN_SIZE_MAX,
+    PAGE_TEXT_MODES,
+    PAGE_TEXT_MODE_LABELS,
+    pageTextMinSizeOf,
+    type PageTextMode
+  } from '$lib/picture-reader/page-text';
   import PictureRuleStatus from '$lib/components/picture-reader/picture-rule-status.svelte';
   import {
     PAGE_CURL_DURATION,
@@ -496,6 +517,13 @@
         reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches
       });
 
+  const optionsForPictureView: ToggleOption<PictureViewChoice>[] = (
+    ['auto', 'single', 'double', 'strip'] as const
+  ).map((id) => ({ id, text: PICTURE_VIEW_LABELS[id] }));
+  const optionsForPageText: ToggleOption<PageTextMode>[] = PAGE_TEXT_MODES.map((id) => ({
+    id,
+    text: PAGE_TEXT_MODE_LABELS[id]
+  }));
   const optionsForPictureFit: ToggleOption<PictureFit>[] = PICTURE_FITS.map((id) => ({
     id,
     text: PICTURE_FIT_LABELS[id]
@@ -1239,6 +1267,79 @@
           labelledby={labelId}
           testid="settings-picture-fit"
         />
+      </SettingRow>
+      <SettingRow id="picture-view" let:labelId>
+        <SettingChoice
+          options={optionsForPictureView}
+          bind:value={$pictureReaderView$}
+          labelledby={labelId}
+          testid="settings-picture-view"
+        />
+      </SettingRow>
+      <SettingRow id="picture-keep-zoom" let:labelId>
+        <SettingSwitch
+          bind:checked={$pictureReaderKeepZoom$}
+          labelledby={labelId}
+          testid="settings-picture-keep-zoom"
+        />
+      </SettingRow>
+      <SettingRow id="picture-invert" let:labelId>
+        <SettingSwitch
+          bind:checked={$pictureReaderInvert$}
+          labelledby={labelId}
+          testid="settings-picture-invert"
+        />
+      </SettingRow>
+      <SettingRow id="picture-greyscale" let:labelId>
+        <SettingSwitch
+          bind:checked={$pictureReaderGreyscale$}
+          labelledby={labelId}
+          testid="settings-picture-greyscale"
+        />
+      </SettingRow>
+      <SettingRow id="picture-dim" let:labelId>
+        <SettingField unit="%">
+          <input
+            type="number"
+            step="5"
+            min="0"
+            max={DIM_MAX}
+            aria-labelledby={labelId}
+            data-testid="settings-picture-dim"
+            value={$pictureReaderDim$}
+            on:change={(e) => {
+              const kept = dimOf(e.currentTarget.value);
+              e.currentTarget.value = String(kept);
+              pictureReaderDim$.next(kept);
+            }}
+          />
+        </SettingField>
+      </SettingRow>
+      <SettingRow id="picture-page-text" let:labelId>
+        <SettingChoice
+          options={optionsForPageText}
+          bind:value={$pictureReaderPageText$}
+          labelledby={labelId}
+          testid="settings-picture-page-text"
+        />
+      </SettingRow>
+      <SettingRow id="picture-page-text-size" let:labelId>
+        <SettingField unit="px">
+          <input
+            type="number"
+            step="1"
+            min="0"
+            max={PAGE_TEXT_MIN_SIZE_MAX}
+            aria-labelledby={labelId}
+            data-testid="settings-picture-page-text-size"
+            value={$pictureReaderPageTextMinSize$}
+            on:change={(e) => {
+              const kept = pageTextMinSizeOf(e.currentTarget.value);
+              e.currentTarget.value = String(kept);
+              pictureReaderPageTextMinSize$.next(kept);
+            }}
+          />
+        </SettingField>
       </SettingRow>
       <SettingRow id="picture-ahead" let:labelId>
         <SettingField unit="pages">
@@ -2010,6 +2111,11 @@
       <SettingRow id="export-data" layout="inline">
         {#if browser}
           <SettingsExportData />
+        {/if}
+      </SettingRow>
+      <SettingRow id="calibre-metadata">
+        {#if browser}
+          <SettingsCalibreMetadata />
         {/if}
       </SettingRow>
       {#if storageAvailable}

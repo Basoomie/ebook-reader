@@ -31,6 +31,7 @@
     type LinksStatus
   } from '$lib/cleanup/links-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { linksOnCopy } from '$lib/confirm/confirm-copy';
   import CleanupLinkItem from './cleanup-link-item.svelte';
@@ -105,6 +106,7 @@
     error = '';
     busy = true;
     try {
+      if (!(await confirmStartOver(api, 'links', 'Look again from the start'))) return;
       status = await api.linksAgain();
       spot = null;
       list = null;

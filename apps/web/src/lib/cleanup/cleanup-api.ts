@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import type { StartOverCard, StartOverLoss } from './start-over';
 import type { En4SpotItem, En4SpotKind, En4Status, En4Write } from './stage4-en-text';
 import type { OcrBulkMode, OcrBulkStatus, OcrSettings } from '$lib/ocr/ocr-text';
 import type {
@@ -2915,6 +2916,11 @@ export class CleanupApi {
 
   setBookmeterMode(mode: BookmeterMode): Promise<BookmeterStatus> {
     return this.request('PUT', '/cleanup/bookmeter/mode', { mode }) as Promise<BookmeterStatus>;
+  }
+
+  /** What a card's "start over" would delete: asked when its button is pressed, never polled. */
+  startOverLoss(card: StartOverCard): Promise<StartOverLoss> {
+    return this.request('GET', `/cleanup/start-over/${card}`) as Promise<StartOverLoss>;
   }
 
   bookmeterAgain(): Promise<BookmeterStatus> {

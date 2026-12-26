@@ -207,7 +207,7 @@
       >
         <ul data-testid="tts-models-list">
           {#each rows as m (m.id)}
-            <li class="s-item" data-testid="tts-model" data-source={m.source}>
+            <li class="s-item c-hover-row" data-testid="tts-model" data-source={m.source}>
               <div class="s-item-main">
                 <div class="s-item-title font-mincho text-[15px]">{m.label}</div>
                 <div class="s-item-meta" data-testid="tts-model-line">{line(m, shown)}</div>
@@ -268,7 +268,7 @@
     {#if tests.length || added}
       <ul class="tests" aria-live="polite">
         {#each tests as t (t.id)}
-          <li class="s-item" data-testid="tts-model-test" data-failed={t.failed}>
+          <li class="s-item c-hover-row" data-testid="tts-model-test" data-failed={t.failed}>
             <div class="s-item-main">
               <div class="s-item-title font-mincho text-[15px]">{t.label}</div>
               <div class="text-sm" data-testid="tts-model-test-text">

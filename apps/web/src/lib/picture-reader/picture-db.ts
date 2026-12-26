@@ -15,6 +15,7 @@ import {
   type StoredPage,
   type TextBlock
 } from './page-list';
+import { isPageText, type StoredPageText } from './page-text';
 
 /**
  * Picture books on this device (docs/design/picture-reader.md 5.3): each book's page list and
@@ -91,11 +92,19 @@ export interface PictureBook {
 /** A stored part: a picture, or a text page's words. */
 export type StoredPart = Blob | { blocks: TextBlock[] };
 
-type PartRow = [bookId: string, kind: PartKind, crc32: number, bytes: number];
+type PartRow = [bookId: string, kind: PartKind | typeof TEXT_ROW, crc32: number, bytes: number];
+
+/**
+ * The row of a book's text over its pages (page-text.ts): kept among the book's parts, so it
+ * goes with them ("Remove from this device", a new page list), and is no part of the list.
+ */
+const TEXT_ROW = 'x';
+const textRow = (bookId: string): PartRow => [bookId, TEXT_ROW, 0, 0];
+const isPart = (row: PartRow): row is [string, PartKind, number, number] => row[1] !== TEXT_ROW;
 
 interface PictureDbSchema extends DBSchema {
   books: { key: string; value: PictureBook; indexes: { localId: number } };
-  parts: { key: PartRow; value: StoredPart };
+  parts: { key: PartRow; value: StoredPart | StoredPageText };
 }
 
 export function createPictureDb(name = PICTURE_DB_NAME) {
@@ -194,13 +203,30 @@ export class PictureStore {
   }
 
   async getPart(bookId: string, part: Pick<Part, 'kind' | 'crc32' | 'bytes'>) {
-    return (await this.db).get('parts', rowOf(bookId, part));
+    return (await this.db).get('parts', rowOf(bookId, part)) as Promise<StoredPart | undefined>;
+  }
+
+  /** The book's text over its pages as last taken from the server, if it is here. */
+  async getText(bookId: string): Promise<StoredPageText | undefined> {
+    const value = await (await this.db).get('parts', textRow(bookId));
+    return isPageText(value) ? (value as StoredPageText) : undefined;
+  }
+
+  /** Keeps the book's text over its pages; not kept when the book is not here. */
+  async putText(bookId: string, text: StoredPageText): Promise<void> {
+    const tx = (await this.db).transaction(['books', 'parts'], 'readwrite');
+    if (await tx.objectStore('books').getKey(bookId)) {
+      await tx.objectStore('parts').put(text, textRow(bookId));
+    }
+    await tx.done;
   }
 
   /** The keys (`partKey`) of the book's stored parts. */
   async storedKeys(bookId: string): Promise<Set<string>> {
     const rows = await (await this.db).getAllKeys('parts', partsRange(bookId));
-    return new Set(rows.map(([, kind, crc32, bytes]) => partKey({ kind, crc32, bytes })));
+    return new Set(
+      rows.filter(isPart).map(([, kind, crc32, bytes]) => partKey({ kind, crc32, bytes }))
+    );
   }
 
   /**
@@ -262,8 +288,9 @@ export class PictureStore {
     const wanted = new Set(partsOf(list.pages).map(partKey));
     const stored = new Set<string>();
     for (const row of await parts.getAllKeys(partsRange(bookId))) {
-      const key = partKey({ kind: row[1], crc32: row[2], bytes: row[3] });
-      if (wanted.has(key)) stored.add(key);
+      // The text over the pages belongs to the old list's page numbers: it goes with it.
+      const key = isPart(row) ? partKey({ kind: row[1], crc32: row[2], bytes: row[3] }) : '';
+      if (key && wanted.has(key)) stored.add(key);
       else await parts.delete(row);
     }
     const counts = countParts(list.pages, stored);
@@ -292,7 +319,8 @@ export class PictureStore {
 
   /** Stored parts of the book (test aid). */
   async partCount(bookId: string): Promise<number> {
-    return (await this.db).count('parts', partsRange(bookId));
+    const rows = await (await this.db).getAllKeys('parts', partsRange(bookId));
+    return rows.filter(isPart).length;
   }
 }
 

@@ -29,6 +29,7 @@
     type SlStatus
   } from '$lib/cleanup/series-links-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { seriesLinksOnCopy } from '$lib/confirm/confirm-copy';
 
@@ -112,6 +113,7 @@
     error = '';
     busy = true;
     try {
+      if (!(await confirmStartOver(api, 'series-links', 'Look again from the start'))) return;
       status = await api.seriesLinksAgain();
       spot = null;
       shown = {};

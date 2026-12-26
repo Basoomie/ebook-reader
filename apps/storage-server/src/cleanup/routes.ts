@@ -40,6 +40,7 @@ import { ImportError, importQuarantineCover, quarantineCovers } from './edits/co
 import { MAX_COVER_BYTES } from './edits/edits';
 import { formatRenames } from './move/move-batches';
 import { getSettings, SettingsError, updateSettings } from './settings';
+import { START_OVER_CARDS, startOverLoss } from './start-over';
 import { CURRENT_PROPOSALS_SQL, currentAnalysisId, getStage, type StageMode } from './stages';
 
 export interface CleanupOptions {
@@ -1512,6 +1513,37 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     if (decision !== 'apply' && decision !== 'keep') {
       throw new ApiError(400, 'bad_request', 'decision must be apply or keep');
     }
+    const id = Number(req.params.id);
+    const row = service.db
+      .prepare(
+        `SELECT stage, library_id, analysis_id FROM proposed_changes
+         WHERE id = ? AND class = 'review' AND state = 'proposed'`,
+      )
+      .get(id) as { stage: number; library_id: string; analysis_id: string | null } | undefined;
+    if (!row) throw new ApiError(404, 'not_found', 'No such review item');
+    // A held move and a held book without an EPUB are decided by their own card's code, so
+    // the checks that card makes are made here too (a move it refuses is refused here) and
+    // the card's writer takes the book up. Before, this list made any row automatic unseen.
+    if (row.stage === MOVE_STAGE || row.stage === FORMATS_STAGE) {
+      try {
+        if (row.stage === FORMATS_STAGE) {
+          const pass = service.formatsOf(row.library_id);
+          if (!pass) throw new Error('The cleanup does not work on that library');
+          pass.choose(id, decision === 'apply' ? 'fold' : 'leave');
+          service.formatsChanged(row.library_id);
+        } else if ((row.analysis_id ?? '').startsWith('lang-move:')) {
+          service.langMove.choose(id, decision === 'apply' ? 'move' : 'keep');
+          service.langMoveChanged();
+        } else {
+          service.move.choose(id, decision === 'apply' ? 'move' : 'keep');
+          service.moveChanged();
+        }
+      } catch (err) {
+        throw new ApiError(409, 'not_now', (err as Error).message);
+      }
+      res.json({ ok: true });
+      return;
+    }
     const now = Date.now();
     const changed = service.db
       .prepare(
@@ -1520,7 +1552,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
            decided_by = 'user', decided_at = ?, updated_at = ?
          WHERE id = ? AND class = 'review' AND state = 'proposed'`,
       )
-      .run(decision, decision, now, now, Number(req.params.id)).changes;
+      .run(decision, decision, now, now, id).changes;
     if (changed !== 1) throw new ApiError(404, 'not_found', 'No such review item');
     void service.tick();
     res.json({ ok: true });
@@ -2301,6 +2333,31 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     return { service, pass, lib };
   };
 
+  // What a card's "start over" (POST /cleanup/<card>/again) would lose, asked before it is sent.
+  router.get('/cleanup/start-over/:card', (req, res) => {
+    const service = serviceOr503(options);
+    const card = Object.hasOwn(START_OVER_CARDS, req.params.card)
+      ? START_OVER_CARDS[req.params.card]
+      : null;
+    if (!card) throw new ApiError(404, 'not_found', 'No such card');
+    const lib = libOf(service, req);
+    let library: string | null = lib ?? '';
+    let run = 0;
+    if (req.params.card === 'move') {
+      const p = service.move.state().progress;
+      library = p.libraryId ?? '';
+      run = p.run;
+    } else if (req.params.card === 'lang-move') {
+      library = null;
+      run = service.langMove.state().progress.run;
+    } else if (req.params.card === 'series-pairs') {
+      const p = service.lp(lib).seriesPairs?.state().progress;
+      library = p?.libraryId ?? '';
+      run = p?.run ?? 0;
+    }
+    res.json(startOverLoss(service.db, card, library, run));
+  });
+
   // Replaced books (inherit/pass.ts): the card on the new arrivals.
   const inheritOr503 = (req: Request) => {
     const service = serviceOr503(options);
@@ -2894,8 +2951,10 @@ export function createCleanupRouter(options: CleanupOptions): Router {
 
   router.post('/cleanup/arrivals/stop', (req, res) => {
     const service = serviceOr503(options);
-    service.arrivals.stopRun();
-    res.json(arrivalsStatus(service.arrivals, service.db, libOf(service, req)));
+    // Only the run of the library the page names: another library's run goes on.
+    const lib = libOf(service, req);
+    service.arrivals.stopRun(lib);
+    res.json(arrivalsStatus(service.arrivals, service.db, lib));
   });
 
   router.post('/cleanup/arrivals/resume', (req, res) => {
@@ -3057,11 +3116,20 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ retried: service.retryStage4Site(libOf(service, req), req.params.site) });
   });
 
+  // The batches of the library the page names (every library's when it names none), newest
+  // first, a page at a time: ?offset= and ?limit= (100, at most 200), with the total so every
+  // batch can be reached and undone.
   router.get('/cleanup/batches', (req, res) => {
     const service = serviceOr503(options);
+    const named = (req.query as Record<string, unknown>).library;
+    const libraryId = typeof named === 'string' && named ? libOf(service, req) : null;
+    const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit) || 100)));
     res.json({
+      total: service.batches.count(libraryId),
+      offset,
       batches: service.batches
-        .list(100)
+        .list(limit, { libraryId, offset })
         .map((b) => ({ ...b, counts: service.batches.itemCounts(b.id) })),
     });
   });

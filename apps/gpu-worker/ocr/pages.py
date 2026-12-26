@@ -9,6 +9,13 @@ can be put on the right page later even after Calibre rewrites the EPUB's metada
 
     python pages.py <book.epub> <out dir>      writes <out>/pages/NNNN.ext and <out>/manifest.json
 
+A book whose first package gives no page at all (Open Manga Format: one document that draws
+the pages with a script, and a second package whose spine is the pictures themselves) is read
+again, package by package as META-INF/container.xml lists them, with a spine entry that is
+itself a picture counted as a page; the first package that gives pages is the book. The
+storage server's page list does the same (`src/pages/book-pages.ts` `readPackage`). A book
+whose first package gives a page is read exactly as before.
+
 Only the standard library. Never writes outside <out>.
 """
 import hashlib
@@ -106,46 +113,66 @@ def main(epub, out):
             return pictures_zip(z, epub_sha, pages_dir, out)
         images = {n for n in names if IMAGE.search(n)}
         container = z.read("META-INF/container.xml").decode("utf-8", "replace")
-        opf_path = FULL_PATH.search(container).group(1)
-        opf = z.read(opf_path).decode("utf-8", "replace")
-        items = {}
-        for m in ITEM.finditer(opf):
-            i, hr = ID.search(m.group(0)), HREF.search(m.group(0))
-            if i and hr:
-                items[i.group(1)] = resolve(opf_path, hr.group(1))
-        spine = [items[m.group(1)] for m in ITEMREF.finditer(opf) if m.group(1) in items]
+        packages = [m.group(1) for m in FULL_PATH.finditer(container)]
+        opf_path = packages[0]
         pages, skipped, shown = [], [], set()
-        for doc in spine:
-            if doc not in names:
-                continue
-            info = z.getinfo(doc)
-            if info.file_size > MAX_PAGE_BYTES:
-                continue
-            markup = z.read(doc).decode("utf-8", "replace")
-            for ref in picture_refs(markup):
-                pic = resolve(doc, ref)
-                if pic not in images:
+
+        def shown_by(package, spine_pictures):
+            """(document, picture) for every picture the package's spine shows, in order."""
+            opf = z.read(package).decode("utf-8", "replace")
+            items = {}
+            for m in ITEM.finditer(opf):
+                i, hr = ID.search(m.group(0)), HREF.search(m.group(0))
+                if i and hr:
+                    items[i.group(1)] = resolve(package, hr.group(1))
+            spine = [items[m.group(1)] for m in ITEMREF.finditer(opf) if m.group(1) in items]
+            out = []
+            for doc in spine:
+                if doc not in names:
                     continue
-                shown.add(pic)
-                ext = posixpath.splitext(pic)[1].lower()
-                data = z.read(pic)
-                entry = {
-                    "doc": doc,
-                    "path": pic,
-                    "sha256": hashlib.sha256(data).hexdigest(),
-                    "bytes": len(data),
-                    "size": image_size(data),
-                }
-                if ext not in MOKURO_EXT:
-                    entry["skipped"] = "format"
-                    skipped.append(entry)
+                if spine_pictures and doc in images:
+                    out.append((None, doc))
                     continue
-                n = len(pages) + 1
-                entry["page"] = n
-                entry["file"] = "%04d%s" % (n, ".jpg" if ext == ".jpeg" else ext)
-                with open(os.path.join(pages_dir, entry["file"]), "wb") as w:
-                    w.write(data)
-                pages.append(entry)
+                info = z.getinfo(doc)
+                if info.file_size > MAX_PAGE_BYTES:
+                    continue
+                markup = z.read(doc).decode("utf-8", "replace")
+                for ref in picture_refs(markup):
+                    pic = resolve(doc, ref)
+                    if pic in images:
+                        out.append((doc, pic))
+            return out
+
+        found = shown_by(opf_path, False)
+        if not found:
+            for package in packages:
+                if package not in names:
+                    continue
+                found = shown_by(package, True)
+                if found:
+                    opf_path = package
+                    break
+        for doc, pic in found:
+            shown.add(pic)
+            ext = posixpath.splitext(pic)[1].lower()
+            data = z.read(pic)
+            entry = {
+                "doc": doc,
+                "path": pic,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "bytes": len(data),
+                "size": image_size(data),
+            }
+            if ext not in MOKURO_EXT:
+                entry["skipped"] = "format"
+                skipped.append(entry)
+                continue
+            n = len(pages) + 1
+            entry["page"] = n
+            entry["file"] = "%04d%s" % (n, ".jpg" if ext == ".jpeg" else ext)
+            with open(os.path.join(pages_dir, entry["file"]), "wb") as w:
+                w.write(data)
+            pages.append(entry)
         manifest = {
             "source": "calibre-epub",
             "epub_sha256": epub_sha,

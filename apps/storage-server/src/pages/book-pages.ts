@@ -9,6 +9,15 @@
  *   - a document that holds text: a text page, kept in its place.
  * A document with neither picture nor text is no page (it is counted in the facts as empty).
  *
+ * Two more shapes since rule 5 (package 6, "the odd books"; both from the library, 2026-12-25):
+ *   - a document that names no picture but shows exactly one as a background, set by a stylesheet
+ *     it links, its own <style> or a style attribute, on an element the document has (Kindle
+ *     conversions: `<div id="page-img">` with `#page-img { background-image: url(...) }`). It is a
+ *     picture page when the document has no words, and a picture of the text page when it has;
+ *   - a book whose first package is one document a script fills (it names no picture), while the
+ *     file offers a second package whose spine is the pictures themselves (Open Manga Format):
+ *     the second package is the book.
+ *
  * A document that holds text is a text page EVEN WHEN IT ALSO SHOWS PICTURES (rule 2): the page is
  * then the document itself, picture and words together, and its pictures are no pages of their
  * own. A picture page would show the picture alone and drop the words, and in the library some
@@ -30,7 +39,18 @@ import { inflateRawSync } from 'zlib';
 import type { ZipEntryInfo, ZipFile } from '../migration/zip-read';
 
 /** Bump when the same file would give other pages or facts (stored facts are then read again). */
-export const PAGE_RULE_VERSION = 4;
+export const PAGE_RULE_VERSION = 5;
+
+/**
+ * Older rules whose stored answer ("is it a picture book") still stands until the book is read
+ * again. Rule 5 only adds to rule 4: an empty document may become a picture page, and a book
+ * without any picture page may be read from its second package. So a book rule 4 called a
+ * picture book is one under rule 5 too, and one it did not may become one when it is read again;
+ * until then it stays where it was. Without this every book the server had looked at would lose
+ * its answer on the day the rule changes, and "Automatic" would send those without a label back
+ * to the text reader.
+ */
+export const OLDER_RULES_STILL_ANSWERING: readonly number[] = [4];
 
 /** As pages.py: a spine document larger than this is not read. */
 export const MAX_DOC_BYTES = 32 * 1024 * 1024;
@@ -42,7 +62,16 @@ const SVG_IMAGE = /<(?:svg:)?image\b[^>]*?\b(?:xlink:)?href\s*=\s*["']([^"']+)["
 // The package file's tags with or without a prefix (<opf:item>: three manga of the library).
 const ITEM = /<(?:[\w-]+:)?item\b[^>]*>/gi;
 const ITEMREF = /<(?:[\w-]+:)?itemref\b[^>]*>/gi;
-const FULL_PATH = /full-path\s*=\s*["']([^"']+)["']/i;
+const FULL_PATH = /full-path\s*=\s*["']([^"']+)["']/gi;
+const LINK = /<link\b[^>]*>/gi;
+const VIEWPORT = /<meta\b[^>]*\bname\s*=\s*["']viewport["']/i;
+const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi;
+const STYLE_ATTR = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+const CSS_RULE = /([^{}]+)\{([^{}]*)\}/g;
+const BACKGROUND_URL =
+  /\bbackground(?:-image)?\s*:[^;{}]*?url\(\s*(?:"([^"]+)"|'([^']+)'|([^"')\s]+))\s*\)/gi;
+/** A stylesheet larger than this is not read for backgrounds. */
+const MAX_CSS_BYTES = 2 * 1024 * 1024;
 const attr = (name: string) => new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, 'i');
 const ID = attr('id');
 const HREF = attr('href');
@@ -85,6 +114,11 @@ export interface TextPage {
   pictures?: number;
   /** Those pictures, in the document's order (a picture named again is listed once). */
   shows?: ShownPicture[];
+  /**
+   * How many of `shows`, at its end, the document does not name: it shows them as a background.
+   * They are drawn before the page's words.
+   */
+  backgrounds?: number;
   spread?: PageSpread;
 }
 
@@ -103,6 +137,14 @@ export interface PageFacts {
   mixedDocs: number;
   /** Documents with neither (a blank page, or a picture only a stylesheet or script shows). */
   emptyDocs: number;
+  /**
+   * Documents of a fixed page size (a viewport) that name several pictures and have no words:
+   * one page built from layers, not a run of pages. They count as documents and in neither
+   * `singleDocs` nor `multiDocs`, so a book made of them is not called a picture book (its
+   * layers would each be a page; 15 labelled books of the whole-library list, 2026-12-25).
+   * Kept in the list's facts only, not in the database.
+   */
+  layeredDocs?: number;
   /** Pictures shown (pages that are pictures). */
   picturePages: number;
   /** Every document's text, in characters. */
@@ -248,6 +290,131 @@ export function pictureRefs(markup: string): string[] {
   for (const [, ref] of found) {
     const bare = ref.trim().split('#')[0].split('?')[0];
     if (IMAGE.test(bare)) out.push(bare);
+  }
+  return out;
+}
+
+/**
+ * What a stylesheet's rules are matched against: the ids, classes and tags a document's body has,
+ * each with where it first stands (the pictures of a page are listed in that order).
+ */
+export interface DocNames {
+  ids: Map<string, number>;
+  classes: Map<string, number>;
+  tags: Map<string, number>;
+  /** Where the body starts in the markup (positions count from the start of the markup). */
+  bodyAt: number;
+}
+
+export function docNames(markup: string): DocNames {
+  const bodyAt = Math.max(0, markup.search(/<body\b/i));
+  const names: DocNames = { ids: new Map(), classes: new Map(), tags: new Map(), bodyAt };
+  const first = (map: Map<string, number>, name: string, at: number) => {
+    if (name && !map.has(name)) map.set(name, at);
+  };
+  for (const m of markup.slice(bodyAt).matchAll(/<([a-zA-Z][\w:-]*)\b([^>]*)>/g)) {
+    const at = bodyAt + m.index;
+    first(names.tags, m[1].toLowerCase(), at);
+    const id = /\bid\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[2]);
+    if (id) first(names.ids, (id[1] ?? id[2]).trim(), at);
+    const cls = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[2]);
+    if (cls) for (const c of (cls[1] ?? cls[2]).split(/\s+/)) first(names.classes, c, at);
+  }
+  return names;
+}
+
+/**
+ * Where the element a selector names first stands in the document, when the document has every
+ * id, class and tag the selector names (combinators are not followed: `div.a > p#b` needs a div,
+ * a p, class a and id b; the place is that of its last name). Undefined when it does not, and for
+ * a selector with a pseudo-class, an attribute test or `*`: it cannot be told here.
+ */
+function selectorPlace(selector: string, names: DocNames): number | undefined {
+  const sel = selector.trim();
+  if (!sel || /[:[*@]/.test(sel)) return undefined;
+  let at: number | undefined;
+  for (const m of sel.matchAll(/([#.]?)(-?[A-Za-z_][\w-]*)/g)) {
+    const map = m[1] === '#' ? names.ids : m[1] === '.' ? names.classes : names.tags;
+    at = map.get(m[1] ? m[2] : m[2].toLowerCase());
+    if (at === undefined) return undefined;
+  }
+  return at;
+}
+
+interface PlacedRef {
+  ref: string;
+  at: number;
+}
+
+/** A stylesheet rule that sets a background picture: its selectors and the pictures named. */
+interface BackgroundRule {
+  selectors: string[];
+  refs: string[];
+}
+
+/**
+ * The rules of a stylesheet that set a background picture. Worked out once per stylesheet: most
+ * have none, and then nothing more is done for any document that links it.
+ */
+function backgroundRules(css: string): BackgroundRule[] {
+  if (!/url\(/i.test(css)) return [];
+  const out: BackgroundRule[] = [];
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const rule of plain.matchAll(CSS_RULE)) {
+    const refs = [...rule[2].matchAll(BACKGROUND_URL)]
+      .map((m) => (m[1] ?? m[2] ?? m[3]).trim().split('#')[0].split('?')[0])
+      .filter((ref) => IMAGE.test(ref));
+    if (refs.length) out.push({ selectors: rule[1].split(','), refs });
+  }
+  return out;
+}
+
+function placedBackgrounds(rules: readonly BackgroundRule[], names: DocNames): PlacedRef[] {
+  const out: PlacedRef[] = [];
+  for (const rule of rules) {
+    const places = rule.selectors
+      .map((sel) => selectorPlace(sel, names))
+      .filter((at): at is number => at !== undefined);
+    if (places.length === 0) continue;
+    for (const ref of rule.refs) out.push({ ref, at: Math.min(...places) });
+  }
+  return out;
+}
+
+const inPlace = (refs: PlacedRef[]) =>
+  refs
+    .map((r, i) => ({ ...r, i }))
+    .sort((a, b) => a.at - b.at || a.i - b.i)
+    .map((r) => r.ref);
+
+/**
+ * The pictures a stylesheet sets as a background on something the document has, in the order
+ * those elements stand in the document (references as written, relative to the stylesheet).
+ */
+export function backgroundRefs(css: string, names: DocNames): string[] {
+  return inPlace(placedBackgrounds(backgroundRules(css), names));
+}
+
+/** The pictures a document's own style attributes set as a background, each where it stands. */
+function placedInlineBackgrounds(markup: string, bodyAt: number): PlacedRef[] {
+  const out: PlacedRef[] = [];
+  for (const m of markup.slice(bodyAt).matchAll(STYLE_ATTR)) {
+    for (const u of unescapeXml(m[1] ?? m[2] ?? '').matchAll(BACKGROUND_URL)) {
+      const bare = (u[1] ?? u[2] ?? u[3]).trim().split('#')[0].split('?')[0];
+      if (IMAGE.test(bare)) out.push({ ref: bare, at: bodyAt + m.index });
+    }
+  }
+  return out;
+}
+
+/** The stylesheets a document links, as written. */
+export function stylesheetRefs(markup: string): string[] {
+  const out: string[] = [];
+  for (const m of markup.matchAll(LINK)) {
+    if (!/\brel\s*=\s*["'][^"']*\bstylesheet\b/i.test(m[0])) continue;
+    const href = HREF.exec(m[0])?.[1];
+    if (href && /\.css(?:[?#].*)?$/i.test(href))
+      out.push(unescapeXml(href).split('#')[0].split('?')[0]);
   }
   return out;
 }
@@ -501,10 +668,30 @@ export async function readBookPages(
   for (const e of zip.entries) if (!byName.has(e.name)) byName.set(e.name, e);
   const container = byName.get('META-INF/container.xml');
   if (!container) throw new NotAnEpub('No META-INF/container.xml');
-  const opfPath = FULL_PATH.exec(await zip.readText(container))?.[1];
-  const opfEntry = opfPath ? byName.get(opfPath) : undefined;
-  if (!opfPath || !opfEntry) throw new NotAnEpub('No package file');
-  const opf = await zip.readText(opfEntry);
+  const packages = [...(await zip.readText(container)).matchAll(FULL_PATH)]
+    .map((m) => m[1])
+    .filter((file, i, all) => byName.has(file) && all.indexOf(file) === i);
+  if (packages.length === 0) throw new NotAnEpub('No package file');
+  const first = await readPackage(zip, byName, packages[0], options);
+  // A first package that is only documents a script fills, in a file that offers another
+  // package: the first other one that shows pictures is the book (see the top).
+  if (first.scripted && first.list.facts.picturePages === 0) {
+    for (const other of packages.slice(1)) {
+      const next = await readPackage(zip, byName, other, options);
+      if (next.list.facts.picturePages > 0) return next.list;
+    }
+  }
+  return first.list;
+}
+
+/** One package of the file read as the book. `scripted`: every document of it loads a script. */
+async function readPackage(
+  zip: ZipFile,
+  byName: Map<string, ZipEntryInfo>,
+  opfPath: string,
+  options: ReadPagesOptions,
+): Promise<{ list: BookPages; scripted: boolean }> {
+  const opf = await zip.readText(byName.get(opfPath)!);
 
   const items = new Map<string, ManifestItem>();
   for (const m of opf.matchAll(ITEM)) {
@@ -578,6 +765,56 @@ export async function readBookPages(
   const isDoc = (s: (typeof spine)[number]) =>
     !IMAGE.test(s.item.path) && s.entry.size <= MAX_DOC_BYTES;
   let ahead = new Map<string, Buffer>();
+  let scriptDocs = 0;
+  /** The background rules of the stylesheets read so far (none: not in the file, or too large). */
+  const sheets = new Map<string, BackgroundRule[]>();
+  const sheet = async (file: string): Promise<BackgroundRule[]> => {
+    const had = sheets.get(file);
+    if (had) return had;
+    const entry = byName.get(file);
+    const rules =
+      entry && entry.size <= MAX_CSS_BYTES
+        ? backgroundRules((await zip.readBytes(entry, MAX_CSS_BYTES)).toString('utf8'))
+        : [];
+    sheets.set(file, rules);
+    return rules;
+  };
+  /**
+   * The pictures a document that names none shows as a background: each once, in the order the
+   * elements they are set on stand in the document. A book of text pays one read per stylesheet
+   * and nothing per document: the document is only looked through when a rule could apply.
+   */
+  const backgroundsOf = async (docPath: string, markup: string): Promise<ZipEntryInfo[]> => {
+    const sources: { from: string; rules: BackgroundRule[] }[] = [];
+    for (const ref of stylesheetRefs(markup)) {
+      const file = resolveRef(docPath, ref);
+      const rules = await sheet(file);
+      if (rules.length) sources.push({ from: file, rules });
+    }
+    for (const m of markup.matchAll(STYLE_BLOCK)) {
+      const rules = backgroundRules(m[1]);
+      if (rules.length) sources.push({ from: docPath, rules });
+    }
+    const inline = /url\(/i.test(markup);
+    if (sources.length === 0 && !inline) return [];
+    const names = docNames(markup);
+    const placed: { picture: ZipEntryInfo; at: number }[] = [];
+    const add = (from: string, refs: PlacedRef[]) => {
+      for (const { ref, at } of refs) {
+        const picture = pictureAt(resolveRef(from, ref));
+        if (picture) placed.push({ picture, at });
+      }
+    };
+    for (const { from, rules } of sources) add(from, placedBackgrounds(rules, names));
+    if (inline) add(docPath, placedInlineBackgrounds(markup, names.bodyAt));
+    const found: ZipEntryInfo[] = [];
+    for (const { picture } of placed
+      .map((x, i) => ({ ...x, i }))
+      .sort((x, y) => x.at - y.at || x.i - y.i)) {
+      if (!found.includes(picture)) found.push(picture);
+    }
+    return found;
+  };
 
   for (let at = 0; at < spine.length; at++) {
     const { item, entry, spread } = spine[at];
@@ -635,12 +872,34 @@ export async function readBookPages(
         ...(spread ? { spread } : {}),
       });
     }
+    if (/<script\b/i.test(markup)) scriptDocs++;
     const chars = textChars(markup);
     facts.chars += chars;
+    // A document that names no picture may show its pictures as backgrounds. Without words each
+    // is a page, in the document's order (a Kindle conversion's page, or its two facing pages);
+    // with words only a single one is taken, as a picture of the text page: several behind
+    // words are ornaments more often than the page.
+    let backgrounds = 0;
+    if (shown.length === 0) {
+      const behind = await backgroundsOf(item.path, markup);
+      if (chars === 0 || behind.length === 1) {
+        backgrounds = behind.length;
+        for (const picture of behind) {
+          shown.push({
+            kind: 'picture',
+            doc: item.path,
+            path: picture.name,
+            crc32: picture.crc32,
+            bytes: picture.size,
+            ...(spread ? { spread } : {}),
+          });
+        }
+      }
+    }
     if (chars > 0) {
       // Words on the page: the document is the page, its pictures with it (see the top).
       facts.textDocs++;
-      if (shown.length) facts.mixedDocs++;
+      if (shown.length > backgrounds) facts.mixedDocs++;
       pages.push({
         kind: 'text',
         doc: item.path,
@@ -653,6 +912,7 @@ export async function readBookPages(
               shows: shown.map((p) => ({ path: p.path, crc32: p.crc32, bytes: p.bytes })),
             }
           : {}),
+        ...(backgrounds ? { backgrounds } : {}),
         ...(spread ? { spread } : {}),
       });
       continue;
@@ -660,8 +920,13 @@ export async function readBookPages(
     pages.push(...shown);
     facts.picturePages += shown.length;
     if (shown.length === 1) facts.singleDocs++;
-    else if (shown.length > 1) facts.multiDocs++;
-    else facts.emptyDocs++;
+    else if (shown.length === 0) facts.emptyDocs++;
+    // Several pictures the document names itself, on a page of a fixed size: one page put
+    // together from layers (a page's picture under strips of its text, each a picture). Such a
+    // document is not counted as picture pages (see `layeredDocs`).
+    else if (backgrounds === 0 && VIEWPORT.test(markup))
+      facts.layeredDocs = (facts.layeredDocs ?? 0) + 1;
+    else facts.multiDocs++;
   }
 
   const contents: ContentsEntry[] = [];
@@ -676,12 +941,15 @@ export async function readBookPages(
     }
   }
   return {
-    rule: PAGE_RULE_VERSION,
-    version: pagesVersion(pages, direction),
-    direction,
-    pages,
-    contents,
-    facts,
+    list: {
+      rule: PAGE_RULE_VERSION,
+      version: pagesVersion(pages, direction),
+      direction,
+      pages,
+      contents,
+      facts,
+    },
+    scripted: facts.docs > 0 && scriptDocs === facts.docs,
   };
 }
 
@@ -714,10 +982,14 @@ export const MAX_RULE_CHARS = 20000;
 
 /** Whether the rule calls the book a picture book. */
 export function isPictureBook(
-  facts: Pick<PageFacts, 'docs' | 'singleDocs' | 'chars' | 'complete'>,
+  facts: Pick<PageFacts, 'docs' | 'singleDocs' | 'multiDocs' | 'chars' | 'complete'>,
   rule: PictureRule,
 ): boolean {
-  if (facts.docs === 0 || facts.singleDocs === 0) return false;
+  // A document of several pictures and no words counts like one of a single picture (package 6:
+  // each of its pictures is a page; 35 labelled books of the whole-library list were held back
+  // only by this, and no answer the live server had given changed: 0 of 697, 2026-12-25).
+  const pictureDocs = facts.singleDocs + facts.multiDocs;
+  if (facts.docs === 0 || pictureDocs === 0) return false;
   if (!facts.complete || facts.chars > rule.maxChars) return false;
-  return facts.singleDocs * 100 >= rule.minSharePercent * facts.docs;
+  return pictureDocs * 100 >= rule.minSharePercent * facts.docs;
 }

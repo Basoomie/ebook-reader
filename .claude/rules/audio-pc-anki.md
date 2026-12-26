@@ -41,6 +41,8 @@ English on screen (the user's approved pictures, 2026-12-22/23): Settings > Audi
 
 WP14 "Enrich last Anki card" lives in `apps/web/src/lib/anki/` (its own AnkiConnect client; whispersync's `anki.ts` and its Ctrl+E / Alt+E are unchanged), `routes/open` (card links `/open?book=<library id>&pos=<char>`) and the server's read-only `src/audio/clip-service.ts` (sentence audio, ffmpeg to stdout).
 
+In the picture reader Enrich takes the sentence from a speech bubble and can add the page's picture (role `picture`; 2026-12-25): `.claude/rules/picture-reader.md` "Package 4". `ENRICH_ROLES` has `picture` last; a reader that gives no `picture` hook passes over it.
+
 1. **WP15a** `wp15a-audio-index`: server only. Read-only audiobooks mount, folder and subtitle index, matcher, search, streaming.
 
 2. **WP15b** `wp15b-audio-picker`: audio links, the confirmation picker on book details (never auto-link; separate subtitle step; "No audiobook"), Settings > Audiobooks (`/audiobooks` forwards there).

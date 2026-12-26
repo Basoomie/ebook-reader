@@ -9,7 +9,9 @@ import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ZipFile } from '../src/migration/zip-read';
 import {
+  backgroundRefs,
   DEFAULT_PICTURE_RULE,
+  docNames,
   isPictureBook,
   NotAnEpub,
   type PageFacts,
@@ -37,6 +39,10 @@ interface SpineDoc {
   /** A document's body; left out for a spine entry that is a picture. */
   body?: string;
   properties?: string;
+  /** More of the document's head (a stylesheet link, a script). */
+  head?: string;
+  /** Attributes of the body tag. */
+  bodyAttrs?: string;
 }
 
 interface BookShape {
@@ -103,7 +109,9 @@ function epub(shape: BookShape): Buffer {
     if (shape.interleave && own) placed.add(own);
     entries.push({
       name: `OEBPS/${d.href}`,
-      data: `<html><head><title>${d.id}</title><style>p{color:red}</style></head><body>${d.body}</body></html>`,
+      data: `<html><head><title>${d.id}</title><style>p{color:red}</style>${d.head ?? ''}</head><body${
+        d.bodyAttrs ? ` ${d.bodyAttrs}` : ''
+      }>${d.body}</body></html>`,
       deflate: true,
     });
     if (shape.interleave && own) entries.push(fileEntry(own, shape.files[own]));
@@ -401,6 +409,243 @@ describe('a book’s pages, read from its EPUB', () => {
     expect(two.facts).toMatchObject({ singleDocs: 2, multiDocs: 1, picturePages: 4 });
   });
 
+  it('reads a stylesheet’s backgrounds only for what the document has', () => {
+    const names = docNames(
+      '<html><head><title>x</title></head><body class="b"><div class="fs"><div class="single one" id="page-img"></div></div></body></html>',
+    );
+    const css = `/* url(no.jpg) */
+      #page-img { margin: 0; background-image: url(a.jpg); }
+      div.single { background: #fff url("b.png") no-repeat }
+      div#nav-left, .other { background-image: url(c.jpg) }
+      .single:hover { background-image: url(d.jpg) }
+      @media (min-width: 10px) { .one { background-image: url('e.webp?x=1') } }
+      span.single { background-image: url(f.jpg) }
+      .fs { background-image: url(data:image/png;base64,AAAA) }
+      body { color: red }`;
+    expect(backgroundRefs(css, names)).toEqual(['a.jpg', 'b.png', 'e.webp']);
+  });
+
+  it('reads a page whose picture is its background (Kindle conversions)', async () => {
+    const link = (href: string) => `<link rel="stylesheet" type="text/css" href="${href}"/>`;
+    const page = '<div class="fs"><div class="singlePage" id="page-img"></div></div>';
+    const list = await pagesOf({
+      spine: [
+        // Its own stylesheet names the picture by the element's id.
+        {
+          id: 'a',
+          href: 'text/a.html',
+          head: link('../css/a.css') + link('../css/all.css'),
+          body: page,
+        },
+        // One stylesheet for the whole book names each page's picture by its class.
+        {
+          id: 'b',
+          href: 'text/b.html',
+          head: link('../css/all.css'),
+          body: '<div class="fs"><div class="page2" id="x"></div></div>',
+        },
+        // A style attribute, and a <style> in the document itself.
+        {
+          id: 'c',
+          href: 'text/c.html',
+          body: '<div style="background-image: url(&quot;../img/3.jpg&quot;)"></div>',
+        },
+        {
+          id: 'd',
+          href: 'text/d.html',
+          head: '<style>.own { background: url(../img/4.jpg) }</style>',
+          body: '<div class="own"></div>',
+        },
+        // Two facing pages in one document: each is a page, in the document's order (the
+        // stylesheet names the second one first).
+        {
+          id: 'e',
+          href: 'text/e.html',
+          head: link('../css/two.css'),
+          body: '<div class="fs"><div class="left1" id="page-img-left"></div><div class="right1" id="page-img-right"></div></div>',
+        },
+        // Words with two pictures behind them: ornaments, not taken.
+        {
+          id: 'h',
+          href: 'text/h.html',
+          head: link('../css/two.css'),
+          body: '<div class="left1"><p class="right1">かざり</p></div>',
+        },
+        // Nothing of the stylesheet is on this page: a blank page, as before.
+        {
+          id: 'f',
+          href: 'text/f.html',
+          head: link('../css/all.css'),
+          body: '<div class="fs"></div>',
+        },
+        // Words with a picture behind them: a text page that shows the picture first.
+        {
+          id: 'g',
+          href: 'text/g.html',
+          head: link('../css/all.css'),
+          body: '<div class="page5"><p>あとがき</p></div>',
+        },
+      ],
+      files: {
+        'css/a.css': '#page-img { background-image: url(../img/1.jpg); width: 10px }',
+        'css/all.css':
+          '.page2 { background-image: url(../img/2.jpg) } .page5 { background-image: url(../img/5.jpg) } #nav { background-image: url(../img/nav.png) }',
+        'css/two.css':
+          '.right1 { background: url(../img/7.jpg) } .left1 { background: url(../img/6.jpg) }',
+        'img/6.jpg': image(6, 306),
+        'img/7.jpg': image(7, 307),
+        'img/1.jpg': image(1, 301),
+        'img/2.jpg': image(2, 302),
+        'img/3.jpg': image(3, 303),
+        'img/4.jpg': image(4, 304),
+        'img/5.jpg': image(5, 305),
+        'img/nav.png': image(9, 64),
+      },
+    });
+    expect(list.pages.map((p) => `${p.kind}:${p.kind === 'picture' ? p.bytes : p.chars}`)).toEqual([
+      'picture:301',
+      'picture:302',
+      'picture:303',
+      'picture:304',
+      'picture:306',
+      'picture:307',
+      'text:3',
+      'text:4',
+    ]);
+    expect(list.pages[0]).toMatchObject({ doc: 'OEBPS/text/a.html', path: 'OEBPS/img/1.jpg' });
+    expect(list.pages[6]).not.toHaveProperty('shows');
+    expect(list.pages[7]).toMatchObject({ pictures: 1, backgrounds: 1 });
+    expect((list.pages[7] as { shows: { bytes: number }[] }).shows.map((x) => x.bytes)).toEqual([
+      305,
+    ]);
+    // The picture pages count as single-picture documents; a background is no "mixed" page.
+    expect(list.facts).toMatchObject({
+      docs: 8,
+      singleDocs: 4,
+      multiDocs: 1,
+      emptyDocs: 1,
+      textDocs: 2,
+      mixedDocs: 0,
+      picturePages: 6,
+    });
+  });
+
+  it('tells a run of pages in one document from one page built of layers', async () => {
+    const pictures = (n: number) =>
+      Array.from({ length: n }, (_, i) => `<p><img src="img/${i + 1}.jpg"/></p>`).join('');
+    const files: Record<string, Buffer> = {};
+    for (let i = 1; i <= 12; i++) files[`img/${i}.jpg`] = image(i, 300 + i);
+    // A whole book in one document (a PDF conversion): every picture is a page.
+    const run = await pagesOf({
+      spine: [{ id: 'all', href: 'all.xhtml', body: pictures(12) }],
+      files,
+    });
+    expect(run.facts).toMatchObject({ docs: 1, singleDocs: 0, multiDocs: 1, picturePages: 12 });
+    expect(run.facts.layeredDocs).toBeUndefined();
+    expect(isPictureBook(run.facts, DEFAULT_PICTURE_RULE)).toBe(true);
+    // Pages of a fixed size, each a picture with strips of text over it: no picture book.
+    const viewport = '<meta name="viewport" content="width=590, height=884"/>';
+    const layered = await pagesOf({
+      spine: [1, 5, 9].map((first) => ({
+        id: `d${first}`,
+        href: `d${first}.xhtml`,
+        head: viewport,
+        body: [0, 1, 2, 3].map((k) => `<div><img src="img/${first + k}.jpg"/></div>`).join(''),
+      })),
+      files,
+    });
+    expect(layered.facts).toMatchObject({ docs: 3, singleDocs: 0, multiDocs: 0, layeredDocs: 3 });
+    expect(isPictureBook(layered.facts, DEFAULT_PICTURE_RULE)).toBe(false);
+    // A fixed-size page with its one picture is a picture page as ever.
+    const fixed = manga(4);
+    for (const d of fixed.spine) d.head = viewport;
+    expect((await pagesOf(fixed)).facts).toMatchObject({ docs: 4, singleDocs: 4 });
+    expect((await pagesOf(fixed)).facts.layeredDocs).toBeUndefined();
+  });
+
+  it('never looks for a background on a page that names its picture', async () => {
+    const shape = manga(3);
+    shape.spine[0].head = '<link rel="stylesheet" href="../css/all.css"/>';
+    shape.spine[0].bodyAttrs = 'class="deco"';
+    shape.files['css/all.css'] = '.deco { background-image: url(../img/deco.png) }';
+    shape.files['img/deco.png'] = image(50, 90);
+    const plain = await pagesOf(manga(3));
+    const list = await pagesOf(shape);
+    expect(list.pages).toEqual(plain.pages);
+  });
+
+  it('reads the second package of a book whose first is one page a script fills', async () => {
+    const pictures: ZipInput[] = [1, 2, 3].map((i) => ({
+      name: `OPS/images/${i}.jpg`,
+      data: image(i, 400 + i),
+    }));
+    const container = (files: string[]) =>
+      `<?xml version="1.0"?><container><rootfiles>${files
+        .map((f) => `<rootfile full-path="${f}" media-type="application/oebps-package+xml"/>`)
+        .join('')}</rootfiles></container>`;
+    const advanced = `<package><manifest><item id="pages" href="pages.xhtml" media-type="application/xhtml+xml"/></manifest><spine page-progression-direction="rtl"><itemref idref="pages"/></spine></package>`;
+    const standard = `<package><manifest>${[1, 2, 3]
+      .map((i) => `<item id="i${i}" href="images/${i}.jpg" media-type="image/jpeg"/>`)
+      .join(
+        '',
+      )}<item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>
+      <spine page-progression-direction="rtl"><itemref idref="i1"/><itemref idref="i2" properties="page-spread-right"/><itemref idref="i3" properties="page-spread-left"/></spine></package>`;
+    const scripted =
+      '<html><head><title>t</title><script src="script.js"></script></head><body><canvas id="c">このページは表示できません。</canvas><script src="content.js"></script></body></html>';
+    const read = async (entries: ZipInput[]) => {
+      const dir = makeTempDir('pages');
+      tmpDirs.push(dir);
+      const file = path.join(dir, 'book.epub');
+      fs.writeFileSync(file, makeZip(entries));
+      const zip = await ZipFile.open(file, (f) => fsp.open(f, 'r'));
+      try {
+        return await readBookPages(zip);
+      } finally {
+        await zip.close();
+      }
+    };
+    const base = (doc: string): ZipInput[] => [
+      { name: 'mimetype', data: 'application/epub+zip' },
+      { name: 'OPS/advanced.opf', data: advanced, deflate: true },
+      { name: 'OPS/standard.opf', data: standard, deflate: true },
+      { name: 'OPS/pages.xhtml', data: doc, deflate: true },
+      {
+        name: 'OPS/nav.xhtml',
+        data: '<html><body><nav><ol><li><a href="images/1.jpg">表紙</a></li><li><a href="images/3.jpg">一話</a></li></ol></nav></body></html>',
+        deflate: true,
+      },
+      ...pictures,
+    ];
+    const both = {
+      name: 'META-INF/container.xml',
+      data: container(['OPS/advanced.opf', 'OPS/standard.opf']),
+    };
+    const list = await read([...base(scripted), both]);
+    expect(list.pages.map((p) => (p.kind === 'picture' ? p.bytes : 'text'))).toEqual([
+      401, 402, 403,
+    ]);
+    expect(list.pages.map((p) => p.spread)).toEqual([undefined, 'right', 'left']);
+    expect(list.direction).toBe('rtl');
+    expect(list.contents).toEqual([
+      { label: '表紙', page: 0 },
+      { label: '一話', page: 2 },
+    ]);
+    expect(isPictureBook(list.facts, DEFAULT_PICTURE_RULE)).toBe(true);
+    // The first package is the book whenever it is not a script's page: a document of words
+    // stays the text page it was, whatever else the file offers.
+    const words = await read([
+      ...base('<html><head><title>t</title></head><body><p>ほんぶん</p></body></html>'),
+      both,
+    ]);
+    expect(words.pages.map((p) => p.kind)).toEqual(['text']);
+    // And a file that offers no other package is read as before.
+    const alone = await read([
+      ...base(scripted),
+      { name: 'META-INF/container.xml', data: container(['OPS/advanced.opf']) },
+    ]);
+    expect(alone.pages.map((p) => p.kind)).toEqual(['text']);
+  });
+
   it('reads the contents from the NCX when there is no nav file', async () => {
     const got = await pagesOf(
       manga(4, {
@@ -472,6 +717,10 @@ describe('a book’s pages, read from its EPUB', () => {
     expect(isPictureBook(nine, rule)).toBe(true);
     expect(isPictureBook({ ...nine, chars: 2001 }, rule)).toBe(false);
     expect(isPictureBook({ ...nine, singleDocs: 8 }, rule)).toBe(false);
+    // A page of several pictures and no words counts like a page of one (package 6).
+    expect(isPictureBook({ ...nine, singleDocs: 8, multiDocs: 1 }, rule)).toBe(true);
+    expect(isPictureBook({ ...nine, singleDocs: 0, multiDocs: 9 }, rule)).toBe(true);
+    expect(isPictureBook({ ...nine, singleDocs: 0, multiDocs: 0 }, rule)).toBe(false);
     expect(isPictureBook({ ...nine, singleDocs: 8 }, { ...rule, minSharePercent: 80 })).toBe(true);
     expect(isPictureBook({ ...nine, complete: false }, rule)).toBe(false);
     expect(isPictureBook((await pagesOf(novel(3, 10))).facts, rule)).toBe(false);

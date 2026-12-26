@@ -26,6 +26,7 @@ import {
   AUDIO_ANALYSIS_STAGES,
   getAudioStage,
   listAudioStages,
+  resumeAudioStage,
   setAudioStageMode,
   updateAudioStage,
   type AudioStageMode,
@@ -52,7 +53,7 @@ import { AudioStage5, stage5AskKey, stage5RulesKey } from './stage5-meta';
 import { metaList } from './meta-views';
 import type { FetchQueue } from '../stage4/queue';
 import { AUDIO_FETCH_SITES } from '../settings';
-import type { AudioRoots } from './walk';
+import type { AudioRoots, WalkResult } from './walk';
 import { AudioStage6, type LinkBatch, type LinkOpResult } from './stage6-build';
 import { AudioCovers } from './stage6-covers';
 import {
@@ -410,7 +411,7 @@ export class AudioCleanupService {
               media: opts.roots.media ?? null,
             },
             lock,
-            reanalyse: (n) => this.reanalyse(n),
+            reanalyse: (n, listing) => this.reanalyse(n, listing),
             abs: () => {
               const s = getSettings(this.db).audiobooks;
               const key = this.opts.secrets.read('absApiKey');
@@ -1017,7 +1018,8 @@ export class AudioCleanupService {
    * again; after the build has started it pauses the stage instead.
    */
   private round6(): void {
-    const st = getAudioStage(this.db, this.r(6));
+    let st = getAudioStage(this.db, this.r(6));
+    if (st.pauseReason && this.stage6?.settleAfterSwitch()) st = getAudioStage(this.db, this.r(6));
     if (st.mode === 'off' || !this.stage6) {
       this.stage6?.giveBack();
       this.waiting6 = st.mode === 'off' ? null : this.roots.problem;
@@ -1455,8 +1457,11 @@ export class AudioCleanupService {
     void this.tick();
   }
 
-  /** "Run the analysis again" (keeps the hashes and health of unchanged files). */
-  reanalyse(stage: number): void {
+  /**
+   * "Run the analysis again" (keeps the hashes and health of unchanged files). `listing`: the
+   * daily run's stage 2 takes stage 1's listing of the same run.
+   */
+  reanalyse(stage: number, listing: WalkResult | null = null): void {
     if (!this.library.stages.includes(stage))
       throw new Error(`The ${this.library.label} library has no stage ${stage} yet`);
     this.log(
@@ -1465,8 +1470,13 @@ export class AudioCleanupService {
     if (stage === 8) {
       // Stage 8 runs inside stage 7's run: its "Run now" is stage 7's.
       if (!this.stage7 || !this.stage8) throw new Error('Stage 8 is not set up');
-      this.stage8.begin(null);
+      // The run first: a refused "Run now" (a run is going, stage 7 is Off) changes nothing.
       this.stage7.requestRun();
+      this.stage8.begin(null);
+      // A Preview pass whose check failed paused stage 8, and every later run passed it by:
+      // asking for a run is asking for the pass again.
+      if (getAudioStage(this.db, this.r(8)).pauseReason === 'failed')
+        resumeAudioStage(this.db, this.r(8));
       void this.tick();
       return;
     }
@@ -1492,7 +1502,7 @@ export class AudioCleanupService {
       return;
     }
     if (stage === 1 && this.stage1) this.stage1.restart();
-    else if (stage === 2 && this.stage2) this.stage2.restart();
+    else if (stage === 2 && this.stage2) this.stage2.restart(listing);
     else if (stage === 3 && this.stage3) {
       if (this.running3) throw new Error('Stage 3 is analysing; switch it Off first');
       this.stage3.restart();
@@ -1591,6 +1601,9 @@ export class AudioCleanupService {
       lock: this.lock.state(),
       stage0: {
         snapshotting: this.snapshotting !== null,
+        // The one snapshot serves every library; its failure is said on each one's view.
+        error:
+          (getAudioStage(this.db, 0).progress as { error?: string | null } | null)?.error ?? null,
         latest: snapshots[0] ?? null,
         snapshots: snapshots.slice(0, 10),
         absUrlSet: getSettings(this.db).audiobooks.absUrl !== '',

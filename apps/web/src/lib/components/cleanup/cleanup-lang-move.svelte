@@ -31,6 +31,7 @@
   } from '$lib/cleanup/lang-move-text';
   import { MOVE_MODE_LABELS, type MoveMode } from '$lib/cleanup/move-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { langMoveOnCopy } from '$lib/confirm/confirm-copy';
 
@@ -104,6 +105,13 @@
     } finally {
       busy = false;
     }
+  }
+
+  async function startOver() {
+    if (busy) return;
+    await act(async () =>
+      (await confirmStartOver(api, 'lang-move', 'Read again')) ? api.langMoveAgain() : status!
+    );
   }
 
   async function loadSpot() {
@@ -184,7 +192,7 @@
           <button
             class="c-btn c-btn-secondary c-btn-sm"
             disabled={busy}
-            on:click={() => act(() => api.langMoveAgain())}
+            on:click={startOver}
             data-testid="lang-move-again-paused">Read again</button
           >
         {:else}
@@ -230,7 +238,7 @@
         <button
           class="c-btn c-btn-ghost c-btn-sm"
           disabled={busy}
-          on:click={() => act(() => api.langMoveAgain())}
+          on:click={startOver}
           data-testid="lang-move-again">Read again</button
         >
       </div>

@@ -31,6 +31,7 @@
     type BookmeterStatus
   } from '$lib/cleanup/bookmeter-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { bookmeterOnCopy } from '$lib/confirm/confirm-copy';
   import CleanupBookmeterMatch from './cleanup-bookmeter-match.svelte';
@@ -109,6 +110,7 @@
     error = '';
     busy = true;
     try {
+      if (!(await confirmStartOver(api, 'bookmeter', 'Look again from the start'))) return;
       status = await api.bookmeterAgain();
       spot = null;
       matches = null;

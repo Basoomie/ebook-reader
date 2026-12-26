@@ -138,12 +138,14 @@ export type SummaryKey =
   | 'wordSpeed'
   /** Picture reader: pages (absent from a summary without reading there). */
   | 'pages'
-  | 'pageSpeed';
+  | 'pageSpeed'
+  /** Picture reader: characters an hour of pages whose text is known (absent without any). */
+  | 'pageCharSpeed';
 
 /** How a total is written on its tile. */
 export function formatSummaryValue(key: SummaryKey, value: number): string {
   if (key === 'seconds') return formatDuration(value);
-  if (key === 'speed') return value ? `${formatNumber(value)} / h` : '–';
+  if (key === 'speed' || key === 'pageCharSpeed') return value ? `${formatNumber(value)} / h` : '–';
   if (key === 'wordSpeed') return value ? `${formatNumber(value)} wpm` : '–';
   if (key === 'pageSpeed') return value ? `${formatNumber(value)} pages / h` : '–';
   return formatNumber(value);
@@ -169,7 +171,10 @@ export function changeLine(
 ): string | null {
   const cur = summaryValue(current, key);
   const prev = summaryValue(previous, key);
-  if ((key === 'speed' || key === 'wordSpeed' || key === 'pageSpeed') && (!cur || !prev)) {
+  if (
+    (key === 'speed' || key === 'wordSpeed' || key === 'pageSpeed' || key === 'pageCharSpeed') &&
+    (!cur || !prev)
+  ) {
     return !cur ? null : `${formatSummaryValue(key, cur)} vs no tracked reading ${against}`;
   }
   const diff = cur - prev;
@@ -178,7 +183,7 @@ export function changeLine(
   const amount =
     key === 'seconds'
       ? formatDuration(Math.abs(diff))
-      : key === 'speed'
+      : key === 'speed' || key === 'pageCharSpeed'
         ? `${formatNumber(Math.abs(diff))} / h`
         : key === 'wordSpeed'
           ? `${formatNumber(Math.abs(diff))} wpm`
@@ -355,6 +360,8 @@ function addPagesInto(sum: PageTotals, p: PageTotals | undefined) {
   sum.chars += p.chars;
   sum.speedSeconds += p.speedSeconds;
   sum.speedPages += p.speedPages;
+  sum.textSeconds += p.textSeconds;
+  sum.textChars += p.textChars;
 }
 
 /** Picture reader: the page totals of some days (null when none of them has any). */

@@ -24,7 +24,7 @@ import { createHash, randomUUID } from 'crypto';
 import path from 'path';
 import { DISK_OWNERS, type DiskLock } from '../disk-lock';
 import { getSettings } from '../settings';
-import { getAudioStage, pauseAudioStage, updateAudioStage } from './audio-stages';
+import { getAudioStage, pauseAudioStage, resumeAudioStage, updateAudioStage } from './audio-stages';
 import { hashFile, insideRoot, lstatEntry, readSmall, ReadPacer } from './audio-source-fs';
 import {
   compareManifests,
@@ -368,6 +368,18 @@ export class AudioStage6 {
   /** True once the build has written anything (a new plan would no longer match the disk). */
   buildStarted(p: AudioStage6Progress | null = this.progress()): boolean {
     return !!p && p.build.startedAt !== null;
+  }
+
+  /**
+   * After the switch the build is history: a pause left from before it (the build failed, its
+   * inputs changed) holds nothing, and nothing could lift it, so the card said "Paused" for
+   * good. Lifts it; true when there was one.
+   */
+  settleAfterSwitch(): boolean {
+    if (!librarySwitched(this.db, this.lib)) return false;
+    if (!getAudioStage(this.db, this.row).pauseReason) return false;
+    resumeAudioStage(this.db, this.row);
+    return true;
   }
 
   /** A fresh analysis (only before a build has started). */
@@ -1134,6 +1146,12 @@ export class AudioStage6 {
 
   /** "Check again" (only after a build). */
   checkAgain(): void {
+    // After the switch no step runs (step returns at once), so the phase would stay at the
+    // walk for good: nothing could bring it back to done.
+    if (librarySwitched(this.db, this.lib))
+      throw new Error(
+        'The library is switched: the build and its check are history (stage 7 checks what it adds)',
+      );
     const p = this.progress();
     if (!p || (p.phase !== 'done' && p.phase !== 'check'))
       throw new Error('Nothing built to check');

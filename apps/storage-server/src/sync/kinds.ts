@@ -897,6 +897,61 @@ function bookmarkPage(page: unknown, pageCount: unknown): { page?: number; pageC
 }
 
 // ---------------------------------------------------------------------------
+// Picture reader, package 7: a bubble's text corrected by hand
+// ---------------------------------------------------------------------------
+
+export const MAX_PAGE_TEXT_FIX = 2000;
+
+/**
+ * kind "page-text-fix": id <bookId>:<uuid>, lww, deletable. data { crc32, bytes, box, text,
+ * was, createdAt }: the user's own text for one bubble of a picture book's page text. The
+ * bubble is known by its picture (the page's checksum and size, as the page list gives them)
+ * and its box in the picture's pixels, never by a page number or a reading's id, so the
+ * correction stays on its bubble when the book's pages are read again. `text` may hold line
+ * breaks (the printed lines); `was` is the reading it replaced. Deleting it brings the reading
+ * back. Belongs to the book.
+ */
+const pageTextFixKind: KindSpec = {
+  policy: () => 'lww',
+  deletable: true,
+  validate(id, data, deleted, ctx) {
+    const parsed = parseBookItemId(id);
+    if (!parsed) throw new RecordError('invalid_id', 'page-text-fix ids are <bookId>:<uuid>');
+    if (!bookExists(ctx, parsed.bookId)) {
+      throw new RecordError('unknown_book', `No book ${parsed.bookId}`);
+    }
+    if (deleted) return { bookId: parsed.bookId, data: {} };
+    const obj = requireObject(data);
+    const crc32 = wholeNumber(obj.crc32, 'crc32');
+    const bytes = wholeNumber(obj.bytes, 'bytes');
+    if (crc32 > 0xffffffff || bytes < 1) {
+      throw new RecordError('invalid_data', 'crc32 and bytes must name a picture');
+    }
+    const box = obj.box;
+    if (
+      !Array.isArray(box) ||
+      box.length !== 4 ||
+      box.some((v) => typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1_000_000) ||
+      box[2] <= box[0] ||
+      box[3] <= box[1]
+    ) {
+      throw new RecordError('invalid_data', 'box must be x0, y0, x1, y1 of a bubble');
+    }
+    return {
+      bookId: parsed.bookId,
+      data: {
+        crc32,
+        bytes,
+        box: box.slice(0, 4),
+        text: boundedString(obj.text, 'text', MAX_PAGE_TEXT_FIX, false),
+        was: boundedString(obj.was ?? '', 'was', MAX_PAGE_TEXT_FIX, true),
+        createdAt: createdAt(obj.createdAt),
+      },
+    };
+  },
+};
+
+// ---------------------------------------------------------------------------
 // WP13: custom fonts
 // ---------------------------------------------------------------------------
 
@@ -1043,6 +1098,10 @@ function timestamp(value: unknown, field: string): number {
  *   pages          picture reader only (docs/design/picture-reader.md section 7): pages
  *                  turned. A session that has it is counted in pages; one without it is
  *                  stored exactly as before.
+ *   textSeconds    picture reader only (section 7, package 5): the part of `seconds` read on
+ *                  pages whose text is known (page text, or a page of words), what the
+ *                  characters an hour of picture books are worked out from. Only with
+ *                  `pages`, never more than `seconds`.
  */
 const statSessionKind: KindSpec = {
   policy: () => 'owner',
@@ -1072,6 +1131,13 @@ const statSessionKind: KindSpec = {
     }
     const pages =
       obj.pages === undefined ? undefined : boundedWhole(obj.pages, 'pages', MAX_SESSION_PAGES);
+    const textSeconds =
+      obj.textSeconds === undefined
+        ? undefined
+        : boundedWhole(obj.textSeconds, 'textSeconds', MAX_SESSION_SECONDS);
+    if (textSeconds !== undefined && (pages === undefined || textSeconds > seconds)) {
+      throw new RecordError('invalid_data', 'textSeconds needs pages and is at most seconds');
+    }
     const readThroughId = obj.readThroughId ?? null;
     if (readThroughId !== null) {
       const rt = typeof readThroughId === 'string' ? parseReadThroughId(readThroughId) : null;
@@ -1092,6 +1158,7 @@ const statSessionKind: KindSpec = {
         source,
         closed: bool(obj.closed, 'closed'),
         ...(pages === undefined ? {} : { pages }),
+        ...(textSeconds === undefined ? {} : { textSeconds }),
       },
     };
   },
@@ -1801,6 +1868,7 @@ export const DEFAULT_KINDS: KindRegistry = {
   highlight: highlightKind,
   note: noteKind,
   bookmark: bookmarkKind,
+  'page-text-fix': pageTextFixKind,
   font: fontKind,
   'stat-session': statSessionKind,
   'stat-session-fix': statSessionFixKind,

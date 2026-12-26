@@ -9,6 +9,7 @@ import {
   DEFAULT_PICTURE_RULE,
   isPictureBook,
   MAX_RULE_CHARS,
+  OLDER_RULES_STILL_ANSWERING,
   PAGE_RULE_VERSION,
   type PictureRule,
 } from './book-pages';
@@ -48,16 +49,20 @@ export function pictureBookAnswers(
 ): Map<string, boolean> {
   const out = new Map<string, boolean>();
   if (bookIds.length === 0) return out;
+  // This rule's facts, and an older rule's whose answer still stands (book-pages.ts).
+  const answering = [PAGE_RULE_VERSION, ...OLDER_RULES_STILL_ANSWERING];
   const rows = db
     .prepare(
-      `SELECT book_id, status, docs, single_docs, chars, complete FROM book_page_facts
-        WHERE rule = ? AND book_id IN (${bookIds.map(() => '?').join(',')})`,
+      `SELECT book_id, status, docs, single_docs, multi_docs, chars, complete FROM book_page_facts
+        WHERE rule IN (${answering.map(() => '?').join(',')})
+          AND book_id IN (${bookIds.map(() => '?').join(',')})`,
     )
-    .all(PAGE_RULE_VERSION, ...bookIds) as {
+    .all(...answering, ...bookIds) as {
     book_id: string;
     status: 'ok' | 'error';
     docs: number;
     single_docs: number;
+    multi_docs: number;
     chars: number;
     complete: number;
   }[];
@@ -68,7 +73,13 @@ export function pictureBookAnswers(
       r.book_id,
       r.status === 'ok' &&
         isPictureBook(
-          { docs: r.docs, singleDocs: r.single_docs, chars: r.chars, complete: r.complete === 1 },
+          {
+            docs: r.docs,
+            singleDocs: r.single_docs,
+            multiDocs: r.multi_docs,
+            chars: r.chars,
+            complete: r.complete === 1,
+          },
           rule,
         ),
     );

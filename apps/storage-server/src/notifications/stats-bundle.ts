@@ -67,6 +67,8 @@ export interface StatsSummary {
   pageSpeed?: number;
   pageSeconds?: number;
   pageChars?: number;
+  /** Only when some of that reading was on pages whose text is known. */
+  pageCharSpeed?: number;
 }
 
 export type SummaryKey =
@@ -79,7 +81,8 @@ export type SummaryKey =
   | 'words'
   | 'wordSpeed'
   | 'pages'
-  | 'pageSpeed';
+  | 'pageSpeed'
+  | 'pageCharSpeed';
 
 interface StatsBundle {
   statEntriesFromRecords(records: StatsRecord[]): StatEntry[];

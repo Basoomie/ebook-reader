@@ -22,6 +22,8 @@ import {
 import {
   ankiAudioMatchThreshold$,
   ankiAudioMaxSeconds$,
+  ankiPictureMaxSide$,
+  ankiPictureQuality$,
   ankiAutoEnrich$,
   ankiAutoEnrichSeconds$,
   ankiFieldMapping$,
@@ -104,6 +106,8 @@ export const GLOBAL_SETTING_SUBJECTS: Record<string, { next(value: never): void 
   ankiTagPrefix: ankiTagPrefix$,
   ankiAudioMatchThreshold: ankiAudioMatchThreshold$,
   ankiAudioMaxSeconds: ankiAudioMaxSeconds$,
+  ankiPictureMaxSide: ankiPictureMaxSide$,
+  ankiPictureQuality: ankiPictureQuality$,
   ankiAutoEnrich: ankiAutoEnrich$,
   ankiAutoEnrichSeconds: ankiAutoEnrichSeconds$,
   ttsSentencePauseMs: ttsSentencePauseMs$,

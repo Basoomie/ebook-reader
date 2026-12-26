@@ -108,6 +108,8 @@ export function watchStaleBuild(checker: StaleBuild): () => void {
   const onRejection = (event: PromiseRejectionEvent) => {
     void checker.check(event.reason);
   };
+  // The reader has started: from here this notice asks, not app.html's reload.
+  (window as { ttsuStarted?: boolean }).ttsuStarted = true;
   window.addEventListener('vite:preloadError', onPreloadError);
   window.addEventListener('unhandledrejection', onRejection);
   return () => {

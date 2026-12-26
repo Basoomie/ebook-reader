@@ -28,6 +28,7 @@ import {
   type ReaderDecision
 } from './reader-choice';
 import type { PagesPassStatus } from './rule-status';
+import { isPageText, type StoredPageText } from './page-text';
 import { pictureBooksAutomatic$ } from './settings';
 
 /**
@@ -170,6 +171,34 @@ export async function bookReaderOf(bookId: string): Promise<BookReader> {
     return await getBookReader(await getSyncEngine(), bookId);
   } catch {
     return 'auto';
+  }
+}
+
+/** The book's text over its pages as this device keeps it (page-text.ts). */
+export async function storedPageText(bookId: string): Promise<StoredPageText | undefined> {
+  try {
+    return await getPictureStore().getText(bookId);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Asks the server for the book's text over its pages and keeps it with the book's pages.
+ * Undefined when it can't be asked (offline): what the device keeps stays as it is.
+ */
+export async function refreshPageText(
+  bookId: string,
+  signal?: AbortSignal
+): Promise<StoredPageText | undefined> {
+  try {
+    const answer = await (await libraryApi()).pageText(bookId, { signal });
+    if (!isPageText(answer)) return undefined;
+    const kept: StoredPageText = { ...answer, fetchedAt: Date.now() };
+    await getPictureStore().putText(bookId, kept);
+    return kept;
+  } catch {
+    return undefined;
   }
 }
 
