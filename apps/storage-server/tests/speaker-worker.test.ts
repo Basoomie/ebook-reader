@@ -12,9 +12,12 @@ import type { AddressInfo } from 'net';
 import path from 'path';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ServerApi } from '../../gpu-worker/src/api';
+import { ServerApi, type SpeakerRequest } from '../../gpu-worker/src/api';
 import { DEFAULTS, parseSettings, type WorkerSettings } from '../../gpu-worker/src/config';
 import { memoryLogger } from '../../gpu-worker/src/log';
+import { resumeFrom } from '../../gpu-worker/src/speaker-resume';
+import { speakerGrammar } from '../src/audio/speakers/speaker-run';
+
 import {
   cardShare,
   fitTarget,
@@ -238,6 +241,78 @@ describe('speaker worker pieces', () => {
   });
 });
 
+describe('going on with an unfinished answer', () => {
+  const request = (r: Partial<SpeakerRequest>): SpeakerRequest => ({
+    seq: 0,
+    stage: 's',
+    window: 0,
+    messages: [],
+    nPredict: 100,
+    nProbs: 0,
+    ...r,
+  });
+  const cut = (r: SpeakerRequest, ...tokens: string[]) => {
+    const got = resumeFrom(
+      r,
+      tokens.map((text) => ({ text, probs: [] })),
+    );
+    return got && { kept: got.kept.map((w) => w.text).join(''), root: got.grammar.split('\n')[0] };
+  };
+
+  it('keeps whole lines and asks for the others', () => {
+    const r = request({ grammar: speakerGrammar([4, 5, 6], [1, 2]) });
+    expect(cut(r, 'Q4=', 'C1', '\n', 'Q5=', 'C')).toEqual({
+      kept: 'Q4=C1\n',
+      root: 'root ::= "Q5=" speaker "\\n" "Q6=" speaker "\\n"',
+    });
+    expect(cut(r, 'Q4=', 'C1')).toBeNull();
+  });
+
+  it('keeps the thinking, and the lines after it', () => {
+    const lines = speakerGrammar([4, 5], [1, 2]).replace(/^root ::= /, 'answers ::= ');
+    const grammar = `root ::= [^<]* "</think>" [ \\n]* answers\n${lines}`;
+    const r = request({ grammar, think: true });
+    expect(cut(r, 'Holo ', 'asks', ' <')).toEqual({
+      kept: 'Holo asks',
+      root: grammar.split('\n')[0],
+    });
+    expect(cut(r, 'Holo', '</think>', '\n', 'Q4=', 'C2', '\n', 'Q5')).toEqual({
+      kept: 'Holo</think>\nQ4=C2\n',
+      root: 'root ::= "Q5=" speaker "\\n"',
+    });
+  });
+
+  it('keeps whole list items of a JSON answer, brackets inside names or not', () => {
+    const item = {
+      type: 'object',
+      properties: { name: { type: 'string', maxLength: 9 }, g: { enum: ['m', 'f'] } },
+    };
+    const r = request({
+      jsonSchema: {
+        type: 'object',
+        properties: {
+          list: { type: 'array', maxItems: 3, items: item },
+          me: { anyOf: [{ type: 'boolean' }, { type: 'null' }] },
+        },
+      },
+    });
+    const me =
+      '"]" space "," space "\\"me\\"" space ":" space (("true" | "false") space | "null" space) "}" space';
+    const a = ['{"list": [', '{"name": "a}]\\"", "g": "m"', '}'];
+    expect(cut(r, ...a, ', {"name"')).toEqual({
+      kept: a.join(''),
+      root: `root ::= space ("," space item){0,2} ${me}`,
+    });
+    expect(cut(r, ...a, ', ', '{"na')).toEqual({
+      kept: a.join('') + ', ',
+      root: `root ::= item ("," space item){0,1} ${me}`,
+    });
+    // The list is finished: its last item is where it goes on.
+    expect(cut(r, ...a, '], "me": tr')?.kept).toBe(a.join(''));
+    expect(cut(r, '{"list": [', '{"name"')).toBeNull();
+  });
+});
+
 describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
   it('downloads and checks the model, runs every request, saves; the program goes', async () => {
     const t = await workerEnv();
@@ -387,6 +462,36 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     expect(prompts[2]).toBe(prompts[1]);
     expect(new Set(prompts).size).toBe(3);
     expect(t.running()).toEqual([]);
+  });
+
+  it('goes on with an unfinished answer after stepping aside, with the same result', async () => {
+    const run = async (t: Awaited<ReturnType<typeof workerEnv>>) => {
+      await t.api('post', `/books/${t.book}/speakers/run`).send({});
+      return t.worker.tick();
+    };
+    const result = (t: Awaited<ReturnType<typeof workerEnv>>) =>
+      t.e.db
+        .prepare('SELECT stage, answer FROM speaker_steps WHERE seq >= 0 ORDER BY seq')
+        .all() as { stage: string; answer: string }[];
+    const whole = await workerEnv();
+    await run(whole);
+    const t = await workerEnv();
+    fs.writeFileSync(path.join(t.state, 'hold-from'), '3');
+    fs.writeFileSync(path.join(t.state, 'hold-after'), '0.6');
+    const ticking = run(t);
+    await until('the third request asked', () => t.requests().length === 3);
+    await new Promise((r) => setTimeout(r, 300));
+    t.pc.use = { ...ROOMY, gpuFreeMiB: 500 };
+    await until('the program gone', () => t.running().length === 0);
+    fs.rmSync(path.join(t.state, 'hold-from'));
+    t.pc.use = ROOMY;
+    await ticking;
+    const [asked, again] = t
+      .requests()
+      .slice(2)
+      .map((r) => r.prompt);
+    expect(again.slice(asked.length)).toMatch(/^(Q\d+=\S+\n)+$/);
+    expect(result(t)).toEqual(result(whole));
   });
 
   it('says why: the model did not load; the speaker program missing', async () => {

@@ -28,6 +28,7 @@ import type { ClaimedJob, ServerApi, SpeakerClaim, SpeakerRequest } from './api'
 import type { WorkerSettings } from './config';
 import type { Logger } from './log';
 import { cardShare, mustStepAside, type PcUse, readPcUse, SpeakerProgram } from './speaker-program';
+import { resumeFrom, type Written } from './speaker-resume';
 import { TtsStopped } from './tts';
 
 /** The model's folder and file under the models folder (`owner--repo/revision/file`). */
@@ -186,11 +187,13 @@ export async function removeDeletedSpeakerModels(
   }
 }
 
-/** The PC filled up during a request: the program steps aside and the request is asked again. */
+/** The PC filled up during a request: the program steps aside and the answer goes on later. */
 class PcFull extends Error {}
 
 /** Between two looks at how full the PC is (each starts two small programs). */
 const LOOK_EVERY_MS = 5_000;
+/** After stepping aside it starts again once this many looks in a row found room. */
+const GOOD_LOOKS = 3;
 
 /** Runs one speaker job. Throws TtsStopped when stopped from the reader. */
 export async function runSpeakerJob({
@@ -224,7 +227,7 @@ export async function runSpeakerJob({
   const sleep = () => new Promise((r) => setTimeout(r, Math.min(1000, s.reportSeconds * 1000)));
 
   /** Starts the program once the PC has room for it, and waits until it has loaded. */
-  const load = async (modelFile: string): Promise<SpeakerProgram> => {
+  const load = async (modelFile: string, again: string | null): Promise<SpeakerProgram> => {
     let waiting: string | null = null;
     let lastReport = 0;
     const tell = async (message: string) => {
@@ -234,14 +237,17 @@ export async function runSpeakerJob({
     };
     let share = cardShare(s, await pcUse());
     let looked = Date.now();
-    while (typeof share === 'string') {
-      if (!waiting) log.info(`Job ${job.id}: waiting, ${share}`);
-      waiting = share;
-      await tell(`Waiting for room on the PC: ${share}. It continues by itself.`);
+    let good = typeof share === 'string' ? 0 : again ? 1 : GOOD_LOOKS;
+    while (typeof share === 'string' || good < GOOD_LOOKS) {
+      const why: string = typeof share === 'string' ? share : (waiting ?? again ?? '');
+      if (!waiting) log.info(`Job ${job.id}: waiting, ${why}`);
+      waiting = why;
+      await tell(`Waiting for room on the PC: ${why}. It continues by itself.`);
       await sleep();
       if (Date.now() - looked >= Math.min(LOOK_EVERY_MS, s.reportSeconds * 1000)) {
         share = cardShare(s, await pcUse());
         looked = Date.now();
+        good = typeof share === 'string' ? 0 : good + 1;
       }
     }
     log.info(
@@ -277,7 +283,7 @@ export async function runSpeakerJob({
   // One request can take minutes when the PC is busy: check in with the server meanwhile
   // (keeps the job's lease; a stop, a pause or read-aloud ends the request at once), and look
   // whether the PC still has room.
-  const askWatched = async (request: SpeakerRequest) => {
+  const askWatched = async (request: SpeakerRequest, unfinished: Unfinished) => {
     const stop = new AbortController();
     let stopped: Error | null = null;
     let checking = false;
@@ -308,7 +314,7 @@ export async function runSpeakerJob({
         });
     }, s.reportSeconds * 1000);
     try {
-      return await ask(s.speakerPort, request, timeoutMs, stop.signal);
+      return await ask(s.speakerPort, request, timeoutMs, unfinished, stop.signal);
     } catch (err) {
       if (stopped) throw stopped;
       throw err;
@@ -320,16 +326,22 @@ export async function runSpeakerJob({
   try {
     const rel = await ensureSpeakerModel(s, claim.speakers.model, report, log);
     const modelFile = path.join(s.speakerModelsDir, ...rel);
+    let unfinished: Unfinished = { request: '', written: [], ms: 0 };
+    /** Why it last stepped aside. */
+    let aside: string | null = null;
     for (;;) {
       const { request } = await api.speakersNext(job.id);
       if (!request) break;
-      if (!program) await load(modelFile);
+      const key = JSON.stringify(request);
+      if (unfinished.request !== key) unfinished = { request: key, written: [], ms: 0 };
+      if (!program) await load(modelFile, aside);
       let answer;
       try {
-        answer = await askWatched(request);
+        answer = await askWatched(request, unfinished);
       } catch (err) {
         if (!(err instanceof PcFull)) throw err;
         log.info(`Job ${job.id}: stepped aside, ${err.message}`);
+        aside = err.message;
         await stopProgram();
         continue;
       }
@@ -349,11 +361,97 @@ export async function runSpeakerJob({
   }
 }
 
+/** POST /completion, streamed: every token goes into `written` as it comes. */
+function complete(
+  port: number,
+  body: Record<string, unknown>,
+  written: Written[],
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const data = Buffer.from(JSON.stringify({ ...body, stream: true }));
+    let done = false;
+    const failed = (why: string) => reject(new Error(`The speaker model failed: ${why}`));
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/completion',
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': data.length },
+      },
+      (res) => {
+        let rest = '';
+        res.setEncoding('utf8');
+        const event = (line: string) => {
+          if (!line.startsWith('data: ') && !line.startsWith('error: ')) return;
+          const text = line.slice(line.indexOf(' ') + 1);
+          if (text === '[DONE]') return;
+          const e = JSON.parse(text) as {
+            content?: string;
+            stop?: boolean;
+            completion_probabilities?: unknown[];
+            error?: { message?: string };
+            message?: string;
+          };
+          if (e.error || line.startsWith('error: ')) {
+            throw new Error(e.error?.message ?? e.message ?? 'no reason given');
+          }
+          if (e.content) written.push({ text: e.content, probs: e.completion_probabilities ?? [] });
+          if (e.stop) done = true;
+        };
+        res.on('data', (c: string) => {
+          rest += c;
+          if (res.statusCode !== 200) return;
+          const lines = rest.split('\n');
+          rest = lines.pop() ?? '';
+          try {
+            for (const l of lines) event(l.trimEnd());
+          } catch (err) {
+            failed((err as Error).message);
+            req.destroy();
+          }
+        });
+        res.on('error', reject);
+        res.on('end', () => {
+          if (res.statusCode !== 200) {
+            let why = `HTTP ${res.statusCode}`;
+            try {
+              why = (JSON.parse(rest) as { error?: { message?: string } }).error?.message ?? why;
+            } catch {
+              // not JSON: the status says enough
+            }
+            failed(why);
+          } else if (done) resolve();
+          else failed('it stopped in the middle of an answer');
+        });
+      },
+    );
+    req.setTimeout(timeoutMs, () =>
+      req.destroy(
+        new Error(`The speaker model took longer than ${Math.round(timeoutMs / 60000)} minutes`),
+      ),
+    );
+    req.on('error', reject);
+    signal?.addEventListener('abort', () => req.destroy(new Error('Stopped')), { once: true });
+    req.end(data);
+  });
+}
+
+/** What an answer cut off by a full PC had written (in memory; a restart asks again). */
+interface Unfinished {
+  request: string;
+  written: Written[];
+  ms: number;
+}
+
 /** One request: the model's chat format, then the completion with its grammar. */
 async function ask(
   port: number,
   r: SpeakerRequest,
   timeoutMs: number,
+  unfinished: Unfinished,
   signal?: AbortSignal,
 ): Promise<{ content: string; probs?: unknown; ms: number }> {
   const t0 = Date.now();
@@ -371,27 +469,27 @@ async function ask(
   if (tpl.status !== 200 || typeof prompt !== 'string') {
     throw new Error(`The speaker program could not format a request (HTTP ${tpl.status})`);
   }
+  const resume = resumeFrom(r, unfinished.written);
+  const written = resume?.kept ?? [];
+  unfinished.written = written;
   const body: Record<string, unknown> = {
-    prompt,
-    n_predict: r.nPredict,
+    prompt: prompt + written.map((w) => w.text).join(''),
+    n_predict: Math.max(64, r.nPredict - written.length),
     temperature: 0,
     cache_prompt: true,
     n_probs: r.nProbs,
   };
-  if (r.grammar) body.grammar = r.grammar;
-  if (r.jsonSchema) body.json_schema = r.jsonSchema;
-  const out = await local(port, 'POST', '/completion', body, timeoutMs, signal);
-  const json = out.json as {
-    content?: unknown;
-    completion_probabilities?: unknown;
-    error?: { message?: string };
-  };
-  if (out.status !== 200 || typeof json?.content !== 'string') {
-    throw new Error(`The speaker model failed: ${json?.error?.message ?? `HTTP ${out.status}`}`);
+  if (resume) body.grammar = resume.grammar;
+  else if (r.grammar) body.grammar = r.grammar;
+  else if (r.jsonSchema) body.json_schema = r.jsonSchema;
+  try {
+    await complete(port, body, written, timeoutMs, signal);
+  } finally {
+    unfinished.ms += Date.now() - t0;
   }
   return {
-    content: json.content,
-    ...(r.nProbs > 0 ? { probs: json.completion_probabilities } : {}),
-    ms: Date.now() - t0,
+    content: written.map((w) => w.text).join(''),
+    ...(r.nProbs > 0 ? { probs: written.flatMap((w) => w.probs) } : {}),
+    ms: unfinished.ms,
   };
 }
