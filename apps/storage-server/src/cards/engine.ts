@@ -13,6 +13,7 @@
  *
  * Test-only for now (docs/design/anki-cards.md "The measuring step").
  */
+import type { PlacedPage } from './printed-pages';
 import type { StoredAnswer } from '../ai/types';
 import type { BookScript } from '../audio/book-script';
 import { evidenceForm } from '../ai/evidence-check';
@@ -269,6 +270,8 @@ export interface CardBookInput extends BookMeta {
   lang: string;
   /** The reader's script, read with CARD_SCRIPT_MAX_SENTENCE. */
   script: BookScript;
+  /** The file's own page marks placed in the whole book's text (`placePages`); none: counted pages. */
+  printedPages?: PlacedPage[];
 }
 
 export interface CardRunReport {
@@ -413,6 +416,11 @@ export interface CardRun {
   /** The checked facts the cards were written from (the stored base of later steps). */
   facts: Fact[];
   cards: Card[];
+  /**
+   * The cards the reader removed, as they were: they stay with the run so that a later run still
+   * reads the notes on them (the user, 2026-12-25).
+   */
+  removed?: Card[];
   leftOut: LeftOut[];
   /** Every refused fact and new wording, with what the check said of it. */
   rewordings: Rewording[];
@@ -1559,6 +1567,8 @@ export async function findApplied(
   o: CardOptions,
   refusals: CardRunReport['refusals'],
   progress: Progress,
+  /** Whose questions these are, when not the chapter's own cards' (a part of the key). */
+  label = '',
 ): Promise<ReadCheck> {
   const have = new Set(facts.map((f) => evidenceForm(f.text)));
   const all = new Map<number, ReadCheck>();
@@ -1571,7 +1581,7 @@ export async function findApplied(
         role,
         [
           {
-            key: `${b.key}|apply${ch}`,
+            key: `${b.key}|${label}apply${ch}`,
             evidence: {
               title: b.title,
               author: b.author,
@@ -2811,12 +2821,23 @@ export async function finishRun(
   const input: Card[] = [];
   /** Cards made from a question on another card: they pass as they are, behind that card. */
   const asked4: Card[] = [];
-  for (const c of run.cards) {
+  /** Every card the reader removed, now or in an earlier run. */
+  const out: Card[] = [];
+  const before = (run.removed ?? []).filter((c) => !run.cards.some((x) => x.id === c.id));
+  // A word whose new card the reader kept is settled: its removed card asks for nothing more.
+  const settled = (t: CardTerm): boolean =>
+    run.cards.some(
+      (c) => c.outside && sameTerm(c.outside, t) && said.get(`${c.front}\n${c.back}`)?.kept,
+    );
+  for (const c of [...run.cards, ...before]) {
     const m = said.get(`${c.front}\n${c.back}`);
     // A card the reader removed doesn't come back.
     if (m?.kept === false) {
-      if (c.outside) removed.push(c.outside);
-      if (c.outside && m.remark.trim()) removedNoted.push({ card: c, note: m.remark.trim() });
+      out.push(c);
+      if (c.outside && !settled(c.outside)) {
+        removed.push(c.outside);
+        if (m.remark.trim()) removedNoted.push({ card: c, note: m.remark.trim() });
+      }
       continue;
     }
     if (c.from) {
@@ -2979,60 +3000,146 @@ export async function finishRun(
   }
   // 1. A note about the question, the answer or the context: the card is mended from its own
   // facts and checked against the book again. When that fails, the card stays as it was.
+  /** Facts found in the whole book for a note, checked like every fact. */
+  const noteFacts: Fact[] = [];
+  const mend = async (k: Kept, extra: Fact[], round: string): Promise<boolean> => {
+    const c = extra.length
+      ? { ...k.old, cites: [...new Set([...k.old.cites, ...extra.map((f) => f.id)])] }
+      : k.old;
+    const todo = k.asks.filter((a) => a.kind === 'wording').map((a) => a.what);
+    const mended = await rewriteRefused(
+      dd,
+      b,
+      book,
+      [
+        {
+          card: c,
+          left: {
+            step: 'worth',
+            why: "the reader's note",
+            text: c.front,
+            back: c.back,
+            cites: c.cites,
+            chapter: c.chapter,
+          },
+          off: `THE READER kept this card and wrote on it: "${k.note.replace(/\s+/g, ' ')}" To do: ${todo.join('; ')}.${extra.length ? ' The facts now hold what the book says on this in other places.' : ''}`,
+          ideas: 1,
+        },
+      ],
+      input.filter((x) => !x.outside && x.id !== c.id),
+      [...run.facts, ...extra],
+      conf.writer,
+      conf.checker,
+      `${at}|note${round}|${c.id}`,
+      { ...o, rewriteRounds: Math.max(2, o.rewriteRounds) },
+      refusals,
+      progress,
+    );
+    const got = mended.cards[0];
+    // A context the check took away is no mend: the reader kept the old one, and only a note
+    // that wants a warning out of it may leave it empty.
+    const n =
+      got && !got.context.trim() && c.context.trim() && !wants(k, 'caution')
+        ? { ...got, context: c.context }
+        : got;
+    if (!n || (n.front === c.front && n.back === c.back && n.context === c.context)) return false;
+    k.got.add('wording');
+    k.now = {
+      ...k.old,
+      id: n.id,
+      front: n.front,
+      back: n.back,
+      context: n.context,
+      mentions: n.mentions,
+      quote: n.quote || c.quote,
+      ...(extra.length ? { cites: n.cites } : {}),
+    };
+    if (extra.length) noteFacts.push(...extra.filter((f) => n.cites.includes(f.id)));
+    return true;
+  };
+  const unmended: Kept[] = [];
+  /** Why a note's wording was not done, where the whole book was searched for it. */
+  const searched = new Map<Kept, string>();
   await Promise.all(
     notedCards
       .filter((k) => !k.old.outside && wants(k, 'wording'))
       .map(async (k) => {
-        const c = k.old;
-        const todo = k.asks.filter((a) => a.kind === 'wording').map((a) => a.what);
-        const mended = await rewriteRefused(
+        if (!(await mend(k, [], ''))) unmended.push(k);
+      }),
+  );
+  // 1b. What the card's own facts don't hold may stand elsewhere in the book: it is looked for
+  // in the whole book, checked like every fact, and the card is mended once more with it (the
+  // user, 2026-12-25: what a note asks for is done).
+  if (unmended.length && conf.apply) {
+    const questions = new Map<number, OpenQuestion[]>();
+    for (const k of unmended)
+      questions.set(k.old.chapter, [
+        ...(questions.get(k.old.chapter) ?? []),
+        ...k.asks
+          .filter((a) => a.kind === 'wording')
+          .map((a) => ({
+            subject: k.old.front,
+            asks: 'reach' as const,
+            question: `A reader of the card "${k.old.front}" asks for this: ${a.what} What does the book say on it?`,
+          })),
+      ]);
+    const found = await findApplied(
+      dd,
+      b,
+      book,
+      questions,
+      run.facts,
+      conf.apply,
+      o,
+      refusals,
+      progress,
+      `${at}|note-`,
+    );
+    const by = `${conf.checker}-checks-note`;
+    const supported = await support(
+      dd,
+      b,
+      book,
+      found.facts,
+      conf.checker,
+      by,
+      o,
+      refusals,
+      progress,
+    );
+    let good = found.facts.filter((f) => supported.get(f.id) === 'supported');
+    if (conf.standing && good.length)
+      good = (
+        await checkStanding(
           dd,
           b,
           book,
-          [
-            {
-              card: c,
-              left: {
-                step: 'worth',
-                why: "the reader's note",
-                text: c.front,
-                back: c.back,
-                cites: c.cites,
-                chapter: c.chapter,
-              },
-              off: `THE READER kept this card and wrote on it: "${k.note.replace(/\s+/g, ' ')}" To do: ${todo.join('; ')}.`,
-              ideas: 1,
-            },
-          ],
-          input.filter((x) => !x.outside && x.id !== c.id),
-          run.facts,
-          conf.writer,
+          good,
+          conf.apply,
+          conf.standing,
           conf.checker,
-          `${at}|note|${c.id}`,
-          { ...o, rewriteRounds: Math.max(2, o.rewriteRounds) },
+          by,
+          o,
           refusals,
           progress,
-        );
-        const got = mended.cards[0];
-        // A context the check took away is no mend: the reader kept the old one, and only a note
-        // that wants a warning out of it may leave it empty.
-        const n =
-          got && !got.context.trim() && c.context.trim() && !wants(k, 'caution')
-            ? { ...got, context: c.context }
-            : got;
-        if (!n || (n.front === c.front && n.back === c.back && n.context === c.context)) return;
-        k.got.add('wording');
-        k.now = {
-          ...c,
-          id: n.id,
-          front: n.front,
-          back: n.back,
-          context: n.context,
-          mentions: n.mentions,
-          quote: n.quote || c.quote,
-        };
+        )
+      ).facts;
+    // Its own ids: a fact found for a note is no fact of the chapter's follow-ups.
+    good = good.map((f) => ({ ...f, id: f.id.replace(/^apply/, 'note') }));
+    await Promise.all(
+      unmended.map(async (k) => {
+        const extra = good.filter((f) => f.id.startsWith(`note${k.old.chapter}:`));
+        const done = extra.length > 0 && (await mend(k, extra, '2'));
+        if (!done)
+          searched.set(
+            k,
+            extra.length
+              ? 'the book says it in another place, but no mended card passed the check against the book'
+              : "the card's own facts don't hold it, and nothing found for it in the whole book passed the checks",
+          );
       }),
-  );
+    );
+  }
   for (const k of [...kept.values()])
     if (k.now.id !== k.old.id) {
       kept.delete(k.old.id);
@@ -3096,7 +3203,7 @@ export async function finishRun(
     b,
     book,
     ideas.filter((c) => !frozen(c)).map(bare),
-    run.facts,
+    [...run.facts, ...noteFacts],
     { writer: conf.writer, checker: conf.checker },
     at,
     o,
@@ -3177,7 +3284,7 @@ export async function finishRun(
         suggestions: undefined,
       })),
     ],
-    run.facts,
+    [...run.facts, ...noteFacts],
     { writer: conf.writer, checker: conf.checker },
     `${at}|own`,
     o,
@@ -3248,7 +3355,7 @@ export async function finishRun(
                 : a.kind === 'wording'
                   ? k.now.outside
                     ? "a word's own card is not worded again in this step"
-                    : 'no mended card passed the check against the book'
+                    : (searched.get(k) ?? 'no mended card passed the check against the book')
                   : a.kind === 'evidence'
                     ? 'no evidence line passed the check'
                     : 'the book gave no such line that passed the check';
@@ -3266,7 +3373,9 @@ export async function finishRun(
   ];
   return {
     ...run,
-    cards: withPages(book, cards, o.pageChars),
+    facts: [...run.facts, ...noteFacts],
+    cards: withPages(book, cards, o.pageChars, b.printedPages),
+    ...(out.length ? { removed: out } : {}),
     leftOut,
     asked,
     report: {
@@ -3723,6 +3832,7 @@ export async function runCards(
       book,
       o.until === 'cards' ? code.cards : [...quoted.cards, ...own],
       o.pageChars,
+      b.printedPages,
     ),
     leftOut,
     rewordings,

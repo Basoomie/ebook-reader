@@ -8,6 +8,7 @@
  */
 import { evidenceForm } from '../ai/evidence-check';
 import type { CardBook } from './book';
+import { printedPage, type PlacedPage } from './printed-pages';
 import { cardId, numbersNotIn, reverseName } from './pipeline';
 import type { DefineAnswer, DefineEvidence, FoundTerm } from './specs';
 import type { Card, CardTerm } from './types';
@@ -422,14 +423,20 @@ export const pageAt = (position: number, pageChars: number): number =>
  * Every quote from the book gets its page: a card's own quote from its position, a term's quote
  * (and each further one) from where the book has it. Nothing else on a card changes.
  */
-export function withPages(book: CardBook, cards: Card[], pageChars: number): Card[] {
-  const of = (quote: string, chapter: number): number | undefined => {
-    const at = quote ? book.find(quote, 1, chapter) : null;
-    return at ? pageAt(at.position, pageChars) : undefined;
-  };
-  const pageOf = (at: { position: number } | null): number | undefined =>
-    at ? pageAt(at.position, pageChars) : undefined;
-  const paged = <T extends { quote: string; sourceTitle: string; page?: number }>(
+export function withPages(
+  book: CardBook,
+  cards: Card[],
+  pageChars: number,
+  printed?: PlacedPage[],
+): Card[] {
+  // The file's own page numbers when it carries them, else pages counted from the position.
+  const here = (position: number): number | string | undefined =>
+    printed?.length ? printedPage(printed, position) : pageAt(position, pageChars);
+  const pageOf = (at: { position: number } | null): number | string | undefined =>
+    at ? here(at.position) : undefined;
+  const of = (quote: string, chapter: number): number | string | undefined =>
+    pageOf(quote ? book.find(quote, 1, chapter) : null);
+  const paged = <T extends { quote: string; sourceTitle: string; page?: number | string }>(
     x: T,
     chapter: number,
   ): T => {
@@ -451,7 +458,10 @@ export function withPages(book: CardBook, cards: Card[], pageChars: number): Car
     const c = c1.glossary?.length
       ? { ...c1, glossary: c1.glossary.map((g) => term(g, c1.chapter)) }
       : c1;
-    if (!c.outside) return c.quote ? { ...c, page: pageAt(c.position, pageChars) } : c;
+    if (!c.outside) {
+      const page = c.quote ? here(c.position) : undefined;
+      return page ? { ...c, page } : c;
+    }
     const outside = term(c.outside, c.chapter);
     return { ...c, outside, ...(outside.page ? { page: outside.page } : {}) };
   });

@@ -119,6 +119,24 @@ export class CardBook {
     return first < 0 ? null : this.span(first, first + q.length - 1);
   }
 
+  /** The first place of the words at or after a reader position (a printed page's first words). */
+  findFrom(words: string, minForm: number, from: number): QuoteSpan | null {
+    const q = evidenceForm(words);
+    if (q.length < minForm) return null;
+    let lo = 0;
+    let hi = this.formPosition.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.formPosition[mid] < from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let at = this.form.indexOf(q, lo); at >= 0; at = this.form.indexOf(q, at + 1)) {
+      const last = at + q.length - 1;
+      if (this.formChapter[at] === this.formChapter[last]) return this.span(at, last);
+    }
+    return null;
+  }
+
   private span(at: number, last: number): QuoteSpan {
     const chapter = this.formChapter[at];
     const text = this.chapters[chapter].text;

@@ -76,9 +76,15 @@ export interface CardTerm {
   sourceTitle: string;
   url: string;
   /** For a quote from the book: its page. */
-  page?: number;
+  page?: number | string;
   /** Further sentences it rests on: the normal values, what sets it apart, the side the book speaks of. */
-  more?: { quote: string; source: string; sourceTitle: string; url: string; page?: number }[];
+  more?: {
+    quote: string;
+    source: string;
+    sourceTitle: string;
+    url: string;
+    page?: number | string;
+  }[];
 }
 
 /** What official guidance or a review of many studies says about what a card teaches: never the book's. */
@@ -147,10 +153,13 @@ export interface Card {
   chapter: number;
   chapterTitle: string;
   position: number;
-  /** The page the quote stands on, counted from its position (`CardOptions.pageChars`). */
-  page?: number;
+  /**
+   * The page the quote stands on: the printed page when the file carries page marks (a range
+   * where a mark could not be placed), else counted from its position (`CardOptions.pageChars`).
+   */
+  page?: number | string;
   /** The page the example sentence (the book's own words) stands on. */
-  examplePage?: number;
+  examplePage?: number | string;
   importance: Importance;
   topic: string;
 }

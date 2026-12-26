@@ -7,6 +7,7 @@
  * that drops the book's "some" or names the wrong person, answers cut off, a book with nothing
  * worth a card, and a run started again asking nothing twice.
  */
+import { marksIn, placePages, printedPage } from '../src/cards/printed-pages';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -1839,6 +1840,79 @@ describe('a run through the shared layer', () => {
     expect(again.report.notes!.map((n) => [n.kind, n.term, n.done])).toEqual([
       ['removed', 'fever', true],
     ]);
+    // The removed cards stay with the run. Once the reader kept the new card, a later run reads
+    // the old note and leaves the word alone.
+    expect(again.removed!.map((c) => c.id)).toEqual(words.slice(0, 2).map((c) => c.id));
+    const fresh = again.cards.find((c) => c.outside)!;
+    const later = await finishRun(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'alike', title: 'Alike' },
+      { ...CARD_SETUPS.ideas, evidence: undefined },
+      'ideas',
+      { ...again, report: {} as never },
+      {
+        ...OPTIONS,
+        remarks: [
+          mark(words[0], false, 'the context is off; sunburn needs a card'),
+          mark(words[1], false, 'a common word'),
+          mark(fresh, true, ''),
+        ],
+      },
+      () => {},
+      null,
+      null,
+    );
+    expect(later.cards.filter((c) => c.outside).map((c) => [c.front, c.back])).toEqual([
+      [fresh.front, fresh.back],
+    ]);
+    expect(later.report.notes).toEqual([]);
+    expect(later.removed!.map((c) => c.id)).toEqual(words.slice(0, 2).map((c) => c.id));
+  });
+
+  it('a note that asks for what the card’s own facts don’t hold: looked for in the whole book, then mended', async () => {
+    const log = { calls: [] as { schema: string; user: string }[] };
+    const { runner } = env(log);
+    const card = {
+      id: 'd',
+      kind: 'finding',
+      front: 'What does the book say of the air?',
+      back: 'It is filtered.',
+      explanation: '',
+      example: '',
+      context: '',
+      cites: [],
+      mentions: [],
+      quote: '',
+      chapter: 0,
+      chapterTitle: '',
+      position: 0,
+      importance: 1,
+      topic: '',
+    } as unknown as Card;
+    const run = await finishRun(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'elsewhere', title: 'Elsewhere' },
+      { ...CARD_SETUPS.ideas, evidence: undefined },
+      'ideas',
+      { cards: [card], facts: [], leftOut: [], rewordings: [], rewrites: [], report: {} as never },
+      {
+        ...OPTIONS,
+        remarks: [{ front: card.front, back: card.back, kept: true, remark: 'the context is off' }],
+      },
+      () => {},
+      null,
+      null,
+    );
+    // The first mend had no fact to write from; the search of the whole book was asked the note.
+    const search = log.calls.find((c) => c.schema === 'apply_facts')!.user;
+    expect(search).toContain('mend the context');
+    expect(search).toContain(card.front);
+    const [mended] = run.cards;
+    expect(mended.front).toBe('What does breathing through the nose do to the air?');
+    // The card rests on the fact found for the note, and the run keeps that fact.
+    expect(mended.cites.every((id) => id.startsWith('note0:'))).toBe(true);
+    expect(run.facts.map((f) => f.id)).toEqual(mended.cites);
+    expect(run.report.notes!.map((n) => [n.kind, n.done, n.why])).toEqual([['wording', true, '']]);
   });
 
   it('a question on a word card: answered as context, a card of its own only at the reader’s yes', async () => {
@@ -2289,6 +2363,76 @@ describe('a run through the shared layer', () => {
     expect(b.examplePage).toBeUndefined();
     expect([b.page, b.outside!.page, b.outside!.more![0].page]).toEqual([page, page, 2]);
     expect([c.page, c.outside!.page, c.outside!.more![0].page]).toEqual([undefined, undefined, 2]);
+  });
+
+  it('a file’s own page marks give the printed page; a mark that can’t be placed makes a range', () => {
+    const named = new Map([
+      ['p1', 'i'],
+      ['p2', '1'],
+      ['p4', '3'],
+    ]);
+    const marks = marksIn(
+      [
+        '<html><head><title>page marks here</title></head><body>',
+        '<p><a id="p1"/>The first page opens with these words, and goes on.</p>',
+        '<p>More of it. <span id="p2"></span>The second page starts in the middle &amp; runs on for a while.</p>',
+        // A mark with its own number inside, and nothing of the reader’s text after it.
+        '<p><span epub:type="pagebreak" id="p3" title="2">2</span></p>',
+        '<p id="other">Not a mark.</p>',
+        '<p><a id="p4"></a>The fourth one has <i>its</i> own first words too, as the others.</p>',
+        '</body></html>',
+      ].join(''),
+      named,
+    );
+    expect(marks.map((m) => [m.label, m.after.slice(0, 24)])).toEqual([
+      ['i', 'The first page opens wit'],
+      ['1', 'The second page starts i'],
+      ['2', 'Not a mark. The fourth o'],
+      ['3', 'The fourth one has its o'],
+    ]);
+    const book = new CardBook(
+      scriptOf([
+        {
+          title: 'One',
+          paragraphs: [
+            ['Before any mark.'],
+            ['The first page opens with these words, and goes on.'],
+            ['More of it.', 'The second page starts in the middle & runs on for a while.'],
+          ],
+        },
+        // The words after mark 2 are not the reader’s (another chapter starts between them).
+        { title: 'Two', paragraphs: [['Not a mark, said otherwise.']] },
+        {
+          title: 'Three',
+          paragraphs: [['The fourth one has its own first words too, as the others.']],
+        },
+      ]),
+      'en',
+    );
+    const placed = placePages(book, marks);
+    expect(placed.map((p) => [p.label, p.to])).toEqual([
+      ['i', undefined],
+      ['1', '2'],
+      ['3', undefined],
+    ]);
+    const at = (s: string) => printedPage(placed, book.find(s, 1)!.position);
+    expect([
+      at('Before any mark'),
+      at('goes on'),
+      at('More of it'),
+      at('runs on'),
+      at('as the others'),
+    ]).toEqual([undefined, 'i', 'i', '1–2', '3']);
+    // A card’s lines take the printed page; without marks they are counted as before.
+    const card = {
+      quote: 'runs on for a while',
+      position: book.find('runs on for a while', 1)!.position,
+      chapter: 0,
+      example: 'as the others.',
+    } as unknown as Card;
+    const [p] = withPages(book, [card], 30, placed);
+    expect([p.page, p.examplePage]).toEqual(['1–2', '3']);
+    expect(typeof withPages(book, [card], 30, [])[0].page).toBe('number');
   });
 
   it('a rounded number that says "about" is its source’s number', () => {

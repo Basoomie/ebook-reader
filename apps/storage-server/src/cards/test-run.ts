@@ -34,6 +34,7 @@
  * shared layer itself sends nothing past it; the run then stops and says so. Never run it on a
  * live DB_DIR: it changes that copy's monthly limit and the three models' modes.
  */
+import { placePages, readPageMarks } from './printed-pages';
 import { createHash } from 'crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
@@ -256,6 +257,13 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     maxSentence: CARD_SCRIPT_MAX_SENTENCE,
     timeoutMs: 300_000,
   });
+  // The file's own page numbers, placed in the whole book before any passage is cut from it.
+  const printedPages = placePages(new CardBook(script, lang), await readPageMarks(file));
+  console.log(
+    printedPages.length
+      ? `Page numbers: the file's own (${printedPages.length} page marks placed).`
+      : 'Page numbers: counted (the file carries no page marks).',
+  );
   const passage = option(rest, '--passage');
   // The passage a run was cut to, kept with its result: its facts are placed in the cut book.
   const drawn =
@@ -444,7 +452,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
       pump.stop();
     }, 3000);
     const deps = { runner, pump, runId };
-    const theBook = { key, title, author, lang, script };
+    const theBook = { key, title, author, lang, script, printedPages };
     const progress = (step: string, done: number, total: number) => {
       clock30.at(step);
       console.log(
