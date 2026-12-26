@@ -1039,7 +1039,12 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
               asked: false,
               titles: [t],
               cards: ids,
-              taught: i ? '' : ids[0],
+              // The terms step may name a word's own old card as the one that teaches it.
+              taught: i
+                ? t === 'fever'
+                  ? (/^CARD (\S+)\nQUESTION: What is a fever\?/m.exec(u)?.[1] ?? '')
+                  : ''
+                : ids[0],
             }),
           ),
         };
@@ -1810,7 +1815,7 @@ describe('a run through the shared layer', () => {
       {
         ...OPTIONS,
         remarks: [
-          mark(words[0], false, 'the context is off'),
+          mark(words[0], false, 'the context is off; sunburn needs a card'),
           mark(words[1], false, 'a common word'),
         ],
       },

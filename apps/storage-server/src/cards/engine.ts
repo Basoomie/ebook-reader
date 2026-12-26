@@ -2477,6 +2477,8 @@ export async function explainCards(
     wanted?: string[];
     /** Terms whose own card the reader removed with a note that says what to mend. */
     objections?: { term: CardTerm; note: string }[];
+    /** The removed cards among `words`, by id. */
+    dropped?: Set<string>;
     /** Terms whose own card the reader removed for good: no card of their own again. */
     gone?: CardTerm[];
   } = {
@@ -2670,7 +2672,8 @@ export async function explainCards(
     if (reader.gone?.some((g) => sameTerm(g, t.term))) continue;
     // A word only a term's own card uses gets a card when the reader's note asked for it.
     if (on.outside && !reader.wanted?.some((w) => sameTerm({ term: w }, t.term))) continue;
-    if (keptById.has(t.taught)) taught++;
+    // A card the reader removed teaches nothing: its word gets the new card.
+    if (keptById.has(t.taught) && !reader.dropped?.has(t.taught)) taught++;
     // Two words one article explains (orthodontist, orthodontics) are one card.
     // The book's own terms have no article (url ''): they are never one card for that reason.
     else if (t.like || (!t.again && !!t.term.url && own.some((c) => c.outside!.url === t.term.url)))
@@ -3057,6 +3060,7 @@ export async function finishRun(
       ]),
     ],
     objections: mending.map((x) => ({ term: x.card.outside!, note: x.note })),
+    dropped: new Set(mending.map((x) => x.card.id)),
     // A note that asks for nothing on a removed word card: the reader doesn't want the card.
     gone: removedNoted
       .filter((x) => read.has(x.card.id) && !mending.some((y) => y.card === x.card))
