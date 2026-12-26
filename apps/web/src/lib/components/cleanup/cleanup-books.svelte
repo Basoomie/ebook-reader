@@ -764,7 +764,7 @@
               <p class="cb-big">{panelLast}</p>
             </div>
           {/if}
-          {#each stops.filter((x) => x.step === panel?.key) as stop (stop.key)}
+          {#each stops.filter((x) => x.step === panel?.key && (!!RUN_PIECES[x.step] || (x.resume?.kind === 'field' && (x.step === 's4' || x.step === 's5')))) as stop (stop.key)}
             <div class="cb-stop">
               <div>
                 <b>{stop.title}</b>{#if stop.detail}<span>{stop.detail}</span>{/if}
@@ -796,11 +796,7 @@
             {/if}
             <CleanupLibrary api={primaryApi} primary only="lm" />
           {:else}
-            <CleanupLibrary
-              {api}
-              primary={library.primary}
-              only={panel.key === 'ef' ? 'once' : panel.key}
-            />
+            <CleanupLibrary {api} primary={library.primary} only={panel.key} />
           {/if}
         {:else if panel.kind === 'switch'}
           <p class="cb-what">

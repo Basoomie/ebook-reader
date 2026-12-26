@@ -228,7 +228,21 @@
     !off &&
     !!(timeLeft || reading || status?.waiting || bars.length || aiWorking || status?.ai?.wait);
   $: pausedSites = (status?.sites ?? []).filter((s) => s.enabled && s.pausedReason);
-  $: changeCount = status ? status.fields.reduce((a, f) => a + f.n, 0) : null;
+  /** Stores stopped for one reason are one note (Amazon's pages, search and covers stop together). */
+  $: pausedGroups = [...new Set(pausedSites.map((s) => s.pausedReason))].map((reason) => {
+    const sites = pausedSites.filter((s) => s.pausedReason === reason);
+    const names = sites.map((s) => SITE_NAMES[s.site] ?? s.site);
+    const waits = sites.reduce((a, s) => a + s.queued + s.leased, 0);
+    return {
+      reason,
+      sites,
+      names:
+        names.length < 2
+          ? names.join('')
+          : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`,
+      waits
+    };
+  });
   $: readingCount = status
     ? status.readings
         .filter((r) => ['found', 'generated', 'none'].includes(r.state))
@@ -355,17 +369,19 @@
         testid="cleanup-fetcher-offline"
       />
     {/if}
-    {#each pausedSites as s (s.site)}
+    {#each pausedGroups as g (g.reason)}
       <StepNote
-        text="{SITE_NAMES[s.site] ?? s.site} is not being asked: {s.pausedReason}. {n(
-          s.queued + s.leased
-        )} {s.queued + s.leased === 1 ? 'lookup waits' : 'lookups wait'}."
-        testid="cleanup-site-problem-{s.site}"
+        text="Not asking {g.names}: {g.reason}. Until you resume, {g.waits === 1
+          ? '1 lookup waits'
+          : `${n(g.waits)} lookups wait`}."
+        testid="cleanup-site-problem-{g.sites[0].site}"
       >
         <button
           class="c-btn c-btn-primary c-btn-sm"
-          disabled={busySite === s.site}
-          on:click={() => resumeSite(s.site)}>Resume</button
+          disabled={busySite !== ''}
+          on:click={async () => {
+            for (const s of g.sites) await resumeSite(s.site);
+          }}>Resume</button
         >
       </StepNote>
     {/each}
@@ -429,7 +445,7 @@
   <StepBlock title="Its lists">
     <StepList
       name={stage.mode === 'on' ? 'What it changed' : 'What it would change'}
-      count={changeCount}
+      count={null}
       sub="One field at a time: the old value, the new one, and where it came from."
       testid="cleanup-stage-4-list"
       on:open={() => load()}

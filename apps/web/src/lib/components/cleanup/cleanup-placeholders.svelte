@@ -33,6 +33,8 @@
   import StepSwitch from './step/step-switch.svelte';
 
   export let api: CleanupApi;
+  /** Which of the two jobs to show: the finished repair, the EPUBs that follow Calibre, or both. */
+  export let part: 'placeholders' | 'epub' | null = null;
 
   const asMode = (v: string) => v as PlaceholderMode;
   /** The totals: how many values of each kind were written back. */
@@ -139,8 +141,8 @@
   <div class="flex flex-col gap-4" data-testid="placeholders-card">
     {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
 
-    {#if status.books > 0}
-      <p class="font-bold">Converted books’ titles and covers</p>
+    {#if status.books > 0 && part !== 'epub'}
+      {#if !part}<p class="font-bold">Converted books’ titles and covers</p>{/if}
       <p class="text-sm text-c-muted">
         Books converted from pictures or text files once carried the converter’s placeholder title
         “in”, its language and a generated cover, and the cleanup had written those over the real
@@ -232,12 +234,12 @@
       </details>
     {/if}
 
-    {#if epub && epub.books > 0}
+    {#if epub && epub.books > 0 && part !== 'placeholders'}
       <div
-        class="flex flex-col gap-4 {status.books > 0 ? 'border-t pt-4' : ''}"
+        class="flex flex-col gap-4 {status.books > 0 && !part ? 'border-t pt-4' : ''}"
         data-testid="epub-follow"
       >
-        <p class="font-bold">Converted EPUBs follow Calibre</p>
+        {#if !part}<p class="font-bold">Converted EPUBs follow Calibre</p>{/if}
 
         <StepBlock title="All your books so far">
           <StepStats

@@ -101,7 +101,8 @@ export function inheritBar(
   s: InheritStatus | null
 ): { label: string; fraction: number; eta: string | null } | null {
   const b = s?.bar;
-  if (!b || b.total <= 0) return null;
+  // A finished write has no bar: a full one would look as if something were still running.
+  if (!b || b.total <= 0 || b.done >= b.total) return null;
   return {
     label: `Writing the values: ${n(b.done)} of ${n(b.total)}`,
     fraction: Math.min(1, b.done / b.total),
