@@ -39,7 +39,8 @@
   /** The book's pages are read: the overview of all pages can open. */
   export let hasPages = false;
   /** The book's pages have text (package 2): the search can open. */
-  export let hasPageText = false;
+  /** The book has text to search: the text of its pages, or pages of words. */
+  export let canSearch = false;
   /** Enrich last Anki card can run (the book's pages have text; package 4). */
   export let canEnrich = false;
 
@@ -75,7 +76,7 @@
   $: availability = {
     toc: hasChapterData,
     appearance: true,
-    search: hasPageText,
+    search: canSearch,
     notes: false,
     jumpBackForward: false,
     returnMarker: false,

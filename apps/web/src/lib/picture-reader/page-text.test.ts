@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   byPage,
   drawnRect,
+  hitSnippet,
   isPageText,
   layBlock,
   pageTextChars,
@@ -16,6 +17,7 @@ import {
   searchPageText,
   textLength,
   textOfPage,
+  wordPageText,
   type PageText
 } from './page-text';
 
@@ -171,5 +173,39 @@ describe('what a device may hold', () => {
     expect(isPageText({ blocks: [] })).toBe(false);
     expect(isPageText(new Blob())).toBe(false);
     expect(isPageText(undefined)).toBe(false);
+  });
+});
+
+describe('pages of words in the search', () => {
+  it('reads a page of words as its paragraphs, without the readings over the kanji', () => {
+    const page = wordPageText(7, [
+      { kind: 'text', runs: ['あとがき'] },
+      { kind: 'picture' },
+      { kind: 'text', runs: [{ rb: '漢字', rt: 'かんじ' }, 'を読む'] },
+      { kind: 'text', runs: ['  '] }
+    ]);
+    expect(page.n).toBe(7);
+    expect(page.blocks.map((b) => b.lines.map((l) => l.t).join(''))).toEqual([
+      'あとがき',
+      '漢字を読む'
+    ]);
+    const hits = searchPageText({ pages: [page] }, 'かんじ');
+    expect(hits).toEqual([]);
+    expect(searchPageText({ pages: [page] }, '漢字を').map((h) => [h.n, h.block])).toEqual([
+      [7, 1]
+    ]);
+  });
+
+  it('shows a long paragraph cut around the match, and a short text whole', () => {
+    expect(hitSnippet({ text: 'あいうえお', start: 1, end: 3 })).toEqual({
+      before: 'あ',
+      match: 'いう',
+      after: 'えお'
+    });
+    const text = 'あ'.repeat(100) + '見つけた' + 'い'.repeat(100);
+    const cut = hitSnippet({ text, start: 100, end: 104 });
+    expect(cut.match).toBe('見つけた');
+    expect(cut.before).toBe('…' + 'あ'.repeat(30));
+    expect(cut.after).toBe('い'.repeat(30) + '…');
   });
 });

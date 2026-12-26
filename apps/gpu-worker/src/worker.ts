@@ -65,6 +65,8 @@ const TTS_KINDS: JobKind[] = [
  * 1.10.0: described voices in other languages, and voice models the user added (voices image 2).
  * 1.10.1: a manga whose pages one script draws (Open Manga Format) can be read: the page listing
  * reads its second package, and the job runs the listing installed beside the app (ocr.ts).
+ * 1.10.2: the page listing also takes the pictures of the reader's own page list (a page whose
+ * picture is its background, a bare picture between documents), asked from the server per job.
  * 1.11.0: the speaker program runs directly on Windows below normal priority, leaves the graphics
  * card and memory other programs need, and steps aside when the PC fills up (speaker-program.ts).
  */

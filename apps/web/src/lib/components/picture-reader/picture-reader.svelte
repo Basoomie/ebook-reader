@@ -191,6 +191,8 @@
     pageTextMinSizeOf,
     pageTextModeOf,
     textOfPage,
+    wordPageText,
+    type PageText,
     type StoredPageText
   } from '$lib/picture-reader/page-text';
   import { refreshPageText, storedPageText } from '$lib/picture-reader/picture-books';
@@ -287,6 +289,8 @@
     at: number;
     byUser: boolean;
   } | null = null;
+  $: hasWordPages = pages.some((p) => p.kind === 'text');
+  $: canSearch = hasPageText || hasWordPages;
   $: canEnrich = hasPageText && !!bookId;
   $: if (canEnrich) startAutoEnrich();
   $: ankiInBar =
@@ -2177,6 +2181,7 @@
       getZoom: () => zoom,
       setZoom: (next: number) => setZoom(next),
       pageTextState: hasPageText ? 'read' : pageTextAsked ? 'none' : 'unknown',
+      wordPages: hasWordPages,
       bookPagePath: bookId ? `/library/book?id=${encodeURIComponent(bookId)}` : ''
     });
     if (next === 'text') await openPageText();
@@ -2200,8 +2205,25 @@
   }
 
   async function openSearch() {
-    if (!hasPageText) return;
-    const target = await ask<number>(PageSearchDialog, { title, text: shownText });
+    if (!canSearch) return;
+    const forBook = bookId;
+    const list = pages;
+    // The pages of words, from the device's copy (fetched as when they are read).
+    const words = async (): Promise<PageText[]> => {
+      const out: PageText[] = [];
+      for (let n = 0; n < list.length; n++) {
+        const entry = list[n];
+        if (entry?.kind !== 'text' || destroyed) continue;
+        const value = await downloads.part(forBook, entry.part).catch(() => undefined);
+        if (value && !(value instanceof Blob)) out.push(wordPageText(n, value.blocks));
+      }
+      return out;
+    };
+    const target = await ask<number>(PageSearchDialog, {
+      title,
+      text: hasPageText ? shownText : null,
+      words: hasWordPages ? words : null
+    });
     if (typeof target === 'number') go(target);
   }
 
@@ -2873,7 +2895,7 @@
       hasBookmarkData={savedPage !== null}
       hasBookState={!!bookId}
       hasPages={pageCount > 0}
-      {hasPageText}
+      {canSearch}
       {canEnrich}
       on:ankiEnrichClick={() => run('ankiEnrichClick')}
       on:searchClick={() => run('searchClick')}

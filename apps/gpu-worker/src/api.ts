@@ -601,6 +601,24 @@ export class ServerApi {
   }
 
   /**
+   * 1.10.2: the pictures of the book's pages as the reader's page list has them (their paths in
+   * the file, in order). Null when the server has none to give: the job then reads as before.
+   */
+  async ocrPageList(id: number): Promise<string[] | null> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/worker/jobs/${id}/ocr/list`, {
+        headers: { Authorization: `Bearer ${this.token}` },
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as { pictures?: unknown };
+      if (!Array.isArray(body.pictures)) return null;
+      return body.pictures.filter((p): p is string => typeof p === 'string');
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Saves the job's EPUB or audio file to `dest` (a new file), reporting bytes. Checks the
    * size against Content-Length. `signal` stops it (the job was stopped).
    */

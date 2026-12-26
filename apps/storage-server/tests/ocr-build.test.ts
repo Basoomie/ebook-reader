@@ -316,6 +316,18 @@ async function pcEnv(mode = 'ok') {
 }
 
 describe('the PC program runs OCR jobs', () => {
+  it('lists the pages as before when the server has no page list to give', async () => {
+    const t = await pcEnv();
+    t.setEpubCount(HITSUJI, 0);
+    const job = t.ocr.enqueue(t.owner, t.bookId(HITSUJI), 'manga');
+    await t.worker.tick();
+    expect(t.jobs.get(job.id)!.state).toBe('done');
+    const first = t.calls().filter((c) => c[0] === 'run')[0];
+    // This server runs without the page service: the request answers 404 and no list is handed on.
+    const args = first.slice(first.indexOf('--name') + 2).join(' ');
+    expect(args.endsWith('/opt/ttsu/pages.py /work/book.epub /work/book')).toBe(true);
+  });
+
   it('manga: pages, mokuro, the bubble vote on the GPU; the text kept, the count estimated', async () => {
     const t = await pcEnv();
     t.setEpubCount(HITSUJI, 0);
@@ -925,5 +937,71 @@ describe('the page listing the PC job runs', () => {
     ]);
     expect(m.opf).toBe('OPS/a.opf');
     expect(m.pages.map((p) => [p.path, p.doc])).toEqual([['OPS/images/2.jpg', 'OPS/p.xhtml']]);
+  });
+});
+
+describe('the page listing takes the pictures of the reader’s own page list', () => {
+  const PAGES_PY = path.join(__dirname, '..', '..', 'gpu-worker', 'ocr', 'pages.py');
+  const python = ['python', 'python3'].find(
+    (p) => spawnSync(p, ['--version'], { windowsHide: true }).status === 0,
+  );
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+  const list = (entries: ZipInput[], pictures?: unknown) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttsu-pagespy-'));
+    dirs.push(dir);
+    fs.writeFileSync(path.join(dir, 'book.epub'), makeZip(entries));
+    const args = [PAGES_PY, path.join(dir, 'book.epub'), path.join(dir, 'out')];
+    if (pictures !== undefined) {
+      fs.writeFileSync(path.join(dir, 'list.json'), JSON.stringify({ pictures }));
+      args.push(path.join(dir, 'list.json'));
+    }
+    const r = spawnSync(python!, args, { windowsHide: true, encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    const m = JSON.parse(fs.readFileSync(path.join(dir, 'out', 'manifest.json'), 'utf8')) as {
+      manifest_sha256: string;
+      pages: { page: number; path: string; doc: string | null; file: string }[];
+    };
+    return { m, files: fs.readdirSync(path.join(dir, 'out', 'pages')).sort() };
+  };
+  // Page 1 names its picture; page 2's picture is its background (named only by the stylesheet).
+  const book: ZipInput[] = [
+    { name: 'mimetype', data: 'application/epub+zip' },
+    {
+      name: 'META-INF/container.xml',
+      data: '<?xml version="1.0"?><container><rootfiles><rootfile full-path="OPS/c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+    },
+    {
+      name: 'OPS/c.opf',
+      data: '<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
+      deflate: true,
+    },
+    { name: 'OPS/a.xhtml', data: '<html><body><img src="images/1.jpg"/></body></html>' },
+    {
+      name: 'OPS/b.xhtml',
+      data: '<html><head><link rel="stylesheet" href="s.css"/></head><body><div class="p2"></div></body></html>',
+    },
+    { name: 'OPS/s.css', data: '.p2 { background-image: url(images/2.jpg); }' },
+    ...[1, 2, 3].map((i) => ({ name: `OPS/images/${i}.jpg`, data: image(i, 400 + i) })),
+  ];
+
+  it.skipIf(!python)('adds the pictures it did not find itself, after its own pages', () => {
+    const alone = list(book);
+    expect(alone.m.pages.map((p) => p.path)).toEqual(['OPS/images/1.jpg']);
+    const withList = list(book, ['OPS/images/1.jpg', 'OPS/images/2.jpg', 'OPS/none.jpg', 7]);
+    expect(withList.m.pages.map((p) => [p.page, p.path, p.doc, p.file])).toEqual([
+      [1, 'OPS/images/1.jpg', 'OPS/a.xhtml', '0001.jpg'],
+      [2, 'OPS/images/2.jpg', null, '0002.jpg'],
+    ]);
+    expect(withList.files).toEqual(['0001.jpg', '0002.jpg']);
+  });
+
+  it.skipIf(!python)('changes nothing when the list names only pictures it found', () => {
+    const alone = list(book);
+    const same = list(book, ['OPS/images/1.jpg']);
+    expect(same.m).toEqual(alone.m);
+    expect(same.files).toEqual(alone.files);
   });
 });

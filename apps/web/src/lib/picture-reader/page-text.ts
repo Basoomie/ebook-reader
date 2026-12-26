@@ -229,6 +229,43 @@ export function pageTextChars(page: PageText | undefined): number {
   return sum;
 }
 
+/**
+ * A page of words as the search reads it: one piece of text per paragraph, the readings over
+ * the kanji left out (the words as printed). Never laid over a page: its box is empty.
+ */
+export function wordPageText(
+  n: number,
+  blocks: ({ kind: 'text'; runs: (string | { rb: string; rt: string })[] } | { kind: 'picture' })[]
+): PageText {
+  const out: PageTextBlock[] = [];
+  for (const block of blocks) {
+    if (block.kind !== 'text') continue;
+    const t = block.runs.map((run) => (typeof run === 'string' ? run : run.rb)).join('');
+    if (t.trim() === '') continue;
+    out.push({ box: [0, 0, 0, 0], vertical: false, size: 0, lines: [{ t }] });
+  }
+  return { n, w: 0, h: 0, blocks: out };
+}
+
+/** A long piece of text cut to what stands around the match (a bubble is shown whole). */
+export function hitSnippet(
+  hit: Pick<PageTextHit, 'text' | 'start' | 'end'>,
+  around = 30,
+  whole = 80
+): { before: string; match: string; after: string } {
+  const before = hit.text.slice(0, hit.start);
+  const after = hit.text.slice(hit.end);
+  const match = hit.text.slice(hit.start, hit.end);
+  if (Array.from(hit.text).length <= whole) return { before, match, after };
+  const b = Array.from(before);
+  const a = Array.from(after);
+  return {
+    before: (b.length > around ? '…' : '') + b.slice(-around).join(''),
+    match,
+    after: a.slice(0, around).join('') + (a.length > around ? '…' : '')
+  };
+}
+
 export interface PageTextHit {
   /** The page, from 0. */
   n: number;

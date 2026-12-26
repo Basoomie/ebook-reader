@@ -270,13 +270,28 @@ export async function runOcrJob({
     // 12b: a book not in the library sends only the pages to read (a ZIP of pictures).
     const epub = path.join(jobDir, 'book.epub');
     await api.download(job.id, claim.pagesOnly ? 'ocr/pages' : 'ocr/epub', epub, () => undefined);
+    // 1.10.2: the pictures of the reader's own page list, so the listing can add the pages it
+    // does not find itself. Without it (an older server, no list) the listing reads as before.
+    let listed = false;
+    if (!claim.pagesOnly) {
+      const pictures = await api.ocrPageList(job.id);
+      if (pictures) {
+        await fsp.writeFile(path.join(jobDir, 'list.json'), JSON.stringify({ pictures }));
+        listed = true;
+      }
+    }
     stage = 'preparing';
     await run(
       'pages',
       s.ndlocrImage,
       false,
       {},
-      [await stagePagesProgram(jobDir), '/work/book.epub', '/work/book'],
+      [
+        await stagePagesProgram(jobDir),
+        '/work/book.epub',
+        '/work/book',
+        ...(listed ? ['/work/list.json'] : []),
+      ],
       'python',
     );
     const manifest = JSON.parse(
