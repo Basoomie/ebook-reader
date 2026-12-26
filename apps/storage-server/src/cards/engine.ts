@@ -1826,7 +1826,7 @@ async function writeFollowUps(
 }
 
 /** What to do with the finished cards: a line for those whose question needs one, checked against its passages. */
-async function addActions(
+export async function addActions(
   d: EngineDeps,
   b: CardBookInput,
   book: CardBook,
@@ -2745,7 +2745,7 @@ function takeSuggestion(c: Card, s: CardSuggestion): Card {
 }
 
 /** What the notes on kept cards ask for, card by card. A card with no answer asks for nothing. */
-async function readNotes(
+export async function readNotes(
   d: EngineDeps,
   b: CardBookInput,
   cards: { card: Card; note: string; removed?: boolean }[],

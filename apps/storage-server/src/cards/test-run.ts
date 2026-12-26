@@ -57,7 +57,13 @@ import { wikipediaLookup } from './wikipedia';
 import { StepClock } from './step-clock';
 import { CARD_SCRIPT_MAX_SENTENCE, CardBook, chapterWindows } from './book';
 import { cardsDbPath, openCardsDb } from './cards-db';
-import { COMPARE_JOBS, compareModels, type CompareInput, type CompareJob } from './compare';
+import {
+  COMPARE_JOBS,
+  COMPARE_NEEDS,
+  compareModels,
+  type CompareInput,
+  type CompareJob,
+} from './compare';
 import {
   CARD_SETUPS,
   finishRun,
@@ -184,6 +190,8 @@ const CHECKED_BY: Partial<Record<CompareJob, string[]>> = {
   reword: [CARD_SETUPS.best.factChecker!],
   rewrite: [CARD_SETUPS.best.checker],
   cover: [CARD_SETUPS.best.writer],
+  terms: [CARD_SETUPS.ideas.terms!.checker],
+  actions: [CARD_SETUPS.ideas.checker],
 };
 
 export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv): Promise<number> {
@@ -225,16 +233,8 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     ...(inputFile ? (JSON.parse(readFileSync(inputFile, 'utf8')) as CompareInput) : {}),
     chapters: (option(rest, '--chapters') ?? '').split(',').filter(Boolean).map(Number),
   };
-  if (
-    job &&
-    !(
-      job === 'read'
-        ? input.chapters
-        : job === 'check' || job === 'rewrite' || job === 'cover'
-          ? input.cards
-          : input.facts
-    )?.length
-  ) {
+  const needed = job ? input[COMPARE_NEEDS[job]] : null;
+  if (job && !(Array.isArray(needed) ? needed.length : needed && Object.keys(needed).length)) {
     console.error('--compare read needs --chapters; the other jobs need --input <json>.');
     return 1;
   }
@@ -502,6 +502,12 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
             input,
             o,
             progress,
+            job === 'terms'
+              ? {
+                  ...wikipediaLookup(lang, path.join(out, 'articles.json')),
+                  entry: wiktionaryEntry(lang, path.join(out, 'dictionary.json')),
+                }
+              : null,
           )
         ).map(({ asked, ...r }) => ({ ...r, costs: askedMetrics(cdb, asked) }));
         const text = JSON.stringify({ title, job, options: o, input, results }, null, 1);

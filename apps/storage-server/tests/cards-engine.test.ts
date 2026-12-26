@@ -2825,6 +2825,58 @@ describe('a run through the shared layer', () => {
     expect(Object.values(verdicts[1].result as object)).toEqual(facts.map(() => 'supported'));
   });
 
+  it('comparing models on the jobs of the ideas setup: each job asks the compared model alone, with the same input', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log);
+    const deps = { runner, pump: pumpOf(runner), runId: 'r1' };
+    const o = { ...DEFAULT_CARD_OPTIONS, ...OPTIONS };
+    const models = [MODELS.sonnet, MODELS.sol];
+    const { facts } = (
+      await compareModels(deps, INPUT, 'read', [MODELS.opus], { chapters: [0] }, o)
+    )[0].result as { facts: Fact[] };
+    const only = (r: { model: string; asked: { model: string }[] }) =>
+      r.asked.length > 0 && r.asked.every((x) => x.model === r.model);
+    const stood = await compareModels(deps, INPUT, 'stand', models, { facts }, o);
+    expect(stood.map(only)).toEqual([true, true]);
+    expect(stood.map((r) => r.result)).toEqual(
+      models.map(() => ({ checked: facts.map((f) => f.id), off: {} })),
+    );
+    const ideas = await compareModels(deps, INPUT, 'ideas', models, { facts }, o);
+    expect(ideas.map(only)).toEqual([true, true]);
+    const { cards } = ideas[0].result as { cards: Card[] };
+    expect(cards.length).toBeGreaterThan(0);
+    const brief = cards.map((c) => ({
+      id: c.id,
+      front: c.front,
+      back: c.back,
+      explanation: '',
+      example: '',
+      context: '',
+      terms: '',
+    }));
+    const worth = await compareModels(
+      deps,
+      INPUT,
+      'worth',
+      models,
+      { groups: [{ name: 'a', cards: brief, remarks: [] }] },
+      o,
+    );
+    expect(worth.map(only)).toEqual([true, true]);
+    expect(worth.map((r) => (r.result as unknown[]).length)).toEqual(
+      models.map(() => cards.length),
+    );
+    const notes = await compareModels(
+      deps,
+      INPUT,
+      'notes',
+      models,
+      { notes: [{ card: cards[0], note: 'Say what is normal.' }] },
+      o,
+    );
+    expect(notes.map(only)).toEqual([true, true]);
+  });
+
   it('one reader checks every one of its own facts', async () => {
     const log: Log = { calls: [] };
     const { runner } = env(log);
