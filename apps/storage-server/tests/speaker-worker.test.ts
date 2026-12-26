@@ -464,6 +464,21 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     expect(t.running()).toEqual([]);
   });
 
+  it('steps aside while the model is still loading, too', async () => {
+    const t = await workerEnv();
+    fs.writeFileSync(path.join(t.state, 'load-ms'), '600000');
+    await t.api('post', `/books/${t.book}/speakers/run`).send({});
+    const ticking = t.worker.tick();
+    await until('the program loading', () => t.starts().length === 1);
+    t.pc.use = { ...ROOMY, memoryUsedMiB: 95_000 };
+    await until('the program gone', () => t.running().length === 0);
+    fs.writeFileSync(path.join(t.state, 'load-ms'), '150');
+    t.pc.use = ROOMY;
+    await ticking;
+    const { job } = (await t.api('get', `/books/${t.book}/speakers`)).body;
+    expect(job).toMatchObject({ state: 'done', attempts: 1 });
+  });
+
   it('goes on with an unfinished answer after stepping aside, with the same result', async () => {
     const run = async (t: Awaited<ReturnType<typeof workerEnv>>) => {
       await t.api('post', `/books/${t.book}/speakers/run`).send({});

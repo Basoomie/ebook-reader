@@ -226,6 +226,21 @@ export async function runSpeakerJob({
     decide(await api.progress(job.id, { stage: 'preparing', progress: fraction, message }));
   const sleep = () => new Promise((r) => setTimeout(r, Math.min(1000, s.reportSeconds * 1000)));
 
+  let looked = 0;
+  /** Looks in a row at which the PC was too full: a short spike doesn't count. */
+  let full = 0;
+  /** While the program loads or works: throws PcFull when the PC needs the room. */
+  const checkRoom = async () => {
+    if (Date.now() - looked < Math.min(LOOK_EVERY_MS, s.reportSeconds * 1000)) return;
+    looked = Date.now();
+    const why = mustStepAside(s, await pcUse());
+    full = why ? full + 1 : 0;
+    if (why && full >= 2) {
+      full = 0;
+      throw new PcFull(why);
+    }
+  };
+
   /** Starts the program once the PC has room for it, and waits until it has loaded. */
   const load = async (modelFile: string, again: string | null): Promise<SpeakerProgram> => {
     let waiting: string | null = null;
@@ -236,7 +251,7 @@ export async function runSpeakerJob({
       await report(null, message);
     };
     let share = cardShare(s, await pcUse());
-    let looked = Date.now();
+    looked = Date.now();
     let good = typeof share === 'string' ? 0 : again ? 1 : GOOD_LOOKS;
     while (typeof share === 'string' || good < GOOD_LOOKS) {
       const why: string = typeof share === 'string' ? share : (waiting ?? again ?? '');
@@ -270,6 +285,7 @@ export async function runSpeakerJob({
         throw new Error(`The speaker model did not load within ${s.speakerLoadMaxMinutes} minutes`);
       }
       await tell(`Loading the speaker model (${claim.speakers.model.label})`);
+      await checkRoom();
       await sleep();
     }
     log.info(`Job ${job.id}: the speaker model is loaded`);
@@ -277,9 +293,6 @@ export async function runSpeakerJob({
   };
 
   const timeoutMs = s.speakerRequestMaxMinutes * 60_000;
-  let looked = 0;
-  /** Looks in a row at which the PC was too full: a short spike doesn't count. */
-  let full = 0;
   // One request can take minutes when the PC is busy: check in with the server meanwhile
   // (keeps the job's lease; a stop, a pause or read-aloud ends the request at once), and look
   // whether the PC still has room.
@@ -289,14 +302,7 @@ export async function runSpeakerJob({
     let checking = false;
     const check = async () => {
       decide(await api.speakersWorking(job.id));
-      if (Date.now() - looked < Math.min(LOOK_EVERY_MS, s.reportSeconds * 1000)) return;
-      looked = Date.now();
-      const why = mustStepAside(s, await pcUse());
-      full = why ? full + 1 : 0;
-      if (why && full >= 2) {
-        full = 0;
-        throw new PcFull(why);
-      }
+      await checkRoom();
     };
     const timer = setInterval(() => {
       if (checking) return;
@@ -334,9 +340,9 @@ export async function runSpeakerJob({
       if (!request) break;
       const key = JSON.stringify(request);
       if (unfinished.request !== key) unfinished = { request: key, written: [], ms: 0 };
-      if (!program) await load(modelFile, aside);
       let answer;
       try {
+        if (!program) await load(modelFile, aside);
         answer = await askWatched(request, unfinished);
       } catch (err) {
         if (!(err instanceof PcFull)) throw err;
