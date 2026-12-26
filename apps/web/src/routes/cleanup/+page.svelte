@@ -22,7 +22,8 @@
   import AppBottomBar from '$lib/components/app-nav/app-bottom-bar.svelte';
   import AppHeader from '$lib/components/app-nav/app-header.svelte';
   import CataloguePageHeader from '$lib/components/catalogue-page-header.svelte';
-  import CleanupAudiobooks from '$lib/components/cleanup/cleanup-audiobooks.svelte';
+  import CleanupAudioPage from '$lib/components/cleanup/cleanup-audio-page.svelte';
+  import { audioLibraryLine } from '$lib/cleanup/audio-run';
   import CleanupBooks from '$lib/components/cleanup/cleanup-books.svelte';
   import { libraryLine, needsOf } from '$lib/cleanup/needs';
   import { stopsOf } from '$lib/cleanup/page-notes';
@@ -85,6 +86,27 @@
       if (!audioLibraries.includes(audioLib)) audioLib = 'japanese';
     } catch {
       // The tab's own card says what is wrong.
+    }
+  }
+
+  /** Each audiobook library's line under its name on the picker. */
+  let audioLines: Record<string, string> = {};
+  let audioLinesFor = '';
+  $: if (api && tab === 'audiobooks' && audioLibraries.length > 1) {
+    const key = audioLibraries.join(',');
+    if (key !== audioLinesFor) {
+      audioLinesFor = key;
+      void loadAudioLines(api, audioLibraries);
+    }
+  }
+  async function loadAudioLines(from: CleanupApi, keys: string[]) {
+    for (const key of keys) {
+      try {
+        const s = await (key === 'japanese' ? from : from.withAudioLibrary(key)).audioStatus();
+        audioLines = { ...audioLines, [key]: audioLibraryLine(s) };
+      } catch {
+        // The button shows the name alone.
+      }
     }
   }
 
@@ -356,17 +378,26 @@
           {#each audioLibraries as key (key)}
             <button
               type="button"
-              class="c-btn c-btn-secondary"
+              class="c-btn c-btn-secondary flex-col items-start !py-1 text-left"
               aria-pressed={audioLib === key}
               data-testid="audio-library-{key}"
-              on:click={() => pickAudio(key)}>{AUDIO_LIBRARY_LABELS[key] ?? key}</button
+              on:click={() => pickAudio(key)}
             >
+              <span class="font-bold">{AUDIO_LIBRARY_LABELS[key] ?? key}</span>
+              {#if audioLines[key]}
+                <span class="text-xs text-c-muted">{audioLines[key]}</span>
+              {/if}
+            </button>
           {/each}
         </div>
       {/if}
       {#if audioApi}
         {#key audioLib}
-          <CleanupAudiobooks api={audioApi} library={audioLib} />
+          <CleanupAudioPage
+            api={audioApi}
+            library={audioLib}
+            name={AUDIO_LIBRARY_LABELS[audioLib] ?? audioLib}
+          />
         {/key}
       {/if}
     {:else}

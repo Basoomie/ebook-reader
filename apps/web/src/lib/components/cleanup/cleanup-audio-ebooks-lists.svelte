@@ -22,7 +22,15 @@
   export let pass: string;
 
   const PAGE = 50;
-  let list = EBOOK_LISTS[0].id;
+  /** One list only, without the picker (a step's panel opens each list on its own). */
+  export let only: string | null = null;
+  /** With `only`: narrower lists of the same kind, offered as chips beside "All". */
+  export let filters: { id: string; label: string }[] = [];
+  let list = only ?? EBOOK_LISTS[0].id;
+  function pickList(id: string) {
+    list = id;
+    void load(0);
+  }
   let data: { total: number; items: Record<string, unknown>[] } | null = null;
   let offset = 0;
   let error = '';
@@ -82,19 +90,29 @@
   }
 </script>
 
-<label class="flex flex-col gap-1 text-sm">
-  <span class="font-medium">List</span>
-  <select
-    class="c-input"
-    bind:value={list}
-    on:change={() => load(0)}
-    data-testid="audio-ebooks-list"
-  >
-    {#each EBOOK_LISTS as l (l.id)}
-      <option value={l.id}>{l.label}</option>
+{#if only === null}
+  <label class="flex flex-col gap-1 text-sm">
+    <span class="font-medium">List</span>
+    <select
+      class="c-input"
+      bind:value={list}
+      on:change={() => load(0)}
+      data-testid="audio-ebooks-list"
+    >
+      {#each EBOOK_LISTS as l (l.id)}
+        <option value={l.id}>{l.label}</option>
+      {/each}
+    </select>
+  </label>
+{:else if filters.length}
+  <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
+    {#each [{ id: only, label: 'All' }, ...filters] as f (f.id)}
+      <button class="c-chip c-chip-sm" aria-pressed={list === f.id} on:click={() => pickList(f.id)}
+        >{f.label}</button
+      >
     {/each}
-  </select>
-</label>
+  </div>
+{/if}
 {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
 {#if data}
   <p class="text-sm text-c-muted" data-testid="audio-ebooks-total">{n(data.total)}</p>

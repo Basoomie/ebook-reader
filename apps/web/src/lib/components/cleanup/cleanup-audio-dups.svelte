@@ -39,7 +39,15 @@
   const PAGE = 50;
   const RETRY_MS = 15_000;
 
-  let list = DUP_LISTS[0].id;
+  /** One list only, without the picker (a step's panel opens each list on its own). */
+  export let only: string | null = null;
+  /** With `only`: narrower lists of the same kind, offered as chips beside "All". */
+  export let filters: { id: string; label: string }[] = [];
+  let list = only ?? DUP_LISTS[0].id;
+  function pickList(id: string) {
+    list = id;
+    void load(0);
+  }
   let total = 0;
   let offset = 0;
   let groups: AudioDupGroup[] = [];
@@ -140,19 +148,31 @@
 </script>
 
 <div class="flex flex-col gap-3" data-testid="audio-dups">
-  <label class="flex flex-col gap-1 text-sm">
-    <span class="font-medium">List</span>
-    <select
-      class="c-input"
-      bind:value={list}
-      on:change={() => load(0)}
-      data-testid="audio-dup-list"
-    >
-      {#each DUP_LISTS as l (l.id)}
-        <option value={l.id}>{l.label}</option>
+  {#if only === null}
+    <label class="flex flex-col gap-1 text-sm">
+      <span class="font-medium">List</span>
+      <select
+        class="c-input"
+        bind:value={list}
+        on:change={() => load(0)}
+        data-testid="audio-dup-list"
+      >
+        {#each DUP_LISTS as l (l.id)}
+          <option value={l.id}>{l.label}</option>
+        {/each}
+      </select>
+    </label>
+  {:else if filters.length}
+    <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
+      {#each [{ id: only, label: 'All' }, ...filters] as f (f.id)}
+        <button
+          class="c-chip c-chip-sm"
+          aria-pressed={list === f.id}
+          on:click={() => pickList(f.id)}>{f.label}</button
+        >
       {/each}
-    </select>
-  </label>
+    </div>
+  {/if}
   {#if list === 'review'}
     <p class="max-w-prose text-sm text-c-muted">
       Both copies stay in the library until you choose. Your choice is only recorded here; the

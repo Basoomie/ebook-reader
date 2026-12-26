@@ -35,7 +35,15 @@
   const PAGE = 50;
   const CHECKS = ['title', 'author', 'volume', 'runtime', 'narrator'];
 
-  let list = ONLINE_LISTS[0].id;
+  /** One list only, without the picker (a step's panel opens each list on its own). */
+  export let only: string | null = null;
+  /** With `only`: narrower lists of the same kind, offered as chips beside "All". */
+  export let filters: { id: string; label: string }[] = [];
+  let list = only ?? ONLINE_LISTS[0].id;
+  function pickList(id: string) {
+    list = id;
+    void load(0);
+  }
   let total = 0;
   let offset = 0;
   let items: AudioOnlineItem[] = [];
@@ -124,19 +132,31 @@
 </script>
 
 <div class="flex flex-col gap-3" data-testid="audio-online">
-  <label class="flex flex-col gap-1 text-sm">
-    <span class="font-medium">List</span>
-    <select
-      class="c-input"
-      bind:value={list}
-      on:change={() => load(0)}
-      data-testid="audio-online-list"
-    >
-      {#each ONLINE_LISTS as l (l.id)}
-        <option value={l.id}>{l.label}</option>
+  {#if only === null}
+    <label class="flex flex-col gap-1 text-sm">
+      <span class="font-medium">List</span>
+      <select
+        class="c-input"
+        bind:value={list}
+        on:change={() => load(0)}
+        data-testid="audio-online-list"
+      >
+        {#each ONLINE_LISTS as l (l.id)}
+          <option value={l.id}>{l.label}</option>
+        {/each}
+      </select>
+    </label>
+  {:else if filters.length}
+    <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
+      {#each [{ id: only, label: 'All' }, ...filters] as f (f.id)}
+        <button
+          class="c-chip c-chip-sm"
+          aria-pressed={list === f.id}
+          on:click={() => pickList(f.id)}>{f.label}</button
+        >
       {/each}
-    </select>
-  </label>
+    </div>
+  {/if}
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   <p class="text-sm text-c-muted" data-testid="audio-online-total">{n(total)} recordings</p>
 
