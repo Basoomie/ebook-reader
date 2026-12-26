@@ -4,7 +4,7 @@
  * copy's DB_DIR. It is the only thing that runs the cards' code: the server never does.
  *
  *   cli cards test-run <epub> --title <t> --author <a> --out <folder>
- *                      [--lang en] [--setup two|mixed|opus|best] [--chapters 2,4] [--budget <usd>] [--look]
+ *                      [--lang en] [--setup two|mixed|opus|best|ideas|mix] [--chapters 2,4] [--budget <usd>] [--look]
  *                      [--until facts|cards] [--passage <characters>]
  *                      [--batch <a,b,…> --full-after <minutes> --full-budget <dollars>]
  *   … --setup ideas --finish <run json>
@@ -352,6 +352,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
               ...(conf.cover ? [conf.cover] : []),
               ...(conf.worth ? [conf.worth] : []),
               ...(conf.apply ? [conf.apply] : []),
+              ...(conf.search ? [conf.search] : []),
               ...(conf.terms ? [conf.terms.definer, conf.terms.checker] : []),
               ...(conf.evidence ? [conf.evidence.writer, conf.evidence.checker] : []),
               conf.writer,

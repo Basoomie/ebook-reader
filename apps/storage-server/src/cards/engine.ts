@@ -177,7 +177,7 @@ import {
 import type { Card, CardSuggestion, Fact, LeftOut, CardTerm } from './types';
 
 /** The setups of the measuring step: the summaries' three, and the best model per job ("best"). */
-export type CardSetup = 'two' | 'mixed' | 'opus' | 'best' | 'ideas';
+export type CardSetup = 'two' | 'mixed' | 'opus' | 'best' | 'ideas' | 'mix';
 export interface CardSetupConf {
   label: string;
   /** Who reads the book into facts (one or two). */
@@ -204,6 +204,8 @@ export interface CardSetupConf {
    * raise (looked for in the whole book) and the actions (none when not given).
    */
   apply?: ModelRole;
+  /** Who looks through the whole book for what the cards leave open (`apply` when not given). */
+  search?: ModelRole;
   /** Who finds the terms and words their meanings from an article, and who checks those. */
   terms?: { definer: ModelRole; checker: ModelRole };
   /** Who looks for evidence outside the book and words it, and who checks that. */
@@ -261,6 +263,27 @@ export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
     apply: 'opus',
     terms: { definer: 'opus', checker: 'sol' },
     evidence: { writer: 'opus', checker: 'sol' },
+  },
+  // "ideas" with, per job, the cheapest model that met its bar in the comparison of 2026-12-26
+  // (docs/design/anki-cards.md "Result of the comparison"): the whole-book search, the second
+  // fact check and the meanings; Opus 5.6 where no cheaper model met the bar. Not yet measured
+  // as a whole.
+  mix: {
+    label:
+      'Opus 5.6 reads, picks the ideas, writes, checks the cards and their worth; GPT-6 Luna checks the facts, GPT-6.1 Terra a second time; Sonnet 5.6 searches the whole book; Terra words the meanings, GPT-6.1 Sol checks them',
+    read: ['claude-opus-5-6'],
+    factChecker: 'gpt-6-luna',
+    standing: 'gpt-6.1-terra',
+    windowChars: 1,
+    pairer: null,
+    writer: 'claude-opus-5-6',
+    checker: 'claude-opus-5-6',
+    ideas: true,
+    worth: 'claude-opus-5-6',
+    apply: 'claude-opus-5-6',
+    search: 'claude-sonnet-5-6',
+    terms: { definer: 'gpt-6.1-terra', checker: 'sol' },
+    evidence: { writer: 'claude-opus-5-6', checker: 'sol' },
   },
 };
 
@@ -1615,6 +1638,7 @@ export async function findApplied(
             author: b.author,
             chapter: { index: ch, title: book.chapters[ch].title },
             questions: asked.get(ch)!.map((q, i) => ({ id: `q${i}`, text: q.question })),
+            ...(chapters.length > 1 ? { reuse: true as const } : {}),
             chapters: book.chapters.map((c) => ({
               index: c.index,
               title: c.title,
@@ -3117,7 +3141,7 @@ export async function finishRun(
       book,
       questions,
       run.facts,
-      conf.apply,
+      conf.search ?? conf.apply,
       o,
       refusals,
       progress,
@@ -3625,7 +3649,10 @@ export async function runCards(
       book,
       facts,
       roles[0],
-      roles.includes(conf.standing) ? conf.standing : roles[0],
+      // A reader that was left out gives way to the one that read; any other model checks itself.
+      conf.read.includes(conf.standing) && !roles.includes(conf.standing)
+        ? roles[0]
+        : conf.standing,
       checkerOf(roles[0]),
       `${checkerOf(roles[0])}-checks-${roles[0]}`,
       o,
@@ -3777,7 +3804,12 @@ export async function runCards(
       book,
       kept,
       facts,
-      { writer, finder: conf.apply, checker: checkerOf(roles[0]), standing: conf.standing },
+      {
+        writer,
+        finder: conf.search ?? conf.apply,
+        checker: checkerOf(roles[0]),
+        standing: conf.standing,
+      },
       leftOut,
       at,
       o,

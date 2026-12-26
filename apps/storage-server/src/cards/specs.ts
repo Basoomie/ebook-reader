@@ -1709,6 +1709,11 @@ export interface ApplyEvidence {
   chapter: { index: number; title: string };
   questions: { id: string; text: string }[];
   chapters: { index: number; title: string; text: string }[];
+  /**
+   * More chapters ask about this book in the same run: the book is marked to be kept and reused.
+   * Not set for one request alone, where keeping it would only cost more (twice the input price).
+   */
+  reuse?: true;
 }
 
 /** The whole book: the same for every chapter's questions, so it is sent as the shared start. */
@@ -1732,7 +1737,7 @@ Give the items under the chapter they stand in; leave out chapters without items
   userText: (e) =>
     `${applyBook(e)}\n\nTHE CARDS' CHAPTER: ${e.chapter.index}: ${e.chapter.title}\n\nQUESTIONS:\n${e.questions.map((q) => `- ${q.text}`).join('\n')}`,
   schema: READ_SPEC.schema,
-  sharedStart: applyBook,
+  sharedStart: (e) => (e.reuse ? applyBook(e) : ''),
   schemaName: 'apply_facts',
   parseAnswer: READ_SPEC.parseAnswer,
   evidenceText: () => '',

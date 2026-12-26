@@ -2951,6 +2951,52 @@ describe('a run through the shared layer', () => {
     expect(book).not.toContain('QUESTIONS:');
     for (const c of calls) expect(c.user.slice(0, c.shared)).toBe(book);
     expect(calls.map((c) => c.answered)).toEqual([0, 1, 1]);
+    // One chapter alone: nothing would reuse the book, so it is not marked (keeping costs double).
+    log.calls.length = 0;
+    await compareModels(
+      deps,
+      INPUT,
+      'apply',
+      [MODELS.sonnet],
+      { facts: [], questions: { 1: q } } as never,
+      o,
+    );
+    expect(log.calls.map((c) => [c.schema, c.shared])).toEqual([['apply_facts', undefined]]);
+  });
+
+  it('a setup may give the whole-book search, the second fact check and the meanings a model of their own', async () => {
+    // The mix of the comparison of 2026-12-26 names its models; today's setup is unchanged.
+    expect(CARD_SETUPS.mix).toMatchObject({
+      read: ['claude-opus-5-6'],
+      standing: 'gpt-6.1-terra',
+      search: 'claude-sonnet-5-6',
+      apply: 'claude-opus-5-6',
+      terms: { definer: 'gpt-6.1-terra', checker: 'sol' },
+    });
+    expect(CARD_SETUPS.ideas).toMatchObject({ standing: 'opus', apply: 'opus' });
+    expect(CARD_SETUPS.ideas.search).toBeUndefined();
+    const log: Log = { calls: [] };
+    const { runner } = env(log);
+    await runCards(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      INPUT,
+      {
+        ...CARD_SETUPS.ideas,
+        factChecker: 'opus',
+        evidence: undefined,
+        terms: undefined,
+        search: 'sonnet',
+        standing: 'sol',
+      },
+      'ideas',
+      { ...OPTIONS, rewriteRounds: 2, onlyChapters: [0] },
+    );
+    const by = (schema: string) => [
+      ...new Set(log.calls.filter((c) => c.schema === schema).map((c) => c.model)),
+    ];
+    expect(by('apply_facts')).toEqual([MODELS.sonnet]);
+    expect(by('standing')).toEqual([MODELS.sol]);
+    expect(by('idea_cards')).toEqual([MODELS.opus]);
   });
 
   it('one reader checks every one of its own facts', async () => {
