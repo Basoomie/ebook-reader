@@ -299,26 +299,28 @@
   const MODE_WORD: Record<string, string> = { off: 'Off', analyse: 'Preview', on: 'On' };
 
   /** Where a stage stands while a run works: done, the one it is on, or not reached yet. */
-  function stageState(i: number): 'done' | 'cur' | 'todo' {
+  // These four are reactive on purpose: the template calls them with only a stage or a row, so
+  // as plain functions their lines would not follow the run or its record when those arrive.
+  $: stageState = (i: number): 'done' | 'cur' | 'todo' => {
     if (!view?.running || !view.at) return 'done';
     return i < view.at.stage ? 'done' : i === view.at.stage ? 'cur' : 'todo';
-  }
-  function rowState(i: number, j: number): 'done' | 'cur' | 'todo' {
+  };
+  $: rowState = (i: number, j: number): 'done' | 'cur' | 'todo' => {
     const s = stageState(i);
     if (s !== 'cur' || !view?.at) return s;
     return j < view.at.row ? 'done' : j === view.at.row ? 'cur' : 'todo';
-  }
+  };
 
-  function stageLine(g: RunStage, i: number): string {
+  $: stageLine = (g: RunStage, i: number): string => {
     const s = stageState(i);
     if (s === 'todo') return 'not yet';
     if (s === 'cur' && view?.at)
       return `step ${view.at.row + 1} of ${g.steps.length}${view.progress ? ` · ${view.progress}` : ''}`;
     if (view?.running) return stageTime(g, arrivals?.run?.times) || 'done';
     return stageResult(g, report, lastDetail);
-  }
+  };
 
-  function rowLine(id: string, i: number, j: number): string {
+  $: rowLine = (id: string, i: number, j: number): string => {
     const s = rowState(i, j);
     if (s === 'todo') return 'not yet';
     if (s === 'cur')
@@ -327,14 +329,14 @@
     return [rowResult(id, report, lastDetail), rowTime(id, lastDetail?.times)]
       .filter(Boolean)
       .join(' · ');
-  }
+  };
 
-  function stageNote(g: RunStage): string {
+  $: stageNote = (g: RunStage): string => {
     const stopped = stops.filter((x) => g.steps.includes(x.step)).length;
     if (stopped) return `${n(stopped)} stopped, needs you`;
     const h = g.steps.filter((id) => held[id]).length;
     return h ? `${n(h)} held by a check` : '';
-  }
+  };
 
   const TILE_LISTS: Record<string, string[]> = {
     added: ['added', 'new'],
