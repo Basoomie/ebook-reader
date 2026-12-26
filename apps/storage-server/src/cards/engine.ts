@@ -2671,7 +2671,9 @@ export async function explainCards(
     if (on.outside && !reader.wanted?.some((w) => sameTerm({ term: w }, t.term))) continue;
     if (keptById.has(t.taught)) taught++;
     // Two words one article explains (orthodontist, orthodontics) are one card.
-    else if (t.like || (!t.again && own.some((c) => c.outside!.url === t.term.url))) same++;
+    // The book's own terms have no article (url ''): they are never one card for that reason.
+    else if (t.like || (!t.again && !!t.term.url && own.some((c) => c.outside!.url === t.term.url)))
+      same++;
     else {
       const card = termCard(t.term, on, bookSentence(book, t.term.term, on.chapter), b.title);
       const front = evidenceForm(card.front);
