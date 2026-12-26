@@ -39,6 +39,8 @@ export interface DownloadPlan {
   /** Selected ids the server doesn't show. */
   unknown: number;
   totals: Record<DownloadKind, KindTotal>;
+  /** Books with a Calibre record ("Details": metadata-download-dialog.svelte). */
+  details: number;
   items?: DownloadPlanItem[];
 }
 

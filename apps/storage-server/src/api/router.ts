@@ -21,6 +21,7 @@ import { MigrationService } from '../migration/service';
 import { decidesLanguage } from '../counts/book-languages';
 import { createSyncRouter, SYNC_BODY_LIMIT } from '../sync/routes';
 import { createExportRouter } from '../export/routes';
+import { MetadataExport } from '../metadata-export/metadata-export';
 import { createLogsRouter } from '../logs/routes';
 import { createDiagnosticsRouter } from '../diagnostics/routes';
 import { serverLogs, type RecentLogs } from '../logs/recent-logs';
@@ -312,7 +313,15 @@ export function createApiRouter({
     router.use(createLogsRouter(logs));
 
     router.use(createCatalogRouter(db, catalog));
-    router.use(createBulkDownloadRouter(db, catalog, audio, bulkDownloads));
+    router.use(
+      createBulkDownloadRouter(
+        db,
+        catalog,
+        audio,
+        bulkDownloads,
+        catalog.cacheDir ? new MetadataExport(db, catalog.cacheDir) : null,
+      ),
+    );
     router.use(createIllustrationRouter(db, catalog));
     router.use(createPageRouter(db, catalog));
     router.use(createAudioRouter(db, audio));

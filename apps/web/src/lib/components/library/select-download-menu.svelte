@@ -18,14 +18,19 @@
    *   browser downloads the ZIP itself (its own progress and time left; never held here).
    * - Separate files: each saved on its own, like the book page's menu (a bar by bytes);
    *   an audiobook goes to the browser's downloads by its signed link.
+   *
+   * Details: what Calibre keeps of the selected books, as one Excel or CSV file
+   * (metadata-download-dialog.svelte asks which).
    */
   import { faChevronDown, faChevronUp } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher, onDestroy } from 'svelte';
   import Fa from 'svelte-fa';
   import BulkDownloadProgress from '$lib/components/library/bulk-download-progress.svelte';
   import DropdownMenu from '$lib/components/dropdown-menu.svelte';
+  import MetadataDownloadDialog from '$lib/components/library/metadata-download-dialog.svelte';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { largeDownloadCopy } from '$lib/confirm/confirm-copy';
+  import { dialogManager } from '$lib/data/dialog-manager';
   import { downloadBlob } from '$lib/functions/download-blob';
   import { LibraryApiError, type LibraryApi } from '$lib/library/api';
   import {
@@ -45,6 +50,7 @@
     type DownloadPlanItem
   } from '$lib/library/bulk-download';
   import { libraryBulkDownloadMode$, libraryDownloadConfirmGb$ } from '$lib/library/settings';
+  import { listTitles, saveLink, wait, whenReady } from '$lib/library/zip-job';
 
   /** null while offline (the menu needs the server). */
   export let api: LibraryApi | null;
@@ -58,8 +64,6 @@
   const item = 'c-btn c-btn-ghost w-full justify-start px-3 text-left';
   /** The size beside an item's name, on the same line (as on the book page). */
   const sizeClass = 'ml-auto pl-3 text-xs text-c-muted tabular-nums';
-  /** How often the page asks the server how far a ZIP is. */
-  const POLL_MS = 500;
 
   let open = false;
   let plan: DownloadPlan | null = null;
@@ -108,6 +112,16 @@
     cancel();
   });
 
+  function details() {
+    if (api && plan?.details) {
+      void dialogManager.open(MetadataDownloadDialog, {
+        api,
+        ids: [...selection],
+        count: plan.details
+      });
+    }
+  }
+
   function cancel() {
     controller?.abort();
     if (zipToken && api) void api.cancelZip(zipToken).catch(() => undefined);
@@ -151,27 +165,6 @@
     }
   }
 
-  function wait(ms: number, signal: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-      const t = setTimeout(resolve, ms);
-      signal.addEventListener('abort', () => {
-        clearTimeout(t);
-        resolve();
-      });
-    });
-  }
-
-  /** A plain link: the server answers with an attachment, so the page stays. */
-  function saveLink(href: string) {
-    const link = document.createElement('a');
-    link.href = href;
-    link.rel = 'noopener';
-    link.style.display = 'none';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  }
-
   async function downloadZip(
     a: LibraryApi,
     ids: string[],
@@ -189,36 +182,23 @@
       startedAt
     };
     zipToken = await a.startZip(ids, kind, signal);
-    for (;;) {
-      await wait(POLL_MS, signal);
-      if (signal.aborted) return;
-      const status = await a.zipStatus(zipToken, { signal });
-      if (status.state === 'ready') {
-        saveLink(a.absolute(status.url));
-        zipToken = '';
-        if (status.skipped.length) {
-          dispatch('notice', {
-            title: 'Some files were left out',
-            message: `${status.skipped.length.toLocaleString('en-US')} of the selected books' files couldn't be found: ${listTitles(status.skipped)}`
-          });
-        }
-        return;
-      }
-      if (status.state !== 'preparing') {
-        throw new Error(status.error ?? 'The ZIP could not be prepared.');
-      }
+    const file = await whenReady(a, zipToken, signal, (done, total) => {
       progress = {
         ...progress!,
-        done: status.done,
-        total: status.total || count,
-        countText: `${status.done.toLocaleString('en-US')} of ${(status.total || count).toLocaleString('en-US')} files looked up`
+        done,
+        total: total || count,
+        countText: `${done.toLocaleString('en-US')} of ${(total || count).toLocaleString('en-US')} files looked up`
       };
+    });
+    if (!file) return;
+    saveLink(a.absolute(file.url));
+    zipToken = '';
+    if (file.skipped.length) {
+      dispatch('notice', {
+        title: 'Some files were left out',
+        message: `${file.skipped.length.toLocaleString('en-US')} of the selected books' files couldn't be found: ${listTitles(file.skipped)}`
+      });
     }
-  }
-
-  function listTitles(titles: string[]): string {
-    const shown = titles.slice(0, 5).join(', ');
-    return titles.length > 5 ? `${shown} and ${titles.length - 5} more.` : `${shown}.`;
   }
 
   async function downloadFiles(
@@ -356,6 +336,27 @@
         </span>
       </button>
     {/each}
+    <button
+      type="button"
+      class={item}
+      disabled={!plan?.details}
+      data-testid="select-download-details"
+      on:click={() => {
+        close();
+        details();
+      }}
+    >
+      Details
+      <span class={sizeClass}>
+        {planError
+          ? '–'
+          : !plan
+            ? '…'
+            : plan.details
+              ? plan.details.toLocaleString('en-US')
+              : 'None'}
+      </span>
+    </button>
     {#if planError}
       <p class="px-3 pb-1 text-xs text-c-muted" data-testid="select-download-error">
         Couldn't count the sizes: {planError}
