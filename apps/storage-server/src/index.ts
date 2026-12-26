@@ -559,6 +559,7 @@ if (database.ok && config.calibre.dir) {
     catalog.thumbnails = thumbnails;
     catalog.counts = counts;
     catalog.calibreDir = config.calibre.dir;
+    catalog.cacheDir = config.calibre.cacheDir;
     // The book page's illustrations (Season 2 §6): read on request, cached in CACHE_DIR.
     catalog.illustrations = new IllustrationService({
       db: database.db,

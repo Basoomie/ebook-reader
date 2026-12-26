@@ -174,6 +174,16 @@
     type PageSentence
   } from '$lib/picture-reader/page-anki';
   import PageTextDialog from './page-text-dialog.svelte';
+  import {
+    loadFixes,
+    PAGE_TEXT_FIX_KIND,
+    removeFix,
+    saveFix,
+    withFixes,
+    type FixResult,
+    type PageTextBubble,
+    type PageTextFix
+  } from '$lib/picture-reader/page-text-fix';
   import PageTextLayer from './page-text-layer.svelte';
   import PageViewDialog from './page-view-dialog.svelte';
   import {
@@ -231,7 +241,18 @@
   /** The server was asked and answered (so "not read yet" is known, not guessed). */
   let pageTextAsked = false;
   $: textFits = !!pageText && !!book && pageText.version === book.version;
-  $: textPages = byPage(textFits ? pageText : null);
+  /**
+   * Readings the user fixed by hand (package 7): laid over the text when it is shown, so the
+   * layer, lookups, Anki, search and the characters counted all take the fixed text. The text
+   * kept on the device is never changed.
+   */
+  let fixes: PageTextFix[] = [];
+  $: laid = withFixes(textFits ? pageText : null, fixes, (n) => {
+    const at = pages[n];
+    return at?.kind === 'picture' ? at.part : undefined;
+  });
+  $: shownText = laid.text;
+  $: textPages = byPage(shownText);
   $: hasPageText = textFits && !!pageText?.text;
   $: textMode = pageTextModeOf($pictureReaderPageText$);
   $: textMinSize = pageTextMinSizeOf($pictureReaderPageTextMinSize$);
@@ -416,7 +437,7 @@
           }
         : null,
       lookup: lookupLast,
-      placeCardSentence: (text) => findOnPages(pageText, text, near, Date.now())
+      placeCardSentence: (text) => findOnPages(shownText, text, near, Date.now())
     });
     try {
       await ankiExclusive(async () => {
@@ -525,7 +546,10 @@
           // Only the pages just read: the same words may stand elsewhere in the book.
           place: (text) =>
             canEnrich
-              ? findOnPages(pageText, text, page, Date.now(), { from: page - 4, to: lastShown + 1 })
+              ? findOnPages(shownText, text, page, Date.now(), {
+                  from: page - 4,
+                  to: lastShown + 1
+                })
               : null,
           log: (message) => logger.warn(message)
         });
@@ -580,10 +604,71 @@
     const kept = await storedPageText(id);
     if (destroyed || id !== bookId) return;
     if (kept) pageText = kept;
+    void loadTextFixes();
     const fresh = await refreshPageText(id);
     if (destroyed || id !== bookId || !fresh) return;
     pageText = fresh;
     pageTextAsked = true;
+  }
+
+  /** The book's fixed readings, and again whenever another device's change arrives. */
+  let stopFixWatch: (() => void) | undefined;
+  async function loadTextFixes() {
+    const id = bookId;
+    if (!id) return;
+    try {
+      const { getSyncEngine } = await import('$lib/sync/sync-service');
+      const engine = await getSyncEngine();
+      const found = await loadFixes(engine, id);
+      if (destroyed || id !== bookId) return;
+      fixes = found;
+      stopFixWatch ??= engine.onRemoteChange((records) => {
+        if (records.some((r) => r.kind === PAGE_TEXT_FIX_KIND && r.bookId === bookId)) {
+          void loadTextFixes();
+        }
+      });
+    } catch {
+      // Fixes are extra: without them the pages show their reading.
+    }
+  }
+
+  /** The bubbles of a page as "Text of this page" lists them. */
+  function bubblesOf(n: number): PageTextBubble[] {
+    const reading = textFits ? pageText?.pages.find((p) => p.n === n) : undefined;
+    const fixedHere = laid.fixed.get(n);
+    return (textPages.get(n)?.blocks ?? []).map((block, index) => ({
+      lines: block.lines.map((l) => l.t),
+      reading: (reading?.blocks[index]?.lines ?? []).map((l) => l.t),
+      fixed: !!fixedHere?.has(index)
+    }));
+  }
+
+  /** Saves the user's text for a bubble (null: back to the reading); the pages as they are then. */
+  async function fixBubble(
+    onScreen: number[],
+    n: number,
+    index: number,
+    typed: string | null
+  ): Promise<{ result: FixResult; pages: { n: number; bubbles: PageTextBubble[] }[] }> {
+    let result: FixResult = 'failed';
+    try {
+      const at = pages[n];
+      const block = textFits ? pageText?.pages.find((p) => p.n === n)?.blocks[index] : undefined;
+      if (bookId && at?.kind === 'picture' && block) {
+        const { getSyncEngine } = await import('$lib/sync/sync-service');
+        const engine = await getSyncEngine();
+        const held = laid.fixed.get(n)?.get(index);
+        if (typed === null) result = held ? await removeFix(engine, held) : 'same';
+        else result = await saveFix(engine, bookId, at.part, block, held, typed);
+        if (result === 'saved' || result === 'removed') {
+          fixes = await loadFixes(engine, bookId);
+          await tick();
+        }
+      }
+    } catch {
+      result = 'failed';
+    }
+    return { result, pages: onScreen.map((p) => ({ n: p, bubbles: bubblesOf(p) })) };
   }
 
   let showHeader = false;
@@ -2107,13 +2192,16 @@
         : shown.items.filter((i) => i.kind === 'picture').map((i) => i.page);
     await ask<void>(PageTextDialog, {
       title,
-      pages: onScreen.map((n) => ({ n, bubbles: textOfPage(textPages.get(n)) }))
+      pages: onScreen.map((n) => ({ n, bubbles: bubblesOf(n) })),
+      fix: bookId
+        ? (n: number, index: number, typed: string | null) => fixBubble(onScreen, n, index, typed)
+        : undefined
     });
   }
 
   async function openSearch() {
     if (!hasPageText) return;
-    const target = await ask<number>(PageSearchDialog, { title, text: pageText });
+    const target = await ask<number>(PageSearchDialog, { title, text: shownText });
     if (typeof target === 'number') go(target);
   }
 
@@ -2465,6 +2553,7 @@
 
   onDestroy(() => {
     destroyed = true;
+    stopFixWatch?.();
     clearInterval(timerInterval);
     void endTimer();
     clearTimeout(autoSaveTimer);

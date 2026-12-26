@@ -152,6 +152,7 @@ export function makeIndexerEnv(
       counts,
       indexer: indexer.status,
       calibreDir,
+      cacheDir: calibre.cacheDir,
       search,
       uploads: uploadService,
     },

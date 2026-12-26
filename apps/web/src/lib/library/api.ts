@@ -21,6 +21,7 @@ import type {
 import type { ServerSort } from '$lib/library/sort';
 import type { NameCount, NameField } from '$lib/library/query/suggest';
 import type { DownloadKind, DownloadPlan, ZipStatus } from '$lib/library/bulk-download';
+import type { MetadataLibrary, MetadataRequest } from '$lib/library/metadata-download';
 import type {
   QuoteFilter,
   SpeakerCharacter,
@@ -988,6 +989,16 @@ export class LibraryApi {
       await this.post('/books/download-zip', { ids, kind }, { signal })
     ).json()) as { token: string };
     return body.token;
+  }
+
+  /** The Calibre libraries whose metadata can be downloaded. */
+  async metadataLibraries(options?: RequestOptions): Promise<MetadataLibrary[]> {
+    return (await (await this.get('/metadata-export/libraries', options)).json()).libraries;
+  }
+
+  /** Starts a metadata file; `zipStatus` and `cancelZip` follow it like a ZIP. */
+  async startMetadata(request: MetadataRequest, options?: RequestOptions): Promise<string> {
+    return (await (await this.post('/metadata-export', request, options)).json()).token;
   }
 
   async zipStatus(token: string, options?: RequestOptions): Promise<ZipStatus> {

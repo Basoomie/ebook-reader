@@ -57,6 +57,7 @@
   import SettingField from '$lib/components/settings/setting-field.svelte';
   import ThemePicker from '$lib/components/settings/theme-picker.svelte';
   import AnkiSettings from '$lib/components/anki/anki-settings.svelte';
+  import SettingsCalibreMetadata from '$lib/components/settings/settings-calibre-metadata.svelte';
   import SettingsExportData from '$lib/components/settings/settings-export-data.svelte';
   import SettingsCopyDevice from '$lib/components/settings/settings-copy-device.svelte';
   import LibraryConnectionSettings from '$lib/components/library/library-connection-settings.svelte';
@@ -2110,6 +2111,11 @@
       <SettingRow id="export-data" layout="inline">
         {#if browser}
           <SettingsExportData />
+        {/if}
+      </SettingRow>
+      <SettingRow id="calibre-metadata">
+        {#if browser}
+          <SettingsCalibreMetadata />
         {/if}
       </SettingRow>
       {#if storageAvailable}

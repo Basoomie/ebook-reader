@@ -1503,6 +1503,14 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     keywords: 'download backup json'
   },
   {
+    id: 'calibre-metadata',
+    section: 'data-device',
+    title: 'Calibre metadata',
+    description:
+      'The details of every book in the libraries you pick: titles, authors, series, tags, descriptions, store IDs and more, as an Excel or CSV file or as Calibre’s own database. Book files and covers are not in it.',
+    keywords: 'download export library excel xlsx csv spreadsheet backup metadata.db details'
+  },
+  {
     id: 'persistent-storage',
     section: 'data-device',
     title: 'Keep this device’s data',
