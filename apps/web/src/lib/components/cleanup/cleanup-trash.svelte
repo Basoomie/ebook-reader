@@ -25,6 +25,7 @@
   } from '$lib/cleanup/trash-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { trashFolderCopy, trashOnCopy } from '$lib/confirm/confirm-copy';
+  import { plainWait } from '$lib/cleanup/check-names';
   import StepBlock from './step/step-block.svelte';
   import StepList from './step/step-list.svelte';
   import StepNote from './step/step-note.svelte';
@@ -142,7 +143,9 @@
     {#if (status.waiting && !status.pause) || status.listing || bar}
       <StepBlock title="Where it stands">
         {#if status.waiting && !status.pause}
-          <p class="text-sm text-c-muted" data-testid="trash-waiting">{status.waiting}</p>
+          <p class="text-sm text-c-muted" data-testid="trash-waiting">
+            {plainWait(status.waiting)}
+          </p>
         {/if}
         {#if status.listing}
           <p class="text-sm" data-testid="trash-listing">
@@ -201,7 +204,7 @@
         {#if status.mode !== 'off' && status.listedAt}
           <p class="text-sm text-c-muted">
             Listed {new Date(status.listedAt).toLocaleString()} · removed books are deleted after {status.keepDays}
-            days (Settings › Deleting on disk1)
+            days (Settings › Storage and deleting)
           </p>
         {/if}
       </StepBlock>

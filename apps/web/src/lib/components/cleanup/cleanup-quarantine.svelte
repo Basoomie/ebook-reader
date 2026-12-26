@@ -22,6 +22,7 @@
   } from '$lib/cleanup/quarantine-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { quarantineOnCopy } from '$lib/confirm/confirm-copy';
+  import { plainWait } from '$lib/cleanup/check-names';
   import StepBlock from './step/step-block.svelte';
   import StepList from './step/step-list.svelte';
   import StepNote from './step/step-note.svelte';
@@ -125,7 +126,9 @@
     {#if (status.waiting && !status.pause) || status.listing || bar}
       <StepBlock title="Where it stands">
         {#if status.waiting && !status.pause}
-          <p class="text-sm text-c-muted" data-testid="quarantine-waiting">{status.waiting}</p>
+          <p class="text-sm text-c-muted" data-testid="quarantine-waiting">
+            {plainWait(status.waiting)}
+          </p>
         {/if}
         {#if status.listing}
           <p class="text-sm" data-testid="quarantine-listing">
@@ -162,7 +165,7 @@
         {/each}
         <p class="text-sm text-c-muted">
           Listed {new Date(status.listedAt).toLocaleString()} · a batch’s folder is deleted {status.keepDays}
-          days after the batch finished (Settings › Deleting on disk1)
+          days after the batch finished (Settings › Storage and deleting)
         </p>
       </StepBlock>
     {/if}

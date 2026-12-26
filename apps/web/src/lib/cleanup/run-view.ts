@@ -299,7 +299,9 @@ export function rowResult(row: string, r: ArrivalsReport | null, d: RunDetail | 
       if (!r.check) return none ? 'no new books' : 'nothing was written to check';
       return r.check.differ.length
         ? `${n(r.check.differ.length)} of ${n(r.check.fields)} values differ from what was written`
-        : `all ${n(r.check.fields)} values as written`;
+        : r.check.fields === 0
+          ? 'nothing was written to check'
+          : `all ${n(r.check.fields)} values as written`;
     case 'mv': {
       if (!d) return '';
       if (!d.move) return none ? 'no new books' : 'the step did not run';

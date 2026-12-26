@@ -42,6 +42,14 @@ export function checkNote(text: string): string {
       'the helper that writes to Calibre'
     );
 }
+/** A waiting line of the server about the helper that deletes on the disk, in the page's words. */
+export function plainWait(text: string): string {
+  return text.replace(
+    /Waiting for the linking sidecar \(it is offline\)/g,
+    'Waiting: the helper that deletes files on the disk is not running'
+  );
+}
+
 /** A check's name as the page says it. */
 export const checkName = (c: CleanupCheck) => CHECK_NAMES[c.name] ?? checkNote(c.label);
 
