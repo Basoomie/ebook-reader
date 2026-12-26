@@ -238,11 +238,15 @@ export function parseSpeakers(
     const at = m.index + m[0].length - m[2].length;
     const to = m.index + m[0].length;
     const p = probs ? sureness(probs, starts, content, at, to, validSpeakers) : null;
-    const id = /^C(\d+)$/.exec(value);
+    // "+C2" is C2 written as a new name (measured in English: it became a character "C2").
+    const id = /^\+?C(\d+)$/.exec(value);
     if (id && valid.has(Number(id[1]))) out.set(quote, { kind: 'character', id: Number(id[1]), p });
     else if (value.startsWith('+')) {
       // A name that is only a note (or "we", "unknown") counts as unknown.
-      const name = clean(value.slice(1));
+      // An id that isn't in the list, or the example copied ("+name"), is no name.
+      const name = /^(?:C\d+|name|名前)$/i.test(value.slice(1).trim())
+        ? null
+        : clean(value.slice(1));
       out.set(quote, name ? { kind: 'new', name: name.slice(0, 40), p } : { kind: 'unknown', p });
     } else if (value === '?') out.set(quote, { kind: 'unknown', p });
   }

@@ -125,7 +125,8 @@ export function englishNameIsIn(text: string, names: string[]): boolean {
 /** A name as the model wrote it, without a note in brackets or after a comma. */
 function cleanName(raw: string): string | null {
   const s = raw
-    .split(/[([{<※,;:\n]/u)[0]
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/gu, '')
+    .split(/[([{<※,;:|\n]/u)[0]
     .replace(/^["'“‘\s]+|["'”’\s]+$/gu, '')
     .replace(/\s+/gu, ' ')
     .trim();
