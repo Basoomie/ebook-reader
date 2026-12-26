@@ -77,6 +77,11 @@ export interface ClassifyInput {
   everLinked: Set<string>;
   /** Copy keys the user chose "Add anyway" for (held arrivals). */
   addAnyway: Set<string>;
+  /**
+   * Torrent paths of the audiobooks the reader made itself, in a library that keeps them out of
+   * its main folder (`readerMadeFiles`): never a new book.
+   */
+  readerMade: Set<string>;
   now: number;
   settleMs: number;
 }
@@ -136,13 +141,26 @@ export function classifyArrivals(input: ClassifyInput): ClassifyResult {
     return fs.length > 0 && fs.every((f) => f.sha !== null && librarySha.has(f.sha));
   };
 
+  /** The reader's own audiobook under its original name in the torrents' AI/. */
+  const readerMade = (c: PlanCopy) => {
+    const fs = filesOf(c);
+    return fs.length > 0 && fs.every((f) => f.root === 'torrents' && input.readerMade.has(f.rel));
+  };
+
   const outcomes: ArrivalOutcome[] = [];
   let unlinkedKnown = 0;
   for (const unit of input.units) {
-    const copies = unit.copyKeys
+    const all = unit.copyKeys
       .map((k) => input.copies.get(k))
       .filter((c): c is PlanCopy => !!c && !c.excluded);
-    if (copies.length === 0) continue;
+    if (all.length === 0) continue;
+    const copies = all.filter((c) => !readerMade(c));
+    if (copies.length === 0) {
+      // Only the reader's own: it has its place in the reader's folder already (or was deleted
+      // there).
+      counts.existing++;
+      continue;
+    }
     const linked = copies.filter(inLibrary);
     const arrivals = copies.filter((c) => !inLibrary(c) && isArrival(c));
     const base = {
@@ -275,6 +293,28 @@ export function everLinkedInodes(db: Database.Database): Set<string> {
   ])
     for (const r of db.prepare(sql).all() as { dev: number; ino: number }[]) out.add(inode(r));
   return out;
+}
+
+/**
+ * The audiobooks the reader made (its whole audiobooks from an ebook), by their path under the
+ * library's torrents: the library changes gave each file in `<folder>-generated/` its original
+ * name under `AI/` and kept the record. Only for a library without an AI area (English): there
+ * run 65 (2026-12-26) took the reader's own "The Molecule of More" for a new book and linked it
+ * into `english/`. The Japanese AI area is known by its files (`generatedInodes`), as before.
+ */
+export function readerMadeFiles(db: Database.Database, lib: AudioLibrary): Set<string> {
+  if (lib.liveFolders.ai !== null) return new Set();
+  const from = `${lib.folder}-generated/`;
+  return new Set(
+    (
+      db
+        .prepare(
+          `SELECT dst FROM audio_library_ops
+           WHERE kind = 'reader_link' AND state = 'done' AND substr(src_rel, 1, ?) = ?`,
+        )
+        .all(from.length, from) as { dst: string }[]
+    ).map((r) => r.dst),
+  );
 }
 
 export function loadClassifyInputs(
@@ -427,6 +467,7 @@ export function loadClassifyInputs(
     present,
     everLinked: everLinkedInodes(db),
     addAnyway,
+    readerMade: readerMadeFiles(db, lib),
     now: extra.now,
     settleMs: extra.settleMs,
   };
