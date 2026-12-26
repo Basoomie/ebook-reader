@@ -1797,6 +1797,34 @@ describe('a run through the shared layer', () => {
       ['term', 'fever', true],
     ]);
     expect(out.get('c')!.terms).toBe('as the reader kept it');
+    // A card kept without a note stays without new words, so those words get no card either.
+    const frozen = await finishRun(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'alike', title: 'Alike' },
+      { ...CARD_SETUPS.ideas, evidence: undefined },
+      'ideas',
+      { cards: [still], facts: [], leftOut: [], rewordings: [], rewrites: [], report: {} as never },
+      { ...OPTIONS, remarks: [mark(still, true, '')] },
+      () => {},
+      {
+        pages: async (titles) =>
+          new Map(
+            titles.map((x) => [
+              x,
+              { site: 'Wikipedia', title: x, url: x, text: `The ${x} is an air-filled space.` },
+            ]),
+          ),
+        search: async () => [],
+        entry: async () => null,
+      },
+      null,
+    );
+    expect(frozen.cards.map((c) => [c.front, c.terms])).toEqual([
+      ['When not?', 'as the reader kept it'],
+    ]);
+    expect(
+      frozen.leftOut.filter((l) => l.why.startsWith('no card explains')).length,
+    ).toBeGreaterThan(0);
     // A word's card removed with a note that says what is wrong is worded again with that note;
     // one removed without such a note gets no card again.
     const words = run.cards.slice(2);

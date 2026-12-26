@@ -3303,11 +3303,30 @@ export async function finishRun(
       .filter((c) => !c.outside && !done.cards.some((x) => x.id === c.id))
       .map((c) => kept.get(c.id)!.now),
     ...[...kept.values()].filter((k) => k.now.outside).map((k) => k.now),
-    // A word's card that comes out exactly as the one the reader removed stays out.
-    ...ownActed.cards.filter(
-      (c) => !kept.has(c.id) && said.get(`${c.front}\n${c.back}`)?.kept !== false,
-    ),
   ];
+  // A new card for a word no card explains is nobody's: the cards that use the word are the
+  // reader's as they kept them, without it (the user: a kept card is not changed; a word is
+  // explained on the card and as its own card, both).
+  const explainedOn = (t: CardTerm): boolean =>
+    cards.some(
+      (c) =>
+        (c.glossary ?? []).some((g) => sameTerm(g, t)) ||
+        (c.suggestions ?? []).some((x) => x.term && sameTerm(x.term, t)),
+    ) || reader.wanted.some((w) => sameTerm({ term: w }, t));
+  for (const c of ownActed.cards) {
+    // A word's card that comes out exactly as the one the reader removed stays out.
+    if (kept.has(c.id) || said.get(`${c.front}\n${c.back}`)?.kept === false) continue;
+    if (kept.size && c.outside && !explainedOn(c.outside)) {
+      leftOut.push({
+        step: 'term',
+        why: 'no card explains this word: the cards that use it are kept as they are, without it',
+        text: c.outside.term,
+        back: c.outside.meaning,
+      });
+      continue;
+    }
+    cards.push(c);
+  }
   // A card made from a question stands behind the card the question was written on.
   for (const c of asked4) {
     const i = cards.findIndex((x) => x.front === c.from);
