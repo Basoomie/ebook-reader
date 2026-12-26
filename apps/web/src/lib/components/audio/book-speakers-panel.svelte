@@ -25,6 +25,7 @@
     runText,
     sortedCharacters,
     isQuiet,
+    shownAliases,
     speakerJobActive,
     speakerJobText
   } from '$lib/audio/speakers/speaker-text';
@@ -395,8 +396,10 @@
                       {#if c.narrator}<span class="text-xs text-c-muted"> · narrator</span>{/if}
                     </div>
                     <div class="text-xs text-c-muted" lang={language}>
-                      {c.aliases.length
-                        ? `${c.aliases.slice(0, 4).join(language === 'ja' ? '、' : ', ')} · `
+                      {shownAliases(c).length
+                        ? `${shownAliases(c)
+                            .slice(0, 4)
+                            .join(language === 'ja' ? '、' : ', ')} · `
                         : ''}{c.quotes}
                       {c.quotes === 1 ? 'quote' : 'quotes'}{c.hidden ? ' · not a character' : ''}
                     </div>
