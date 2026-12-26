@@ -73,6 +73,9 @@ const TYPES = {
 
 /** A name safe on Windows, macOS and Linux. */
 const safeName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'library';
+/** " - japanese-library" in the name of a file that holds one library. */
+const onlyLibrary = (sources: readonly LibrarySource[]) =>
+  sources.length === 1 ? ` - ${safeName(sources[0].name)}` : '';
 
 export class MetadataExport {
   private readonly dir: string;
@@ -185,14 +188,13 @@ export class MetadataExport {
         onProgress,
       );
       if (!result.books) throw new ExportRefused('There are no books to put in the file.');
-      const what =
-        'ids' in request || request.share
-          ? `${result.books} ${result.books === 1 ? 'book' : 'books'}`
-          : sources.length === 1
-            ? safeName(sources[0].name)
-            : 'Calibre libraries';
+      const what = request.share
+        ? ' (to share)' // Neither the library's name nor how many books the user has.
+        : 'ids' in request
+          ? ` - ${result.books} ${result.books === 1 ? 'book' : 'books'}`
+          : onlyLibrary(sources);
       return {
-        fileName: `${what} details${request.share ? ' to share' : ''} ${stampIn(Date.now(), timeZone).slice(0, 10)}.${format}`,
+        fileName: `Calibre metadata${what} ${stampIn(Date.now(), timeZone).slice(0, 10)}.${format}`,
         file: { path: out, type: TYPES[format], size: (await fs.promises.stat(out)).size },
         count: result.books,
         skipped: this.titles(result.missing),
@@ -239,10 +241,9 @@ export class MetadataExport {
         });
         onProgress(i + 1, sources.length);
       }
-      const what = sources.length === 1 ? safeName(sources[0].name) : 'Calibre libraries';
       const day = stampIn(Date.now(), catalogTimeZone()).slice(0, 10);
       return {
-        fileName: `${what} database ${day}.zip`,
+        fileName: `Calibre database${onlyLibrary(sources)} ${day}.zip`,
         entries,
         count: entries.length,
         skipped: [],

@@ -139,7 +139,7 @@ describe('Calibre metadata download', () => {
     ]);
     const made = await t.prepare({ format: 'xlsx', libraries: [t.japanese, t.manga] });
     expect(made).toMatchObject({ state: 'ready', count: 3, skipped: [] });
-    expect(made.fileName).toMatch(/^Calibre libraries details \d{4}-\d\d-\d\d\.xlsx$/);
+    expect(made.fileName).toMatch(/^Calibre metadata \d{4}-\d\d-\d\d\.xlsx$/);
     const rows = readSheet(await t.fetch(made.url));
     expect(rows.map((r) => r.Title)).toEqual(['=SUM("魔女", 1) & <旅>', '\ufeffPDF only ', '漫画']);
     const [name] = Object.keys(rows[0]).filter((k) => /illustrator/i.test(k));
@@ -178,7 +178,7 @@ describe('Calibre metadata download', () => {
       .send({ ids: [first] });
     expect(plan.body.details).toBe(1);
     const made = await t.prepare({ format: 'csv', descriptions: false, ids: [first] });
-    expect(made.fileName).toMatch(/^1 book details .*\.csv$/);
+    expect(made.fileName).toMatch(/^Calibre metadata - 1 book \d{4}-\d\d-\d\d\.csv$/);
     const csv = (await t.fetch(made.url)).toString();
     const lines = csv.split('\r\n');
     expect(lines).toHaveLength(3); // the header, one book, the end
@@ -219,7 +219,7 @@ describe('Calibre metadata download', () => {
     const id = enableLibrary(t.e.db, 'own');
     await t.e.indexer.tick();
     const made = await t.prepare({ format: 'xlsx', share: true, libraries: [id, t.japanese] });
-    expect(made.fileName).toMatch(/^3 books details to share \d{4}-\d\d-\d\d\.xlsx$/);
+    expect(made.fileName).toMatch(/^Calibre metadata \(to share\) \d{4}-\d\d-\d\d\.xlsx$/);
     const rows = readSheet(await t.fetch(made.url));
     const book = rows.find((r) => r.Title === '本')!;
     const { Tags, ...rest } = book;
@@ -269,6 +269,14 @@ describe('Calibre metadata download', () => {
   it("Calibre's database is the copy byte for byte, and goes when the download ends", async () => {
     const t = await makeEnv();
     const made = await t.prepare({ format: 'calibre', libraries: [t.japanese, t.manga] });
+    expect(made.fileName).toMatch(/^Calibre database \d{4}-\d\d-\d\d\.zip$/);
+    const one = await t.prepare({ format: 'calibre', libraries: [t.manga] });
+    expect(one.fileName).toMatch(/^Calibre database - manga \d{4}-\d\d-\d\d\.zip$/);
+    await one.cancel();
+    const table = await t.prepare({ format: 'csv', libraries: [t.manga] });
+    expect(table.fileName).toMatch(/^Calibre metadata - manga \d{4}-\d\d-\d\d\.csv$/);
+    await table.cancel();
+    await until('only the first files', async () => (t.temp().length === 2 ? true : null));
     const files = unzip(await t.fetch(made.url));
     expect([...files.keys()].sort()).toEqual(['japanese/metadata.db', 'manga/metadata.db']);
     const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex');
