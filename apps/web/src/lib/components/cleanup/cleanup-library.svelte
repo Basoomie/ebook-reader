@@ -55,15 +55,12 @@
   import StepStats from '$lib/components/cleanup/step/step-stats.svelte';
   import StepSwitch from '$lib/components/cleanup/step/step-switch.svelte';
   import StepTool from '$lib/components/cleanup/step/step-tool.svelte';
-  import {
-    checksSummary,
-    stage2GateSummary,
-    stage3GateSummary
-  } from '$lib/cleanup/cleanup-card-text';
+  import { stage2GateSummary, stage3GateSummary } from '$lib/cleanup/cleanup-card-text';
   import SettingsSection from '$lib/components/settings/settings-section.svelte';
   import {
     type CleanupApi,
     type CleanupBatch,
+    type CleanupCheck,
     type CleanupStage,
     type CleanupStatus,
     type FieldPause,
@@ -168,6 +165,11 @@
     }
   };
   const asMode = (v: string) => v as StageMode;
+  /**
+   * A step's waiting line for its panel. The server's "Preview: nothing is changed in Calibre"
+   * is left out: the switch below says what Preview does, and for new books it is not true.
+   */
+  const standing = (w: string | null | undefined) => (w && !w.startsWith('Preview') ? w : '');
 
   /** Stage 1's and 3's totals: copies removed, left to remove, brought back, skipped. */
   function removalStats(counts: Record<string, number>): { n: string; label: string }[] {
@@ -551,6 +553,52 @@
     if (ok) return '✓';
     return required ? '✗' : '–';
   }
+
+  /** The safety checks by name, in the page's words (the server's label for one not listed). */
+  const CHECK_NAMES: Record<string, string> = {
+    sidecar_online: 'The helper that writes to Calibre is running',
+    calibre_settings: 'Calibre’s address, user and password are set',
+    content_server: 'Calibre can be reached',
+    login: 'The login works',
+    library_found: 'The library is found in Calibre',
+    versions_match: 'The helper and Calibre are the same version',
+    illustrator_column: 'The Illustrator column exists in Calibre',
+    quarantine_writable: 'The cleanup’s safety folder can be written, with free space',
+    trash_restore: 'Undo can bring books back from Calibre’s trash',
+    target_library: 'A library to clean is chosen',
+    reference_labels: 'The labeled books are found',
+    library_indexed: 'The reader’s index of the library is ready',
+    move_target: 'The manga library is set up the same way',
+    lang_move_target: 'The library that books are moved to by language is set up the same way'
+  };
+  /** A check's note or an unlisted label: dates as the page writes them, the server's terms in plain words. */
+  function checkNote(text: string): string {
+    return text
+      .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z/g, (iso) => {
+        const at = formatWhen(Date.parse(iso));
+        return at || iso;
+      })
+      .replace(/the stage 2 gate/gi, 'the check on the labeled books')
+      .replace(/stage 2 gate/gi, 'the check on the labeled books')
+      .replace(/the quarantine folder/gi, 'the cleanup’s safety folder')
+      .replace(/quarantine folder/gi, 'the cleanup’s safety folder')
+      .replace(/the content server/gi, 'Calibre’s server')
+      .replace(/content server/gi, 'Calibre’s server')
+      .replace(
+        /the apply sidecar|apply sidecar|the sidecar|sidecar/gi,
+        'the helper that writes to Calibre'
+      );
+  }
+  const checkName = (c: CleanupCheck) => CHECK_NAMES[c.name] ?? checkNote(c.label);
+  /** How the checks stand, in one line. */
+  function checksHead(checks: CleanupCheck[]): string {
+    const failing = checks.filter((c) => !c.ok);
+    const needed = failing.filter((c) => c.required).length;
+    if (needed)
+      return `${n(needed)} of ${n(checks.length)} ${needed === 1 ? 'fails' : 'fail'}: nothing is written to Calibre until ${needed === 1 ? 'it passes' : 'they pass'}.`;
+    if (!failing.length) return `All ${n(checks.length)} pass.`;
+    return `${n(checks.length - failing.length)} of ${n(checks.length)} pass. ${n(failing.length)} optional ${failing.length === 1 ? 'check does' : 'checks do'} not, and nothing waits for ${failing.length === 1 ? 'it' : 'them'}.`;
+  }
 </script>
 
 {#if loadError && !status}
@@ -577,7 +625,7 @@
             {/if}
           </StepNote>
         {/if}
-        {#if bars.length || (status.waiting && stage1.mode !== 'off')}
+        {#if bars.length || (standing(status.waiting) && stage1.mode !== 'off')}
           <StepBlock title="Where it stands">
             {#each bars as bar (bar.label)}
               <div class="flex flex-col gap-1" data-testid="cleanup-progress">
@@ -597,7 +645,7 @@
                 </div>
               </div>
             {/each}
-            {#if !stage1.pauseReason && status.waiting && stage1.mode !== 'off'}
+            {#if !stage1.pauseReason && standing(status.waiting) && stage1.mode !== 'off'}
               <p class="text-sm text-c-muted" data-testid="cleanup-waiting">{status.waiting}</p>
             {/if}
           </StepBlock>
@@ -720,7 +768,7 @@
             />
           {/if}
         {/each}
-        {#if bars2.length || (status.stage2?.waiting && stage2.mode !== 'off')}
+        {#if bars2.length || (standing(status.stage2?.waiting) && stage2.mode !== 'off')}
           <StepBlock title="Where it stands">
             {#each bars2 as bar (bar.label)}
               <div class="flex flex-col gap-1" data-testid="cleanup-progress-2">
@@ -740,9 +788,9 @@
                 </div>
               </div>
             {/each}
-            {#if !stage2.pauseReason && status.stage2?.waiting && stage2.mode !== 'off'}
+            {#if !stage2.pauseReason && standing(status.stage2?.waiting) && stage2.mode !== 'off'}
               <p class="text-sm text-c-muted" data-testid="cleanup-waiting-2">
-                {status.stage2.waiting}
+                {status.stage2?.waiting}
               </p>
             {/if}
           </StepBlock>
@@ -831,7 +879,7 @@
             </div>
           {:else if status.stage2?.waiting && stage2.mode !== 'off'}
             <p class="text-sm text-c-muted" data-testid="cleanup-waiting-2">
-              {status.stage2.waiting}
+              {status.stage2?.waiting}
             </p>
           {/if}
           <CleanupDetails id="stage-2" testid="cleanup-details-2">
@@ -894,7 +942,7 @@
             {/if}
           </StepNote>
         {/if}
-        {#if bars3.length || (status.stage3?.waiting && stage3.mode !== 'off')}
+        {#if bars3.length || (standing(status.stage3?.waiting) && stage3.mode !== 'off')}
           <StepBlock title="Where it stands">
             {#each bars3 as bar (bar.label)}
               <div class="flex flex-col gap-1" data-testid="cleanup-progress-3">
@@ -914,9 +962,9 @@
                 </div>
               </div>
             {/each}
-            {#if !stage3.pauseReason && status.stage3?.waiting && stage3.mode !== 'off'}
+            {#if !stage3.pauseReason && standing(status.stage3?.waiting) && stage3.mode !== 'off'}
               <p class="text-sm text-c-muted" data-testid="cleanup-waiting-3">
-                {status.stage3.waiting}
+                {status.stage3?.waiting}
               </p>
             {/if}
           </StepBlock>
@@ -980,7 +1028,7 @@
             </div>
           {:else if status.stage3?.waiting && stage3.mode !== 'off'}
             <p class="text-sm text-c-muted" data-testid="cleanup-waiting-3">
-              {status.stage3.waiting}
+              {status.stage3?.waiting}
             </p>
           {/if}
           {#if status.stage3 && countsLine(status.stage3.counts)}
@@ -1121,8 +1169,11 @@
       <InheritCard {api} />
     {/if}
     <!-- Converted books' placeholders: the values taken from calibre's placeholders put back. -->
-    {#if api && passes && show('once')}
-      <PlaceholdersCard {api} />
+    {#if api && passes && (show('once') || only === 'ef')}
+      <PlaceholdersCard
+        {api}
+        part={only === 'ef' ? 'epub' : only === 'once' ? 'placeholders' : null}
+      />
     {/if}
     {#if rules?.note && !only}
       <p class="max-w-prose text-sm text-c-muted" data-testid="cleanup-no-rules">{rules.note}.</p>
@@ -1132,56 +1183,37 @@
   {#if show('checks')}
     <section class="{only ? '' : 'mt-10'} flex flex-col gap-3" data-testid="cleanup-checks">
       {#if !only}<SettingsSection jp="安全確認" title="Safety checks" />{/if}
-      {#if checksSummary(status.checks, status.sidecar.online)}
-        <!-- Every required check passes: one line, the list in the fold. -->
-        <p class="text-sm" data-testid="cleanup-checks-summary">
-          {checksSummary(status.checks, status.sidecar.online)}
-        </p>
-        <CleanupDetails id="checks" testid="cleanup-checks-details">
-          <ul class="flex flex-col gap-1">
-            {#each status.checks as c (c.name)}
-              <li class="flex gap-3" data-testid="cleanup-check-{c.name}">
-                <span class="w-4 shrink-0 font-bold" aria-label={c.ok ? 'passes' : 'fails'}>
-                  {checkMark(c.ok, c.required)}
-                </span>
-                <span>
-                  {c.label}{c.required ? '' : ' (optional)'}
-                  {#if c.detail}<span class="text-c-muted"> · {c.detail}</span>{/if}
-                </span>
-              </li>
-            {/each}
-          </ul>
-          <p class="text-c-muted">
-            Sidecar: {status.sidecar.online ? 'running' : 'not running'}
-            {#if status.sidecar.lastSeenAt}· last seen {formatWhen(status.sidecar.lastSeenAt)}{/if}
-            {#if status.sidecar.calibredb}· {status.sidecar.calibredb}{/if}
-            {#if status.sidecar.serverVersion}· content server {status.sidecar.serverVersion}{/if}
-            {#if status.sidecar.problem}· {status.sidecar.problem}{/if}
-          </p>
-        </CleanupDetails>
-      {:else}
-        <p class="text-sm font-bold">Nothing is changed in Calibre until every check passes.</p>
-        <ul class="flex flex-col gap-1 text-sm">
-          {#each status.checks as c (c.name)}
-            <li class="flex gap-3" data-testid="cleanup-check-{c.name}">
-              <span class="w-4 shrink-0 font-bold" aria-label={c.ok ? 'passes' : 'fails'}>
-                {checkMark(c.ok, c.required)}
-              </span>
-              <span>
-                {c.label}{c.required ? '' : ' (optional)'}
-                {#if c.detail}<span class="text-c-muted"> · {c.detail}</span>{/if}
-              </span>
-            </li>
-          {/each}
-        </ul>
+      <p class="text-sm font-bold" data-testid="cleanup-checks-summary">
+        {checksHead(status.checks)}
+      </p>
+      <ul class="flex flex-col text-sm">
+        {#each status.checks as c (c.name)}
+          <li class="flex gap-3 border-b border-c-line py-2" data-testid="cleanup-check-{c.name}">
+            <span class="w-4 shrink-0 font-bold" aria-label={c.ok ? 'passes' : 'fails'}>
+              {checkMark(c.ok, c.required)}
+            </span>
+            <span class="flex min-w-0 flex-col">
+              <span>{checkName(c)}{c.required ? '' : ' (optional)'}</span>
+              {#if c.detail}<span class="break-words text-c-muted">{checkNote(c.detail)}</span>{/if}
+            </span>
+          </li>
+        {/each}
+      </ul>
+      {#if status.checks.some((c) => !c.required)}
         <p class="text-sm text-c-muted">
-          Sidecar: {status.sidecar.online ? 'running' : 'not running'}
-          {#if status.sidecar.lastSeenAt}· last seen {formatWhen(status.sidecar.lastSeenAt)}{/if}
-          {#if status.sidecar.calibredb}· {status.sidecar.calibredb}{/if}
-          {#if status.sidecar.serverVersion}· content server {status.sidecar.serverVersion}{/if}
-          {#if status.sidecar.problem}· {status.sidecar.problem}{/if}
+          An optional check only switches off the one thing it protects.
         </p>
       {/if}
+      <details class="text-sm" data-testid="cleanup-checks-details">
+        <summary class="cursor-pointer">The helper that writes to Calibre</summary>
+        <p class="mt-1 break-words text-c-muted">
+          {status.sidecar.online ? 'Running' : 'Not running'}
+          {#if status.sidecar.lastSeenAt}· last seen {formatWhen(status.sidecar.lastSeenAt)}{/if}
+          {#if status.sidecar.calibredb}· its Calibre program: {status.sidecar.calibredb}{/if}
+          {#if status.sidecar.serverVersion}· Calibre’s server: {status.sidecar.serverVersion}{/if}
+          {#if status.sidecar.problem}· {checkNote(status.sidecar.problem)}{/if}
+        </p>
+      </details>
     </section>
   {/if}
 
@@ -1517,7 +1549,7 @@
   {#if only === 's1' && stage1}
     {#if precisionLine(stage1)}
       <StepBlock title="Can it be trusted?">
-        <StepCheck ok={true} text="Checked again just before removing: {precisionLine(stage1)}" />
+        <StepCheck ok={true} text={precisionLine(stage1) ?? ''} />
       </StepBlock>
     {/if}
     <StepBlock title="Its switch">

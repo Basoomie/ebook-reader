@@ -181,9 +181,10 @@
               {#if batch.error}· {batch.error}{/if}
             </span>
             {#if batch.kind === 'apply'}
-              <span class="break-all text-xs text-c-muted">
-                Quarantine: calibre-quarantine/{batch.id}/
-              </span>
+              <details class="text-sm text-c-muted">
+                <summary class="cursor-pointer">Where its safety copy is</summary>
+                <span class="break-all">calibre-quarantine/{batch.id}/</span>
+              </details>
             {/if}
           </div>
           <div class="flex flex-wrap gap-2">

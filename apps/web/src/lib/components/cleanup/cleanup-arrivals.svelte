@@ -17,12 +17,6 @@
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
-    ARRIVALS_HINTS,
-    ARRIVALS_MODE_LABELS,
-    OUTCOME_LABELS,
-    PICTURE_KIND_LABELS,
-    PICTURE_STATE_LABELS,
-    extrasLine,
     picturesLine,
     arrivalsBar,
     arrivalsReportLines,
@@ -32,13 +26,19 @@
     type ArrivalsMode,
     type ArrivalsStatus
   } from '$lib/cleanup/arrivals-text';
-  import { bytesText, n } from '$lib/cleanup/cleanup-text';
+  import { n } from '$lib/cleanup/cleanup-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import {
     booksArrivalsOnCopy,
     booksArrivalsRunNowCopy,
     booksArrivalsUndoCopy
   } from '$lib/confirm/confirm-copy';
+  import Rows, { plainLine } from './cleanup-arrivals-rows.svelte';
+  import StepBlock from './step/step-block.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepNote from './step/step-note.svelte';
+  import StepSwitch from './step/step-switch.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
   /**
@@ -48,39 +48,36 @@
    */
   export let only: string[] | null = null;
 
-  const MODES: ArrivalsMode[] = ['off', 'analyse', 'on'];
   const POLL_MS = 5000;
-  const LISTS: { id: string; title: string }[] = [
-    { id: 'new', title: 'Would add' },
+  /** The lists, by the names the page gives them; `sub` is the line under an opened list's title. */
+  const LISTS: { id: string; title: string; sub?: string }[] = [
+    {
+      id: 'reviews',
+      title: 'New books to look at',
+      sub: 'Each of these is a new file the run could not decide by itself. A choice is carried out by the next run and can be changed until then.'
+    },
+    {
+      id: 'chosen',
+      title: 'Your choices, not carried out yet',
+      sub: 'The next run carries them out. Until then a choice can be changed: the book goes back to “New books to look at”.'
+    },
+    { id: 'new', title: 'Would be added' },
     { id: 'added', title: 'Added' },
-    { id: 'identical', title: 'Identical to a library book' },
-    { id: 'duplicate', title: 'Same text as a library book' },
+    { id: 'identical', title: 'Identical to a book you have' },
+    { id: 'duplicate', title: 'Same text or pictures as a book you have' },
     { id: 'better', title: 'Better copies' },
-    { id: 'reviews', title: 'To look at' },
-    { id: 'chosen', title: 'Your choices (not applied yet)' },
-    { id: 'pictures', title: 'Picture books (converted on import)' },
-    { id: 'not_imported', title: 'Not imported' },
+    { id: 'pictures', title: 'Picture books, converted when they are added' },
+    { id: 'not_imported', title: 'Files that are not books, or could not be read' },
     { id: 'too_long', title: 'Too long for a folder name' },
     { id: 'failed', title: 'Failed' },
-    { id: 'waiting', title: 'Waiting or still downloading' },
-    { id: 'archives', title: 'Archives' },
-    { id: 'removed', title: 'Removed by you or by Undo' },
-    { id: 'hand', title: 'Books added in Calibre' },
-    { id: 'batches', title: 'Add batches' },
-    { id: 'runs', title: 'Runs' }
+    { id: 'waiting', title: 'Still downloading, or changed a short while ago' },
+    { id: 'archives', title: 'Archives found' },
+    { id: 'removed', title: 'Removed by you or by Undo, never added again' },
+    { id: 'hand', title: 'Books added in Calibre, not by the daily run' },
+    { id: 'batches', title: 'Batches of added books', sub: 'Each batch can be undone.' },
+    { id: 'runs', title: 'Daily runs', sub: 'Every run, newest first.' }
   ];
   const PAGE = 25;
-  /** A choice made on "To look at", as the list of choices not applied yet shows it. */
-  const CHOICE_LABELS: Record<string, string> = {
-    add: 'Add it',
-    leave: 'Leave it',
-    convert: 'Convert it',
-    keep_library: 'Keep the library’s',
-    add_new: 'Use the new copy',
-    keep_both: 'Keep both',
-    seen: 'Seen',
-    retry: 'Add it again'
-  };
 
   let status: ArrivalsStatus | null = null;
   let error = '';
@@ -98,7 +95,7 @@
       (!only || only.includes(l.id))
   );
   $: part = (name: string) => !only || only.includes(name);
-  // Shown in pieces, a list is open from the start (there is no card around it to open it from).
+  // Shown in pieces, a list is asked for at once: its row shows how many it holds.
   const asked = new Set<string>();
   $: if (only && status)
     for (const l of shownLists)
@@ -107,6 +104,14 @@
         void load(l.id);
       }
   $: running = !!status?.run;
+  // The runs are a plain list in their own panel; every other list is a row that opens.
+  $: runsInline = !!only && only.includes('runs');
+  $: rowLists = shownLists.filter((l) => l.id !== 'reviews' && !(runsInline && l.id === 'runs'));
+  $: reportLines = arrivalsReportLines(status).map(plainLine);
+  const asMode = (v: string) => v as ArrivalsMode;
+  /** A folder's line, with the switch called what the page calls it. */
+  const pairText = (p: ArrivalsStatus['pairs'][number], mode: ArrivalsMode) =>
+    pairLine(p, mode).replace('once New arrivals is On', 'once adding new books is On');
 
   async function refresh() {
     clearTimeout(timer);
@@ -168,10 +173,6 @@
     }
   }
 
-  function toggled(id: string, e: Event) {
-    if ((e.currentTarget as HTMLDetailsElement).open && !lists[id]) void load(id);
-  }
-
   async function decide(id: number, decision: string) {
     await act(() => api.arrivalsDecide(id, decision));
     await load('reviews', lists.reviews?.offset ?? 0);
@@ -208,61 +209,23 @@
     E: 'both models only, as for the library'
   };
   const aiSetup = (design: unknown) => AI_SETUPS[str(design)] ?? str(design);
-  /** How a book of "Books added in Calibre" came to be there (older servers don't say). */
-  const ORIGINS: Record<string, string> = {
-    hand: 'added by hand in Calibre',
-    format: 'made by “Books without an EPUB”',
-    'lang-move': 'moved here from another library by its language'
-  };
-  const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
-  /** A volume's extras as the Picture books list sends them (manga part C). */
-  const extrasOf = (v: unknown) =>
-    v ? (v as { total: number; added: number | null; coloured: number | null }) : null;
-  const when = (v: unknown) => (typeof v === 'number' && v > 0 ? new Date(v).toLocaleString() : '');
-  function source(item: Record<string, unknown>): string {
-    const k = str(item.pair_key);
-    return k.slice(k.indexOf('|') + 1);
-  }
-  function detailOf(item: Record<string, unknown>): Record<string, unknown> {
-    try {
-      return JSON.parse(str(item.detail_json) || '{}') as Record<string, unknown>;
-    } catch {
-      return {};
-    }
-  }
 </script>
 
-<div class="{only ? '' : 'c-tile rounded p-3'} flex flex-col gap-2" data-testid="arrivals-card">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    {#if !only}<h3 class="font-mincho font-bold">New arrivals (books)</h3>{/if}
-    {#if status && part('switch')}
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="New arrivals">
-        {#each MODES as mode (mode)}
-          <button
-            class="c-btn {status.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-            role="radio"
-            aria-checked={status.mode === mode}
-            disabled={busy}
-            on:click={() => setMode(mode)}
-            data-testid="arrivals-mode-{mode}">{ARRIVALS_MODE_LABELS[mode]}</button
-          >
-        {/each}
-      </div>
-    {/if}
-  </div>
+<div
+  class="{only ? 'gap-4' : 'c-tile gap-3 rounded p-3'} flex flex-col"
+  data-testid="arrivals-card"
+>
+  {#if !only}<h3 class="font-mincho font-bold">New arrivals (books)</h3>{/if}
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    {#if part('switch')}<p class="text-sm text-c-muted">{ARRIVALS_HINTS[status.mode]}</p>{/if}
     {#if status.pause && part('switch')}
-      <p class="c-notice text-sm" role="alert" data-testid="arrivals-paused">
-        <b>Paused:</b>
-        {status.pause.detail ?? status.pause.reason}
+      <StepNote text={status.pause.detail ?? status.pause.reason} testid="arrivals-paused">
         <button
-          class="c-btn c-btn-ghost c-btn-sm"
+          class="c-btn c-btn-primary c-btn-sm"
           on:click={() => act(() => api.arrivalsResume())}
           data-testid="arrivals-resume">Resume</button
         >
-      </p>
+      </StepNote>
     {/if}
     {#if status.importProblem && status.mode !== 'off' && part('switch')}
       <p class="c-notice text-sm" data-testid="arrivals-import-problem">
@@ -300,282 +263,179 @@
     {#if !only}
       <p class="text-sm" data-testid="arrivals-summary">{arrivalsSummary(status)}</p>
       {#if nextRunText(status)}<p class="text-sm text-c-muted">{nextRunText(status)}</p>{/if}
-    {/if}
-    {#each part('pairs') ? status.pairs : [] as p (p.key)}
-      <div class="flex flex-wrap items-center gap-2 text-sm" data-testid="arrivals-pair">
-        <span><b>{p.source}</b>: {pairLine(p, status.mode)}</span>
-      </div>
-      {#if picturesLine(p)}
-        <p class="text-sm" data-testid="arrivals-pictures">{picturesLine(p)}</p>
-      {/if}
-    {:else}
-      {#if status.mode !== 'off' && part('pairs') && !status.pairs.length}
-        <p class="text-sm text-c-muted">
-          No source folder is set: Settings › New arrivals (books). Books added in Calibre are still
-          checked.
+      {#if status.reviews > 0}
+        <p class="text-sm" data-testid="arrivals-open">
+          To look at: {n(status.reviews)} (the list below)
         </p>
       {/if}
-    {/each}
-    {#if status.reviews > 0 && !only}
-      <p class="text-sm" data-testid="arrivals-open">
-        To look at: {n(status.reviews)} (the list below)
-      </p>
-    {/if}
-    {#if status.mode !== 'off' && !only}
-      <div class="flex flex-wrap gap-2">
-        <button
-          class="c-btn c-btn-secondary"
-          disabled={busy || running}
-          on:click={runNow}
-          data-testid="arrivals-run-now">{running ? 'Running…' : 'Run now'}</button
-        >
-        {#if running}
+      {#if status.mode !== 'off'}
+        <div class="flex flex-wrap gap-2">
           <button
-            class="c-btn c-btn-ghost"
-            disabled={busy}
-            on:click={() => act(() => api.arrivalsStop())}
-            data-testid="arrivals-stop">Stop the run</button
+            class="c-btn c-btn-secondary"
+            disabled={busy || running}
+            on:click={runNow}
+            data-testid="arrivals-run-now">{running ? 'Running…' : 'Run now'}</button
           >
+          {#if running}
+            <button
+              class="c-btn c-btn-ghost"
+              disabled={busy}
+              on:click={() => act(() => api.arrivalsStop())}
+              data-testid="arrivals-stop">Stop the run</button
+            >
+          {/if}
+        </div>
+      {/if}
+    {/if}
+
+    {#if part('switch')}
+      <StepBlock title="Its switch">
+        <StepSwitch
+          label="Adding new books"
+          value={status.mode}
+          {busy}
+          testid="arrivals-mode"
+          options={[
+            { value: 'off', label: 'Off', what: 'New books are not looked at.' },
+            {
+              value: 'analyse',
+              label: 'Preview',
+              what: 'Once a day the download folders are checked and every new book is compared with the library; books added in Calibre are checked too. Nothing is added or written.'
+            },
+            {
+              value: 'on',
+              label: 'On',
+              what: 'Once a day the new books that are not copies are added to Calibre and taken through every stage. A folder’s books are added only after its first run, a Preview, has finished.'
+            }
+          ]}
+          on:pick={(e) => setMode(asMode(e.detail))}
+        />
+      </StepBlock>
+    {/if}
+
+    {#if part('pairs') && (status.pairs.length || status.mode !== 'off')}
+      <StepBlock title="Your download folders">
+        {#each status.pairs as p (p.key)}
+          <div class="flex flex-col gap-1 text-sm">
+            <p class="break-words" data-testid="arrivals-pair">
+              <b class="break-all">{p.source}</b>: {pairText(p, status.mode)}
+            </p>
+            {#if picturesLine(p)}
+              <p data-testid="arrivals-pictures">{picturesLine(p)}</p>
+            {/if}
+          </div>
+        {:else}
+          <p class="text-sm text-c-muted">
+            No source folder is set: Settings › New arrivals (books). Books added in Calibre are
+            still checked.
+          </p>
+        {/each}
+      </StepBlock>
+    {/if}
+
+    {#if shownLists.some((l) => l.id === 'reviews')}
+      <StepBlock title="Waiting on you">
+        {#each shownLists.filter((l) => l.id === 'reviews') as l (l.id)}
+          <StepList
+            name={l.title}
+            count={lists.reviews?.total ?? status.reviews}
+            need="Until you decide, they are not added."
+            sub={l.sub ?? ''}
+            testid="arrivals-list-reviews"
+            on:open={() => void load('reviews')}
+          >
+            {#if lists.reviews}
+              <Rows
+                id="reviews"
+                list={lists.reviews}
+                page={PAGE}
+                libraryId={api.libraryId}
+                {load}
+                {decide}
+                {undo}
+              />
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
+          </StepList>
+        {/each}
+      </StepBlock>
+    {/if}
+
+    {#if rowLists.length}
+      <StepBlock title="Its lists">
+        {#each rowLists as l (l.id)}
+          <StepList
+            name={l.title}
+            count={lists[l.id]?.total ?? null}
+            sub={l.sub ?? ''}
+            testid="arrivals-list-{l.id}"
+            on:open={() => void load(l.id)}
+          >
+            {#if lists[l.id]}
+              <Rows
+                id={l.id}
+                list={lists[l.id]}
+                page={PAGE}
+                libraryId={api.libraryId}
+                {load}
+                {decide}
+                {undo}
+              />
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
+          </StepList>
+        {/each}
+      </StepBlock>
+    {/if}
+
+    {#if shownLists.some((l) => l.id === 'not_imported')}
+      <StepBlock title="Downloads">
+        <StepTool
+          title="The files not imported (CSV)"
+          what="One row per file left out, with the reason."
+        >
+          <button class="c-btn c-btn-secondary c-btn-sm" on:click={downloadCsv}>Download</button>
+        </StepTool>
+      </StepBlock>
+    {/if}
+
+    {#if runsInline}
+      <div data-testid="arrivals-list-runs">
+        {#if lists.runs}
+          <Rows
+            id="runs"
+            list={lists.runs}
+            page={PAGE}
+            libraryId={api.libraryId}
+            {load}
+            {decide}
+            {undo}
+          />
+        {:else}
+          <p class="text-sm text-c-muted">Loading…</p>
         {/if}
       </div>
     {/if}
-    <details data-testid="arrivals-details" hidden={!part('report')}>
-      <summary class="cursor-pointer text-sm text-c-muted">Details</summary>
-      <div class="mt-2 flex flex-col gap-1 text-sm">
-        <p>AI setup for new books: {aiSetup(status.design)} (Settings › AI).</p>
-        {#each arrivalsReportLines(status) as line}<p data-testid="arrivals-report">
-            {line}
-          </p>{/each}
-      </div>
-    </details>
-    <div class="flex flex-col gap-1">
-      {#each shownLists as l (l.id)}
-        <details
-          open={!!only}
-          on:toggle={(e) => toggled(l.id, e)}
-          data-testid="arrivals-list-{l.id}"
-        >
-          <summary class="cursor-pointer text-sm">
-            {l.title}{lists[l.id] ? ` (${n(lists[l.id].total)})` : ''}
-          </summary>
-          {#if lists[l.id]}
-            <div class="mt-1 flex flex-col gap-1 text-sm">
-              {#if l.id === 'not_imported'}
-                <div>
-                  <button class="c-btn c-btn-ghost c-btn-sm" on:click={downloadCsv}
-                    >Download the list (CSV)</button
-                  >
-                </div>
-              {/if}
-              {#each lists[l.id].items as item, i (i)}
-                <div class="c-row flex flex-col gap-0.5 border-b border-c-line py-1">
-                  {#if l.id === 'reviews'}
-                    <span
-                      ><b
-                        >{item.kind === 'cross_copy'
-                          ? 'copy of a book in another library'
-                          : str(item.kind).replace(/_/g, ' ')}</b
-                      >
-                      {str(item.rel_path)}</span
-                    >
-                    {#if item.calibre_id}<span class="text-c-muted"
-                        >{item.kind === 'cross_copy'
-                          ? `${str(detailOf(item).libraryName)} book`
-                          : 'Library book'}
-                        {str(item.calibre_id)}
-                        {str(detailOf(item).title)}{item.kind === 'cross_copy' &&
-                        detailOf(item).reason
-                          ? ` · ${str(detailOf(item).reason)}`
-                          : ''}</span
-                      >{/if}
-                    <div class="flex flex-wrap gap-2">
-                      {#if item.kind === 'better_copy'}
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'keep_library')}
-                          >Keep the library’s</button
-                        >
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'add_new')}>Use the new copy</button
-                        >
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'keep_both')}>Keep both</button
-                        >
-                      {:else if item.kind === 'cross_copy'}
-                        <!-- Manga part B: a copy across the libraries is only recorded; nothing
-                             is removed from one library because of another. -->
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'keep_library')}
-                          >Keep only the other library’s</button
-                        >
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'keep_both')}>Keep both</button
-                        >
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'seen')}>Seen</button
-                        >
-                      {:else if item.kind === 'convert'}
-                        <!-- Manga part C: a folder held before it is converted. -->
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'convert')}>Convert it</button
-                        >
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'leave')}>Leave it</button
-                        >
-                      {:else if item.kind === 'identify'}
-                        <!-- Manga part C: a converted book not identified (never added by itself). -->
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'add')}
-                          >Add it as {str(detailOf(item).title) || 'named'}</button
-                        >
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'leave')}>Leave it</button
-                        >
-                      {:else if item.kind === 'add_failed'}
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'retry')}>Add it again</button
-                        >
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'seen')}>Seen</button
-                        >
-                      {:else}
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => decide(num(item.id), 'seen')}>Seen</button
-                        >
-                      {/if}
-                    </div>
-                  {:else if l.id === 'chosen'}
-                    <span
-                      ><b>{CHOICE_LABELS[str(item.decision)] ?? str(item.decision)}</b>
-                      {str(item.rel_path)}</span
-                    >
-                    <div class="flex flex-wrap gap-2">
-                      <button
-                        class="c-btn c-btn-ghost c-btn-sm"
-                        on:click={() => decide(num(item.id), 'clear')}
-                        >Change (back to To look at)</button
-                      >
-                    </div>
-                  {:else if l.id === 'pictures'}
-                    <span class="break-all"
-                      >{item.parent_id ? '↳ ' : ''}{str(item.rel_path)}{item.entry_prefix
-                        ? ` › ${str(item.entry_prefix)}`
-                        : ''}</span
-                    >
-                    <span class="text-c-muted"
-                      >{PICTURE_KIND_LABELS[str(item.kind)] ?? str(item.kind)}{item.mokuro
-                        ? ' (with its .mokuro)'
-                        : ''}{item.pages ? ` · ${n(num(item.pages))} pages` : ''}{extrasLine(
-                        extrasOf(item.extras)
-                      )} · {PICTURE_STATE_LABELS[str(item.state)] ?? str(item.state)}{item.split
-                        ? ` into ${n(num(item.split))} volumes`
-                        : ''}{item.outcome
-                        ? ` · ${OUTCOME_LABELS[str(item.outcome)] ?? str(item.outcome)}`
-                        : ''}{item.title ? ` · as “${str(item.title)}”` : ''}</span
-                    >
-                    {#if item.detail || item.file_detail}<span class="text-c-muted"
-                        >{str(item.detail || item.file_detail)}</span
-                      >{/if}
-                  {:else if l.id === 'archives'}
-                    <span>{str(item.rel_path)} · {bytesText(item.size)}</span>
-                    <span class="text-c-muted"
-                      >{str(item.state).replace(/_/g, ' ')}{item.books
-                        ? ` · ${n(item.books)} EPUB`
-                        : ''}{item.detail ? ` · ${str(item.detail)}` : ''}</span
-                    >
-                  {:else if l.id === 'hand'}
-                    <span
-                      >Calibre book {str(item.calibre_id)} · added {when(item.added_at)}{ORIGINS[
-                        str(item.origin)
-                      ]
-                        ? ` · ${ORIGINS[str(item.origin)]}`
-                        : ''}</span
-                    >
-                    <span class="text-c-muted"
-                      >{item.run_id
-                        ? `checked in run ${str(item.run_id)}`
-                        : 'waits until unchanged for a while'}</span
-                    >
-                  {:else if l.id === 'batches'}
-                    <span
-                      >{str(item.kind) === 'add' ? 'Add' : 'Undo'} batch {str(item.id)} · {str(
-                        item.state
-                      )} ·
-                      {n(num(item.done))} of {n(num(item.item_count))}{num(item.failed)
-                        ? ` · ${n(num(item.failed))} failed`
-                        : ''}</span
-                    >
-                    {#if item.kind === 'add' && item.state === 'done' && !item.undone && num(item.done) > 0}
-                      <div>
-                        <button
-                          class="c-btn c-btn-ghost c-btn-sm"
-                          on:click={() => undo(num(item.id), num(item.done))}
-                          data-testid="arrivals-undo">Undo…</button
-                        >
-                      </div>
-                    {/if}
-                  {:else if l.id === 'runs'}
-                    <span
-                      >Run {str(item.id)} · {str(item.trigger)} · {str(item.mode) === 'on'
-                        ? 'On'
-                        : 'Preview'} ·
-                      {str(item.state)} · {when(item.started_at)}</span
-                    >
-                    {#if item.error}<span class="text-c-muted">{str(item.error)}</span>{/if}
-                  {:else}
-                    <span class="break-all">{str(item.rel_path)}</span>
-                    <span class="text-c-muted"
-                      >{source(item)} · {str(item.format)} · {bytesText(item.size)} ·
-                      {OUTCOME_LABELS[str(item.outcome)] ?? str(item.outcome)}{item.title
-                        ? ` · ${str(item.title)}`
-                        : ''}{item.calibre_id
-                        ? item.calibre_library_id && item.calibre_library_id !== api.libraryId
-                          ? ` · ${str(item.calibre_library_name)} book ${str(item.calibre_id)}`
-                          : ` · Calibre book ${str(item.calibre_id)}`
-                        : ''}{item.added_as ? ` · added as ${str(item.added_as)}` : ''}</span
-                    >
-                    {#if item.detail}<span class="text-c-muted">{str(item.detail)}</span>{/if}
-                  {/if}
-                </div>
-              {:else}
-                <p class="text-c-muted">Nothing here.</p>
-              {/each}
-              {#if lists[l.id].total > PAGE}
-                <div class="flex items-center gap-2">
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={lists[l.id].offset === 0}
-                    on:click={() => load(l.id, Math.max(0, lists[l.id].offset - PAGE))}
-                    >Previous</button
-                  >
-                  <span
-                    >{n(lists[l.id].offset + 1)}-{n(
-                      Math.min(lists[l.id].total, lists[l.id].offset + PAGE)
-                    )} of {n(lists[l.id].total)}</span
-                  >
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={lists[l.id].offset + PAGE >= lists[l.id].total}
-                    on:click={() => load(l.id, lists[l.id].offset + PAGE)}>Next</button
-                  >
-                </div>
-              {/if}
-            </div>
-          {/if}
+
+    {#if part('report')}
+      {#if runsInline}
+        <!-- Each run above carries its own report: only the line no run owns is left. -->
+        <p class="text-sm text-c-muted" data-testid="arrivals-details">
+          AI setup for new books: {aiSetup(status.design)} (Settings › AI).
+        </p>
+      {:else}
+        <details class="text-sm" open={!!only} data-testid="arrivals-details">
+          <summary class="cursor-pointer"
+            >Every number of the last run ({n(reportLines.length + 1)})</summary
+          >
+          <p class="mt-1">AI setup for new books: {aiSetup(status.design)} (Settings › AI).</p>
+          {#each reportLines as line}<p class="mt-1" data-testid="arrivals-report">{line}</p>{/each}
         </details>
-      {/each}
-    </div>
+      {/if}
+    {/if}
+  {:else if !error}
+    <p class="text-sm text-c-muted">Loading…</p>
   {/if}
 </div>
