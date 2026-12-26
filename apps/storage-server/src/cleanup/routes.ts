@@ -1512,6 +1512,37 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     if (decision !== 'apply' && decision !== 'keep') {
       throw new ApiError(400, 'bad_request', 'decision must be apply or keep');
     }
+    const id = Number(req.params.id);
+    const row = service.db
+      .prepare(
+        `SELECT stage, library_id, analysis_id FROM proposed_changes
+         WHERE id = ? AND class = 'review' AND state = 'proposed'`,
+      )
+      .get(id) as { stage: number; library_id: string; analysis_id: string | null } | undefined;
+    if (!row) throw new ApiError(404, 'not_found', 'No such review item');
+    // A held move and a held book without an EPUB are decided by their own card's code, so
+    // the checks that card makes are made here too (a move it refuses is refused here) and
+    // the card's writer takes the book up. Before, this list made any row automatic unseen.
+    if (row.stage === MOVE_STAGE || row.stage === FORMATS_STAGE) {
+      try {
+        if (row.stage === FORMATS_STAGE) {
+          const pass = service.formatsOf(row.library_id);
+          if (!pass) throw new Error('The cleanup does not work on that library');
+          pass.choose(id, decision === 'apply' ? 'fold' : 'leave');
+          service.formatsChanged(row.library_id);
+        } else if ((row.analysis_id ?? '').startsWith('lang-move:')) {
+          service.langMove.choose(id, decision === 'apply' ? 'move' : 'keep');
+          service.langMoveChanged();
+        } else {
+          service.move.choose(id, decision === 'apply' ? 'move' : 'keep');
+          service.moveChanged();
+        }
+      } catch (err) {
+        throw new ApiError(409, 'not_now', (err as Error).message);
+      }
+      res.json({ ok: true });
+      return;
+    }
     const now = Date.now();
     const changed = service.db
       .prepare(
@@ -1520,7 +1551,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
            decided_by = 'user', decided_at = ?, updated_at = ?
          WHERE id = ? AND class = 'review' AND state = 'proposed'`,
       )
-      .run(decision, decision, now, now, Number(req.params.id)).changes;
+      .run(decision, decision, now, now, id).changes;
     if (changed !== 1) throw new ApiError(404, 'not_found', 'No such review item');
     void service.tick();
     res.json({ ok: true });
@@ -2894,8 +2925,10 @@ export function createCleanupRouter(options: CleanupOptions): Router {
 
   router.post('/cleanup/arrivals/stop', (req, res) => {
     const service = serviceOr503(options);
-    service.arrivals.stopRun();
-    res.json(arrivalsStatus(service.arrivals, service.db, libOf(service, req)));
+    // Only the run of the library the page names: another library's run goes on.
+    const lib = libOf(service, req);
+    service.arrivals.stopRun(lib);
+    res.json(arrivalsStatus(service.arrivals, service.db, lib));
   });
 
   router.post('/cleanup/arrivals/resume', (req, res) => {
@@ -3057,11 +3090,20 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ retried: service.retryStage4Site(libOf(service, req), req.params.site) });
   });
 
+  // The batches of the library the page names (every library's when it names none), newest
+  // first, a page at a time: ?offset= and ?limit= (100, at most 200), with the total so every
+  // batch can be reached and undone.
   router.get('/cleanup/batches', (req, res) => {
     const service = serviceOr503(options);
+    const named = (req.query as Record<string, unknown>).library;
+    const libraryId = typeof named === 'string' && named ? libOf(service, req) : null;
+    const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit) || 100)));
     res.json({
+      total: service.batches.count(libraryId),
+      offset,
       batches: service.batches
-        .list(100)
+        .list(limit, { libraryId, offset })
         .map((b) => ({ ...b, counts: service.batches.itemCounts(b.id) })),
     });
   });

@@ -1463,6 +1463,8 @@ export class SeriesLinksPass {
     emptyLook: boolean;
     bar: { phase: SlPhase; done: number; total: number | null } | null;
     rules: { version: number; approved: number | null };
+    /** False while the whole-library look waits for stage 4 (as the other cards send it). */
+    stage4Done: boolean;
   } {
     const st = this.state();
     const p = st.progress;
@@ -1502,6 +1504,7 @@ export class SeriesLinksPass {
       emptyLook: this.emptyLook(),
       bar,
       rules: { version: SL_RULES_VERSION, approved: this.approvedRules() },
+      stage4Done: this.deps.stage4Done(),
     };
   }
 

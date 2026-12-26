@@ -1463,7 +1463,7 @@ describe('stage 0: Audiobookshelf, read only', () => {
 
   it('through the /cleanup/audio routes: settings, snapshot, downloads, modes and lists', async () => {
     const { url } = await stubAbs();
-    const { env, setup } = await makeCleanupEnv({ audio: {} });
+    const { env, setup } = await makeCleanupEnv({ audio: {}, english: {} });
     try {
       await setup();
       const request = (await import('supertest')).default;
@@ -1484,7 +1484,22 @@ describe('stage 0: Audiobookshelf, read only', () => {
         .set(auth)
         .send({ value: 'key-1' })
         .expect(200);
+      // A failed snapshot is said on both libraries' views (the cleanup pages' audit, 2026-12-25:
+      // the English one could never show it).
+      updateSettings(env.cleanupDb, { audiobooks: { absUrl: 'http://127.0.0.1:9' } });
       await request(env.app).post('/api/v1/cleanup/audio/abs-snapshots').set(auth).expect(202);
+      const errorOn = async (library: string) =>
+        (
+          await request(env.app)
+            .get(`/api/v1/cleanup/audio/status?library=${library}`)
+            .set(auth)
+            .expect(200)
+        ).body.stage0.error as string | null;
+      await until('the failed snapshot recorded', async () => !!(await errorOn('japanese')));
+      expect(await errorOn('english')).toBe(await errorOn('japanese'));
+      updateSettings(env.cleanupDb, { audiobooks: { absUrl: url } });
+      await request(env.app).post('/api/v1/cleanup/audio/abs-snapshots').set(auth).expect(202);
+      expect(await errorOn('english')).toBeNull();
       let status: { stage0: { latest: { id: number } | null } } | null = null;
       await until('the audiobook snapshot recorded', async () => {
         if (status?.stage0.latest) return true;

@@ -95,10 +95,11 @@ const CLEANUP: SettingEntry[] = [
   },
   {
     key: 'cleanup.calibreLibraryId',
-    label: 'Calibre library id (old setting)',
-    role: 'internal',
-    startsAs: 'Empty',
-    why: 'Before the libraries list the content server library was named here; now each library names its own.',
+    label: 'Calibre content server library of the first library',
+    role: 'works',
+    startsAs: 'Empty (found by the library’s folder name)',
+    why: 'Found automatically: the content server library named like the folder, else the only one it has. A name set here is used instead.',
+    href: cleanup('content-server'),
   },
   {
     key: 'cleanup.targetLibraryId',
