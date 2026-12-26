@@ -240,8 +240,9 @@ describe('speaker worker pieces', () => {
     expect(cardShare(s, use(86, 8_000), model)).toBe("the PC's memory is 86 % full");
     expect(cardShare(s, use(50, 4_000), model)).toMatch(/graphics card/);
     // The mapped model fills real memory that the percentage doesn't show: 8,192 stay free.
-    expect(cardShare(s, use(60, 8_000, 21_192), model)).toBe(4_928);
-    expect(cardShare(s, use(60, 8_000, 21_191), model)).toMatch(/only 20.7 GB .* is free/);
+    // 13,000 less the 4,928 on the card = 8,072 in the PC's memory.
+    expect(cardShare(s, use(60, 8_000, 16_264), model)).toBe(4_928);
+    expect(cardShare(s, use(60, 8_000, 16_263), model)).toMatch(/only 15.9 GB .* is free/);
     expect(mustStepAside(s, use(60, 8_000, 8_192))).toBeNull();
     expect(mustStepAside(s, use(60, 8_000, 8_191))).toMatch(/only 8.0 GB .* is free/);
     // The program believes 11,106 MiB are free whatever others use.

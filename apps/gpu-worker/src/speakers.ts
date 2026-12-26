@@ -230,9 +230,10 @@ export async function runSpeakerJob({
   /** Looks in a row at which the PC was too full: a short spike doesn't count. */
   let full = 0;
   /** While the program loads or works: throws PcFull when the PC needs the room. */
-  const checkRoom = async () => {
+  const checkRoom = async (loading?: SpeakerProgram) => {
     if (Date.now() - looked < Math.min(LOOK_EVERY_MS, s.reportSeconds * 1000)) return;
     looked = Date.now();
+    await loading?.releaseMemory();
     const why = mustStepAside(s, await pcUse());
     full = why ? full + 1 : 0;
     if (why && full >= 2) {
@@ -286,9 +287,10 @@ export async function runSpeakerJob({
         throw new Error(`The speaker model did not load within ${s.speakerLoadMaxMinutes} minutes`);
       }
       await tell(`Loading the speaker model (${claim.speakers.model.label})`);
-      await checkRoom();
+      await checkRoom(started);
       await sleep();
     }
+    await started.releaseMemory();
     log.info(`Job ${job.id}: the speaker model is loaded`);
     return started;
   };

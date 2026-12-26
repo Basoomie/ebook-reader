@@ -5,7 +5,8 @@
  *
  * - The model file is mapped (`-lm mmap`): Windows doesn't count it as promised memory, but while
  *   the model works it does fill that much of the PC's real memory (12.8 GB, measured 2026-12-25).
- *   So the really free memory is checked as well as the promised one.
+ *   So the really free memory is checked as well as the promised one. Loading reads the whole file,
+ *   also what then lives on the card: `releaseMemory` gives that back (13.5 -> 8.7 GB).
  * - llama.cpp on Windows doesn't see what other programs use on the card (it says 11.1 GB free
  *   when 7.5 are), so `--fit-target` is worked out from what nvidia-smi says is really free.
  * - Priority below normal: every other program goes first. (At the lowest one it got a third of one
@@ -157,17 +158,18 @@ const CARD = "other programs need the graphics card's memory";
 /**
  * How much of the graphics card the model may take now (MiB): what is really free less the margin,
  * and no more than the PC's memory has room for (Windows counts the card's share there too). With
- * less it is slower but runs. The whole model file must fit in the really free memory, with the
- * other programs' room left over. A text: it can't start, and why.
+ * less it is slower but runs. The part of the model file that isn't on the card must fit in the
+ * really free memory, with the other programs' room left over. A text: it can't start, and why.
  */
 export function cardShare(s: WorkerSettings, u: PcUse, modelMiB: number): number | string {
   const card = u.gpuFreeMiB - s.speakerGpuMarginMiB;
   const limit = ((s.speakerMemoryMaxPercent - START_ROOM_PERCENT) / 100) * u.memoryLimitMiB;
   const memory = limit - u.memoryUsedMiB - BESIDE_CARD_MIB;
   if (memory < SMALLEST_SHARE_MIB) return FULL(u);
-  if (u.memoryFreeMiB < modelMiB + s.speakerMemoryFreeMiB) return LOW(u);
   if (card < SMALLEST_SHARE_MIB) return CARD;
-  return Math.floor(Math.min(card, memory));
+  const share = Math.floor(Math.min(card, memory));
+  const beside = Math.max(0, modelMiB - share);
+  return u.memoryFreeMiB < beside + s.speakerMemoryFreeMiB ? LOW(u) : share;
 }
 
 /** Why the running program must step aside; null while there is room. */
@@ -259,6 +261,21 @@ export class SpeakerProgram {
 
   get running(): boolean {
     return !!this.child.pid && this.child.exitCode === null && this.child.signalCode === null;
+  }
+
+  /**
+   * Gives the memory it isn't using back to the PC: Windows takes everything out of the program and
+   * it gets back only what it touches again. No answer changes; it costs a few seconds, so once
+   * after loading (and at each look while loading), not while it works.
+   */
+  async releaseMemory(): Promise<void> {
+    if (process.platform !== 'win32' || !this.running) return;
+    await run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Add-Type -Name P -Namespace W -MemberDefinition '[DllImport("psapi.dll")] public static extern bool EmptyWorkingSet(System.IntPtr h);'; [void][W.P]::EmptyWorkingSet((Get-Process -Id ${this.child.pid}).Handle)`,
+    ]).catch(() => undefined);
   }
 
   async stop(): Promise<void> {
