@@ -147,13 +147,17 @@ async function workerEnv(mode = 'ok', leaseSeconds?: number) {
     huggingFaceUrl: `http://127.0.0.1:${(hf.address() as AddressInfo).port}`,
   };
   const log = memoryLogger();
-  const pc = { use: ROOMY };
+  /** How full the PC is, and how often the worker looked. */
+  const pc = { use: ROOMY, looks: 0 };
   const worker = new Worker({
     settings: s,
     api: new ServerApi(s),
     log,
     freeBytes: async () => null,
-    pcUse: async () => pc.use,
+    pcUse: async () => {
+      pc.looks++;
+      return pc.use;
+    },
   });
   closers.push(async () => worker.engine.kill());
   /**
@@ -434,9 +438,27 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     // The live run (2026-11-17): a busy PC took minutes per request and the job was given up
     // as "The PC stopped responding". The PC checks in while it waits on the model.
     const t = await workerEnv('ok', 1);
-    fs.writeFileSync(path.join(t.state, 'request-ms'), '2500');
+    const lease = () =>
+      t.e.db
+        .prepare("SELECT lease_expires_at FROM worker_jobs WHERE state = 'running'")
+        .pluck()
+        .get() as number | undefined;
+    fs.writeFileSync(path.join(t.state, 'hold-from'), '1');
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
-    await t.worker.tick();
+    const working = t.worker.tick();
+    await untilFile(path.join(t.state, 'held-1'));
+    // The server's clock moves only here: 1.8 s pass during the request, 0.6 s at a time, each
+    // once a check-in renewed the 1 s lease. The worker looks at the PC's room after each
+    // check-in, so the second look after a step comes after a check-in made since that step.
+    for (let step = 0; step < 3; step++) {
+      t.tick(600);
+      const looks = t.pc.looks;
+      await until('a check-in renewing the lease', () => lease() === t.now() + 1000, {
+        gone: () => (t.pc.looks >= looks + 2 ? 'the PC went on without checking in' : null),
+      });
+    }
+    fs.writeFileSync(path.join(t.state, 'finish-held'), '');
+    await working;
     let job = (await t.api('get', `/books/${t.book}/speakers`)).body.job;
     expect(job).toMatchObject({ state: 'done', attempts: 1 });
     expect(t.requests().length).toBe(3);
