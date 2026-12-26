@@ -34,7 +34,8 @@ import path from 'path';
 import { type ClaimedJob, type JobKind, ServerApi, ServerError, type Stage } from './api';
 import type { WorkerSettings } from './config';
 import type { Logger } from './log';
-import { runDocker, SubplzProgress, SubplzRun, subplzArgs } from './subplz';
+import { cutLongChapters, longestPartMinutes } from './long-chapters';
+import { runDocker, SubplzProgress, savedChapters, SubplzRun, subplzArgs } from './subplz';
 import { VoiceEngine } from './engine';
 import { LiveReader } from './live';
 import { isStopped, removeDeletedModels, runClipsWithEngine, runTtsJob } from './tts';
@@ -70,7 +71,7 @@ const TTS_KINDS: JobKind[] = [
  * 1.11.0: the speaker program runs directly on Windows below normal priority, leaves the graphics
  * card and memory other programs need, and steps aside when the PC fills up (speaker-program.ts).
  */
-export const WORKER_VERSION = '1.11.0';
+export const WORKER_VERSION = '1.12.0';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
@@ -463,7 +464,7 @@ export class Worker {
     this.currentJobId = job.id;
     const jobDir = jobDirFor(this.s.workDir, job.id);
     const bookDir = path.join(jobDir, 'book');
-    const audioName = audioNameFor(job.audioFileName, job.audioSize);
+    let audioName = audioNameFor(job.audioFileName, job.audioSize);
     const title = job.bookTitle ?? job.audioFileName;
     this.log.info(`Job ${job.id}: "${title}"`);
 
@@ -530,27 +531,63 @@ export class Worker {
       const tracker = new SubplzProgress(job.audioSeconds ?? null);
       await report();
       if (cancelled) throw new Stopped();
-      this.log.info(`Job ${job.id}: SubPlz started`);
-      run = new SubplzRun({
-        dockerPath: this.s.dockerPath,
-        dockerPrefixArgs: this.s.dockerPrefixArgs,
-        args: subplzArgs({
+      const longest = longestPartMinutes(this.s.recognitionMemoryGB) * 60;
+      if (job.language && (job.audioSeconds ?? Infinity) > longest) {
+        const cut = await cutLongChapters({
+          dockerPath: this.s.dockerPath,
+          dockerPrefixArgs: this.s.dockerPrefixArgs,
+          image: this.s.image,
           jobId: job.id,
           jobDir,
-          cacheDir: this.s.cacheDir,
-          image: this.s.image,
-          language: job.language,
+          audioName,
           memoryGB: this.s.recognitionMemoryGB,
-        }),
-        jobId: job.id,
-        maxRunMs: this.s.maxRunHours * 3600 * 1000,
-        onLine: (line) => {
-          tracker.feed(line);
-          const v = jobProgress(tracker.value());
-          if (v !== null) progress = v;
-        },
-      });
-      const result = await run.done;
+        }).catch((err: Error) => {
+          // SubPlz may still manage the chapter as it is.
+          this.log.error(`Job ${job.id}: could not cut its long chapters: ${err.message}`);
+          return null;
+        });
+        if (cut) {
+          audioName = cut;
+          this.log.info(`Job ${job.id}: chapters too long for SubPlz were cut, now ${cut}`);
+        }
+        if (cancelled) throw new Stopped();
+      }
+      this.log.info(`Job ${job.id}: SubPlz started`);
+      const deadline = Date.now() + this.s.maxRunHours * 3600 * 1000;
+      const start = () =>
+        new SubplzRun({
+          dockerPath: this.s.dockerPath,
+          dockerPrefixArgs: this.s.dockerPrefixArgs,
+          args: subplzArgs({
+            jobId: job.id,
+            jobDir,
+            cacheDir: this.s.cacheDir,
+            image: this.s.image,
+            language: job.language,
+            memoryGB: this.s.recognitionMemoryGB,
+          }),
+          jobId: job.id,
+          maxRunMs: Math.max(1, deadline - Date.now()),
+          onLine: (line) => {
+            tracker.feed(line);
+            const v = jobProgress(tracker.value());
+            if (v !== null) progress = v;
+          },
+        });
+      let saved0 = await savedChapters(this.s.cacheDir, audioName);
+      run = start();
+      let result = await run.done;
+      // Past the memory limit (only a book that is not Japanese has one): go on after the
+      // chapters it saved, as long as each run adds one.
+      while (job.language && result.code === 137 && !result.stopped && !cancelled) {
+        const saved = await savedChapters(this.s.cacheDir, audioName);
+        if (saved <= saved0) break;
+        saved0 = saved;
+        this.log.info(`Job ${job.id}: SubPlz used up its memory, goes on after ${saved} chapters`);
+        tracker.resume();
+        run = start();
+        result = await run.done;
+      }
       tail = result.tail;
       if (cancelled || result.stopped === 'cancel') throw new Stopped();
       if (result.stopped === 'timeout') {

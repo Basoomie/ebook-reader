@@ -21,6 +21,7 @@ import {
   type WorkerSettings,
 } from '../../gpu-worker/src/config';
 import { memoryLogger } from '../../gpu-worker/src/log';
+import { cutPlaces, longestPartMinutes, longestPause } from '../../gpu-worker/src/long-chapters';
 import { LineSplitter, subplzArgs, SubplzProgress, Tail } from '../../gpu-worker/src/subplz';
 import {
   audioNameFor,
@@ -130,6 +131,19 @@ describe('worker settings and helpers', () => {
     // Anything that is not a plain language code never reaches the command line.
     expect(subplzArgs({ ...base, language: 'en --model large' })).toEqual(japanese);
     expect(subplzArgs({ ...base, language: '' })).toEqual(japanese);
+  });
+
+  it('cuts only a chapter that needs more memory than SubPlz gets, in a pause', () => {
+    const longest = longestPartMinutes(6) * 60;
+    expect(cutPlaces({ start: 0, end: 88 * 60 }, longest)).toEqual([]);
+    const places = cutPlaces({ start: 600, end: 600 + 10 * 3600 }, longest);
+    const ends = [600, ...places, 600 + 10 * 3600];
+    expect(Math.max(...ends.slice(1).map((e, i) => e - ends[i]))).toBeLessThanOrEqual(3600);
+    const heard =
+      'silence_start: 3.1\nsilence_end: 3.5 | silence_duration: 0.4\n' +
+      'silence_start: 70\nsilence_end: 72 | silence_duration: 2\nsilence_start: 119';
+    expect(longestPause(heard, 1000)).toBe(1071);
+    expect(longestPause('nothing', 1000)).toBeNull();
   });
 
   it('turns SubPlz lines into one progress for the whole run', () => {
@@ -380,6 +394,25 @@ describe('the worker against the server', () => {
       if (mode === 'fail') expect(job.logTail).toContain('Traceback');
       expect(fs.readdirSync(t.s.workDir), mode).toEqual([]);
       expect(fs.existsSync(path.join(t.root, 'japanese-srt', '_generated')), mode).toBe(false);
+    }
+  });
+
+  it('goes on after the saved chapters when a book in English passes the memory limit', async () => {
+    for (const [language, runs, state] of [
+      ['en', 3, 'done'],
+      [undefined, 1, 'failed'],
+    ] as const) {
+      const t = await workerEnv('oom-chapters');
+      const claim = t.api.claim.bind(t.api);
+      t.api.claim = async (...a: Parameters<typeof claim>) => {
+        const c = await claim(...a);
+        if (c) Object.assign(c, { language, audioSeconds: 1000 });
+        return c;
+      };
+      await queued(t);
+      await t.worker.tick();
+      expect(await t.latest(HITSUJI), String(language)).toMatchObject({ state });
+      expect(t.calls().filter((c) => c[0] === 'run')).toHaveLength(runs);
     }
   });
 
