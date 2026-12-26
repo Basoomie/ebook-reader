@@ -38,6 +38,8 @@ export interface SpeakerCharacter {
 }
 
 export interface SpeakerOverview {
+  /** The book's language (absent: an older server, Japanese). */
+  language?: string;
   /** The book's latest speaker job (any state), or null. */
   job: SubtitleJob | null;
   /** The PC's program runs speaker jobs (null: no PC seen yet). */

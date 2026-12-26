@@ -174,6 +174,12 @@
   let speakersKnown = false;
   $: voiced = speakers ? speakers.characters.filter((c) => !c.hidden && c.voiceId).length : 0;
 
+  /** The Characters part read them again (a voice given or taken, a run finished). */
+  export function speakersChanged(o: SpeakerOverview) {
+    speakers = o;
+    speakersKnown = true;
+  }
+
   async function loadSpeakers() {
     if (!hasSpeakers) {
       speakers = null;

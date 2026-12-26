@@ -15,6 +15,7 @@ import {
   runText,
   sortedCharacters,
   isQuiet,
+  shownAliases,
   speakerJobActive,
   speakerJobText,
   sureText
@@ -177,5 +178,12 @@ describe('who speaks: what the page says', () => {
     expect(jobVoicesText(params)).toBe(
       'Voice “Narrator”, dialogue “Speaker”, voices for 1 character'
     );
+  });
+
+  it('shows a name once when only its apostrophe or its capitals differ', () => {
+    const copper = { name: 'Copper', aliases: ['Jun’ichi', "Jun'ichi", 'copper', 'Honda'] };
+    expect(shownAliases(copper)).toEqual(['Jun’ichi', 'Honda']);
+    expect(characterLabel(copper)).toBe('Copper (Jun’ichi, Honda)');
+    expect(characterLabel({ name: 'Radio', aliases: ['radio'] })).toBe('Radio');
   });
 });

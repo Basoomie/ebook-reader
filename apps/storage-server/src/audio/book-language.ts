@@ -33,7 +33,7 @@ interface LanguageEntry {
 /** The languages measured so far. Everything not named here is refused, by name. */
 export const AUDIO_LANGUAGES: Readonly<Record<string, LanguageEntry>> = {
   ja: { subtitles: { language: null }, tts: true, speakers: true },
-  en: { subtitles: { language: 'en' }, tts: true },
+  en: { subtitles: { language: 'en' }, tts: true, speakers: true },
 };
 
 export type AudioFeature = keyof LanguageEntry;

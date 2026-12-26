@@ -49,17 +49,30 @@ const server = http.createServer((req, res) => {
           }) + '\n',
         );
       }
+      // "hold-from" n: the nth request and later ones are never finished (until it is removed);
+      // "hold-after": the part of the answer they get (0 to 1).
+      const asked = fs.readFileSync(path.join(state, 'requests.jsonl'), 'utf8').trim().split('\n');
       await new Promise((r) => setTimeout(r, num('request-ms', 0)));
       const a = fake.answer({
         prompt: body.prompt,
         grammar: body.grammar,
         json_schema: body.json_schema,
       });
-      return send(200, {
-        ...a,
-        tokens_predicted: a.content.length,
-        tokens_evaluated: body.prompt.length,
+      // Streamed as llama.cpp does: one event per token, then the end.
+      const held = asked.length >= num('hold-from', Infinity);
+      const tokens = Array.from(a.content);
+      const sent = held
+        ? tokens.slice(0, Math.floor(tokens.length * num('hold-after', 0)))
+        : tokens;
+      const event = (e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      sent.forEach((content, i) => {
+        const p = body.n_probs > 0 ? a.completion_probabilities[i] : undefined;
+        event({ content, stop: false, ...(p ? { completion_probabilities: [p] } : {}) });
       });
+      if (held) return;
+      event({ content: '', stop: true, tokens_predicted: tokens.length });
+      return res.end();
     }
     send(404, { error: { message: 'not found' } });
   });

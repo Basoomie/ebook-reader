@@ -17,6 +17,7 @@ import { getBookFor } from '../../catalog/queries';
 import { JobRequestError } from '../subtitle-jobs';
 import { ModelRequestError } from '../tts-models';
 import { workerJobView } from '../worker-routes';
+import { audioLanguage } from '../book-language';
 import { parseBelow, type SpeakerBookService } from './speaker-book';
 import type { SpeakerJobService } from './speaker-jobs';
 import { speakerModelDir, type SpeakerModel, type SpeakerModelService } from './speaker-models';
@@ -226,6 +227,12 @@ export function createSpeakerRouter(db: Database.Database, o: SpeakerOptions): R
         (voiceId) => !!o.voices?.byId(voiceId),
       );
       changed(user.id, req.params.id);
+      // A clip a voice for another language than Japanese copies needs its words: the PC
+      // writes them down now, not when the book is read.
+      if (c.voiceId && audioLanguage(db, user.id, req.params.id) !== 'ja') {
+        const v = o.voices?.byId(c.voiceId);
+        if (v && o.voices?.wordsProblem?.(v)?.waiting) o.speakerJobs?.wake();
+      }
       res.json({ character: c });
     } catch (err) {
       rethrow(err);

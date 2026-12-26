@@ -12,7 +12,9 @@
  * 2. Otherwise the sentence is looked for in the cue text, both sides normalized (NFKC,
  *    no whitespace, punctuation or symbols). Several hits: the one nearest the expected
  *    time (the sentence's place in the book ≈ its place in the audio). No exact hit: the
- *    best window of 1-3 cues by character-bigram overlap, if it reaches `threshold`.
+ *    best window of 1-3 cues by character-bigram overlap, if it reaches `threshold`. A
+ *    sentence without Japanese may take more cues: its lines are phrases, and three of them
+ *    cut a long sentence short (2026-12-26, 7 of 48 sentences of a real book).
  */
 
 export interface Cue {
@@ -88,6 +90,8 @@ export function similarity(a: string, b: string): number {
   return (2 * shared) / (a.length - 1 + (b.length - 1));
 }
 
+const JAPANESE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
+
 export interface FindOptions {
   /** Where the sentence is expected in the audio (seconds), to choose among repeats. */
   expectedSeconds?: number | null;
@@ -133,6 +137,10 @@ export function findCues(cues: Cue[], sentence: string, options: FindOptions): C
     return span(sorted.slice(best.first, best.last + 1), 'exact');
   }
 
+  if (!JAPANESE.test(sentence)) {
+    return findLongWindow(sorted, norms, needle, options.threshold, distance);
+  }
+
   // Similar windows of 1-3 cues.
   let top: { first: number; last: number; score: number } | null = null;
 
@@ -155,6 +163,65 @@ export function findCues(cues: Cue[], sentence: string, options: FindOptions): C
             distance(sorted[i]) < distance(sorted[top.first])))
       ) {
         top = { first: i, last: i + w, score };
+      }
+    }
+  }
+
+  return top ? span(sorted.slice(top.first, top.last + 1), 'similar') : null;
+}
+
+/**
+ * Long texts in one alphabet share many letter pairs by chance: a window of more than three
+ * cues has to be this alike, or sentences nobody reads get somebody else's sound.
+ */
+const LONG_WINDOW_FROM = 0.85;
+
+/** The most similar run of cues, however many the sentence needs (counted as it grows). */
+function findLongWindow(
+  sorted: Cue[],
+  norms: string[],
+  needle: string,
+  threshold: number,
+  distance: (cue: Cue) => number
+): CueMatch | null {
+  const wanted = bigrams(needle);
+  let top: { first: number; last: number; score: number } | null = null;
+
+  for (let i = 0; i < sorted.length; i += 1) {
+    const left = new Map(wanted);
+    let shared = 0;
+    let length = 0;
+    let before = '';
+
+    for (let j = i; j < sorted.length; j += 1) {
+      const text = before + norms[j];
+      length += norms[j].length;
+
+      // A window much longer than the sentence can't be it.
+      if (length > needle.length * 2 + 4) break;
+
+      for (let k = 0; k + 1 < text.length; k += 1) {
+        const g = text.slice(k, k + 2);
+        const n = left.get(g) ?? 0;
+
+        if (n > 0) {
+          left.set(g, n - 1);
+          shared += 1;
+        }
+      }
+
+      before = text.slice(-1);
+
+      const score = length < 2 ? 0 : (2 * shared) / (needle.length - 1 + (length - 1));
+
+      if (
+        score >= (j - i < 3 ? threshold : Math.max(threshold, LONG_WINDOW_FROM)) &&
+        (!top ||
+          score > top.score + 1e-9 ||
+          (Math.abs(score - top.score) <= 1e-9 &&
+            distance(sorted[i]) < distance(sorted[top.first])))
+      ) {
+        top = { first: i, last: j, score };
       }
     }
   }

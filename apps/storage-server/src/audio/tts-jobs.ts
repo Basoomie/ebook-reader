@@ -725,6 +725,11 @@ export class TtsJobService {
 
   // ---------------------------------------------------------------- starting jobs
 
+  /** The language a book is read in ('ja', 'en'). */
+  languageOf(userId: string, bookId: string): string {
+    return audioLanguage(this.db, userId, bookId);
+  }
+
   /** Throws for a book in a language no voice reads yet: it is never read as Japanese. */
   assertReadable(userId: string, bookId: string, feature: 'tts' | 'speakers' = 'tts'): void {
     const why = whyNot(audioLanguage(this.db, userId, bookId), feature);
