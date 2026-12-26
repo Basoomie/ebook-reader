@@ -32,7 +32,7 @@ import { hangLimits } from './helpers/limits';
 import { HAS_FFMPEG, ttsEnv } from './helpers/tts-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { HITSUJI, type Track } from './helpers/worker-env';
-import { until } from './helpers/wait';
+import { until, untilFile } from './helpers/wait';
 
 const FAKE_DOCKER = path.join(__dirname, 'fixtures', 'speakers', 'fake-speaker-docker.cjs');
 const FAKE_PROGRAM = path.join(__dirname, 'fixtures', 'speakers', 'fake-speaker-program.cjs');
@@ -394,13 +394,15 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
 
   it('makes way when paused and continues; Stop ends it; the program goes each time', async () => {
     const t = await workerEnv();
-    fs.writeFileSync(path.join(t.state, 'request-ms'), '150');
+    // The second request is never finished: the run can't end before the pause reaches it.
+    fs.writeFileSync(path.join(t.state, 'hold-from'), '2');
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
     const ticking = t.worker.tick();
     // Pause once the first request is answered.
-    await until('the first request answered', () => t.requests().length >= 1);
+    await until('the first request answered', () => t.requests().length === 2);
     await t.api('put', '/gpu-worker/paused').send({ paused: true });
     await ticking;
+    fs.rmSync(path.join(t.state, 'hold-from'));
     let job = (await t.api('get', `/books/${t.book}/speakers`)).body.job;
     expect(job).toMatchObject({ state: 'queued', attempts: 0 });
     const answered = t.requests().length;
@@ -416,7 +418,8 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     expect(new Set(prompts).size).toBe(3);
     expect(prompts.length).toBeLessThanOrEqual(4);
     expect(answered).toBeLessThan(3);
-    // Stop while it runs.
+    // Stop while it runs (its first request is never finished).
+    fs.writeFileSync(path.join(t.state, 'hold-from'), String(prompts.length + 1));
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
     const second = t.worker.tick();
     await until('the second run asking', () => t.requests().length >= prompts.length + 1);
@@ -512,8 +515,8 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     fs.writeFileSync(path.join(t.state, 'hold-from'), '3');
     fs.writeFileSync(path.join(t.state, 'hold-after'), '0.6');
     const ticking = run(t);
-    await until('the third request asked', () => t.requests().length === 3);
-    await new Promise((r) => setTimeout(r, 300));
+    // The part of the third answer is with the worker: only then is there something to go on with.
+    await untilFile(path.join(t.state, 'held-3'));
     t.pc.use = { ...ROOMY, gpuFreeMiB: 500 };
     await until('the program gone', () => t.running().length === 0);
     fs.rmSync(path.join(t.state, 'hold-from'));

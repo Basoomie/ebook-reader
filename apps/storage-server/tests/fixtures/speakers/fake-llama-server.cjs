@@ -50,7 +50,8 @@ const server = http.createServer((req, res) => {
         );
       }
       // "hold-from" n: the nth request and later ones are never finished (until it is removed);
-      // "hold-after": the part of the answer they get (0 to 1).
+      // "hold-after": the part of the answer they get (0 to 1); once it is sent, the file
+      // "held-<n>" is there.
       const asked = fs.readFileSync(path.join(state, 'requests.jsonl'), 'utf8').trim().split('\n');
       await new Promise((r) => setTimeout(r, num('request-ms', 0)));
       const a = fake.answer({
@@ -70,7 +71,11 @@ const server = http.createServer((req, res) => {
         const p = body.n_probs > 0 ? a.completion_probabilities[i] : undefined;
         event({ content, stop: false, ...(p ? { completion_probabilities: [p] } : {}) });
       });
-      if (held) return;
+      if (held) {
+        // An empty comment line (as in any event stream): its callback comes after all of it left.
+        res.write(':\n\n', () => fs.writeFileSync(path.join(state, `held-${asked.length}`), ''));
+        return;
+      }
       event({ content: '', stop: true, tokens_predicted: tokens.length });
       return res.end();
     }
