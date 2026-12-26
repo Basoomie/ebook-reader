@@ -23,6 +23,24 @@
     <link rel="manifest" href="%sveltekit.assets%/manifest.webmanifest" />
     <meta name="theme-color" content="#37474f" />
     <link rel="mask-icon" href="%sveltekit.assets%/safari-pinned-tab.svg" color="#37474f" />
+    <script>
+      // A saved copy of this page (a restored tab, the back button) can name start files that an
+      // update has removed: the reader then never starts, and nothing of it can say so. Get the
+      // new page, once per version, and only when the server has another version than this page.
+      addEventListener('unhandledrejection', async () => {
+        if (window.ttsuStarted) return;
+        try {
+          const answer = await fetch('%sveltekit.assets%/_app/version.json', { cache: 'no-store' });
+          const { version } = await answer.json();
+          if (!version || version === '%sveltekit.version%') return;
+          if (sessionStorage.getItem('ttsu-reloaded-for') === version) return;
+          sessionStorage.setItem('ttsu-reloaded-for', version);
+          location.reload();
+        } catch {
+          // The server can't be reached: nothing newer to show.
+        }
+      });
+    </script>
     %sveltekit.head%
   </head>
   <body class="h-full w-full break-words font-sans">

@@ -346,12 +346,8 @@
                   ? { multiNarratorMin: Number(settings.audiobooks.multiNarratorMin) }
                   : {}),
                 // Stage 7 (WP21f-1): only when the server knows them.
-                ...(settings.audiobooks.arrivalsTime !== undefined
+                ...(settings.audiobooks.arrivalsSettleMinutes !== undefined
                   ? {
-                      arrivalsTime: settings.audiobooks.arrivalsTime,
-                      arrivalsQuietStart: settings.audiobooks.arrivalsQuietStart,
-                      arrivalsQuietEnd: settings.audiobooks.arrivalsQuietEnd,
-                      arrivalsTimeZone: settings.audiobooks.arrivalsTimeZone ?? '',
                       arrivalsSettleMinutes: Number(settings.audiobooks.arrivalsSettleMinutes),
                       arrivalsAbsWaitMinutes: Number(settings.audiobooks.arrivalsAbsWaitMinutes),
                       librarySeenSlackSeconds: Number(
@@ -779,22 +775,12 @@
               </label>
             {/if}
           {/if}
-          {#if settings.audiobooks.arrivalsTime !== undefined}
+          {#if settings.audiobooks.arrivalsSettleMinutes !== undefined}
             <p class="text-c-muted sm:col-span-2" data-testid="cleanup-audio-arrivals-settings">
-              New arrivals (stage 7). Once a day at this time, never inside the backup window (the
-              nightly appdata backup stops the server at 00:00 NAS time). The times are in the time
-              zone below (blank: the server's, which is UTC when its container has no TZ). A file
-              counts once it hasn't changed for the minutes below.
+              New arrivals (stage 7). The daily run's time is shared with the books: set it under
+              <a class="underline" href="#cleanup-set-arrivals">New arrivals</a>. A file counts once
+              it hasn't changed for the minutes below.
             </p>
-            <label class={field}>
-              <span class={label}>Time of the daily run</span>
-              <input
-                class="c-input"
-                type="time"
-                bind:value={settings.audiobooks.arrivalsTime}
-                data-testid="cleanup-audio-arrivalsTime"
-              />
-            </label>
             <label class={field}>
               <span class={label}>A file counts once unchanged for (minutes)</span>
               <input
@@ -805,34 +791,6 @@
                 step="1"
                 bind:value={settings.audiobooks.arrivalsSettleMinutes}
                 data-testid="cleanup-audio-arrivalsSettleMinutes"
-              />
-            </label>
-            <label class={field}>
-              <span class={label}>No run from (backup window)</span>
-              <input
-                class="c-input"
-                type="time"
-                bind:value={settings.audiobooks.arrivalsQuietStart}
-                data-testid="cleanup-audio-arrivalsQuietStart"
-              />
-            </label>
-            <label class={field}>
-              <span class={label}>No run until</span>
-              <input
-                class="c-input"
-                type="time"
-                bind:value={settings.audiobooks.arrivalsQuietEnd}
-                data-testid="cleanup-audio-arrivalsQuietEnd"
-              />
-            </label>
-            <label class={field}>
-              <span class={label}>Time zone of these times (blank: the server's)</span>
-              <input
-                class="c-input"
-                type="text"
-                placeholder="America/Los_Angeles"
-                bind:value={settings.audiobooks.arrivalsTimeZone}
-                data-testid="cleanup-audio-arrivalsTimeZone"
               />
             </label>
             <label class={field}>
@@ -1227,7 +1185,7 @@
         class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
         data-testid="cleanup-arrivals-settings"
       >
-        <legend class={legend}>New arrivals (books)</legend>
+        <legend class={legend}>New arrivals</legend>
         <p class="text-c-muted sm:col-span-2">
           Source folders whose EPUBs are added to Calibre (under the server's source folders mount,
           e.g. books/japanese). Changing a folder makes it a new one: its first run is a Preview
@@ -1327,7 +1285,7 @@
           >
         </div>
         <label class={field}>
-          <span class={label}>Time of the daily run</span>
+          <span class={label}>Time of the daily run (books and audiobooks)</span>
           <input
             class="c-input"
             type="time"

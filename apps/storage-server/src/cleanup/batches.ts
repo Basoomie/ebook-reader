@@ -269,6 +269,9 @@ interface Evidence {
   };
 }
 
+/** Why a removal was set aside when there is nothing left to remove. */
+export const COPY_GONE = 'The copy is no longer in Calibre';
+
 export interface BatchDeps {
   cleanup: Database.Database;
   main: Database.Database;
@@ -679,8 +682,20 @@ export class BatchService {
     // until the analysis has run again (a skip is only for the odd copy someone edited).
     // Measured against a full batch, so the last few copies of a run don't pause the stage
     // over one edited book.
-    const changedShare = (100 * verdict.libraryChanged) / Math.max(cap, candidates.length);
-    if (verdict.libraryChanged > 0 && changedShare > settings.libraryChangedPausePercent) {
+    const shareOf = (n: number) => (100 * n) / Math.max(cap, candidates.length);
+    // A new-arrivals run (the user, 2026-12-25): a copy that changed since the run looked at it
+    // stays in the library and is named in the run's report; the rest goes on and nothing pauses.
+    // Many files that can't be read are the disk's trouble, not changed books: the run waits.
+    if (analysisId !== undefined) {
+      if (shareOf(verdict.unreadable) > settings.libraryChangedPausePercent)
+        return {
+          batch: null,
+          reason: `${verdict.unreadable} of the next ${candidates.length} copies to remove could not be read; trying again`,
+        };
+    } else if (
+      verdict.libraryChanged > 0 &&
+      shareOf(verdict.libraryChanged) > settings.libraryChangedPausePercent
+    ) {
       pauseStage(
         this.db,
         libraryId,
@@ -699,7 +714,7 @@ export class BatchService {
       this.db.transaction(() => {
         for (const { id, reason } of verdict.skipped) mark.run(reason, now, id);
       })();
-      if (verdict.notIdentical > 0) {
+      if (verdict.notIdentical > 0 && analysisId === undefined) {
         pauseStage(
           this.db,
           libraryId,
@@ -718,7 +733,12 @@ export class BatchService {
       }
     }
     const ok = candidates.filter((c) => !verdict.changedIds.includes(c.id));
-    if (ok.length === 0) return { batch: null, reason: null };
+    if (ok.length === 0) {
+      // Every one of these was set aside: a run looks at its next copies before it goes on.
+      return analysisId === undefined
+        ? { batch: null, reason: null }
+        : this.planRemovals(stage, libraryId, shouldStop, analysisId);
+    }
     return this.createApplyBatch(
       stage,
       libraryId,
@@ -742,6 +762,8 @@ export class BatchService {
     notIdentical: number;
     /** Copies skipped because Calibre changed (gone, EPUB gone, edited, unreadable). */
     libraryChanged: number;
+    /** Of those, the pairs with a file that could not be read. */
+    unreadable: number;
     changedIds: number[];
     skipped: { id: number; reason: string }[];
     stopped: boolean;
@@ -759,7 +781,7 @@ export class BatchService {
       if (p && (calibreId === null || p.calibreId === calibreId) && !p.hasEpub) {
         return `${what} has no EPUB in Calibre any more`;
       }
-      return `${what} is no longer in Calibre`;
+      return which === 'copy' ? COPY_GONE : `${what} is no longer in Calibre`;
     };
     const settings = getSettings(this.db);
     const pacer = new Pacer(settings.pacing.readMbPerSecond * 1024 * 1024);
@@ -770,6 +792,7 @@ export class BatchService {
     let identical = 0;
     let notIdentical = 0;
     let libraryChanged = 0;
+    let unreadable = 0;
 
     const sameFile = async (
       calibreId: number,
@@ -801,6 +824,7 @@ export class BatchService {
           identical: 0,
           notIdentical: 0,
           libraryChanged: 0,
+          unreadable: 0,
           changedIds: [],
           skipped: [],
           stopped: true,
@@ -843,12 +867,14 @@ export class BatchService {
             identical: 0,
             notIdentical: 0,
             libraryChanged: 0,
+            unreadable: 0,
             changedIds: [],
             skipped: [],
             stopped: true,
           };
         }
         libraryChanged++;
+        unreadable++;
         skipped.push({ id: c.id, reason: 'A file of the pair could not be read' });
         continue;
       }
@@ -869,6 +895,7 @@ export class BatchService {
       identical,
       notIdentical,
       libraryChanged,
+      unreadable,
       changedIds: skipped.map((s) => s.id),
       skipped,
       stopped: false,

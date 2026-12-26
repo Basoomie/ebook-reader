@@ -28,6 +28,7 @@
     type MoveStatus
   } from '$lib/cleanup/move-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { moveOnCopy } from '$lib/confirm/confirm-copy';
 
@@ -100,6 +101,13 @@
     }
   }
 
+  async function startOver() {
+    if (busy) return;
+    await act(async () =>
+      (await confirmStartOver(api, 'move', 'Select again')) ? api.moveAgain() : status!
+    );
+  }
+
   async function loadSpot() {
     try {
       spot = (await api.moveSpot()).books;
@@ -168,7 +176,7 @@
           <button
             class="c-btn c-btn-secondary c-btn-sm"
             disabled={busy}
-            on:click={() => act(() => api.moveAgain())}
+            on:click={startOver}
             data-testid="move-again-paused">Select again</button
           >
         {:else}
@@ -214,7 +222,7 @@
         <button
           class="c-btn c-btn-ghost c-btn-sm"
           disabled={busy}
-          on:click={() => act(() => api.moveAgain())}
+          on:click={startOver}
           data-testid="move-again">Select again</button
         >
       </div>

@@ -40,6 +40,7 @@ import { ImportError, importQuarantineCover, quarantineCovers } from './edits/co
 import { MAX_COVER_BYTES } from './edits/edits';
 import { formatRenames } from './move/move-batches';
 import { getSettings, SettingsError, updateSettings } from './settings';
+import { START_OVER_CARDS, startOverLoss } from './start-over';
 import { CURRENT_PROPOSALS_SQL, currentAnalysisId, getStage, type StageMode } from './stages';
 
 export interface CleanupOptions {
@@ -2331,6 +2332,31 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       );
     return { service, pass, lib };
   };
+
+  // What a card's "start over" (POST /cleanup/<card>/again) would lose, asked before it is sent.
+  router.get('/cleanup/start-over/:card', (req, res) => {
+    const service = serviceOr503(options);
+    const card = Object.hasOwn(START_OVER_CARDS, req.params.card)
+      ? START_OVER_CARDS[req.params.card]
+      : null;
+    if (!card) throw new ApiError(404, 'not_found', 'No such card');
+    const lib = libOf(service, req);
+    let library: string | null = lib ?? '';
+    let run = 0;
+    if (req.params.card === 'move') {
+      const p = service.move.state().progress;
+      library = p.libraryId ?? '';
+      run = p.run;
+    } else if (req.params.card === 'lang-move') {
+      library = null;
+      run = service.langMove.state().progress.run;
+    } else if (req.params.card === 'series-pairs') {
+      const p = service.lp(lib).seriesPairs?.state().progress;
+      library = p?.libraryId ?? '';
+      run = p?.run ?? 0;
+    }
+    res.json(startOverLoss(service.db, card, library, run));
+  });
 
   // Replaced books (inherit/pass.ts): the card on the new arrivals.
   const inheritOr503 = (req: Request) => {

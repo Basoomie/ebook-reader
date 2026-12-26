@@ -1095,6 +1095,40 @@ export function analyseAgainCopy(stageName: string, detail: string): ConfirmCopy
   };
 }
 
+/**
+ * Starting a cleanup card over (the user, 2026-12-25: "ask first and say how many would be lost").
+ * `button`: the words on the button that was pressed.
+ */
+export function cardStartOverCopy(
+  button: string,
+  loss: { marks: number; right: number; wrong: number; open: number; choices: number }
+): ConfirmCopy {
+  const { marks, open, choices } = loss;
+  return {
+    title: `${button}?`,
+    message: [
+      ...(marks
+        ? [
+            `This deletes the ${marks} ${marks === 1 ? 'mark' : 'marks'} of the spot check (${loss.right} Right, ${loss.wrong} Wrong). The check starts empty again.`
+          ]
+        : []),
+      ...(choices
+        ? [
+            `It also deletes ${choices} ${choices === 1 ? 'choice' : 'choices'} you made on this card.`
+          ]
+        : []),
+      ...(open
+        ? [
+            `${open} ${open === 1 ? 'suggestion' : 'suggestions'} not written yet ${open === 1 ? 'goes' : 'go'} too; the new look lists the ones that are still right.`
+          ]
+        : []),
+      'What is already written to Calibre stays.'
+    ],
+    confirmLabel: button,
+    irreversible: marks + choices > 0
+  };
+}
+
 /** Audiobook stage 6 (WP21e-1): switching the build On. */
 export function buildOnCopy(plan: string | null): ConfirmCopy {
   return {

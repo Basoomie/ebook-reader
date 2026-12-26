@@ -33,6 +33,7 @@
   } from '$lib/cleanup/wrong-volume-text';
   import { n } from '$lib/cleanup/cleanup-text';
   import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
+  import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { wrongVolumeOnCopy } from '$lib/confirm/confirm-copy';
 
@@ -112,6 +113,7 @@
     error = '';
     busy = true;
     try {
+      if (!(await confirmStartOver(api, 'wrong-volume', 'Look again from the start'))) return;
       status = await api.wrongVolumeAgain();
       spot = null;
       shown = {};
