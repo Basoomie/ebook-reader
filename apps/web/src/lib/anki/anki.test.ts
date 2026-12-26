@@ -310,6 +310,26 @@ describe('subtitle lines for a sentence', () => {
     expect(findCues([], '猫が好き', { threshold: 0.1 })).toBeNull();
   });
 
+  it('gives a long English sentence all its lines, also with a footnote number in it', () => {
+    const lines = [
+      'It was late.',
+      'The goals of these skills are to',
+      'free us from purely reactive behavior,',
+      'equip us with greater capacity to',
+      'accommodate barriers that may not',
+      'be surmountable, and set us on a path',
+      'of action.',
+      'Then the rain began.'
+    ].map((text, i) => ({ id: String(i), start: i * 3, end: i * 3 + 3, text }));
+    const said =
+      'The goals of these skills are to free us from purely reactive behavior,26 equip us with greater capacity to accommodate barriers that may not be surmountable, and set us on a path of action.';
+    expect(findCues(lines, said, { threshold: 0.6 })).toMatchObject({ start: 3, end: 21 });
+    // Four lines or more that are only roughly alike are nobody's sound.
+    const unread =
+      'The goals of the skipped chapter were to free nobody from habits, to give readers greater trust in barriers, and to act on a rough path of reason.';
+    expect(findCues(lines, unread, { threshold: 0.6 })?.cues.length ?? 0).toBeLessThan(4);
+  });
+
   it('reads saved lines, srt and vtt with whispersync padding', () => {
     expect(
       cuesFromSaved(
