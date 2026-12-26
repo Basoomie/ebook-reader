@@ -8,6 +8,8 @@
   /**
    * The batches the sidecar applied (WP20a), newest first, each with its items on request
    * and an Undo (asks first). Undo makes an undo batch the sidecar works through.
+   * The list is a page of all batches (`total`, from `offset`); the parent loads the page asked
+   * for with `page`. An opened batch shows 200 of its items at a time.
    */
   import { createEventDispatcher } from 'svelte';
   import type { CleanupApi, CleanupBatch, Proposal } from '$lib/cleanup/cleanup-api';
@@ -16,6 +18,9 @@
     batchKindText,
     batchStateText,
     canUndo,
+    listsFields,
+    n,
+    rowKind,
     writesFields
   } from '$lib/cleanup/cleanup-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -64,14 +69,42 @@
   const itemState = (stage: number, s: string) =>
     stage === 12 ? (FORMAT_ITEM_STATES[s] ?? s) : moveItemState(s);
   export let batches: CleanupBatch[] = [];
+  /** How many batches there are in all, and where the shown page starts. */
+  export let total: number | null = null;
+  export let offset = 0;
+  /** The newest batches when another page is shown: an unfinished batch there holds every Undo. */
+  export let newest: CleanupBatch[] | null = null;
 
-  const dispatch = createEventDispatcher<{ changed: void }>();
+  const PAGE = 100;
+  const ITEMS_PAGE = 200;
+
+  const dispatch = createEventDispatcher<{ changed: void; page: number }>();
+
+  $: all = total ?? batches.length;
+  $: busyList = newest ? [...newest, ...batches] : batches;
 
   let open: string | null = null;
   let items: (Proposal & { state: string })[] = [];
   let openStage = 1;
+  let itemsOffset = 0;
+  let itemsLoading = false;
   let itemsError = '';
   let undoError = '';
+
+  async function loadItems(batch: CleanupBatch, from: number) {
+    itemsLoading = true;
+    itemsError = '';
+    try {
+      const got = (await api.batch(batch.id, from)).items as (Proposal & { state: string })[];
+      if (open !== batch.id) return;
+      items = got;
+      itemsOffset = from;
+    } catch (err) {
+      if (open === batch.id) itemsError = (err as Error).message;
+    } finally {
+      if (open === batch.id) itemsLoading = false;
+    }
+  }
 
   async function toggle(batch: CleanupBatch) {
     if (open === batch.id) {
@@ -81,12 +114,8 @@
     open = batch.id;
     openStage = batch.stage;
     items = [];
-    itemsError = '';
-    try {
-      items = (await api.batch(batch.id)).items as (Proposal & { state: string })[];
-    } catch (err) {
-      itemsError = (err as Error).message;
-    }
+    itemsOffset = 0;
+    await loadItems(batch, 0);
   }
 
   async function undo(batch: CleanupBatch) {
@@ -123,8 +152,24 @@
 
 {#if undoError}<p class="c-notice font-bold" role="alert">{undoError}</p>{/if}
 {#if batches.length === 0}
-  <p class="text-sm text-c-muted">No batches yet.</p>
+  <p class="text-sm text-c-muted">
+    {all > 0 ? 'No batches on this page.' : 'No batches yet.'}
+  </p>
+  {#if offset > 0}
+    <div class="flex gap-2">
+      <button
+        class="c-btn c-btn-secondary"
+        data-testid="cleanup-batches-newer"
+        on:click={() => dispatch('page', Math.max(0, offset - PAGE))}>Newer</button
+      >
+    </div>
+  {/if}
 {:else}
+  {#if all > batches.length}
+    <p class="text-sm text-c-muted" data-testid="cleanup-batches-range">
+      {n(offset + 1)}–{n(offset + batches.length)} of {n(all)}, newest first
+    </p>
+  {/if}
   <ul class="flex flex-col gap-3" data-testid="cleanup-batches">
     {#each batches as batch (batch.id)}
       <li class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-batch">
@@ -147,15 +192,14 @@
               on:click={() => toggle(batch)}
               aria-expanded={open === batch.id}
             >
-              {open === batch.id
-                ? writesFields(batch)
-                  ? 'Hide changes'
-                  : 'Hide copies'
-                : writesFields(batch)
-                  ? 'Show changes'
-                  : 'Show copies'}
+              {open === batch.id ? 'Hide' : 'Show'}
+              {listsFields(batch)
+                ? 'changes'
+                : batch.stage === 11 || batch.stage === 12
+                  ? 'books'
+                  : 'copies'}
             </button>
-            {#if canUndo(batch, batches)}
+            {#if canUndo(batch, busyList)}
               <button
                 class="c-btn c-btn-secondary"
                 on:click={() => undo(batch)}
@@ -170,11 +214,22 @@
           {#if itemsError}
             <p class="c-notice" role="alert">{itemsError}</p>
           {:else if items.length === 0}
-            <p class="text-sm text-c-muted">Loading…</p>
+            <p class="text-sm text-c-muted" data-testid="cleanup-batch-empty">
+              {itemsLoading
+                ? 'Loading…'
+                : itemsOffset > 0
+                  ? 'Nothing on this page.'
+                  : 'This batch has nothing in it.'}
+            </p>
           {:else}
+            {#if batch.itemCount > items.length || itemsOffset > 0}
+              <p class="text-sm text-c-muted" data-testid="cleanup-batch-range">
+                {n(itemsOffset + 1)}–{n(itemsOffset + items.length)} of {n(batch.itemCount)}
+              </p>
+            {/if}
             <ul class="flex flex-col gap-2">
               {#each items as item (item.id)}
-                {#if openStage === 2 || openStage === 4}
+                {#if rowKind(item, openStage) === 'field'}
                   <FieldRow {item} state={item.state} detail={item.detail ?? null} />
                 {:else if openStage === 11 || openStage === 12}
                   <!-- Manga part A: a moved book (its title, the state, and why it failed). -->
@@ -189,13 +244,46 @@
                     {#if item.detail}<span>{item.detail}</span>{/if}
                   </li>
                 {:else}
-                  <CopyRow {item} state={item.state} />
+                  <CopyRow {item} state={item.state} stage={openStage} />
                 {/if}
               {/each}
             </ul>
+          {/if}
+          {#if !itemsError && (itemsOffset > 0 || batch.itemCount > itemsOffset + items.length)}
+            <div class="flex gap-2">
+              <button
+                class="c-btn c-btn-secondary c-btn-sm"
+                disabled={itemsLoading || itemsOffset === 0}
+                on:click={() => loadItems(batch, Math.max(0, itemsOffset - ITEMS_PAGE))}
+                >Previous</button
+              >
+              <button
+                class="c-btn c-btn-secondary c-btn-sm"
+                disabled={itemsLoading ||
+                  items.length === 0 ||
+                  itemsOffset + items.length >= batch.itemCount}
+                on:click={() => loadItems(batch, itemsOffset + ITEMS_PAGE)}>Next</button
+              >
+            </div>
           {/if}
         {/if}
       </li>
     {/each}
   </ul>
+  {#if all > batches.length}
+    <div class="flex gap-2">
+      <button
+        class="c-btn c-btn-secondary"
+        disabled={offset === 0}
+        data-testid="cleanup-batches-newer"
+        on:click={() => dispatch('page', Math.max(0, offset - PAGE))}>Newer</button
+      >
+      <button
+        class="c-btn c-btn-secondary"
+        disabled={offset + batches.length >= all}
+        data-testid="cleanup-batches-older"
+        on:click={() => dispatch('page', offset + PAGE)}>Older</button
+      >
+    </div>
+  {/if}
 {/if}

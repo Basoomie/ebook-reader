@@ -45,7 +45,16 @@ const FIELD_LABELS: Record<string, string> = {
   illustrator: 'Illustrator',
   // Replaced books (the server's inherit/rules.ts, rules 2): a kept copy's date and rating.
   pubdate: 'Published',
-  rating: 'Rating'
+  rating: 'Rating',
+  // Fields the later steps and your own changes write (shown in Review and in the batches).
+  series: 'Series and number',
+  tags: 'Tags',
+  comments: 'Description',
+  description: 'Description',
+  author_sort: 'Author reading',
+  sort: 'Title reading',
+  format: 'Format',
+  kind: 'Edition'
 };
 
 export function fieldLabel(field: string | undefined): string {
@@ -56,7 +65,10 @@ const SOURCE_TEXT: Record<string, string> = {
   'file-unconfirmed': 'From the book’s file (not confirmed yet)',
   file: 'From the book’s file',
   normalize: 'Calibre’s own value, tidied',
-  inherit: 'From the book this copy replaced'
+  inherit: 'From the book this copy replaced',
+  user: 'Your own change',
+  stage5: 'Genres and tags',
+  'stage5-removals': 'Genres and tags (tags taken off)'
 };
 
 export function sourceText(source: string | undefined): string {
@@ -77,6 +89,31 @@ export function valueText(field: string | undefined, value: unknown): string {
   if (Array.isArray(value))
     return value.length ? value.join(field === 'authors' ? ' & ' : ', ') : '(none)';
   if (typeof value === 'string') return value === '' ? '(none)' : value;
+  if (typeof value === 'object') {
+    const o = value as Record<string, unknown>;
+    // Genres and tags: the tags a change adds and takes off.
+    if (Array.isArray(o.add) || Array.isArray(o.remove)) {
+      const add = Array.isArray(o.add) ? (o.add as unknown[]).map(String) : [];
+      const remove = Array.isArray(o.remove) ? (o.remove as unknown[]).map(String) : [];
+      const parts: string[] = [];
+      if (add.length) parts.push(`adds ${add.join(', ')}`);
+      if (remove.length) parts.push(`takes off ${remove.join(', ')}`);
+      return parts.length ? parts.join(' · ') : '(no change)';
+    }
+    // A series with its number.
+    if ('name' in o) {
+      if (!o.name) return '(no series)';
+      return o.index === null || o.index === undefined
+        ? String(o.name)
+        : `${String(o.name)} · ${String(o.index)}`;
+    }
+    const entries = Object.entries(o);
+    return entries.length
+      ? entries
+          .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+          .join(', ')
+      : '(none)';
+  }
   // The day as Calibre holds it (UTC); the rating in stars (Calibre keeps half stars as 1-10).
   if (field === 'pubdate' && typeof value === 'number')
     return new Date(value).toISOString().slice(0, 10);
@@ -264,8 +301,7 @@ export function gateRows(
 const FIELD_PAUSE_TEXT: Record<string, string> = {
   gate: 'below its bar on the labeled books',
   no_labels: 'the labeled books can’t be read',
-  review_alarm: 'far more books need review than in the labeled books',
-  failures: 'writes failed'
+  review_alarm: 'far more books need review than in the labeled books'
 };
 
 export function fieldPauseTitle(p: FieldPause): string {

@@ -5,11 +5,15 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import type { CleanupBatch, CleanupStage } from './cleanup-api';
+import type { CleanupBatch, CleanupStage, Proposal } from './cleanup-api';
 import { CleanupApi } from './cleanup-api';
 import {
   batchCountsText,
   batchKindText,
+  heldRowLines,
+  listsFields,
+  rowKind,
+  rowTitle,
   canUndo,
   precisionLine,
   restoreText,
@@ -241,9 +245,66 @@ describe('cleanup wording', () => {
     expect(canUndo(batch({ counts: { skipped: 3 } }), [])).toBe(false);
     // Stage 4 writes fields like stage 2 (WP20e): its own name, counted as changes, with Undo.
     const s4 = batch({ stage: 4, counts: { written: 2155 } });
-    expect(batchKindText(s4)).toBe('Metadata from the online sources');
+    expect(batchKindText(s4)).toBe('Details from the stores');
     expect(batchCountsText(s4)).toBe('2,155 changes written');
     expect(canUndo(s4, [s4])).toBe(true);
+  });
+
+  it('names every kind of batch by its step, an undo by what it took back', () => {
+    expect(batchKindText(batch({ stage: 1 }))).toBe('Identical files');
+    expect(batchKindText(batch({ stage: 3 }))).toBe('Same text in other files');
+    expect(batchKindText(batch({ stage: 5 }))).toBe('Genres and tags');
+    expect(batchKindText(batch({ stage: 3, kind: 'undo' }))).toBe('Undo: Same text in other files');
+    // Your own changes are no removal, and are listed and counted as changes.
+    const own = batch({ stage: 10, counts: { written: 2 } });
+    expect(batchKindText(own)).toBe('Your own changes');
+    expect(listsFields(own)).toBe(true);
+    expect(batchCountsText(own)).toBe('2 changes written');
+    // A move says where to; an older server names no kind.
+    expect(batchKindText(batch({ stage: 11, moveKind: 'language' }))).toBe('Move by language');
+    expect(batchKindText(batch({ stage: 11, moveKind: 'manga' }))).toBe(
+      'Move to the manga library'
+    );
+    expect(batchKindText(batch({ stage: 11 }))).toBe('Move to another library');
+  });
+
+  it('draws each row of Review and of a batch by what it is', () => {
+    const p = (o: object) =>
+      ({
+        id: 1,
+        calibre_id: 7,
+        calibre_uuid: 'u',
+        state: 'proposed',
+        evidence: null,
+        ...o
+      }) as Proposal;
+    expect(rowKind(p({ field: 'tags', evidence: { title: 'T' } }), 5)).toBe('field');
+    expect(rowKind(p({ field: 'title', evidence: { title: 'T', edit: 'edit' } }), 10)).toBe(
+      'field'
+    );
+    expect(rowKind(p({ field: 'book' }), 11)).toBe('move');
+    expect(rowKind(p({ field: 'fold' }), 12)).toBe('format');
+    expect(rowKind(p({}), 1)).toBe('bare');
+    expect(rowTitle(p({ evidence: { title: '本' } }))).toBe('本');
+    expect(rowTitle(p({}))).toBe('Calibre #7');
+    expect(
+      heldRowLines(
+        p({ evidence: { title: 'T', targetLibraryId: 'manga', holdDetail: 'why' } }),
+        'move'
+      )
+    ).toEqual([
+      'Proposed: move this book to the library “manga”.',
+      'Apply moves it there in a later batch; Keep as is leaves it in this library.',
+      'why'
+    ]);
+    expect(
+      heldRowLines(
+        p({
+          evidence: { title: 'T', sourceFormat: 'azw3', twin: { calibreId: 9, title: 'Twin' } }
+        }),
+        'format'
+      )[0]
+    ).toBe('Proposed: fold this AZW3 copy into the EPUB book “Twin” (Calibre #9).');
   });
 
   it('asks before turning stage 1 on and before Undo', () => {

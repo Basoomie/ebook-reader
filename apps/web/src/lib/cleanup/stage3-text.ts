@@ -206,7 +206,7 @@ export function stage3Lines(stage: CleanupStage, status: Stage3Status | undefine
   if (p.error) return [`The analysis stopped: ${p.error}`];
   const c = p.classes ?? {};
   lines.push(
-    `Read ${n(p.textDone)} books${p.textErrors ? ` (${n(p.textErrors)} couldn’t be read)` : ''}` +
+    `Read ${n(p.textDone)} ${p.newBooksTaken ? 'new books since the whole library was read' : 'books'}${p.textErrors ? ` (${n(p.textErrors)} couldn’t be read)` : ''}` +
       `${p.imageOnly ? `, ${n(p.imageOnly)} of them picture books` : ''}; ${n(p.candidates)} pairs share text.`
   );
   lines.push(

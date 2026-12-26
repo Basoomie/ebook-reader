@@ -269,21 +269,101 @@ export function writesFields(batch: CleanupBatch): boolean {
   return batch.stage === 2 || batch.stage === 4 || batch.stage === 5;
 }
 
+/** The stage of the changes you make yourself on a book's page. */
+export const EDIT_STAGE = 10;
+
+/** Batches whose items are changes of a field: the field-writing stages and your own edits. */
+export function listsFields(batch: CleanupBatch): boolean {
+  return writesFields(batch) || batch.stage === EDIT_STAGE;
+}
+
+/** One name per step, the same on its card, in its lists and in the batches. */
+export const STAGE_NAMES: Record<number, string> = {
+  1: 'Identical files',
+  2: 'Details from the book’s own file',
+  3: 'Same text in other files',
+  4: 'Details from the stores',
+  5: 'Genres and tags'
+};
+
+/** What a batch did, by its step ("Undo: …" for the batch that took one back). */
 export function batchKindText(batch: CleanupBatch): string {
-  if (batch.kind === 'undo') return 'Undo';
-  if (batch.stage === 2) return 'Metadata from the files';
-  if (batch.stage === 4) return 'Metadata from the online sources';
-  if (batch.stage === 5) return 'Genres and tags';
-  if (batch.stage === 11) return 'Move to the manga library';
-  if (batch.stage === 12) return 'Books without an EPUB';
-  return batch.stage === 3 ? 'Remove copies with the same text' : 'Remove identical copies';
+  const what =
+    batch.stage === EDIT_STAGE
+      ? 'Your own changes'
+      : batch.stage === 11
+        ? batch.moveKind === 'language'
+          ? 'Move by language'
+          : batch.moveKind === 'manga'
+            ? 'Move to the manga library'
+            : 'Move to another library'
+        : batch.stage === 12
+          ? 'Books without an EPUB'
+          : (STAGE_NAMES[batch.stage] ?? STAGE_NAMES[1]);
+  return batch.kind === 'undo' ? `Undo: ${what}` : what;
+}
+
+/**
+ * How a row of Review or of a batch is drawn: 'copy' (a removed copy beside the one that
+ * stays), 'move' (a book moved to another library), 'format' (a book without an EPUB), 'field'
+ * (one field's value before and after) or 'bare' (nothing but the book is known).
+ */
+export function rowKind(
+  item: Proposal,
+  stage: number | undefined
+): 'copy' | 'move' | 'format' | 'field' | 'bare' {
+  if (copyEvidence(item)) return 'copy';
+  if (stage === 11) return 'move';
+  if (stage === 12) return 'format';
+  return item.field ? 'field' : 'bare';
+}
+
+/** A row's book title from what the step recorded, or its Calibre number. */
+export function rowTitle(item: Proposal): string {
+  const t = (item.evidence as { title?: unknown } | null)?.title;
+  return typeof t === 'string' && t !== '' ? t : `Calibre #${item.calibre_id}`;
+}
+
+/**
+ * What a held move or a held book without an EPUB proposes, and what each answer in Review
+ * does (the answers are the ones its own card gives).
+ */
+export function heldRowLines(item: Proposal, kind: 'move' | 'format'): string[] {
+  const ev = (item.evidence ?? {}) as {
+    targetLibraryId?: string;
+    holdDetail?: string | null;
+    kind?: string;
+    sourceFormat?: string;
+    twin?: { calibreId?: number; title?: string } | null;
+    reason?: string | null;
+  };
+  const lines: string[] = [];
+  if (kind === 'move') {
+    const to = ev.targetLibraryId ? `the library “${ev.targetLibraryId}”` : 'another library';
+    lines.push(`Proposed: move this book to ${to}.`);
+    lines.push('Apply moves it there in a later batch; Keep as is leaves it in this library.');
+    if (ev.holdDetail) lines.push(ev.holdDetail);
+  } else {
+    const format = ev.sourceFormat ? `${ev.sourceFormat.toUpperCase()} ` : '';
+    if (ev.twin) {
+      const twin = `“${ev.twin.title ?? ''}” (Calibre #${ev.twin.calibreId ?? '?'})`;
+      lines.push(`Proposed: fold this ${format}copy into the EPUB book ${twin}.`);
+      lines.push(
+        'Apply gives its file and tags to that book and removes this copy in a later batch; Keep as is leaves both books as they are.'
+      );
+    } else {
+      lines.push(`A ${format}book without an EPUB.`);
+    }
+    if (ev.reason) lines.push(ev.reason);
+  }
+  return lines;
 }
 
 /** Stage 2's batch items are fields (several per book); stage 1's are copies. */
 export function batchCountsText(batch: CleanupBatch): string {
   const c = batch.counts ?? {};
   const parts: string[] = [];
-  const stage2 = writesFields(batch);
+  const stage2 = listsFields(batch);
   const done =
     batch.kind === 'undo'
       ? c.restored

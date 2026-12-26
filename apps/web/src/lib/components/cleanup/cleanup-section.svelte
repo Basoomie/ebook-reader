@@ -11,6 +11,7 @@
    * summary (e.g. how many copies). Closed by default; this device remembers it per section.
    */
   import { onMount } from 'svelte';
+  import StepList from '$lib/components/cleanup/step/step-list.svelte';
 
   export let id: string;
   export let jp: string;
@@ -18,8 +19,12 @@
   /** Shown beside the title, also when closed (e.g. "3,700"). */
   export let summary = '';
   export let testid = '';
-  /** Inside a step's panel (the redesigned page): always open, with a plain heading. */
+  /**
+   * Inside a step's panel (the redesigned page): one of the step's lists, a row that opens the
+   * list in its own panel. `only` says the panel shows this list alone: then it is open in place.
+   */
   export let always = false;
+  export let alone = false;
 
   const KEY = `ttsu.cleanup.open.${id}`;
   let open = false;
@@ -42,13 +47,13 @@
   }
 </script>
 
-{#if always}
+{#if always && alone}
   <section class="flex flex-col gap-3" data-testid={testid || undefined}>
-    <h3 class="font-bold">
-      {title}{#if summary}<span class="font-normal text-c-muted"> · {summary}</span>{/if}
-    </h3>
+    {#if summary}<p class="text-sm text-c-muted">{summary}</p>{/if}
     <slot />
   </section>
+{:else if always}
+  <StepList name={title} sub={summary} {testid}><slot /></StepList>
 {:else}
   <section class="mt-10 flex flex-col gap-3" data-testid={testid || undefined}>
     <button

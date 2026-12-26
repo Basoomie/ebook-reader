@@ -101,6 +101,12 @@ describe('stage 3 wording', () => {
     expect(lines[0]).toBe(
       'Read 100 books (2 couldn’t be read), 3 of them picture books; 40 pairs share text.'
     );
+    // After new books were taken in, the count is of those alone, and says so.
+    expect(
+      stage3Lines(stage('analyse'), status(progress({ textDone: 12, newBooksTaken: 12 })))[0]
+    ).toBe(
+      'Read 12 new books since the whole library was read (2 couldn’t be read), 3 of them picture books; 40 pairs share text.'
+    );
     expect(lines[1]).toMatch(
       /^13 copies to remove\. Same text: 12 pairs · one holds the other: 3 · for review: 6/
     );

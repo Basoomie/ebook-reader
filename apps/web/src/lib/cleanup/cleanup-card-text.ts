@@ -53,10 +53,16 @@ export function stage4GateSummary(gate: Stage4Gate | null | undefined): string |
     : `Labeled books: ✓ every field at or above its bar (${n(gate.books)} checked).`;
 }
 
-/** The safety checks in one line when every required one passes; null when one fails. */
+/**
+ * The safety checks in one line when every required one passes; null when one fails. A failing
+ * check that nothing waits for is counted in the line, never under "all pass".
+ */
 export function checksSummary(checks: CleanupCheck[], sidecarOnline: boolean): string | null {
   if (!checks.filter((c) => c.required).every((c) => c.ok)) return null;
-  return `✓ All ${n(checks.length)} checks pass · sidecar ${sidecarOnline ? 'running' : 'not running'}.`;
+  const sidecar = `sidecar ${sidecarOnline ? 'running' : 'not running'}`;
+  const failing = checks.filter((c) => !c.ok).length;
+  if (failing === 0) return `✓ All ${n(checks.length)} checks pass · ${sidecar}.`;
+  return `✓ ${n(checks.length - failing)} of ${n(checks.length)} checks pass · ${n(failing)} ${failing === 1 ? 'does' : 'do'} not, and nothing waits for ${failing === 1 ? 'it' : 'them'} · ${sidecar}.`;
 }
 
 /** The sites that need you on stage 4's card (paused, or requests given up). */

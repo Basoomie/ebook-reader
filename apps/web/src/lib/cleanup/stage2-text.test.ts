@@ -75,6 +75,13 @@ describe('stage 2 wording', () => {
     expect(valueText('pubdate', Date.UTC(2014, 1, 15, 17, 36))).toBe('2014-02-15');
     expect(valueText('pubdate', null)).toBe('(none)');
     expect(valueText('rating', 9)).toBe('4.5 of 5');
+    // The later steps' values (Review and the batches show them with this row).
+    expect(valueText('tags', { add: ['小説', '恋愛'], remove: ['needs-metadata'] })).toBe(
+      'adds 小説, 恋愛 · takes off needs-metadata'
+    );
+    expect(valueText('series', { name: '本好き', index: 3 })).toBe('本好き · 3');
+    expect(valueText('series', { name: null, index: null })).toBe('(no series)');
+    expect(fieldLabel('tags')).toBe('Tags');
     expect(sourceText('inherit')).toBe('From the book this copy replaced');
     // Its row is headed by the book's title, as stage 2's own rows are.
     const held = { id: 1, calibre_id: 76144, calibre_uuid: 'u', state: 'proposed' };
@@ -217,7 +224,7 @@ describe('stage 2 wording', () => {
       counts: { written: 9, skipped: 1 },
       finishedAt: 1
     } as unknown as CleanupBatch;
-    expect(batchKindText(batch)).toBe('Metadata from the files');
+    expect(batchKindText(batch)).toBe('Details from the book’s own file');
     expect(batchCountsText(batch)).toBe('9 changes written · 1 skipped');
     expect(canUndo(batch, [batch])).toBe(true);
     expect(itemStateText('written')).toBe('Written in Calibre');

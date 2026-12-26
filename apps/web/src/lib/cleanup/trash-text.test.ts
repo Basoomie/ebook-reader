@@ -81,6 +81,14 @@ describe("Calibre's trash card", () => {
       eta: 'about 2 h left'
     });
     expect(trashBar(status({ mode: 'analyse' }))).toBeNull();
+    // Nothing left to delete: no full bar that reads as if something were running.
+    expect(
+      trashBar(
+        status({
+          run: { since: 1, deleted: 10, freedBytes: 2 * GB, leftBytes: 0, etaSeconds: null }
+        })
+      )
+    ).toBeNull();
     expect(diskLine(status().disk)).toBe(
       'disk1: last write took 0.3 s · parity check paused at 0.4 %'
     );

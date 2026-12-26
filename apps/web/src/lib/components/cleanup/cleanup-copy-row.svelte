@@ -5,13 +5,19 @@
    * All rights reserved.
    */
 
-  /** One removed (or to-be-removed) copy beside the copy that stays (WP20a). */
+  /**
+   * One removed (or to-be-removed) copy beside the copy that stays (WP20a). A row that is not
+   * a removal (a held move, a held book without an EPUB) says what it proposes instead.
+   */
   import type { Proposal } from '$lib/cleanup/cleanup-api';
   import {
     copyEvidence,
     handoffText,
+    heldRowLines,
     itemStateText,
     restoreText,
+    rowKind,
+    rowTitle,
     ruleText,
     tagsMoving,
     tagsText
@@ -22,8 +28,14 @@
   export let item: Proposal;
   /** A batch item's own state (else the proposal's). */
   export let state: string | null = null;
+  /** The row's step when the item doesn't carry it (a batch's items). */
+  export let stage: number | undefined = undefined;
 
   $: ev = copyEvidence(item);
+  $: kind = rowKind(item, stage ?? item.stage);
+  $: held = kind === 'move' || kind === 'format' ? heldRowLines(item, kind) : [];
+  $: shown = state ?? item.state;
+  $: waits = shown === 'proposed' && item.class === 'review';
 </script>
 
 <li class="c-tile flex flex-col gap-2 rounded p-3 text-sm" data-testid="cleanup-copy">
@@ -80,6 +92,22 @@
       {/if}
     </div>
   {:else}
-    <span>Calibre #{item.calibre_id}</span>
+    <div class="flex flex-wrap items-baseline justify-between gap-2">
+      <span class="break-all font-bold">{rowTitle(item)}</span>
+      {#if waits}
+        <span class="c-count">Waiting for your answer</span>
+      {:else if shown && shown !== 'proposed'}
+        <span class="c-count">{itemStateText(shown)}</span>
+      {/if}
+    </div>
+    <div class="text-c-muted">Calibre #{item.calibre_id}</div>
+    {#each held as line}<div>{line}</div>{/each}
+    {#if item.detail}<div class="font-bold">{item.detail}</div>
+    {:else if item.review_reason}<div class="text-c-muted">{item.review_reason}</div>{/if}
+    {#if kind === 'bare'}
+      <div class="text-c-muted" data-testid="cleanup-row-bare">
+        The server sent nothing else about this row.
+      </div>
+    {/if}
   {/if}
 </li>

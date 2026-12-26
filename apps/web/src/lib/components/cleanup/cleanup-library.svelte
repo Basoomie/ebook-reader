@@ -48,6 +48,13 @@
   import WrongVolumeCard from '$lib/components/cleanup/cleanup-wrong-volume.svelte';
   import TitleFits from '$lib/components/cleanup/cleanup-title-fits.svelte';
   import CleanupDetails from '$lib/components/cleanup/cleanup-details.svelte';
+  import StepBlock from '$lib/components/cleanup/step/step-block.svelte';
+  import StepCheck from '$lib/components/cleanup/step/step-check.svelte';
+  import StepList from '$lib/components/cleanup/step/step-list.svelte';
+  import StepNote from '$lib/components/cleanup/step/step-note.svelte';
+  import StepStats from '$lib/components/cleanup/step/step-stats.svelte';
+  import StepSwitch from '$lib/components/cleanup/step/step-switch.svelte';
+  import StepTool from '$lib/components/cleanup/step/step-tool.svelte';
   import {
     checksSummary,
     stage2GateSummary,
@@ -82,6 +89,8 @@
     pauseNeedsAnalysis,
     pauseTitle,
     precisionLine,
+    rowKind,
+    STAGE_NAMES,
     applyProgress,
     countsLine,
     stage1Lines,
@@ -122,9 +131,77 @@
    */
   export let only: string | null = null;
   $: show = (key: string) => only === null || only === key;
+
+  /** The words of stages 1-3 in a step's panel (the approved redesign). */
+  const NEW_BOOKS_EITHER_WAY =
+    'New books in the daily run get their changes either way: for them Preview and On are the same.';
+  const STAGE_WORDS: Record<
+    1 | 2 | 3,
+    { name: string; m: [string, string, string]; again: string }
+  > = {
+    1: {
+      name: 'Identical files',
+      m: [
+        'Does nothing, and the daily run waits at this step.',
+        'Among the books you already had: finds the copies and lists them. Removes none of them.',
+        'Among the books you already had: removes the copies too, a batch at a time. Each batch can be undone.'
+      ],
+      again: 'Reads the size of every file and compares again.'
+    },
+    2: {
+      name: 'Details from the book’s own file',
+      m: [
+        'Does nothing, and the daily run waits at this step.',
+        'Among the books you already had: reads each file and lists what it would change. Writes none of it.',
+        'Among the books you already had: writes those changes too, a batch at a time. Each batch can be undone.'
+      ],
+      again: 'Reads every book’s file again.'
+    },
+    3: {
+      name: 'Same text in other files',
+      m: [
+        'Does nothing, and the daily run waits at this step.',
+        'Among the books you already had: reads every book’s text and lists the copies and which one would stay. Removes none of them.',
+        'Among the books you already had: removes the worse copy too, a batch at a time. Each batch can be undone.'
+      ],
+      again: 'Reads the text of every book again. The library stays usable meanwhile.'
+    }
+  };
+  const asMode = (v: string) => v as StageMode;
+
+  /** Stage 1's and 3's totals: copies removed, left to remove, brought back, skipped. */
+  function removalStats(counts: Record<string, number>): { n: string; label: string }[] {
+    const out = [
+      { n: n(counts.applied ?? 0), label: 'copies removed' },
+      { n: n((counts.proposed ?? 0) + (counts.queued ?? 0)), label: 'left to remove' }
+    ];
+    if (counts.undone) out.push({ n: n(counts.undone), label: 'brought back' });
+    if (counts.skipped) out.push({ n: n(counts.skipped), label: 'skipped' });
+    return out;
+  }
+
+  /** Stage 2's totals: what was written, per field. */
+  function writtenStats(s: CleanupStatus['stage2']): { n: string; label: string }[] {
+    const written = (field: string) =>
+      (s?.counts ?? [])
+        .filter((c) => c.field === field && c.state === 'applied')
+        .reduce((a, c) => a + c.n, 0);
+    return [
+      { n: written('title'), label: 'titles written' },
+      { n: written('authors'), label: 'author lists written' },
+      { n: written('cover'), label: 'covers written' }
+    ]
+      .filter((x) => x.n > 0)
+      .map((x) => ({ n: n(x.n), label: x.label }));
+  }
   $: if (only === 's1' || only === 's2' || only === 's3') spotStage = Number(only.slice(1));
   let status: CleanupStatus | null = null;
   let batches: CleanupBatch[] = [];
+  /** Every batch of this library (the list shows a page of 100), and where the page starts. */
+  let batchTotal = 0;
+  let batchOffset = 0;
+  /** The newest page while an older one is shown: an unfinished batch there holds every Undo. */
+  let newestBatches: CleanupBatch[] | null = null;
   let loadError = '';
   let actionError = '';
   let destroyed = false;
@@ -134,6 +211,9 @@
   let foundState = 'proposed';
   let foundOffset = 0;
   let review: { total: number; items: Proposal[] } | null = null;
+  let reviewOffset = 0;
+  /** Why Review's list could not be loaded ('' when it was). */
+  let reviewError = '';
   let spot: Proposal[] | null = null;
   let spotStage = 1;
 
@@ -204,6 +284,7 @@
 
   async function loadChanges(offset = 0) {
     if (!api || !status?.stages.some((s) => s.stage === 2 && s.built)) return;
+    actionError = '';
     try {
       changes = await api.proposals(2, changesState || null, offset, 50, {
         field: changesField,
@@ -217,6 +298,7 @@
 
   async function resumeField(p: FieldPause) {
     if (!api) return;
+    actionError = '';
     try {
       await api.resumeField(2, p.field);
       await refresh();
@@ -241,10 +323,21 @@
     if (!api || destroyed) return;
     clearTimeout(timer);
     try {
-      const [s, b] = await Promise.all([api.status(), api.batches()]);
+      const at = batchOffset;
+      const [s, b, older] = await Promise.all([
+        api.status(),
+        api.batches(),
+        at > 0 ? api.batches(at) : null
+      ]);
       if (destroyed) return;
       status = s;
-      batches = s.available ? b.batches : [];
+      // Another page was asked for meanwhile: its own load shows it.
+      if (at === batchOffset) {
+        const page = older ?? b;
+        batches = s.available ? page.batches : [];
+        batchTotal = s.available ? (page.total ?? b.total ?? b.batches.length) : 0;
+        newestBatches = s.available && older ? b.batches : null;
+      }
       loadError = s.available ? '' : `The library cleanup is off on the server: ${s.error ?? ''}`;
     } catch (err) {
       if (!destroyed) loadError = describe(err);
@@ -256,22 +349,39 @@
     }
   }
 
+  /** Another page of the batches (100 a page, newest first). */
+  async function batchPage(offset: number) {
+    batchOffset = offset;
+    await refresh();
+  }
+
   async function setMode(stage: CleanupStage, mode: StageMode) {
     if (!api || stage.mode === mode) return;
     actionError = '';
     if (stage.stage === 1 && mode === 'on') {
+      // What is left to remove now, not what the last look over the library found.
+      const c1 = status?.stage1?.counts;
+      const left1 = c1 ? (c1.proposed ?? 0) + (c1.queued ?? 0) : toRemove;
       const ok = await confirmDestructive({
-        ...turnOnIdenticalFilesCopy(toRemove || null),
+        ...turnOnIdenticalFilesCopy(left1 || null),
         testid: 'cleanup-turn-on-confirm'
       });
       if (!ok) return;
     }
     if (stage.stage === 2 && mode === 'on') {
       const p = stage.progress as { booksWithChanges?: number; folderMoves?: number };
+      // The books still to write; the count of moved folders is of every book the last look
+      // found, so it is named only while none of them is written yet.
+      const left2 = status?.stage2 ? status.stage2.booksLeft : null;
+      const books2 =
+        left2 !== null ? left2 : typeof p.booksWithChanges === 'number' ? p.booksWithChanges : null;
       const ok = await confirmDestructive({
         ...turnOnFileMetadataCopy({
-          books: typeof p.booksWithChanges === 'number' ? p.booksWithChanges : null,
-          folderMoves: typeof p.folderMoves === 'number' ? p.folderMoves : null
+          books: books2,
+          folderMoves:
+            typeof p.folderMoves === 'number' && books2 === p.booksWithChanges
+              ? p.folderMoves
+              : null
         }),
         testid: 'cleanup-turn-on-2-confirm'
       });
@@ -279,10 +389,15 @@
     }
     if (stage.stage === 3 && mode === 'on') {
       const p = status?.stage3?.progress;
+      // The copies left to remove now; the pairs for review are named without a number once
+      // some were removed (the last look's count no longer holds then).
+      const c3 = status?.stage3?.counts;
+      const left3 = c3 ? (c3.proposed ?? 0) + (c3.queued ?? 0) : null;
+      const untouched = !!c3 && !(c3.applied ?? 0) && !(c3.undone ?? 0);
       const ok = await confirmDestructive({
         ...turnOnContentDuplicatesCopy({
-          toRemove: p && p.phase === 'done' ? p.toRemove : null,
-          review: p && p.phase === 'done' ? p.review : null
+          toRemove: p && p.phase === 'done' ? left3 : null,
+          review: p && p.phase === 'done' && untouched ? p.review : null
         }),
         testid: 'cleanup-turn-on-3-confirm'
       });
@@ -350,6 +465,7 @@
 
   async function resume(stage: CleanupStage) {
     if (!api) return;
+    actionError = '';
     try {
       await api.resumeStage(stage.stage);
       await refresh();
@@ -360,6 +476,7 @@
 
   async function analyseAgain(stage = 1) {
     if (!api) return;
+    actionError = '';
     try {
       await api.analyseAgain(stage);
       await refresh();
@@ -370,6 +487,7 @@
 
   async function loadFound(offset = 0) {
     if (!api) return;
+    actionError = '';
     try {
       found = await api.proposals(1, foundState || null, offset, 50);
       foundOffset = offset;
@@ -378,17 +496,28 @@
     }
   }
 
-  async function loadReview() {
+  /** A page of Review (50 a page). A failed request keeps the error: it is not "nothing". */
+  async function loadReview(offset = reviewOffset) {
     if (!api) return;
     try {
-      review = await api.review();
-    } catch {
+      let got = await api.review(offset);
+      // The page emptied (its last rows were answered): the page before it.
+      if (got.items.length === 0 && offset > 0 && got.total > 0) {
+        offset = Math.max(0, Math.floor((got.total - 1) / 50) * 50);
+        got = await api.review(offset);
+      }
+      review = got;
+      reviewOffset = offset;
+      reviewError = '';
+    } catch (err) {
       review = null;
+      reviewError = describe(err);
     }
   }
 
   async function decide(item: Proposal, decision: 'apply' | 'keep') {
     if (!api) return;
+    actionError = '';
     try {
       await api.decide(item.id, decision);
       await loadReview();
@@ -399,6 +528,7 @@
 
   async function loadSpot() {
     if (!api) return;
+    actionError = '';
     try {
       spot = (await api.spotCheck(spotStage)).items;
     } catch (err) {
@@ -433,313 +563,474 @@
   <section class="{only ? '' : 'mt-6'} flex flex-col gap-4" data-testid="cleanup-status">
     {#if !only}<SettingsSection jp="状況" title="Status" />{/if}
     {#if stage1 && show('s1')}
-      <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-1">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-mincho font-bold">1 · {stage1.name}</h3>
-          <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 1">
-            {#each MODES as mode (mode)}
-              <button
-                class="c-btn {stage1.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-                role="radio"
-                aria-checked={stage1.mode === mode}
-                on:click={() => stage1 && setMode(stage1, mode)}
-                data-testid="cleanup-stage-1-{mode}"
-              >
-                {MODE_LABELS[mode]}
-              </button>
-            {/each}
-          </div>
-        </div>
-        {#each bars as bar (bar.label)}
-          <div class="flex flex-col gap-1" data-testid="cleanup-progress">
-            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-              <span>{bar.label}</span>
-              <span data-testid="cleanup-progress-eta"
-                >{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span
-              >
-            </div>
-            <div
-              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-              role="progressbar"
-              aria-label={bar.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.floor(bar.fraction * 100)}
-            >
-              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-            </div>
-          </div>
-        {/each}
+      {#if only}
         {#if stage1.pauseReason}
-          <div class="c-notice flex flex-wrap items-center justify-between gap-2" role="alert">
-            <span>
-              <b>Paused: {pauseTitle(stage1.pauseReason)}.</b>
-              {stage1.pauseDetail ?? ''}
-            </span>
+          <StepNote text="{pauseTitle(stage1.pauseReason)}. {stage1.pauseDetail ?? ''}">
             {#if pauseNeedsAnalysis(stage1.pauseReason)}
-              <button class="c-btn c-btn-secondary" on:click={() => analyseAgain(1)}>
-                Run the analysis again
-              </button>
+              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => analyseAgain(1)}
+                >Run again over every book</button
+              >
             {:else}
-              <button class="c-btn c-btn-secondary" on:click={() => stage1 && resume(stage1)}>
-                Resume
-              </button>
+              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => stage1 && resume(stage1)}
+                >Resume</button
+              >
             {/if}
-          </div>
-        {:else if status.waiting && stage1.mode !== 'off'}
-          <p class="text-sm text-c-muted" data-testid="cleanup-waiting">{status.waiting}</p>
+          </StepNote>
         {/if}
-        {#if countsLine(status.stage1.counts)}
-          <p class="text-sm" data-testid="cleanup-counts">
-            {countsLine(status.stage1.counts)}
-          </p>
-        {/if}
-        <CleanupDetails id="stage-1" testid="cleanup-details-1">
-          <p class="text-c-muted">{MODE_HINTS[stage1.mode]}</p>
-          {#if stage1.mode !== 'off'}
-            <div>
-              <button
-                class="c-btn c-btn-ghost"
-                data-testid="cleanup-analyse-again"
-                on:click={() => analyseAgain(1)}>Run the analysis again</button
-              >
-            </div>
-          {/if}
-          {#each stage1Lines(stage1) as line}
-            <p>{line}</p>
-          {/each}
-          {#if precisionLine(stage1)}<p>{precisionLine(stage1)}</p>{/if}
-        </CleanupDetails>
-      </div>
-    {/if}
-    {#if stage2 && show('s2')}
-      <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-2">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-mincho font-bold">2 · {stage2.name}</h3>
-          <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 2">
-            {#each MODES as mode (mode)}
-              <button
-                class="c-btn {stage2.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-                role="radio"
-                aria-checked={stage2.mode === mode}
-                on:click={() => stage2 && setMode(stage2, mode)}
-                data-testid="cleanup-stage-2-{mode}"
-              >
-                {MODE_LABELS[mode]}
-              </button>
+        {#if bars.length || (status.waiting && stage1.mode !== 'off')}
+          <StepBlock title="Where it stands">
+            {#each bars as bar (bar.label)}
+              <div class="flex flex-col gap-1" data-testid="cleanup-progress">
+                <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+                  <span>{bar.label}</span>
+                  <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+                </div>
+                <div
+                  class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+                  role="progressbar"
+                  aria-label={bar.label}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.floor(bar.fraction * 100)}
+                >
+                  <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+                </div>
+              </div>
             {/each}
-          </div>
-        </div>
-        {#each bars2 as bar (bar.label)}
-          <div class="flex flex-col gap-1" data-testid="cleanup-progress-2">
-            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-              <span>{bar.label}</span>
-              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-            </div>
-            <div
-              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-              role="progressbar"
-              aria-label={bar.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.floor(bar.fraction * 100)}
-            >
-              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-            </div>
-          </div>
-        {/each}
-        {#if stage2GateSummary(gate)}
-          <p class="text-sm" data-testid="cleanup-gate-summary-2">{stage2GateSummary(gate)}</p>
-        {:else if labelsError && stage2.mode !== 'off'}
-          <p class="text-sm" data-testid="cleanup-gate-missing">
-            The labeled books can’t be read ({labelsError}): titles and authors stay paused.
-          </p>
-        {/if}
-        {#each fieldPauses as p (p.field)}
-          <div
-            class="c-notice flex flex-wrap items-center justify-between gap-2"
-            role="alert"
-            data-testid="cleanup-field-pause-{p.field}"
-          >
-            <span><b>{fieldPauseTitle(p)}.</b> {p.detail ?? ''}</span>
-            {#if fieldPauseResumable(p)}
-              <button class="c-btn c-btn-secondary" on:click={() => resumeField(p)}>
-                Resume {fieldLabel(p.field).toLowerCase()}
-              </button>
-            {:else}
-              <span class="text-sm text-c-muted"
-                >Resumes by itself after an analysis that passes.</span
-              >
+            {#if !stage1.pauseReason && status.waiting && stage1.mode !== 'off'}
+              <p class="text-sm text-c-muted" data-testid="cleanup-waiting">{status.waiting}</p>
             {/if}
-          </div>
-        {/each}
-        {#if stage2.pauseReason}
-          <div class="c-notice flex flex-wrap items-center justify-between gap-2" role="alert">
-            <span>
-              <b>Paused: {pauseTitle(stage2.pauseReason)}.</b>
-              {stage2.pauseDetail ?? ''}
-            </span>
-            {#if pauseNeedsAnalysis(stage2.pauseReason)}
-              <button class="c-btn c-btn-secondary" on:click={() => analyseAgain(2)}>
-                Run the analysis again
-              </button>
-            {:else}
-              <button class="c-btn c-btn-secondary" on:click={() => stage2 && resume(stage2)}>
-                Resume
-              </button>
-            {/if}
-          </div>
-        {:else if status.stage2?.waiting && stage2.mode !== 'off'}
-          <p class="text-sm text-c-muted" data-testid="cleanup-waiting-2">
-            {status.stage2.waiting}
-          </p>
+          </StepBlock>
         {/if}
-        <CleanupDetails id="stage-2" testid="cleanup-details-2">
-          <p class="text-c-muted">{STAGE2_MODE_HINTS[stage2.mode]}</p>
-          {#if stage2.mode !== 'off'}
-            <div>
-              <button
-                class="c-btn c-btn-ghost"
-                data-testid="cleanup-analyse-again-2"
-                on:click={() => analyseAgain(2)}>Run the analysis again</button
-              >
+        <StepBlock title="All your books so far" testid="cleanup-counts">
+          <StepStats items={removalStats(status.stage1.counts)} />
+        </StepBlock>
+      {:else}
+        <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-1">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-mincho font-bold">1 · {STAGE_NAMES[1]}</h3>
+            <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 1">
+              {#each MODES as mode (mode)}
+                <button
+                  class="c-btn {stage1.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
+                  role="radio"
+                  aria-checked={stage1.mode === mode}
+                  on:click={() => stage1 && setMode(stage1, mode)}
+                  data-testid="cleanup-stage-1-{mode}"
+                >
+                  {MODE_LABELS[mode]}
+                </button>
+              {/each}
             </div>
-          {/if}
-          {#each stage2Lines(stage2) as line}
-            <p data-testid="cleanup-stage-2-line">{line}</p>
+          </div>
+          {#each bars as bar (bar.label)}
+            <div class="flex flex-col gap-1" data-testid="cleanup-progress">
+              <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+                <span>{bar.label}</span>
+                <span data-testid="cleanup-progress-eta"
+                  >{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span
+                >
+              </div>
+              <div
+                class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+                role="progressbar"
+                aria-label={bar.label}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.floor(bar.fraction * 100)}
+              >
+                <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+              </div>
+            </div>
           {/each}
-          {#each stage2CountLines(status.stage2) as line}
-            <p class="text-c-muted" data-testid="cleanup-counts-2">{line}</p>
-          {/each}
-          {#if gate.length}
-            <div class="flex flex-col gap-1" data-testid="cleanup-gate">
-              <p class="font-medium">Checked on the labeled books</p>
-              <ul class="flex flex-col">
-                {#each gate as row (row.label)}
-                  <li
-                    class="flex flex-wrap justify-between gap-x-4 border-b py-1"
-                    style="border-color: var(--c-line)"
-                  >
-                    <span>{row.label}</span>
-                    <span>
-                      <b>{row.right}</b> right{row.calibre ? ` · Calibre now ${row.calibre}` : ''}
-                      {#if row.bar}<span class="text-c-muted"> · needs {row.bar}</span>{/if}
-                      {#if row.ok !== null}
-                        <span aria-label={row.ok ? 'passes' : 'fails'}> {row.ok ? '✓' : '✗'}</span>
-                      {/if}
-                    </span>
-                  </li>
-                {/each}
-              </ul>
+          {#if stage1.pauseReason}
+            <div class="c-notice flex flex-wrap items-center justify-between gap-2" role="alert">
+              <span>
+                <b>Paused: {pauseTitle(stage1.pauseReason)}.</b>
+                {stage1.pauseDetail ?? ''}
+              </span>
+              {#if pauseNeedsAnalysis(stage1.pauseReason)}
+                <button class="c-btn c-btn-secondary" on:click={() => analyseAgain(1)}>
+                  Run the analysis again
+                </button>
+              {:else}
+                <button class="c-btn c-btn-secondary" on:click={() => stage1 && resume(stage1)}>
+                  Resume
+                </button>
+              {/if}
             </div>
+          {:else if status.waiting && stage1.mode !== 'off'}
+            <p class="text-sm text-c-muted" data-testid="cleanup-waiting">{status.waiting}</p>
           {/if}
-        </CleanupDetails>
-      </div>
-    {/if}
-    {#if stage3 && show('s3')}
-      <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-mincho font-bold">3 · {stage3.name}</h3>
-          <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 3">
-            {#each MODES as mode (mode)}
-              <button
-                class="c-btn {stage3.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-                role="radio"
-                aria-checked={stage3.mode === mode}
-                on:click={() => stage3 && setMode(stage3, mode)}
-                data-testid="cleanup-stage-3-{mode}"
-              >
-                {MODE_LABELS[mode]}
-              </button>
-            {/each}
-          </div>
-        </div>
-        {#each bars3 as bar (bar.label)}
-          <div class="flex flex-col gap-1" data-testid="cleanup-progress-3">
-            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-              <span>{bar.label}</span>
-              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-            </div>
-            <div
-              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-              role="progressbar"
-              aria-label={bar.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.floor(bar.fraction * 100)}
-            >
-              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-            </div>
-          </div>
-        {/each}
-        {#if stage3.pauseReason}
-          <div class="c-notice flex flex-wrap items-center justify-between gap-2" role="alert">
-            <span>
-              <b>Paused: {stage3PauseTitle(stage3.pauseReason)}.</b>
-              {stage3.pauseDetail ?? ''}
-            </span>
-            {#if pauseNeedsAnalysis(stage3.pauseReason)}
-              <button class="c-btn c-btn-secondary" on:click={() => analyseAgain(3)}>
-                Run the analysis again
-              </button>
-            {:else}
-              <button class="c-btn c-btn-secondary" on:click={() => stage3 && resume(stage3)}>
-                Resume
-              </button>
-            {/if}
-          </div>
-        {:else if status.stage3?.waiting && stage3.mode !== 'off'}
-          <p class="text-sm text-c-muted" data-testid="cleanup-waiting-3">
-            {status.stage3.waiting}
-          </p>
-        {/if}
-        {#if status.stage3 && countsLine(status.stage3.counts)}
-          <p class="text-sm" data-testid="cleanup-counts-3">
-            {countsLine(status.stage3.counts)}
-          </p>
-        {/if}
-        {#if stage3GateSummary(gate3)}
-          <p class="text-sm" data-testid="cleanup-gate-summary-3">
-            {stage3GateSummary(gate3)}
-          </p>
-        {/if}
-        <CleanupDetails id="stage-3" testid="cleanup-stage-3-analysis">
-          <p class="text-c-muted">{STAGE3_MODE_HINTS[stage3.mode]}</p>
-          {#if stage3.mode !== 'off'}
-            <div>
-              <button
-                class="c-btn c-btn-ghost"
-                data-testid="cleanup-analyse-again-3"
-                on:click={() => analyseAgain(3)}>Run the analysis again</button
-              >
-            </div>
-          {/if}
-          {#if precisionLine(stage3)}
-            <p>
-              {precisionLine(stage3)?.replace('pairs still identical', 'pairs’ files unchanged')}
+          {#if countsLine(status.stage1.counts)}
+            <p class="text-sm" data-testid="cleanup-counts">
+              {countsLine(status.stage1.counts)}
             </p>
           {/if}
-          {#each stage3Lines(stage3, status.stage3) as line}
-            <p data-testid="cleanup-stage-3-line">{line}</p>
-          {/each}
-          {#if gate3}
-            <div class="flex flex-col gap-1" data-testid="cleanup-gate-3">
-              <p class="font-medium">
-                Checked on the measured pairs and the labeled books:
-                <span aria-label={gate3.passed ? 'passes' : 'fails'}
-                  >{gate3.passed ? '✓ passes' : '✗ not passed'}</span
+          <CleanupDetails id="stage-1" testid="cleanup-details-1">
+            <p class="text-c-muted">{MODE_HINTS[stage1.mode]}</p>
+            {#if stage1.mode !== 'off'}
+              <div>
+                <button
+                  class="c-btn c-btn-ghost"
+                  data-testid="cleanup-analyse-again"
+                  on:click={() => analyseAgain(1)}>Run the analysis again</button
                 >
+              </div>
+            {/if}
+            {#each stage1Lines(stage1) as line}
+              <p>{line}</p>
+            {/each}
+            {#if precisionLine(stage1)}<p>{precisionLine(stage1)}</p>{/if}
+          </CleanupDetails>
+        </div>
+      {/if}
+    {/if}
+    {#if stage2 && show('s2')}
+      {#if only}
+        {#if stage2.pauseReason}
+          <StepNote text="{pauseTitle(stage2.pauseReason)}. {stage2.pauseDetail ?? ''}">
+            {#if pauseNeedsAnalysis(stage2.pauseReason)}
+              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => analyseAgain(2)}
+                >Run again over every book</button
+              >
+            {:else}
+              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => stage2 && resume(stage2)}
+                >Resume</button
+              >
+            {/if}
+          </StepNote>
+        {/if}
+        {#each fieldPauses as p (p.field)}
+          {#if fieldPauseResumable(p)}
+            <StepNote
+              text="{fieldPauseTitle(p)}. {p.detail ?? ''}"
+              testid="cleanup-field-pause-{p.field}"
+            >
+              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => resumeField(p)}>
+                Resume {fieldLabel(p.field).toLowerCase()}
+              </button>
+            </StepNote>
+          {:else}
+            <StepNote
+              kind="held"
+              text="{fieldPauseTitle(p)}. {p.detail ??
+                ''} It resumes by itself when the labeled books pass again."
+              testid="cleanup-field-pause-{p.field}"
+            />
+          {/if}
+        {/each}
+        {#if bars2.length || (status.stage2?.waiting && stage2.mode !== 'off')}
+          <StepBlock title="Where it stands">
+            {#each bars2 as bar (bar.label)}
+              <div class="flex flex-col gap-1" data-testid="cleanup-progress-2">
+                <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+                  <span>{bar.label}</span>
+                  <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+                </div>
+                <div
+                  class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+                  role="progressbar"
+                  aria-label={bar.label}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.floor(bar.fraction * 100)}
+                >
+                  <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+                </div>
+              </div>
+            {/each}
+            {#if !stage2.pauseReason && status.stage2?.waiting && stage2.mode !== 'off'}
+              <p class="text-sm text-c-muted" data-testid="cleanup-waiting-2">
+                {status.stage2.waiting}
               </p>
-              {#each gateLines(gate3) as line}
-                <p>{line}</p>
-              {/each}
-              {#each gate3.problems as problem}
-                <p class="font-bold">{problem}</p>
+            {/if}
+          </StepBlock>
+        {/if}
+        {#if writtenStats(status.stage2).length}
+          <StepBlock title="All your books so far">
+            <StepStats items={writtenStats(status.stage2)} />
+          </StepBlock>
+        {/if}
+      {:else}
+        <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-mincho font-bold">2 · {STAGE_NAMES[2]}</h3>
+            <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 2">
+              {#each MODES as mode (mode)}
+                <button
+                  class="c-btn {stage2.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
+                  role="radio"
+                  aria-checked={stage2.mode === mode}
+                  on:click={() => stage2 && setMode(stage2, mode)}
+                  data-testid="cleanup-stage-2-{mode}"
+                >
+                  {MODE_LABELS[mode]}
+                </button>
               {/each}
             </div>
+          </div>
+          {#each bars2 as bar (bar.label)}
+            <div class="flex flex-col gap-1" data-testid="cleanup-progress-2">
+              <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+                <span>{bar.label}</span>
+                <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+              </div>
+              <div
+                class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+                role="progressbar"
+                aria-label={bar.label}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.floor(bar.fraction * 100)}
+              >
+                <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+              </div>
+            </div>
+          {/each}
+          {#if stage2GateSummary(gate)}
+            <p class="text-sm" data-testid="cleanup-gate-summary-2">{stage2GateSummary(gate)}</p>
+          {:else if labelsError && stage2.mode !== 'off'}
+            <p class="text-sm" data-testid="cleanup-gate-missing">
+              The labeled books can’t be read ({labelsError}): titles and authors stay paused.
+            </p>
           {/if}
-        </CleanupDetails>
-      </div>
+          {#each fieldPauses as p (p.field)}
+            <div
+              class="c-notice flex flex-wrap items-center justify-between gap-2"
+              role="alert"
+              data-testid="cleanup-field-pause-{p.field}"
+            >
+              <span><b>{fieldPauseTitle(p)}.</b> {p.detail ?? ''}</span>
+              {#if fieldPauseResumable(p)}
+                <button class="c-btn c-btn-secondary" on:click={() => resumeField(p)}>
+                  Resume {fieldLabel(p.field).toLowerCase()}
+                </button>
+              {:else}
+                <span class="text-sm text-c-muted"
+                  >Resumes by itself after an analysis that passes.</span
+                >
+              {/if}
+            </div>
+          {/each}
+          {#if stage2.pauseReason}
+            <div class="c-notice flex flex-wrap items-center justify-between gap-2" role="alert">
+              <span>
+                <b>Paused: {pauseTitle(stage2.pauseReason)}.</b>
+                {stage2.pauseDetail ?? ''}
+              </span>
+              {#if pauseNeedsAnalysis(stage2.pauseReason)}
+                <button class="c-btn c-btn-secondary" on:click={() => analyseAgain(2)}>
+                  Run the analysis again
+                </button>
+              {:else}
+                <button class="c-btn c-btn-secondary" on:click={() => stage2 && resume(stage2)}>
+                  Resume
+                </button>
+              {/if}
+            </div>
+          {:else if status.stage2?.waiting && stage2.mode !== 'off'}
+            <p class="text-sm text-c-muted" data-testid="cleanup-waiting-2">
+              {status.stage2.waiting}
+            </p>
+          {/if}
+          <CleanupDetails id="stage-2" testid="cleanup-details-2">
+            <p class="text-c-muted">{STAGE2_MODE_HINTS[stage2.mode]}</p>
+            {#if stage2.mode !== 'off'}
+              <div>
+                <button
+                  class="c-btn c-btn-ghost"
+                  data-testid="cleanup-analyse-again-2"
+                  on:click={() => analyseAgain(2)}>Run the analysis again</button
+                >
+              </div>
+            {/if}
+            {#each stage2Lines(stage2) as line}
+              <p data-testid="cleanup-stage-2-line">{line}</p>
+            {/each}
+            {#each stage2CountLines(status.stage2) as line}
+              <p class="text-c-muted" data-testid="cleanup-counts-2">{line}</p>
+            {/each}
+            {#if gate.length}
+              <div class="flex flex-col gap-1" data-testid="cleanup-gate">
+                <p class="font-medium">Checked on the labeled books</p>
+                <ul class="flex flex-col">
+                  {#each gate as row (row.label)}
+                    <li
+                      class="flex flex-wrap justify-between gap-x-4 border-b py-1"
+                      style="border-color: var(--c-line)"
+                    >
+                      <span>{row.label}</span>
+                      <span>
+                        <b>{row.right}</b> right{row.calibre ? ` · Calibre now ${row.calibre}` : ''}
+                        {#if row.bar}<span class="text-c-muted"> · needs {row.bar}</span>{/if}
+                        {#if row.ok !== null}
+                          <span aria-label={row.ok ? 'passes' : 'fails'}>
+                            {row.ok ? '✓' : '✗'}</span
+                          >
+                        {/if}
+                      </span>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+          </CleanupDetails>
+        </div>
+      {/if}
+    {/if}
+    {#if stage3 && show('s3')}
+      {#if only}
+        {#if stage3.pauseReason}
+          <StepNote text="{stage3PauseTitle(stage3.pauseReason)}. {stage3.pauseDetail ?? ''}">
+            {#if pauseNeedsAnalysis(stage3.pauseReason)}
+              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => analyseAgain(3)}
+                >Run again over every book</button
+              >
+            {:else}
+              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => stage3 && resume(stage3)}
+                >Resume</button
+              >
+            {/if}
+          </StepNote>
+        {/if}
+        {#if bars3.length || (status.stage3?.waiting && stage3.mode !== 'off')}
+          <StepBlock title="Where it stands">
+            {#each bars3 as bar (bar.label)}
+              <div class="flex flex-col gap-1" data-testid="cleanup-progress-3">
+                <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+                  <span>{bar.label}</span>
+                  <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+                </div>
+                <div
+                  class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+                  role="progressbar"
+                  aria-label={bar.label}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.floor(bar.fraction * 100)}
+                >
+                  <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+                </div>
+              </div>
+            {/each}
+            {#if !stage3.pauseReason && status.stage3?.waiting && stage3.mode !== 'off'}
+              <p class="text-sm text-c-muted" data-testid="cleanup-waiting-3">
+                {status.stage3.waiting}
+              </p>
+            {/if}
+          </StepBlock>
+        {/if}
+        {#if status.stage3}
+          <StepBlock title="All your books so far" testid="cleanup-counts-3">
+            <StepStats items={removalStats(status.stage3.counts)} />
+          </StepBlock>
+        {/if}
+      {:else}
+        <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-mincho font-bold">3 · {STAGE_NAMES[3]}</h3>
+            <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 3">
+              {#each MODES as mode (mode)}
+                <button
+                  class="c-btn {stage3.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
+                  role="radio"
+                  aria-checked={stage3.mode === mode}
+                  on:click={() => stage3 && setMode(stage3, mode)}
+                  data-testid="cleanup-stage-3-{mode}"
+                >
+                  {MODE_LABELS[mode]}
+                </button>
+              {/each}
+            </div>
+          </div>
+          {#each bars3 as bar (bar.label)}
+            <div class="flex flex-col gap-1" data-testid="cleanup-progress-3">
+              <div class="flex flex-wrap justify-between gap-x-4 text-sm">
+                <span>{bar.label}</span>
+                <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
+              </div>
+              <div
+                class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+                role="progressbar"
+                aria-label={bar.label}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.floor(bar.fraction * 100)}
+              >
+                <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
+              </div>
+            </div>
+          {/each}
+          {#if stage3.pauseReason}
+            <div class="c-notice flex flex-wrap items-center justify-between gap-2" role="alert">
+              <span>
+                <b>Paused: {stage3PauseTitle(stage3.pauseReason)}.</b>
+                {stage3.pauseDetail ?? ''}
+              </span>
+              {#if pauseNeedsAnalysis(stage3.pauseReason)}
+                <button class="c-btn c-btn-secondary" on:click={() => analyseAgain(3)}>
+                  Run the analysis again
+                </button>
+              {:else}
+                <button class="c-btn c-btn-secondary" on:click={() => stage3 && resume(stage3)}>
+                  Resume
+                </button>
+              {/if}
+            </div>
+          {:else if status.stage3?.waiting && stage3.mode !== 'off'}
+            <p class="text-sm text-c-muted" data-testid="cleanup-waiting-3">
+              {status.stage3.waiting}
+            </p>
+          {/if}
+          {#if status.stage3 && countsLine(status.stage3.counts)}
+            <p class="text-sm" data-testid="cleanup-counts-3">
+              {countsLine(status.stage3.counts)}
+            </p>
+          {/if}
+          {#if stage3GateSummary(gate3)}
+            <p class="text-sm" data-testid="cleanup-gate-summary-3">
+              {stage3GateSummary(gate3)}
+            </p>
+          {/if}
+          <CleanupDetails id="stage-3" testid="cleanup-stage-3-analysis">
+            <p class="text-c-muted">{STAGE3_MODE_HINTS[stage3.mode]}</p>
+            {#if stage3.mode !== 'off'}
+              <div>
+                <button
+                  class="c-btn c-btn-ghost"
+                  data-testid="cleanup-analyse-again-3"
+                  on:click={() => analyseAgain(3)}>Run the analysis again</button
+                >
+              </div>
+            {/if}
+            {#if precisionLine(stage3)}
+              <p>
+                {precisionLine(stage3)?.replace('pairs still identical', 'pairs’ files unchanged')}
+              </p>
+            {/if}
+            {#each stage3Lines(stage3, status.stage3) as line}
+              <p data-testid="cleanup-stage-3-line">{line}</p>
+            {/each}
+            {#if gate3}
+              <div class="flex flex-col gap-1" data-testid="cleanup-gate-3">
+                <p class="font-medium">
+                  Checked on the measured pairs and the labeled books:
+                  <span aria-label={gate3.passed ? 'passes' : 'fails'}
+                    >{gate3.passed ? '✓ passes' : '✗ not passed'}</span
+                  >
+                </p>
+                {#each gateLines(gate3) as line}
+                  <p>{line}</p>
+                {/each}
+                {#each gate3.problems as problem}
+                  <p class="font-bold">{problem}</p>
+                {/each}
+              </div>
+            {/if}
+          </CleanupDetails>
+        </div>
+      {/if}
     {/if}
     {#if !show('s4')}
       <!-- another piece is shown -->
@@ -887,12 +1178,15 @@
     </section>
   {/if}
 
+  {#if only === 's1' || only === 's2' || only === 's3'}
+    <StepBlock title="Its lists" />
+  {/if}
   {#if show('s1')}
     <CleanupSection
       always={!!only}
       id="found"
       jp="重複"
-      title="Identical copies"
+      title={STAGE_NAMES[1]}
       summary={found ? `${n(found.total)} ${foundLabel(foundState).toLowerCase()}` : ''}
       testid="cleanup-found"
     >
@@ -943,7 +1237,7 @@
       always={!!only}
       id="changes"
       jp="書誌"
-      title="Metadata from the files"
+      title={STAGE_NAMES[2]}
       summary={changes ? `${n(changes.total)} shown by the filter` : ''}
       testid="cleanup-changes"
     >
@@ -1028,7 +1322,7 @@
       always={!!only}
       id="stage3"
       jp="本文重複"
-      title="Same text in other files"
+      title={STAGE_NAMES[3]}
       summary={status.stage3?.progress?.phase === 'done'
         ? `${n(status.stage3.progress.toRemove)} to remove · ${n(status.stage3.progress.review)} for review`
         : ''}
@@ -1041,6 +1335,7 @@
   {#if api && show('titles')}
     <CleanupSection
       always={!!only}
+      alone
       id="title-fits"
       jp="題名の短縮"
       title="Shortened titles"
@@ -1053,26 +1348,45 @@
   {#if show('review')}
     <CleanupSection
       always={!!only}
+      alone
       id="review"
       jp="確認待ち"
       title="Review"
-      summary={review && review.total > 0 ? `${n(review.total)} to look at` : 'nothing to review'}
+      summary={reviewError
+        ? 'could not be loaded'
+        : !review
+          ? ''
+          : review.total > 0
+            ? `${n(review.total)} to look at`
+            : 'nothing to review'}
       testid="cleanup-review"
     >
-      {#if !review || review.total === 0}
-        <p class="text-sm text-c-muted">
-          Nothing to review. (Identical copies never need review; copies with the same text are
-          reviewed under “Same text in other files”; later stages add their questions here.)
+      {#if reviewError}
+        <p class="c-notice text-sm" role="alert" data-testid="cleanup-review-error">
+          The list could not be loaded: {reviewError}
+        </p>
+        <div>
+          <button class="c-btn c-btn-secondary" on:click={() => loadReview()}>Try again</button>
+        </div>
+      {:else if !review}
+        <p class="text-sm text-c-muted">Loading…</p>
+      {:else if review.total === 0}
+        <p class="text-sm text-c-muted" data-testid="cleanup-review-empty">
+          Nothing to review. A change a step was not sure of waits here for your answer; pairs of
+          copies with the same text are answered in the lists of “{STAGE_NAMES[3]}”.
         </p>
       {:else}
         <p class="max-w-prose text-sm text-c-muted">
-          Optional: nothing waits for these. Apply writes the proposed value in a later batch; Keep
-          as is leaves Calibre’s value for good.
+          Optional: nothing waits for these. Apply does what the row proposes, in a later batch;
+          Keep as is leaves the book as it is.
+        </p>
+        <p class="text-sm text-c-muted" data-testid="cleanup-review-range">
+          {n(reviewOffset + 1)}–{n(reviewOffset + review.items.length)} of {n(review.total)}
         </p>
         <ul class="flex flex-col gap-2">
           {#each review.items as item (item.id)}
             <li class="flex flex-col gap-2">
-              {#if item.stage === 2}
+              {#if rowKind(item, item.stage) === 'field'}
                 <FieldRow {item} />
               {:else}
                 <CopyRow {item} />
@@ -1088,6 +1402,22 @@
             </li>
           {/each}
         </ul>
+        {#if review.total > review.items.length}
+          <div class="flex gap-2">
+            <button
+              class="c-btn c-btn-secondary"
+              disabled={reviewOffset === 0}
+              data-testid="cleanup-review-previous"
+              on:click={() => loadReview(Math.max(0, reviewOffset - 50))}>Previous</button
+            >
+            <button
+              class="c-btn c-btn-secondary"
+              disabled={reviewOffset + review.items.length >= review.total}
+              data-testid="cleanup-review-next"
+              on:click={() => loadReview(reviewOffset + 50)}>Next</button
+            >
+          </div>
+        {/if}
       {/if}
     </CleanupSection>
   {/if}
@@ -1095,14 +1425,23 @@
   {#if show('changes')}
     <CleanupSection
       always={!!only}
+      alone
       id="batches"
       jp="一括処理"
       title="Batches"
-      summary={batches.length ? `${n(batches.length)}` : 'none yet'}
+      summary={batchTotal ? `${n(batchTotal)}` : 'none yet'}
       testid="cleanup-batches-section"
     >
       {#if api}
-        <CleanupBatches {api} {batches} on:changed={refresh} />
+        <CleanupBatches
+          {api}
+          {batches}
+          total={batchTotal}
+          offset={batchOffset}
+          newest={newestBatches}
+          on:changed={refresh}
+          on:page={(e) => batchPage(e.detail)}
+        />
       {/if}
     </CleanupSection>
   {/if}
@@ -1112,7 +1451,7 @@
       always={!!only}
       id="spot"
       jp="抜き取り検査"
-      title="Spot check"
+      title={only ? 'Your check of a sample' : 'Spot check'}
       testid="cleanup-spot"
     >
       <p class="max-w-prose text-sm text-c-muted">
@@ -1128,9 +1467,9 @@
               on:change={() => (spot = null)}
               data-testid="cleanup-spot-stage"
             >
-              <option value={1}>1 · Identical files</option>
-              <option value={2}>2 · Metadata from the files</option>
-              {#if stage3}<option value={3}>3 · Same text in other files</option>{/if}
+              <option value={1}>1 · {STAGE_NAMES[1]}</option>
+              <option value={2}>2 · {STAGE_NAMES[2]}</option>
+              {#if stage3}<option value={3}>3 · {STAGE_NAMES[3]}</option>{/if}
             </select>
           </label>
         {/if}
@@ -1167,5 +1506,183 @@
         {/if}
       {/if}
     </CleanupSection>
+  {/if}
+  {#if only === 's1' && stage1}
+    {#if precisionLine(stage1)}
+      <StepBlock title="Can it be trusted?">
+        <StepCheck ok={true} text="Checked again just before removing: {precisionLine(stage1)}" />
+      </StepBlock>
+    {/if}
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label={STAGE_WORDS[1].name}
+        value={stage1.mode}
+        testid="cleanup-stage-1"
+        options={[
+          { value: 'off', label: 'Off', what: STAGE_WORDS[1].m[0] },
+          { value: 'analyse', label: 'Preview', what: STAGE_WORDS[1].m[1] },
+          { value: 'on', label: 'On', what: STAGE_WORDS[1].m[2] }
+        ]}
+        on:pick={(e) => stage1 && setMode(stage1, asMode(e.detail))}
+      />
+      <p class="text-sm text-c-muted">{NEW_BOOKS_EITHER_WAY}</p>
+    </StepBlock>
+    {#if stage1.mode !== 'off'}
+      <StepBlock title="Run it again">
+        <StepTool title="Run again over every book" what={STAGE_WORDS[1].again}>
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            data-testid="cleanup-analyse-again"
+            on:click={() => analyseAgain(1)}>Run again</button
+          >
+        </StepTool>
+      </StepBlock>
+    {/if}
+    {#if stage1Lines(stage1).length}
+      <details class="text-sm" data-testid="cleanup-details-1">
+        <summary class="cursor-pointer"
+          >Every number of this step ({n(stage1Lines(stage1).length)})</summary
+        >
+        {#each stage1Lines(stage1) as line}<p class="mt-1">{line}</p>{/each}
+      </details>
+    {/if}
+  {/if}
+  {#if only === 's2' && stage2}
+    {#if stage2GateSummary(gate) || (labelsError && stage2.mode !== 'off')}
+      <StepBlock title="Can it be trusted?">
+        {#if stage2GateSummary(gate)}
+          <StepCheck
+            ok={gate.every((row) => row.ok !== false)}
+            text={stage2GateSummary(gate) ?? ''}
+          />
+          <StepList name="Checked on the labeled books" testid="cleanup-gate">
+            <p class="text-sm text-c-muted">
+              Labeled books are books whose right answers were checked by hand. Before this step may
+              write a field, it must get that field right on them at least as often as the bar says.
+            </p>
+            <ul class="flex flex-col text-sm">
+              {#each gate as row (row.label)}
+                <li
+                  class="flex flex-wrap justify-between gap-x-4 border-b py-1"
+                  style="border-color: var(--c-line)"
+                >
+                  <span>{row.label}</span>
+                  <span>
+                    <b>{row.right}</b> right{row.calibre ? ` · Calibre now ${row.calibre}` : ''}
+                    {#if row.bar}<span class="text-c-muted"> · needs {row.bar}</span>{/if}
+                    {#if row.ok !== null}
+                      <span> {row.ok ? '✓ passes' : '✗ held back'}</span>
+                    {/if}
+                  </span>
+                </li>
+              {/each}
+            </ul>
+          </StepList>
+        {:else}
+          <StepCheck
+            ok={false}
+            text="The labeled books can’t be read ({labelsError}): titles and authors stay held."
+          />
+        {/if}
+      </StepBlock>
+    {/if}
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label={STAGE_WORDS[2].name}
+        value={stage2.mode}
+        testid="cleanup-stage-2"
+        options={[
+          { value: 'off', label: 'Off', what: STAGE_WORDS[2].m[0] },
+          { value: 'analyse', label: 'Preview', what: STAGE_WORDS[2].m[1] },
+          { value: 'on', label: 'On', what: STAGE_WORDS[2].m[2] }
+        ]}
+        on:pick={(e) => stage2 && setMode(stage2, asMode(e.detail))}
+      />
+      <p class="text-sm text-c-muted">{NEW_BOOKS_EITHER_WAY}</p>
+    </StepBlock>
+    {#if stage2.mode !== 'off'}
+      <StepBlock title="Run it again">
+        <StepTool title="Run again over every book" what={STAGE_WORDS[2].again}>
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            data-testid="cleanup-analyse-again-2"
+            on:click={() => analyseAgain(2)}>Run again</button
+          >
+        </StepTool>
+      </StepBlock>
+    {/if}
+    {#if stage2Lines(stage2).length + stage2CountLines(status.stage2).length}
+      <details class="text-sm" data-testid="cleanup-details-2">
+        <summary class="cursor-pointer"
+          >Every number of this step ({n(
+            stage2Lines(stage2).length + stage2CountLines(status.stage2).length
+          )})</summary
+        >
+        {#each stage2Lines(stage2) as line}
+          <p class="mt-1" data-testid="cleanup-stage-2-line">{line}</p>
+        {/each}
+        {#each stage2CountLines(status.stage2) as line}
+          <p class="mt-1" data-testid="cleanup-counts-2">{line}</p>
+        {/each}
+      </details>
+    {/if}
+  {/if}
+  {#if only === 's3' && stage3}
+    {#if gate3 || stage3GateSummary(gate3)}
+      <StepBlock title="Can it be trusted?">
+        <StepCheck
+          ok={gate3?.passed !== false}
+          text={stage3GateSummary(gate3) ??
+            (gate3?.passed
+              ? 'The measured pairs and the labeled books come out right.'
+              : 'Not passed.')}
+        />
+        {#if gate3}
+          <StepList
+            name="Checked on the measured pairs and the labeled books"
+            testid="cleanup-gate-3"
+          >
+            {#each gateLines(gate3) as line}<p class="text-sm">{line}</p>{/each}
+            {#each gate3.problems as problem}<p class="text-sm font-bold">{problem}</p>{/each}
+          </StepList>
+        {/if}
+      </StepBlock>
+    {/if}
+    <StepBlock title="Its switch">
+      <StepSwitch
+        label={STAGE_WORDS[3].name}
+        value={stage3.mode}
+        testid="cleanup-stage-3"
+        options={[
+          { value: 'off', label: 'Off', what: STAGE_WORDS[3].m[0] },
+          { value: 'analyse', label: 'Preview', what: STAGE_WORDS[3].m[1] },
+          { value: 'on', label: 'On', what: STAGE_WORDS[3].m[2] }
+        ]}
+        on:pick={(e) => stage3 && setMode(stage3, asMode(e.detail))}
+      />
+      <p class="text-sm text-c-muted">{NEW_BOOKS_EITHER_WAY}</p>
+    </StepBlock>
+    {#if stage3.mode !== 'off'}
+      <StepBlock title="Run it again">
+        <StepTool title="Run again over every book" what={STAGE_WORDS[3].again}>
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            data-testid="cleanup-analyse-again-3"
+            on:click={() => analyseAgain(3)}>Run again</button
+          >
+        </StepTool>
+      </StepBlock>
+    {/if}
+    <details class="text-sm" data-testid="cleanup-stage-3-analysis">
+      <summary class="cursor-pointer">Every number of this step</summary>
+      {#if precisionLine(stage3)}
+        <p class="mt-1">
+          {precisionLine(stage3)?.replace('pairs still identical', 'pairs’ files unchanged')}
+        </p>
+      {/if}
+      {#each stage3Lines(stage3, status.stage3) as line}
+        <p class="mt-1" data-testid="cleanup-stage-3-line">{line}</p>
+      {/each}
+    </details>
   {/if}
 {/if}

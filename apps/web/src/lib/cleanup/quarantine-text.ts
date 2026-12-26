@@ -63,13 +63,16 @@ export function keptLines(s: QuarantineStatus): string[] {
   return s.kept.map((k) => `${n(k.folders)} kept (${bytesText(k.bytes)}): ${k.words}`);
 }
 
-/** The deletion's bar: freed of (freed + due), with the time left at the measured pace. */
+/**
+ * The deletion's bar: freed of (freed + due), with the time left at the measured pace. No bar
+ * once nothing is left to delete (a full bar would read as if something were running).
+ */
 export function quarantineBar(
   s: QuarantineStatus | null
 ): { label: string; fraction: number; eta: string | null } | null {
   if (!s || s.mode !== 'on') return null;
   const total = s.run.freedBytes + s.run.leftBytes;
-  if (total <= 0) return null;
+  if (total <= 0 || s.run.leftBytes <= 0) return null;
   return {
     label: `Deleted ${bytesText(s.run.freedBytes)} of ${bytesText(total)}`,
     fraction: Math.min(1, s.run.freedBytes / total),

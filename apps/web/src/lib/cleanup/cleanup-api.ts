@@ -87,6 +87,8 @@ export interface CleanupBatch {
   ingestedAt: number | null;
   error: string | null;
   counts: Record<string, number>;
+  /** A move's kind: to the manga library, or by language (older servers leave it out). */
+  moveKind?: 'manga' | 'language' | null;
 }
 
 /** Manga part B: one Calibre library the cleanup works on (the page's picker or columns). */
@@ -538,6 +540,8 @@ export interface Stage3Progress {
   times: Partial<Record<string, { ms: number; items: number }>>;
   textTotal: number;
   textDone: number;
+  /** New books taken in since the whole library was read: textDone then counts only those. */
+  newBooksTaken?: number;
   textRead: number;
   textReadMs: number;
   textPrepMs?: number;
@@ -1201,6 +1205,8 @@ export interface AudioStatus {
     snapshots: { id: number; summary: AbsSnapshotSummary }[];
     absUrlSet: boolean;
     keySet: boolean;
+    /** Why the last snapshot failed (missing on an older server). */
+    error?: string | null;
   };
   stage1: {
     waiting: string | null;
@@ -1319,6 +1325,7 @@ export type Stage7Phase =
   | 'archives'
   | 'stage1b'
   | 'stages'
+  | 'ebooks'
   | 'classify'
   | 'plan'
   | 'walk_before'
@@ -1528,6 +1535,8 @@ export interface AudioStage7Status {
     models: string[];
   };
   openReviews?: Record<string, number>;
+  /** Items the user's own choice settled (the list `reviewed`; missing on an older server). */
+  settledReviews?: number;
   absWaitMinutes?: number;
   /** Settings > Audiobooks: changes to books already in the library (WP21f-2; WP22b: this library's). */
   libraryChanges?: 'off' | 'analyse' | 'on';
@@ -2395,12 +2404,24 @@ export class CleanupApi {
     return this.request('POST', `/cleanup/review/${id}`, { decision });
   }
 
-  batches(): Promise<{ batches: CleanupBatch[] }> {
-    return this.request('GET', '/cleanup/batches') as Promise<{ batches: CleanupBatch[] }>;
+  /** A page of the batches, newest first (`total`: all of them; older servers leave it out). */
+  batches(
+    offset = 0,
+    limit = 100
+  ): Promise<{ total?: number; offset?: number; batches: CleanupBatch[] }> {
+    return this.request('GET', `/cleanup/batches?offset=${offset}&limit=${limit}`) as Promise<{
+      total?: number;
+      offset?: number;
+      batches: CleanupBatch[];
+    }>;
   }
 
-  batch(id: string): Promise<{ batch: CleanupBatch; items: Proposal[] }> {
-    return this.request('GET', `/cleanup/batches/${encodeURIComponent(id)}`) as Promise<{
+  /** A batch with a page of its items (200 from `offset`). */
+  batch(id: string, offset = 0): Promise<{ batch: CleanupBatch; items: Proposal[] }> {
+    return this.request(
+      'GET',
+      `/cleanup/batches/${encodeURIComponent(id)}?offset=${offset}`
+    ) as Promise<{
       batch: CleanupBatch;
       items: Proposal[];
     }>;

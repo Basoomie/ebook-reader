@@ -1570,7 +1570,7 @@ export function inheritOnCopy(values: number, books: number): ConfirmCopy {
   return {
     title: `Write ${values.toLocaleString()} ${values === 1 ? 'value' : 'values'} to Calibre?`,
     message: [
-      `${books.toLocaleString()} new ${books === 1 ? 'copy gets' : 'copies get'} the values the library ${books === 1 ? 'book' : 'books'} they replaced had and they lack (series, store ids, publisher, languages, illustrators, your tags). A value a copy has is never replaced; a store id is only added.`,
+      `${books.toLocaleString()} new ${books === 1 ? 'copy gets' : 'copies get'} the values the library ${books === 1 ? 'book' : 'books'} they replaced had and they lack (series, store ids, publisher, languages, illustrators, your tags, the published date, the rating). A value a copy has is never replaced; a store id is only added.`,
       'Each On new-arrivals run then does the same for its own replacements before its stages read the new copies.',
       'Each batch can be undone from the batches list.'
     ],

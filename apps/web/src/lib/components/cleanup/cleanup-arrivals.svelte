@@ -201,6 +201,19 @@
   }
 
   const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
+  /** The AI setups in words (Settings › AI lists them with the same words). */
+  const AI_SETUPS: Record<string, string> = {
+    J: 'both models, then two stronger models look again',
+    F: 'both models, then stronger models look again only at the unconfirmed values',
+    E: 'both models only, as for the library'
+  };
+  const aiSetup = (design: unknown) => AI_SETUPS[str(design)] ?? str(design);
+  /** How a book of "Books added in Calibre" came to be there (older servers don't say). */
+  const ORIGINS: Record<string, string> = {
+    hand: 'added by hand in Calibre',
+    format: 'made by “Books without an EPUB”',
+    'lang-move': 'moved here from another library by its language'
+  };
   const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
   /** A volume's extras as the Picture books list sends them (manga part C). */
   const extrasOf = (v: unknown) =>
@@ -278,9 +291,9 @@
       {/if}
       {#if status.run?.jGate}
         <p class="text-sm" data-testid="arrivals-jgate">
-          The {status.run.jGate.design} check on the labeled books: {status.run.jGate.passed
+          The stronger models’ second look, checked on the labeled books: {status.run.jGate.passed
             ? 'passed'
-            : `below its bar on ${status.run.jGate.below.join(', ')} (decided with E there)`}.
+            : `below its bar on ${status.run.jGate.below.join(', ')} (there the first two models’ answer is used)`}.
         </p>
       {/if}
     {/if}
@@ -329,7 +342,7 @@
     <details data-testid="arrivals-details" hidden={!part('report')}>
       <summary class="cursor-pointer text-sm text-c-muted">Details</summary>
       <div class="mt-2 flex flex-col gap-1 text-sm">
-        <p>AI setup for new books: {status.design} (Settings › AI).</p>
+        <p>AI setup for new books: {aiSetup(status.design)} (Settings › AI).</p>
         {#each arrivalsReportLines(status) as line}<p data-testid="arrivals-report">
             {line}
           </p>{/each}
@@ -483,7 +496,13 @@
                         : ''}{item.detail ? ` · ${str(item.detail)}` : ''}</span
                     >
                   {:else if l.id === 'hand'}
-                    <span>Calibre book {str(item.calibre_id)} · added {when(item.added_at)}</span>
+                    <span
+                      >Calibre book {str(item.calibre_id)} · added {when(item.added_at)}{ORIGINS[
+                        str(item.origin)
+                      ]
+                        ? ` · ${ORIGINS[str(item.origin)]}`
+                        : ''}</span
+                    >
                     <span class="text-c-muted"
                       >{item.run_id
                         ? `checked in run ${str(item.run_id)}`
