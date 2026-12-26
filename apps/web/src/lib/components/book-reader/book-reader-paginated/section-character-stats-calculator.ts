@@ -59,6 +59,11 @@ export class SectionCharacterStatsCalculator {
     });
   }
 
+  /** The section drawn on the page; behind the one asked for until that one is drawn. */
+  get currentSectionIndex() {
+    return this.sectionIndex;
+  }
+
   /** False between entering a section and measuring it. */
   get isMeasured() {
     return !!this.calculator?.isMeasured;
