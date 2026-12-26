@@ -19,8 +19,7 @@ export type StartOverCard =
   | 'wrong-volume'
   | 'bookmeter'
   | 'bookmeter-links'
-  | 'links'
-  | 'series-pairs';
+  | 'links';
 
 /** What starting a card over deletes (GET /cleanup/start-over/<card>). */
 export interface StartOverLoss {
