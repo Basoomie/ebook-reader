@@ -316,13 +316,18 @@ export class SpeakerRun {
     merger.joinSameNames();
 
     // English: a name the narration itself uses beside its "I" is somebody else's (Ishmael).
+    // Looked at in the parts given to that name, and in those together with the parts whose "I"
+    // has no name: there the same narrator may look at them (13 parts said Ishmael, 32 no name).
     if (this.english) {
-      for (const name of new Set(narration.map((n) => n?.name))) {
-        if (!name) continue;
-        const theirs = narration.flatMap((n, w) =>
+      const partsOf = (name: string | null) =>
+        narration.flatMap((n, w) =>
           n?.firstPerson && n.name === name ? this.charWindows[w].paragraphs : [],
         );
-        if (!isToldOf(theirs, name)) continue;
+      const nameless = partsOf(null);
+      for (const name of new Set(narration.map((n) => n?.name))) {
+        if (!name) continue;
+        const theirs = partsOf(name);
+        if (!isToldOf(theirs, name) && !isToldOf([...theirs, ...nameless], name)) continue;
         for (const n of narration) if (n?.firstPerson && n.name === name) n.name = null;
       }
     }

@@ -182,6 +182,10 @@ describe('a run over an English book', () => {
       ['Narrator', true],
     ]);
     for (const text of told.asked) expect(text).toContain('"I" is C2');
+    // The parts given to him name him too seldom to tell; with the nameless ones they do.
+    sentences[0].text = '“Go on,” I said to him.';
+    const some = play([I('Ishmael'), I('Ishmael'), I(null), I(null)], '+listener');
+    expect(some.characters.find((c) => c.narrator)?.name).toBe('Narrator');
     expect(saysI([{ text: '“I know,” he said.', quotes: [{ start: 0, end: 9 }] } as never])).toBe(
       false,
     );
