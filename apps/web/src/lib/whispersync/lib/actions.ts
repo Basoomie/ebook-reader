@@ -1,4 +1,5 @@
 // vendored from ttu-whispersync — MIT License — https://github.com/Renji-XD/ttu-whispersync
+import { copyText } from '$lib/functions/copy-text';
 import { openBookLanguage } from '$lib/reader-language/open-book-language';
 import { spacedLineText } from '$lib/word-pairing/line-text';
 import { matchedByWords } from '$lib/word-pairing/match-book';
@@ -376,9 +377,10 @@ export async function executeAction(
 	} else if (!exportCancelController && action === Action.RESTORE_SUBTITLE) {
 		await executeRestoreSubtitle(subtitles);
 	} else if (action === Action.COPY_SUBTITLE) {
-		await navigator.clipboard
-			.writeText(subtitles[0].text)
-			.catch(({ message }) => console.log(`failed to copy subtitle: ${message}`));
+		// The app is served over plain http, where the browser has no Clipboard API.
+		if (!(await copyText(subtitles[0].text))) {
+			console.log('failed to copy subtitle');
+		}
 	} else if (!isRecording && (action === Action.PREVIOUS_SUBTITLE || action === Action.NEXT_SUBTITLE)) {
 		const currentSubtitles = [...get(currentSubtitles$).values()];
 

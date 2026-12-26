@@ -14,7 +14,7 @@
  * answers (speaker-store.ts; the user's corrections are never touched) and the steps go.
  */
 import type Database from 'better-sqlite3';
-import { DIALOGUE_RULE } from '../voice-map';
+import { dialogueRule } from '../voice-map';
 import { JobRequestError, type SubtitleJobService, type WorkerJob } from '../subtitle-jobs';
 import type { TtsJobService } from '../tts-jobs';
 import type { MergedCharacter } from './speaker-merge';
@@ -233,7 +233,7 @@ export class SpeakerJobService {
       promptVersion: promptVersion(language),
       ...(language !== 'ja' ? { language } : {}),
       scriptVersion: script.version,
-      dialogueRule: DIALOGUE_RULE,
+      dialogueRule: dialogueRule(language),
       fileKey,
       quotes: book.quotes.length,
       requests: run.total,

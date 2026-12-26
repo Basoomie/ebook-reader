@@ -17,10 +17,14 @@
  *
  * A book in another language (docs/design/audiobook-languages.md section 4g): SubPlz only
  * writes down what it hears (`gen --language <code>`, the same model and defaults), within a
- * memory limit; the server puts the book's words in. SubPlz's own matching of text and speech
+ * memory limit; the server puts the book's words in. Its memory grows with every chapter
+ * (2026-12-26: 4.5 h in 4 chapters reached 6 GB), so when it passes the limit the worker starts
+ * it again: the saved chapters are left out. Only when no chapter was added does the job fail. SubPlz's own matching of text and speech
  * loses its place in English books and can need more memory than the PC has.
  */
 import { type ChildProcess, execFile, spawn } from 'child_process';
+import { promises as fsp } from 'fs';
+import path from 'path';
 
 export function containerName(jobId: number): string {
   return `ttsu-subplz-${jobId}`;
@@ -152,6 +156,12 @@ export class SubplzProgress {
     );
   }
 
+  /** SubPlz starts again and leaves out the chapters it has saved. */
+  resume(): void {
+    if (this.bar && this.bar.n >= this.bar.total) this.doneSeconds += this.bar.total;
+    this.bar = null;
+  }
+
   private raise(p: number): void {
     if (this.best === null || p > this.best) this.best = p;
   }
@@ -160,6 +170,12 @@ export class SubplzProgress {
   value(): number | null {
     return this.best;
   }
+}
+
+/** The chapters of an audio file whose words SubPlz has saved (it saves each when it's done). */
+export async function savedChapters(cacheDir: string, audioName: string): Promise<number> {
+  const names = await fsp.readdir(path.join(cacheDir, 'cache')).catch(() => [] as string[]);
+  return names.filter((n) => n.startsWith(`${audioName}.`) && n.endsWith('.subs')).length;
 }
 
 /** Splits a stream's chunks into lines (tqdm may redraw with \r: each part is a line). */

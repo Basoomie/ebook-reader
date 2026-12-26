@@ -48,7 +48,7 @@ import type { VoiceService } from '../voices/voice-service';
 import { getLink, saveLink } from './audio-links';
 import {
   DEFAULT_PAUSES,
-  DIALOGUE_RULE,
+  dialogueRule,
   narrationVoice,
   normalizeVoiceMap,
   type Pauses,
@@ -317,7 +317,7 @@ export function buildVoiceMap(
     mapVersion: 2,
     voices: two ? { narration, dialogue: dialogue! } : { narration },
     roles: { narration: 'narration', dialogue: two ? 'dialogue' : 'narration' },
-    dialogueRule: DIALOGUE_RULE,
+    dialogueRule: dialogueRule(language),
     model: {
       id: model.id,
       source: model.source,
