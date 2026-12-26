@@ -42,6 +42,11 @@ export interface CallInput {
    * session 3). Absent = the request as before.
    */
   serviceTier?: 'flex';
+  /**
+   * Claude: the first so many characters of `user` are a block of their own that ends in a
+   * one-hour cache breakpoint (AiStageSpec.sharedStart). Absent = the request as before.
+   */
+  sharedStartChars?: number;
 }
 
 export interface Usage {
@@ -49,6 +54,8 @@ export interface Usage {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** The part of `cacheWrite` kept for an hour (twice the input price, not 1.25x). */
+  cacheWrite1h?: number;
 }
 
 export type CallResult = (
@@ -279,6 +286,9 @@ function anthropicResult(m: AnthropicMessage): CallResult {
     output: u.output_tokens ?? 0,
     cacheRead: u.cache_read_input_tokens ?? 0,
     cacheWrite: u.cache_creation_input_tokens ?? 0,
+    ...(u.cache_creation?.ephemeral_1h_input_tokens
+      ? { cacheWrite1h: u.cache_creation.ephemeral_1h_input_tokens }
+      : {}),
   };
   const text = m.content
     .map((b) => (b.type === 'text' ? b.text : ''))
@@ -294,12 +304,28 @@ function anthropicResult(m: AnthropicMessage): CallResult {
   return { kind: 'answered', text, json, usage };
 }
 
-function anthropicParams(input: CallInput): Anthropic.MessageCreateParamsNonStreaming {
+export function anthropicParams(input: CallInput): Anthropic.MessageCreateParamsNonStreaming {
+  const cut = input.sharedStartChars ?? 0;
   return {
     model: input.model,
     max_tokens: input.maxTokens,
     system: input.system,
-    messages: [{ role: 'user', content: input.user }],
+    messages: [
+      {
+        role: 'user',
+        content:
+          cut > 0 && cut < input.user.length
+            ? [
+                {
+                  type: 'text' as const,
+                  text: input.user.slice(0, cut),
+                  cache_control: { type: 'ephemeral' as const, ttl: '1h' as const },
+                },
+                { type: 'text' as const, text: input.user.slice(cut) },
+              ]
+            : input.user,
+      },
+    ],
     ...(input.schema || input.effort
       ? {
           output_config: {

@@ -1352,6 +1352,7 @@ export async function judgeWorth(
       },
     });
   }
+  const refusedBefore = refusals.length;
   await askAll(
     d,
     WORTH_SPEC,
@@ -1365,6 +1366,31 @@ export async function judgeWorth(
         if (ids.has(v.id)) out.set(v.id, v);
     },
   );
+  // An answer cut off for length (or left out) gives no verdicts and no refusal: those cards are
+  // asked again in requests half the size, and a card with no verdict even alone stops the step.
+  // Without this the group vanished from the result without a word (the comparison of 2026-12-26).
+  const open = cards.filter((c) => !out.has(c.id));
+  if (open.length && refusals.length === refusedBefore) {
+    const size = Math.min(o.perRequest, cards.length);
+    if (size <= 1)
+      throw new Unusable(
+        WORTH_SPEC.stage,
+        modelOfRole(role),
+        `no verdict for ${open.length} cards`,
+      );
+    const again = await judgeWorth(
+      d,
+      b,
+      open,
+      role,
+      `${label}|half`,
+      { ...o, perRequest: Math.ceil(size / 2) },
+      refusals,
+      progress,
+      [...standing, ...cards.filter((c) => out.has(c.id))],
+    );
+    for (const [id, v] of again) out.set(id, v);
+  }
   return out;
 }
 
@@ -1573,47 +1599,49 @@ export async function findApplied(
   const have = new Set(facts.map((f) => evidenceForm(f.text)));
   const all = new Map<number, ReadCheck>();
   const chapters = [...asked.keys()].filter((ch) => asked.get(ch)!.length);
-  await Promise.all(
-    chapters.map((ch) =>
-      askAll(
-        d,
-        APPLY_SPEC,
-        role,
-        [
-          {
-            key: `${b.key}|${label}apply${ch}`,
-            evidence: {
-              title: b.title,
-              author: b.author,
-              chapter: { index: ch, title: book.chapters[ch].title },
-              questions: asked.get(ch)!.map((q, i) => ({ id: `q${i}`, text: q.question })),
-              chapters: book.chapters.map((c) => ({
-                index: c.index,
-                title: c.title,
-                text: c.text,
-              })),
-            },
+  // The whole book is the shared start of every chapter's request (APPLY_SPEC.sharedStart). A
+  // provider can reuse it only once the first request has been answered, so the first chapter
+  // is asked alone and the others side by side after it: they pay the reduced price for the book.
+  const search = (ch: number) =>
+    askAll(
+      d,
+      APPLY_SPEC,
+      role,
+      [
+        {
+          key: `${b.key}|${label}apply${ch}`,
+          evidence: {
+            title: b.title,
+            author: b.author,
+            chapter: { index: ch, title: book.chapters[ch].title },
+            questions: asked.get(ch)!.map((q, i) => ({ id: `q${i}`, text: q.question })),
+            chapters: book.chapters.map((c) => ({
+              index: c.index,
+              title: c.title,
+              text: c.text,
+            })),
           },
-        ],
-        refusals,
-        `looking through the book for what chapter ${ch}'s cards leave open (${role})`,
-        progress,
-        (a) =>
-          all.set(
-            ch,
-            checkRead(
-              'apply',
-              modelOfRole(role),
-              book,
-              [a as unknown as ReadAnswer],
-              new Map(),
-              o.minQuoteForm,
-              [],
-            ),
+        },
+      ],
+      refusals,
+      `looking through the book for what chapter ${ch}'s cards leave open (${role})`,
+      progress,
+      (a) =>
+        all.set(
+          ch,
+          checkRead(
+            'apply',
+            modelOfRole(role),
+            book,
+            [a as unknown as ReadAnswer],
+            new Map(),
+            o.minQuoteForm,
+            [],
           ),
-      ),
-    ),
-  );
+        ),
+    );
+  if (chapters.length) await search(chapters[0]);
+  await Promise.all(chapters.slice(1).map(search));
   const out: ReadCheck = {
     facts: [],
     extracted: 0,

@@ -1711,6 +1711,10 @@ export interface ApplyEvidence {
   chapters: { index: number; title: string; text: string }[];
 }
 
+/** The whole book: the same for every chapter's questions, so it is sent as the shared start. */
+const applyBook = (e: ApplyEvidence): string =>
+  `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${chapterBlocks(e.chapters)}`;
+
 export const APPLY_SPEC: AiStageSpec<ApplyEvidence, ModelRole> = {
   stage: 'cards.apply',
   promptVersion: `a2.0.${EFFORT}`,
@@ -1726,8 +1730,9 @@ ${READ_RULES}
 
 Give the items under the chapter they stand in; leave out chapters without items.`,
   userText: (e) =>
-    `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${chapterBlocks(e.chapters)}\n\nTHE CARDS' CHAPTER: ${e.chapter.index}: ${e.chapter.title}\n\nQUESTIONS:\n${e.questions.map((q) => `- ${q.text}`).join('\n')}`,
+    `${applyBook(e)}\n\nTHE CARDS' CHAPTER: ${e.chapter.index}: ${e.chapter.title}\n\nQUESTIONS:\n${e.questions.map((q) => `- ${q.text}`).join('\n')}`,
   schema: READ_SPEC.schema,
+  sharedStart: applyBook,
   schemaName: 'apply_facts',
   parseAnswer: READ_SPEC.parseAnswer,
   evidenceText: () => '',

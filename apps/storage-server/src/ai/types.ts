@@ -25,6 +25,15 @@ export interface AiStageSpec<E = unknown, R extends string = string> {
   system: string;
   /** The item's evidence as the user message. */
   userText(evidence: E): string;
+  /**
+   * The start of `userText(evidence)` that several items of a run share word for word (a whole
+   * book before each chapter's own questions). Claude is asked to keep it for an hour (a cache
+   * breakpoint at its end), so a later request that starts the same way pays the reduced price
+   * for it; GPT reuses a shared start by itself. The model is sent exactly the same text.
+   * Absent, or not the start of the user message = the request as before (Anki cards,
+   * 2026-12-26).
+   */
+  sharedStart?(evidence: E): string;
   /** The answer's JSON schema (structured outputs; every object closed, every key required). */
   schema: Record<string, unknown>;
   schemaName: string;

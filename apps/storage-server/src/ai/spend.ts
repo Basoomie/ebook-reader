@@ -31,8 +31,10 @@ export function costOf(price: AiPrice, usage: Usage, batch: boolean, batchFactor
       ? price.long
       : price;
   const cacheRead = tier.cacheReadPerMTok ?? tier.inputPerMTok * CACHE_READ_FACTOR;
+  // Text kept for an hour costs twice the input price to store, not 1.25x.
+  const hour = Math.min(usage.cacheWrite1h ?? 0, usage.cacheWrite);
   const inUsd =
-    (usage.input + usage.cacheWrite * CACHE_WRITE_FACTOR) * tier.inputPerMTok +
+    (usage.input + (usage.cacheWrite - hour) * CACHE_WRITE_FACTOR + hour * 2) * tier.inputPerMTok +
     usage.cacheRead * cacheRead;
   const outUsd = usage.output * tier.outputPerMTok;
   return ((inUsd + outUsd) / 1e6) * (batch ? batchFactor : 1);

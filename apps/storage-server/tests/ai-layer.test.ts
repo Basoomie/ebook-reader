@@ -16,7 +16,12 @@ import { AiCore } from '../src/ai/core';
 import { spentTotal } from '../src/ai/ledger';
 import { monthOf } from '../src/ai/month';
 import { costOf, priceOf } from '../src/ai/spend';
-import { AnthropicProvider, OpenAiProvider, type ProviderClient } from '../src/ai/providers';
+import {
+  AnthropicProvider,
+  anthropicParams,
+  OpenAiProvider,
+  type ProviderClient,
+} from '../src/ai/providers';
 import { AiRunner } from '../src/ai/runner';
 import type { AiStageSpec, Provider } from '../src/ai/types';
 import { waitNeedsUser } from '../src/ai/waits';
@@ -727,6 +732,34 @@ describe("the providers' list prices, built in", () => {
     expect(costOf(sol, usage(300_000, 1000), false, 0.5)).toBeCloseTo(1.215, 9);
     // Opus 5.5 is one of the app's models.
     expect(priceOf(s, 'claude-opus-5-5')).toMatchObject({ inputPerMTok: 4, outputPerMTok: 20 });
+  });
+
+  it('a shared start is sent to Claude as the same text in two blocks, the first marked to be kept; without one the request is as before', () => {
+    const call = {
+      model: 'claude-opus-5-6',
+      system: 'S',
+      user: 'BOOK text\n\nQUESTIONS',
+      schema: null,
+      maxTokens: 100,
+    };
+    expect(anthropicParams(call).messages).toEqual([{ role: 'user', content: call.user }]);
+    const blocks = anthropicParams({ ...call, sharedStartChars: 9 }).messages[0].content as {
+      text: string;
+      cache_control?: unknown;
+    }[];
+    expect(blocks.map((b) => b.text).join('')).toBe(call.user);
+    expect(blocks.map((b) => b.cache_control)).toEqual([
+      { type: 'ephemeral', ttl: '1h' },
+      undefined,
+    ]);
+    // Opus 5.6: $4 input, kept for an hour $8, reused $0.20 per million tokens.
+    const opus = priceOf(makeAiCore().core.settings(), 'claude-opus-5-6')!;
+    const kept = { input: 0, output: 0, cacheRead: 0, cacheWrite: 1e6, cacheWrite1h: 1e6 };
+    expect(costOf(opus, kept, false, 0.5)).toBeCloseTo(8, 9);
+    expect(costOf(opus, { ...kept, cacheWrite1h: 0 }, false, 0.5)).toBeCloseTo(5, 9);
+    expect(
+      costOf(opus, { ...kept, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 1e6 }, true, 0.5),
+    ).toBeCloseTo(0.1, 9);
   });
 
   it('a built-in price always wins over a stored one; a stored added model keeps its price', () => {

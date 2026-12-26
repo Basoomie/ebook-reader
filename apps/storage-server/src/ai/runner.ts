@@ -672,10 +672,15 @@ export class AiRunner {
     const ev = this.evidenceOf(spec, row.item_key);
     if (!ev) return null;
     const o = spec.request;
+    const user = spec.userText(ev.evidence);
+    const shared = spec.sharedStart?.(ev.evidence);
     return {
       model: row.model,
       system: spec.system,
-      user: spec.userText(ev.evidence),
+      user,
+      ...(shared && shared.length < user.length && user.startsWith(shared)
+        ? { sharedStartChars: shared.length }
+        : {}),
       schema: s.structuredOutputs ? { name: spec.schemaName, schema: spec.schema } : null,
       maxTokens: o?.maxTokens ?? s.maxTokens,
       ...(o?.effort ? { effort: o.effort } : {}),

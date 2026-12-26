@@ -19,7 +19,13 @@ import type { BookScript } from '../src/audio/book-script';
 import { CardBook, chapterWindows, mergeRanges } from '../src/cards/book';
 import { openCardsDb } from '../src/cards/cards-db';
 import { compareModels } from '../src/cards/compare';
-import { CARD_SETUPS, finishRun, runCards, type CardBookInput } from '../src/cards/engine';
+import {
+  CARD_SETUPS,
+  finishRun,
+  judgeWorth,
+  runCards,
+  type CardBookInput,
+} from '../src/cards/engine';
 import { checkLines, evidenceFaults } from '../src/cards/evidence';
 import {
   chapterParts,
@@ -435,7 +441,8 @@ describe('writing requests and the quote on a card', () => {
 // whole runs with a stand-in provider
 
 interface Log {
-  calls: { model: string; schema: string; user: string }[];
+  calls: { model: string; schema: string; user: string; shared?: number; answered?: number }[];
+  searched?: number;
 }
 
 const FACTS = {
@@ -1195,6 +1202,13 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
           lost: m[2].startsWith('Why') ? 'the purpose' : '',
         })),
       };
+    // A model whose answer is cut off for length: no verdicts for more than two cards at once.
+    if (
+      name === 'card_worth' &&
+      u.includes('BOOK: Cut off') &&
+      (u.match(/^CARD /gm) ?? []).length > 2
+    )
+      return { verdicts: [] };
     if (name === 'card_worth')
       return {
         verdicts: [...u.matchAll(/^CARD (\S+)\nQUESTION: (.*)$/gm)].map((m) => ({
@@ -1223,7 +1237,18 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
     provider,
     listModels: async () => CARD_MODELS,
     call: async (input): Promise<CallResult> => {
-      log.calls.push({ model: input.model, schema: input.schema?.name ?? '', user: input.user });
+      log.calls.push({
+        model: input.model,
+        schema: input.schema?.name ?? '',
+        user: input.user,
+        shared: input.sharedStartChars,
+        // How many whole-book searches were answered before this one was sent.
+        answered: log.searched ?? 0,
+      });
+      if (input.schema?.name === 'apply_facts') {
+        await new Promise((r) => setTimeout(r, 30));
+        log.searched = (log.searched ?? 0) + 1;
+      }
       // Sol's answer for chapters 1 and 2 together is too long: cut off at the length limit.
       if (
         o.cutOff &&
@@ -2875,6 +2900,57 @@ describe('a run through the shared layer', () => {
       o,
     );
     expect(notes.map(only)).toEqual([true, true]);
+  });
+
+  it('the worth check: cards that come back without a verdict are asked again in smaller requests, none is lost', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log);
+    const deps = { runner, pump: pumpOf(runner), runId: 'r1' };
+    const cards = [1, 2, 3, 4, 5].map((n) => ({
+      id: `c${n}`,
+      front: `What is thing ${n}?`,
+      back: `Thing ${n}.`,
+      explanation: '',
+      example: '',
+      context: '',
+      terms: '',
+    }));
+    const refusals: { stage: string; model: string }[] = [];
+    const verdicts = await judgeWorth(
+      deps,
+      { ...INPUT, title: 'Cut off' },
+      cards,
+      'opus',
+      'cut',
+      { ...DEFAULT_CARD_OPTIONS, ...OPTIONS, perRequest: 5 },
+      refusals,
+      () => undefined,
+    );
+    expect([...verdicts.keys()].sort()).toEqual(cards.map((c) => c.id));
+    expect(refusals).toEqual([]);
+  });
+
+  it("the whole-book search: every chapter's request starts with the same book, marked to be reused, and the first is answered before the others are sent", async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log);
+    const deps = { runner, pump: pumpOf(runner), runId: 'r1' };
+    const o = { ...DEFAULT_CARD_OPTIONS, ...OPTIONS };
+    const q = [{ question: 'What else?', card: 'c1' }];
+    await compareModels(
+      deps,
+      INPUT,
+      'apply',
+      [MODELS.opus],
+      { facts: [], questions: { 0: q, 1: q, 2: q } } as never,
+      o,
+    );
+    const calls = log.calls.filter((c) => c.schema === 'apply_facts');
+    expect(calls.length).toBe(3);
+    const book = calls[0].user.slice(0, calls[0].shared);
+    expect(book).toContain('=== Chapter 2:');
+    expect(book).not.toContain('QUESTIONS:');
+    for (const c of calls) expect(c.user.slice(0, c.shared)).toBe(book);
+    expect(calls.map((c) => c.answered)).toEqual([0, 1, 1]);
   });
 
   it('one reader checks every one of its own facts', async () => {
