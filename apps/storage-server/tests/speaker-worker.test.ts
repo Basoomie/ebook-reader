@@ -156,13 +156,17 @@ async function workerEnv(mode = 'ok', leaseSeconds?: number) {
     pcUse: async () => pc.use,
   });
   closers.push(async () => worker.engine.kill());
-  /** The program's starts: its pid and arguments. */
+  /**
+   * The program's starts: its pid and arguments. Only whole lines: the file is there a moment
+   * before its first line, and a line being written is read at the next look.
+   */
   const starts = () =>
     fs.existsSync(path.join(state, 'program.jsonl'))
       ? fs
           .readFileSync(path.join(state, 'program.jsonl'), 'utf8')
-          .trim()
           .split('\n')
+          .slice(0, -1)
+          .filter((l) => l.trim())
           .map((l) => JSON.parse(l) as { pid: number; args: string[] })
       : [];
   const running = () =>
@@ -180,8 +184,9 @@ async function workerEnv(mode = 'ok', leaseSeconds?: number) {
     fs.existsSync(path.join(state, 'requests.jsonl'))
       ? fs
           .readFileSync(path.join(state, 'requests.jsonl'), 'utf8')
-          .trim()
           .split('\n')
+          .slice(0, -1)
+          .filter((l) => l.trim())
           .map((l) => JSON.parse(l))
       : [];
   const api = (method: 'get' | 'post' | 'put', url: string) =>
