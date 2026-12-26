@@ -1855,8 +1855,10 @@ export class BookmeterMore {
     if (st.mode === 'on' && st.progress.phase === 'write')
       throw new Error('The spot check is closed: its matches are being written');
     const r = this.db
-      .prepare('UPDATE bookmeter_more_spot SET verdict = ?, decided_at = ? WHERE calibre_uuid = ?')
-      .run(verdict, verdict ? Date.now() : null, uuid);
+      .prepare(
+        'UPDATE bookmeter_more_spot SET verdict = ?, decided_at = ? WHERE library_id = ? AND calibre_uuid = ?',
+      )
+      .run(verdict, verdict ? Date.now() : null, this.lib(), uuid);
     if (r.changes === 0) throw new Error('Not one of the spot check’s books');
   }
 

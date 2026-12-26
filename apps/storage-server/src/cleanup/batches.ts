@@ -124,6 +124,8 @@ export interface BatchRow {
   error: string | null;
   /** Manga part A: the library a move batch moves its books to (null for every other batch). */
   targetLibraryId: string | null;
+  /** Which move a move batch is: to the manga library, or by language (null for every other). */
+  moveKind: 'manga' | 'language' | null;
 }
 
 interface RawBatch {
@@ -144,6 +146,7 @@ interface RawBatch {
   ingested_at: number | null;
   error: string | null;
   target_library_id?: string | null;
+  move_kind?: 'manga' | 'language' | null;
 }
 
 function toBatch(r: RawBatch): BatchRow {
@@ -165,6 +168,7 @@ function toBatch(r: RawBatch): BatchRow {
     ingestedAt: r.ingested_at,
     error: r.error,
     targetLibraryId: r.target_library_id ?? null,
+    moveKind: r.move_kind ?? null,
   };
 }
 
@@ -379,12 +383,35 @@ export class BatchService {
     return r ? toBatch(r) : null;
   }
 
-  list(limit = 100): BatchRow[] {
-    return (
-      this.db
-        .prepare('SELECT * FROM batches ORDER BY created_at DESC LIMIT ?')
-        .all(limit) as RawBatch[]
-    ).map(toBatch);
+  /**
+   * The batches, newest first, a page at a time. With a library: that library's own batches and
+   * the moves into it (a move is undone from either side); without: every library's.
+   */
+  list(limit = 100, opts: { libraryId?: string | null; offset?: number } = {}): BatchRow[] {
+    const offset = Math.max(0, Math.floor(opts.offset ?? 0));
+    const rows = opts.libraryId
+      ? this.db
+          .prepare(
+            `SELECT * FROM batches WHERE library_id = ? OR target_library_id = ?
+             ORDER BY created_at DESC, id LIMIT ? OFFSET ?`,
+          )
+          .all(opts.libraryId, opts.libraryId, limit, offset)
+      : this.db
+          .prepare('SELECT * FROM batches ORDER BY created_at DESC, id LIMIT ? OFFSET ?')
+          .all(limit, offset);
+    return (rows as RawBatch[]).map(toBatch);
+  }
+
+  /** How many batches list() pages through. */
+  count(libraryId?: string | null): number {
+    const r = libraryId
+      ? this.db
+          .prepare(
+            'SELECT COUNT(*) AS n FROM batches WHERE library_id = ? OR target_library_id = ?',
+          )
+          .get(libraryId, libraryId)
+      : this.db.prepare('SELECT COUNT(*) AS n FROM batches').get();
+    return (r as { n: number }).n;
   }
 
   /** A batch that isn't finished (planned or claimed). */

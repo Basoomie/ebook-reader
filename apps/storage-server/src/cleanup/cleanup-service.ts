@@ -1110,7 +1110,8 @@ export class CleanupService {
       });
     parts.linksNew = linksNew;
     // More Bookmeter matches' daily pass: the card's own steps over the daily run's books. It
-    // lists what it finds and writes nothing (no rule is proven to write none wrong).
+    // writes the two-proof rule's matches while the card is On and that rule's version is the
+    // approved one (BookmeterMore.dailyWrites); every other match is only listed.
     if (bookmeter && analysis4)
       parts.bookmeterNew = new BookmeterMore({
         db: opts.cleanup,
@@ -1985,6 +1986,9 @@ export class CleanupService {
     if (stage === 4 && P.en4) {
       // English books part D: read again and decide every book again (stored answers kept).
       P.en4.restart();
+      // This pause asks for a new analysis ("writing goes on by itself after it"); it runs now.
+      if (getStage(this.db, target, 4).pauseReason === 'library_changed')
+        resumeStage(this.db, target, 4);
       P.status4Cache = null;
       void this.tick();
       return P.en4.progress()!;
@@ -1992,6 +1996,8 @@ export class CleanupService {
     if (stage === 5 && P.en5) {
       // English books part F: decided again from the start (stored answers kept).
       P.en5.restart();
+      if (getStage(this.db, target, 5).pauseReason === 'library_changed')
+        resumeStage(this.db, target, 5);
       P.status5Cache = null;
       void this.tick();
       return P.en5.progress()!;

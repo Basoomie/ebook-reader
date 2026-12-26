@@ -433,7 +433,7 @@ describe('store links in a series: the pass', () => {
     main.close();
   });
 
-  const makePass = (scoped = false) =>
+  const makePass = (scoped = false, stage4Done = true) =>
     new SeriesLinksPass({
       scoped,
       db,
@@ -458,7 +458,7 @@ describe('store links in a series: the pass', () => {
         },
       } as never,
       libraryId: LIB,
-      stage4Done: () => true,
+      stage4Done: () => stage4Done,
       writeWait: () => null,
     });
 
@@ -635,6 +635,12 @@ describe('store links in a series: the pass', () => {
     const card = makePass();
     expect(card.approvedRules()).toBeNull();
     expect(card.status().rules).toEqual({ version: SL_RULES_VERSION, approved: null });
+  });
+
+  // The cleanup pages' audit, 2026-12-25: the look waited for stage 4 and its card could not say so.
+  it('its status says whether the look waits for stage 4', () => {
+    expect(makePass().status().stage4Done).toBe(true);
+    expect(makePass(false, false).status().stage4Done).toBe(false);
   });
 
   // 2026-12-22: a look that leaves nothing to write and nothing waiting stands in for the spot check.

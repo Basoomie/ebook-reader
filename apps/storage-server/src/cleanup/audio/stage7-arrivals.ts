@@ -70,6 +70,18 @@ import type { SwitchReader } from './stage6-switch';
 import { STAGE8, type AudioStage8, type Stage8Progress } from './stage8-ebooks';
 
 export const STAGE7 = 7;
+/**
+ * A review item's choices that settle it: the library stays as it is and nothing more is done, so
+ * the item leaves "To look at" ("Keep the library's copy", "Dismiss"). The other two wait for a
+ * run: `add_anyway` is read by the classifier and the item is resolved once the book is added;
+ * `use_new` is recorded and applied by nothing, so it stays open.
+ */
+export const SETTLING_CHOICES = ['keep_current', 'dismiss'] as const;
+const SETTLED = `decision IN (${SETTLING_CHOICES.map((c) => `'${c}'`).join(', ')})`;
+/** An item that still waits for the user (SQL on audio_arrival_reviews). */
+export const OPEN_REVIEW = `resolved_at IS NULL AND (decision IS NULL OR NOT ${SETTLED})`;
+/** An item the user's own choice settled; "clear" opens it again. */
+export const SETTLED_REVIEW = `resolved_at IS NULL AND ${SETTLED}`;
 /** Batch ids of stage 7 start here (never a build's or the switch's). */
 export const ARRIVAL_BATCH_BASE = 2_000_000_000;
 /** The sidecar version that can add new books and unpack archives. */
@@ -2003,7 +2015,7 @@ export class AudioStage7 {
     const newReview = (
       db
         .prepare(
-          'SELECT COUNT(*) AS n FROM audio_arrival_reviews WHERE first_run_id = ? AND resolved_at IS NULL',
+          `SELECT COUNT(*) AS n FROM audio_arrival_reviews WHERE first_run_id = ? AND ${OPEN_REVIEW}`,
         )
         .get(p.runId) as {
         n: number;
@@ -2012,7 +2024,7 @@ export class AudioStage7 {
     const openReview = (
       db
         .prepare(
-          'SELECT COUNT(*) AS n FROM audio_arrival_reviews WHERE library = ? AND resolved_at IS NULL',
+          `SELECT COUNT(*) AS n FROM audio_arrival_reviews WHERE library = ? AND ${OPEN_REVIEW}`,
         )
         .get(this.lib.key) as { n: number }
     ).n;
@@ -2506,15 +2518,23 @@ export class AudioStage7 {
       absWaitMinutes: getSettings(this.db).audiobooks.arrivalsAbsWaitMinutes,
       libraryChanges: this.changesMode(),
       library: this.lib.key,
+      // What still waits for the user: an item settled by their own choice is not counted.
       openReviews: Object.fromEntries(
         (
           this.db
             .prepare(
-              `SELECT kind, COUNT(*) AS n FROM audio_arrival_reviews WHERE library = ? AND resolved_at IS NULL GROUP BY kind`,
+              `SELECT kind, COUNT(*) AS n FROM audio_arrival_reviews WHERE library = ? AND ${OPEN_REVIEW} GROUP BY kind`,
             )
             .all(this.lib.key) as { kind: string; n: number }[]
         ).map((r) => [r.kind, r.n]),
       ),
+      settledReviews: (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM audio_arrival_reviews WHERE library = ? AND ${SETTLED_REVIEW}`,
+          )
+          .get(this.lib.key) as { n: number }
+      ).n,
     };
   }
 
@@ -2614,13 +2634,15 @@ export class AudioStage7 {
   resume(): void {
     const st = getAudioStage(this.db, this.r(STAGE7));
     if (!st.pauseReason) return;
-    // A failed operation is safe to repeat: back to planned.
-    this.db
-      .prepare(
-        `UPDATE audio_arrival_ops SET state = 'planned', batch_id = NULL WHERE state = 'failed'`,
-      )
-      .run();
+    // A failed operation is safe to repeat: back to planned. Only this library's current run's:
+    // another library's, and a finished run's record of what failed, stay as they are.
     const p = this.current();
+    if (p)
+      this.db
+        .prepare(
+          `UPDATE audio_arrival_ops SET state = 'planned', batch_id = NULL WHERE run_id = ? AND state = 'failed'`,
+        )
+        .run(p.runId);
     if (p) {
       p.build.firstFailure = null;
       if (p.changes) {
@@ -2681,11 +2703,13 @@ export class AudioStage7 {
         .all(this.lib.key, limit, offset);
       return { total, items };
     }
+    // "review" (and "review:<kind>"): what still waits for the user. "reviewed": the items their
+    // own choice settled, so a choice can be looked up and cleared.
     if (which.startsWith('review')) {
       const kind = which.split(':')[1] ?? null;
-      const where = kind
-        ? `library = ? AND resolved_at IS NULL AND kind = ?`
-        : `library = ? AND resolved_at IS NULL`;
+      const open =
+        which === 'reviewed' || which.startsWith('reviewed:') ? SETTLED_REVIEW : OPEN_REVIEW;
+      const where = kind ? `library = ? AND ${open} AND kind = ?` : `library = ? AND ${open}`;
       const args = kind ? [this.lib.key, kind] : [this.lib.key];
       const total = (
         this.db
@@ -2745,7 +2769,11 @@ export class AudioStage7 {
     return { total, items };
   }
 
-  /** A review choice: keep_current | use_new (better copies, applied by WP21f-2), add_anyway (held), dismiss, clear. */
+  /**
+   * A review choice: keep_current | use_new (better copies), add_anyway (held), dismiss, clear.
+   * keep_current and dismiss settle the item (SETTLING_CHOICES); add_anyway is read by the
+   * classifier in the next run; use_new is only recorded (nothing replaces a library copy).
+   */
   decide(reviewId: number, decision: string): void {
     const r = this.db
       .prepare('SELECT kind FROM audio_arrival_reviews WHERE id = ? AND library = ?')
