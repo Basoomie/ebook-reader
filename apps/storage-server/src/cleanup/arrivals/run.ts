@@ -57,7 +57,7 @@ import {
 } from '../stage1';
 import type { Stage2Analysis } from '../stage2';
 import type { Stage2Batches } from '../stage2-batches';
-import type { BatchService } from '../batches';
+import { COPY_GONE, type BatchService } from '../batches';
 import { calibreNameBytes, NAME_MAX_BYTES } from '../stage2-rules';
 import { fitTitle, UNKNOWN_ID } from '../title-fit';
 import { getStage } from '../stages';
@@ -578,6 +578,9 @@ export interface RunProgress {
   cost: number;
 }
 
+/** How many kept copies a run's report names; the total is always given. */
+const KEPT_CHANGED_NAMED = 100;
+
 export interface RunReport {
   mode: 'analyse' | 'on';
   outcomes: Record<string, number>;
@@ -592,6 +595,12 @@ export interface RunReport {
   existingSeriesChanges: number;
   aiCost: number;
   check: RunProgress['check'];
+  /**
+   * Copies the run was to remove and kept, because the copy or the one it was matched with was
+   * changed meanwhile (the user, 2026-12-25: "keep that one book and name it in the report").
+   * Absent when there are none; `books` holds the first KEPT_CHANGED_NAMED.
+   */
+  keptChanged?: { total: number; books: { calibreId: number; title: string; why: string }[] };
   /** The safety checks the run waited for, per phase (absent when it waited for none). */
   checkWaits?: RunProgress['checkWaits'];
   /**
@@ -5890,6 +5899,7 @@ export class BookArrivals {
       existingSeriesChanges: p.ai?.series?.existingChanged ?? 0,
       aiCost: p.cost,
       check: p.check,
+      ...(lib ? this.keptChanged(runId, lib) : {}),
       ...(p.checkWaits ? { checkWaits: p.checkWaits } : {}),
       ...(p.en && lib ? { proposed: this.proposedCounts(runId, lib) } : {}),
       ...(p.lang
@@ -5904,6 +5914,34 @@ export class BookArrivals {
           }
         : {}),
       estimate: est,
+    };
+  }
+
+  /** The run's removals set aside while the copy is still in Calibre (see RunReport). */
+  private keptChanged(runId: number, libraryId: string): Pick<RunReport, 'keptChanged'> {
+    const rows = this.db
+      .prepare(
+        `SELECT calibre_id, review_reason, json_extract(evidence_json, '$.removed.title') AS title
+         FROM proposed_changes
+         WHERE stage IN (1, 3) AND library_id = ? AND state = 'skipped' AND field = 'book'
+           AND analysis_id = ? AND review_reason IS NOT ?
+         ORDER BY id`,
+      )
+      .all(libraryId, arrivalAnalysisId(runId), COPY_GONE) as {
+      calibre_id: number;
+      review_reason: string | null;
+      title: string | null;
+    }[];
+    if (rows.length === 0) return {};
+    return {
+      keptChanged: {
+        total: rows.length,
+        books: rows.slice(0, KEPT_CHANGED_NAMED).map((r) => ({
+          calibreId: r.calibre_id,
+          title: r.title ?? `Calibre #${r.calibre_id}`,
+          why: r.review_reason ?? '',
+        })),
+      },
     };
   }
 

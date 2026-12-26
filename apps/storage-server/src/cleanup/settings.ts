@@ -9,6 +9,13 @@
  * Values stored in the earlier per-stage shape are carried over when read (`fromLegacy`).
  */
 import type Database from 'better-sqlite3';
+import {
+  AUDIO_SCHEDULE_KEYS,
+  fromAudioNames,
+  joinSchedules,
+  scheduleOf,
+  toAudioNames,
+} from './daily-schedule';
 import { DEFAULT_DUPLICATE_SETTINGS, type DuplicateSettings } from './stage3-rules';
 import {
   DEFAULT_TAG_LIST,
@@ -262,8 +269,8 @@ export interface AudiobookSettings {
   /** Covers (WP21e-2): milliseconds between two covers set through Audiobookshelf's API. */
   coverPaceMs: number;
   /**
-   * Stage 7 (WP21f-1): the daily run's time of day (HH:MM in the server's time zone). It never
-   * starts inside the backup window below (CA Appdata Backup stops ttsu-storage at 00:00).
+   * Stage 7 (WP21f-1): the daily run's time of day. This and the next three are the books'
+   * `arrivals` schedule under their old names (daily-schedule.ts), never stored here.
    */
   arrivalsTime: string;
   /** Stage 7: no run starts from this time (HH:MM) ... */
@@ -342,7 +349,10 @@ export interface ArrivalPair {
  */
 export interface BookArrivalSettings {
   pairs: ArrivalPair[];
-  /** The daily run (the server's time zone unless one is set), never inside the no-run window. */
+  /**
+   * The daily run of the books and of the audiobooks (the server's time zone unless one is set),
+   * never inside the no-run window (CA Appdata Backup stops ttsu-storage at 00:00 NAS time).
+   */
   time: string;
   quietStart: string;
   quietEnd: string;
@@ -1313,7 +1323,33 @@ function validateSettings(stored: Map<string, unknown>): CleanupSettings {
       // A stored value that no longer validates falls back to the default.
     }
   }
+  // One daily schedule (daily-schedule.ts). The audiobooks' own values are stored only by a
+  // server from before 2026-12-25: joined with the books' until the next save drops them.
+  const audio = raw.get('audiobooks');
+  if (isObj(audio) && AUDIO_SCHEDULE_KEYS.some((k) => k in audio)) {
+    const mine = fromAudioNames(s.audiobooks);
+    Object.assign(s.arrivals, raw.has('arrivals') ? joinSchedules(s.arrivals, mine) : mine);
+  }
+  Object.assign(s.audiobooks, toAudioNames(s.arrivals));
   return s;
+}
+
+/**
+ * A save of either group changes the one schedule: a value changed under `arrivals` counts, else
+ * one changed under its old audiobook name. Both groups are stored, the audiobooks' without it.
+ */
+function shareSchedule(next: Partial<Record<Key, unknown>>, current: CleanupSettings): void {
+  if (!next.arrivals && !next.audiobooks) return;
+  const arrivals = (next.arrivals ?? current.arrivals) as BookArrivalSettings;
+  const audio = (next.audiobooks ?? current.audiobooks) as AudiobookSettings;
+  const old = fromAudioNames(audio);
+  const schedule = scheduleOf(arrivals);
+  for (const k of ['time', 'quietStart', 'quietEnd', 'timeZone'] as const)
+    if (schedule[k] === current.arrivals[k]) schedule[k] = old[k];
+  next.arrivals = { ...arrivals, ...schedule };
+  const rest: Partial<AudiobookSettings> = { ...audio };
+  for (const k of AUDIO_SCHEDULE_KEYS) delete rest[k];
+  next.audiobooks = rest;
 }
 
 /** An absolute folder path inside Audiobookshelf's container, without a trailing slash. */
@@ -2369,6 +2405,7 @@ export function updateSettings(
     if (!(key in DEFAULT_SETTINGS)) throw new SettingsError(`Unknown setting: ${key}`);
     next[key as Key] = validate(key as Key, value, current);
   }
+  shareSchedule(next, current);
   const put = db.prepare(
     `INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
