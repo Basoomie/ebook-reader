@@ -216,6 +216,8 @@ async function workerEnv(
   const workDir = path.join(makeTempDir('wp16-work'), 'work');
   const s: WorkerSettings = {
     ...hangLimits(DEFAULTS),
+    // Any file that is there: no speaker job runs here.
+    speakerProgramPath: process.execPath,
     serverUrl: `http://127.0.0.1:${port}`,
     token: t.worker.Authorization.slice('Bearer '.length),
     cacheDir: path.join(makeTempDir('wp16-cache'), 'Sync Cache 同期'),
@@ -295,11 +297,9 @@ describe('the worker against the server', () => {
         image: PINNED_IMAGE,
       }),
     );
-    // WP17: image checks (SubPlz, then the TTS program; session 5: the speaker program;
-    // 1.7.0: other languages' voices).
+    // WP17: image checks (SubPlz, then the TTS program; 1.7.0: other languages' voices).
     expect(t.calls().map((c) => c[0])).toEqual([
       'info',
-      'image',
       'image',
       'image',
       'image',
@@ -422,6 +422,7 @@ describe('the worker against the server', () => {
       ],
     ] as const) {
       const t = await workerEnv(mode);
+      if (mode === 'no-image') t.s.speakerProgramPath = path.join(__dirname, 'not-there.exe');
       await queued(t);
       expect(await t.worker.tick()).toBeLessThanOrEqual(1);
       expect((await t.latest(HITSUJI)).state).toBe('queued');

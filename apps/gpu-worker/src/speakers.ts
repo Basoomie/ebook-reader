@@ -1,23 +1,21 @@
 /**
  * Season 2 Phase 12 session 5 (worker 1.4.0): a speaker job. The speaker model (a GGUF file
- * from the reader's list) runs in llama.cpp's server (Docker with the GPU, image pinned in
- * config.ts), listening on 127.0.0.1 only. The server sends one request at a time; this
+ * from the reader's list) runs in llama.cpp's server (speaker-program.ts; in Docker until 1.10.0),
+ * listening on 127.0.0.1 only. The server sends one request at a time; this
  * program applies the model's chat template, runs the request and sends the answer back.
  *
  * 1. The model file: `<speakerModelsDir>\<owner>--<repo>\<revision>\<file>` (shared by both
  *    Windows accounts, like the TTS models). Downloaded from Hugging Face when missing
  *    (continued after a break), its size and sha256 checked once (a `.ok` file remembers it).
- * 2. `docker run --rm -d --gpus all --name ttsu-llm-<job> -p 127.0.0.1:<port>:8080
- *    -v <models>:/models:ro <image> -m /models/<…> -c <context> -fa on -lm none --parallel 1
- *    --jinja -rea off`: llama.cpp fits what it can on the GPU (the rest in RAM, `--fit`, its
- *    default), reads the file without mapping it (`-lm none`), thinking off.
+ * 2. When the PC has room (memory and graphics card), the program starts; until then, and when the
+ *    PC fills up while it runs, the job waits and says why.
  * 3. Waits until it has loaded (`/health`), reporting, for at most speakerLoadMaxMinutes.
  * 4. Requests until the server says the run is complete: `/apply-template` (the model's own
  *    chat format) then `/completion` (temperature 0, the request's grammar or JSON schema,
  *    `n_probs` alternatives per token: how sure the model was).
- * 5. Stop: ends at once. Pause, read-aloud, sentence clips: the container is stopped and the
+ * 5. Stop: ends at once. Pause, read-aloud, sentence clips: the program is stopped and the
  *    job released; it continues later from the answers the server has.
- * The container is always removed at the end.
+ * The program is always stopped at the end.
  */
 import { createHash } from 'crypto';
 import fs from 'fs';
@@ -29,10 +27,8 @@ import { pipeline } from 'stream/promises';
 import type { ClaimedJob, ServerApi, SpeakerClaim, SpeakerRequest } from './api';
 import type { WorkerSettings } from './config';
 import type { Logger } from './log';
-import { runDocker } from './subplz';
+import { cardShare, mustStepAside, type PcUse, readPcUse, SpeakerProgram } from './speaker-program';
 import { TtsStopped } from './tts';
-
-export const speakerContainer = (jobId: number) => `ttsu-llm-${jobId}`;
 
 /** The model's folder and file under the models folder (`owner--repo/revision/file`). */
 export function speakerModelPath(m: { repo: string; revision: string; file: string }): string[] {
@@ -41,44 +37,6 @@ export function speakerModelPath(m: { repo: string; revision: string; file: stri
     throw new Error(`Not a model the PC can store: ${m.repo} ${m.file}`);
   }
   return parts;
-}
-
-/** The arguments of the container (also checked by the tests). */
-export function speakerArgs(
-  s: WorkerSettings,
-  jobId: number,
-  modelRel: string[],
-  contextSize: number,
-): string[] {
-  return [
-    'run',
-    '--rm',
-    '-d',
-    '--gpus',
-    'all',
-    '--name',
-    speakerContainer(jobId),
-    '-p',
-    `127.0.0.1:${s.speakerPort}:8080`,
-    '-v',
-    `${s.speakerModelsDir}:/models:ro`,
-    s.speakerImage,
-    '-m',
-    `/models/${modelRel.join('/')}`,
-    '-c',
-    String(contextSize),
-    '-fa',
-    'on',
-    '-lm',
-    'none',
-    '--parallel',
-    '1',
-    '--jinja',
-    '-rea',
-    'off',
-    '--fit-target',
-    String(s.speakerGpuMarginMiB),
-  ];
 }
 
 /** A JSON request to llama.cpp's server (node:http: fetch gives up after 300 s). */
@@ -228,130 +186,166 @@ export async function removeDeletedSpeakerModels(
   }
 }
 
+/** The PC filled up during a request: the program steps aside and the request is asked again. */
+class PcFull extends Error {}
+
+/** Between two looks at how full the PC is (each starts two small programs). */
+const LOOK_EVERY_MS = 5_000;
+
 /** Runs one speaker job. Throws TtsStopped when stopped from the reader. */
 export async function runSpeakerJob({
   job,
   s,
   api,
   log,
+  pcUse = readPcUse,
 }: {
   job: ClaimedJob;
   s: WorkerSettings;
   api: ServerApi;
   log: Logger;
+  /** How full the PC is (tests set it). */
+  pcUse?: () => Promise<PcUse>;
 }): Promise<void> {
   const claim = job.tts as unknown as SpeakerClaim;
   if (!claim?.speakers?.model) throw new Error('The job has no speaker model');
-  const docker = (args: string[], timeoutMs = 120_000) =>
-    runDocker(s.dockerPath, [...s.dockerPrefixArgs, ...args], timeoutMs);
-  const name = speakerContainer(job.id);
-  let made = false;
+  let program: SpeakerProgram | null = null;
+  const stopProgram = async () => {
+    await program?.stop();
+    program = null;
+  };
   /** The queue's answer: stop now, or make way (pause / read-aloud / clips). */
-  const decide = async (flags: { cancel: boolean; pause?: boolean; yield?: boolean }) => {
+  const decide = (flags: { cancel: boolean; pause?: boolean; yield?: boolean }) => {
     if (flags.cancel) throw new TtsStopped('Stopped from the reader');
-    if (flags.pause || flags.yield) return 'release';
-    return null;
+    if (flags.pause || flags.yield) throw new TtsStopped('release');
   };
   const report = async (fraction: number | null, message: string) =>
     decide(await api.progress(job.id, { stage: 'preparing', progress: fraction, message }));
-  try {
-    const rel = await ensureSpeakerModel(
-      s,
-      claim.speakers.model,
-      async (f, m) => {
-        if ((await report(f, m)) === 'release') throw new TtsStopped('release');
-      },
-      log,
+  const sleep = () => new Promise((r) => setTimeout(r, Math.min(1000, s.reportSeconds * 1000)));
+
+  /** Starts the program once the PC has room for it, and waits until it has loaded. */
+  const load = async (modelFile: string): Promise<SpeakerProgram> => {
+    let waiting: string | null = null;
+    let lastReport = 0;
+    const tell = async (message: string) => {
+      if (Date.now() - lastReport < s.reportSeconds * 1000) return;
+      lastReport = Date.now();
+      await report(null, message);
+    };
+    let share = cardShare(s, await pcUse());
+    let looked = Date.now();
+    while (typeof share === 'string') {
+      if (!waiting) log.info(`Job ${job.id}: waiting, ${share}`);
+      waiting = share;
+      await tell(`Waiting for room on the PC: ${share}. It continues by itself.`);
+      await sleep();
+      if (Date.now() - looked >= Math.min(LOOK_EVERY_MS, s.reportSeconds * 1000)) {
+        share = cardShare(s, await pcUse());
+        looked = Date.now();
+      }
+    }
+    log.info(
+      `Job ${job.id}: loading ${claim.speakers.model.label} (up to ${share} MiB on the graphics card)`,
     );
-    await docker(['rm', '-f', name]).catch(() => undefined);
-    await docker(speakerArgs(s, job.id, rel, claim.speakers.contextSize));
-    made = true;
-    log.info(`Job ${job.id}: loading ${claim.speakers.model.label}`);
+    const started = await SpeakerProgram.start(s, modelFile, claim.speakers.contextSize, share);
+    program = started;
     // Loading: llama.cpp answers /health with 503 until the model is in memory.
     const loadUntil = Date.now() + s.speakerLoadMaxMinutes * 60_000;
-    let lastReport = 0;
+    lastReport = 0;
     for (;;) {
-      const h = await local(s.speakerPort, 'GET', '/health', undefined, 5_000).catch(() => null);
-      if (h?.status === 200) break;
-      const running = (
-        await docker(['ps', '-q', '--filter', `name=^${name}$`]).catch(() => '')
-      ).trim();
-      if (!running) {
+      if (!started.running) {
         throw new Error(
           'The speaker program stopped while loading the model (not enough memory on the PC?)',
         );
       }
+      const h = await local(s.speakerPort, 'GET', '/health', undefined, 5_000).catch(() => null);
+      if (h?.status === 200) break;
       if (Date.now() > loadUntil) {
         throw new Error(`The speaker model did not load within ${s.speakerLoadMaxMinutes} minutes`);
       }
-      if (Date.now() - lastReport > s.reportSeconds * 1000) {
-        lastReport = Date.now();
-        if (
-          (await report(null, `Loading the speaker model (${claim.speakers.model.label})`)) ===
-          'release'
-        ) {
-          throw new TtsStopped('release');
-        }
-      }
-      await new Promise((r) => setTimeout(r, 1000));
+      await tell(`Loading the speaker model (${claim.speakers.model.label})`);
+      await sleep();
     }
     log.info(`Job ${job.id}: the speaker model is loaded`);
-    const timeoutMs = s.speakerRequestMaxMinutes * 60_000;
-    // One request can take minutes when the PC is busy: check in with the server meanwhile
-    // (keeps the job's lease; a stop, a pause or read-aloud ends the request at once).
-    const askWatched = async (request: SpeakerRequest) => {
-      const stop = new AbortController();
-      let stopped: Error | null = null;
-      let checking = false;
-      const timer = setInterval(() => {
-        if (checking) return;
-        checking = true;
-        api
-          .speakersWorking(job.id)
-          .then(decide)
-          .then((d) => {
-            if (d === 'release') {
-              stopped = new TtsStopped('release');
-              stop.abort();
-            }
-          })
-          .catch((err: unknown) => {
-            if (err instanceof TtsStopped) {
-              stopped = err;
-              stop.abort();
-            }
-            // Otherwise a missed check-in: the lease allows it; the next one may get through.
-          })
-          .finally(() => {
-            checking = false;
-          });
-      }, s.reportSeconds * 1000);
-      try {
-        return await ask(s.speakerPort, request, timeoutMs, stop.signal);
-      } catch (err) {
-        if (stopped) throw stopped;
-        throw err;
-      } finally {
-        clearInterval(timer);
+    return started;
+  };
+
+  const timeoutMs = s.speakerRequestMaxMinutes * 60_000;
+  let looked = 0;
+  /** Looks in a row at which the PC was too full: a short spike doesn't count. */
+  let full = 0;
+  // One request can take minutes when the PC is busy: check in with the server meanwhile
+  // (keeps the job's lease; a stop, a pause or read-aloud ends the request at once), and look
+  // whether the PC still has room.
+  const askWatched = async (request: SpeakerRequest) => {
+    const stop = new AbortController();
+    let stopped: Error | null = null;
+    let checking = false;
+    const check = async () => {
+      decide(await api.speakersWorking(job.id));
+      if (Date.now() - looked < Math.min(LOOK_EVERY_MS, s.reportSeconds * 1000)) return;
+      looked = Date.now();
+      const why = mustStepAside(s, await pcUse());
+      full = why ? full + 1 : 0;
+      if (why && full >= 2) {
+        full = 0;
+        throw new PcFull(why);
       }
     };
+    const timer = setInterval(() => {
+      if (checking) return;
+      checking = true;
+      check()
+        .catch((err: unknown) => {
+          if (err instanceof TtsStopped || err instanceof PcFull) {
+            stopped = err;
+            stop.abort();
+          }
+          // Otherwise a missed check: the lease allows it; the next one may get through.
+        })
+        .finally(() => {
+          checking = false;
+        });
+    }, s.reportSeconds * 1000);
+    try {
+      return await ask(s.speakerPort, request, timeoutMs, stop.signal);
+    } catch (err) {
+      if (stopped) throw stopped;
+      throw err;
+    } finally {
+      clearInterval(timer);
+    }
+  };
+
+  try {
+    const rel = await ensureSpeakerModel(s, claim.speakers.model, report, log);
+    const modelFile = path.join(s.speakerModelsDir, ...rel);
     for (;;) {
       const { request } = await api.speakersNext(job.id);
       if (!request) break;
-      const answer = await askWatched(request);
-      const flags = await api.speakersAnswer(job.id, request.seq, answer);
-      if ((await decide(flags)) === 'release') throw new TtsStopped('release');
+      if (!program) await load(modelFile);
+      let answer;
+      try {
+        answer = await askWatched(request);
+      } catch (err) {
+        if (!(err instanceof PcFull)) throw err;
+        log.info(`Job ${job.id}: stepped aside, ${err.message}`);
+        await stopProgram();
+        continue;
+      }
+      decide(await api.speakersAnswer(job.id, request.seq, answer));
     }
     log.info(`Job ${job.id}: the speakers are worked out`);
   } catch (err) {
     if (err instanceof TtsStopped && err.message === 'release') {
+      await stopProgram();
       await api.speakersRelease(job.id).catch(() => undefined);
       log.info(`Job ${job.id}: made way; it continues later`);
       return;
     }
     throw err;
   } finally {
-    if (made) await docker(['rm', '-f', name]).catch(() => undefined);
+    await stopProgram();
   }
 }
 

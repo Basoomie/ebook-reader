@@ -1,8 +1,8 @@
 /**
  * Season 2 Phase 12 session 5: the GPU worker (apps/gpu-worker, 1.4.0) running speaker jobs
- * against a real storage server on a local port, with a fake `docker`
- * (fixtures/speakers/fake-speaker-docker.cjs) that starts a fake llama.cpp server
- * (fake-llama-server.cjs, answering with the stand-in model), and a local stand-in for
+ * against a real storage server on a local port, with a stand-in for llama.cpp's program
+ * (fixtures/speakers/fake-speaker-program.cjs, answering with the stand-in model; 1.11.0: run
+ * directly, no longer in Docker), a set figure for how full the PC is, and a local stand-in for
  * Hugging Face that serves the model file (with Range, for a continued download).
  */
 import { createHash, randomBytes } from 'crypto';
@@ -13,14 +13,16 @@ import path from 'path';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ServerApi } from '../../gpu-worker/src/api';
-import {
-  DEFAULTS,
-  parseSettings,
-  SPEAKER_IMAGE,
-  type WorkerSettings,
-} from '../../gpu-worker/src/config';
+import { DEFAULTS, parseSettings, type WorkerSettings } from '../../gpu-worker/src/config';
 import { memoryLogger } from '../../gpu-worker/src/log';
-import { speakerArgs, speakerModelPath } from '../../gpu-worker/src/speakers';
+import {
+  cardShare,
+  fitTarget,
+  mustStepAside,
+  type PcUse,
+  speakerArgs,
+} from '../../gpu-worker/src/speaker-program';
+import { speakerModelPath } from '../../gpu-worker/src/speakers';
 import { Worker } from '../../gpu-worker/src/worker';
 import type { BookScript } from '../src/audio/book-script';
 import { hangLimits } from './helpers/limits';
@@ -30,6 +32,10 @@ import { HITSUJI, type Track } from './helpers/worker-env';
 import { until } from './helpers/wait';
 
 const FAKE_DOCKER = path.join(__dirname, 'fixtures', 'speakers', 'fake-speaker-docker.cjs');
+const FAKE_PROGRAM = path.join(__dirname, 'fixtures', 'speakers', 'fake-speaker-program.cjs');
+
+/** A PC with room: 60 of 100 GB in use, 8 GB of the card free. */
+const ROOMY: PcUse = { memoryUsedMiB: 60_000, memoryLimitMiB: 100_000, gpuFreeMiB: 8_000 };
 
 const track: Track = { envs: [], services: [] };
 const closers: (() => Promise<void>)[] = [];
@@ -127,35 +133,41 @@ async function workerEnv(mode = 'ok', leaseSeconds?: number) {
     reportSeconds: 0.05,
     idleWaitSeconds: 0.2,
     speakerModelsDir: modelsDir,
+    speakerProgramPath: process.execPath,
+    speakerProgramPrefixArgs: [FAKE_PROGRAM],
     speakerPort: await freePort(),
     huggingFaceUrl: `http://127.0.0.1:${(hf.address() as AddressInfo).port}`,
   };
   const log = memoryLogger();
+  const pc = { use: ROOMY };
   const worker = new Worker({
     settings: s,
     api: new ServerApi(s),
     log,
     freeBytes: async () => null,
+    pcUse: async () => pc.use,
   });
   closers.push(async () => worker.engine.kill());
-  // Any fake llama.cpp server left (a failed test) is stopped.
-  closers.push(async () => {
-    for (const f of fs.readdirSync(state).filter((n) => n.endsWith('.pid'))) {
-      try {
-        process.kill(Number(fs.readFileSync(path.join(state, f), 'utf8')));
-      } catch {
-        // gone
-      }
-    }
-  });
-  const calls = () =>
-    fs.existsSync(path.join(state, 'calls.jsonl'))
+  /** The program's starts: its pid and arguments. */
+  const starts = () =>
+    fs.existsSync(path.join(state, 'program.jsonl'))
       ? fs
-          .readFileSync(path.join(state, 'calls.jsonl'), 'utf8')
+          .readFileSync(path.join(state, 'program.jsonl'), 'utf8')
           .trim()
           .split('\n')
-          .map((l) => JSON.parse(l) as string[])
+          .map((l) => JSON.parse(l) as { pid: number; args: string[] })
       : [];
+  const running = () =>
+    starts().filter(({ pid }) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  // Any stand-in left (a failed test) is stopped.
+  closers.push(async () => running().forEach(({ pid }) => process.kill(pid)));
   const requests = () =>
     fs.existsSync(path.join(state, 'requests.jsonl'))
       ? fs
@@ -178,7 +190,9 @@ async function workerEnv(mode = 'ok', leaseSeconds?: number) {
     s,
     worker,
     log,
-    calls,
+    pc,
+    starts,
+    running,
     requests,
     state,
     api,
@@ -192,54 +206,40 @@ async function workerEnv(mode = 'ok', leaseSeconds?: number) {
 }
 
 describe('speaker worker pieces', () => {
-  it('builds the docker call and keeps model names to plain folders', () => {
-    const s = parseSettings({ serverUrl: 'http://nas:3081', token: `ttsu_${'a'.repeat(30)}` });
-    expect(s).toMatchObject({
-      speakerImage: SPEAKER_IMAGE,
-      speakerModelsDir: 'C:\\Data\\LLM\\Models\\ttsu-reader-speakers',
-      speakerPort: 8791,
-    });
-    const rel = speakerModelPath({
-      repo: 'unsloth/gemma-4-26B-A4B-it-GGUF',
-      revision: 'c099eb48e663fd284577b04978a94ffccb261841',
-      file: 'gemma-4-26B-A4B-it-UD-IQ4_XS.gguf',
-    });
-    expect(speakerArgs(s, 9, rel, 16384)).toEqual([
-      'run',
-      '--rm',
-      '-d',
-      '--gpus',
-      'all',
-      '--name',
-      'ttsu-llm-9',
-      '-p',
-      '127.0.0.1:8791:8080',
-      '-v',
-      'C:\\Data\\LLM\\Models\\ttsu-reader-speakers:/models:ro',
-      SPEAKER_IMAGE,
-      '-m',
-      '/models/unsloth--gemma-4-26B-A4B-it-GGUF/c099eb48e663fd284577b04978a94ffccb261841/gemma-4-26B-A4B-it-UD-IQ4_XS.gguf',
-      '-c',
-      '16384',
-      '-fa',
-      'on',
-      '-lm',
-      'none',
-      '--parallel',
-      '1',
-      '--jinja',
-      '-rea',
-      'off',
-      '--fit-target',
-      '4096',
-    ]);
+  const s = parseSettings({ serverUrl: 'http://nas:3081', token: `ttsu_${'a'.repeat(30)}` });
+
+  it('builds the exact call and keeps model names to plain folders', () => {
+    expect(speakerArgs(s, 'C:\\models\\gemma.gguf', 16384, 7000).join(' ')).toBe(
+      '-m C:\\models\\gemma.gguf -c 16384 -fa on -lm mmap --parallel 1 --jinja -rea off ' +
+        '--fit-target 7000 --cache-ram 0 --threads 8 -b 2048 -ub 2048 --host 127.0.0.1 --port 8791',
+    );
     expect(() => speakerModelPath({ repo: 'a/b c', revision: 'r', file: 'a.gguf' })).toThrow();
     expect(() => speakerModelPath({ repo: 'a/b', revision: '..', file: 'a.gguf' })).toThrow();
+  });
+
+  it('takes only its share of the card, less when memory is tight, and says why it waits', () => {
+    const use = (percent: number, gpuFreeMiB: number): PcUse => ({
+      memoryUsedMiB: percent * 1000,
+      memoryLimitMiB: 100_000,
+      gpuFreeMiB,
+    });
+    // 8,000 MiB really free on the card: 3,072 of them stay free.
+    expect(cardShare(s, use(60, 8_000))).toBe(4_928);
+    // At 83 % only 3,464 fit under 88 % beside the program's own 1,536.
+    expect(cardShare(s, use(83, 8_000))).toBe(3_464);
+    expect(cardShare(s, use(86, 8_000))).toBe("the PC's memory is 86 % full");
+    expect(cardShare(s, use(50, 4_000))).toMatch(/graphics card/);
+    // The program believes 11,106 MiB are free whatever others use.
+    expect(11_106 - fitTarget(11_106, 4_928)).toBe(4_928);
+    // Running: it steps aside over the limit, or when the card is nearly full.
+    expect(mustStepAside(s, use(89, 4_000))).toBeNull();
+    expect(mustStepAside(s, use(90, 4_000))).toMatch(/memory is 90 % full/);
+    expect(mustStepAside(s, use(50, 1_000))).toMatch(/graphics card/);
   });
 });
 
 describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
-  it('downloads and checks the model, runs every request, saves; the container goes', async () => {
+  it('downloads and checks the model, runs every request, saves; the program goes', async () => {
     const t = await workerEnv();
     const run = await t.api('post', `/books/${t.book}/speakers/run`).send({});
     expect(run.body.job.params.model.file).toBe('tiny.gguf');
@@ -254,10 +254,11 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     expect(fs.readFileSync(t.modelFile).equals(t.model)).toBe(true);
     expect(fs.existsSync(`${t.modelFile}.ok`)).toBe(true);
     expect(fs.existsSync(`${t.modelFile}.part`)).toBe(false);
-    // The exact container, then removed.
-    const calls = t.calls();
-    expect(calls.find((c) => c[0] === 'run')).toEqual(speakerArgs(t.s, o.job.id, t.rel, 16384));
-    expect(calls[calls.length - 1]).toEqual(['rm', '-f', `ttsu-llm-${o.job.id}`]);
+    // The exact call, then the program is gone.
+    expect(t.starts().map((c) => c.args)).toEqual([
+      speakerArgs(t.s, t.modelFile, 16384, fitTarget(11_106, ROOMY.gpuFreeMiB - 3072)),
+    ]);
+    expect(t.running()).toEqual([]);
     // Temperature 0; probabilities asked for the speakers only.
     const req = t.requests();
     expect(req.every((r: { temperature: number }) => r.temperature === 0)).toBe(true);
@@ -298,7 +299,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     expect((await t.api('get', `/books/${t.book}/speakers`)).body.job.state).toBe('done');
   });
 
-  it('makes way when paused and continues; Stop ends it; the container goes each time', async () => {
+  it('makes way when paused and continues; Stop ends it; the program goes each time', async () => {
     const t = await workerEnv();
     fs.writeFileSync(path.join(t.state, 'request-ms'), '150');
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
@@ -310,8 +311,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     let job = (await t.api('get', `/books/${t.book}/speakers`)).body.job;
     expect(job).toMatchObject({ state: 'queued', attempts: 0 });
     const answered = t.requests().length;
-    const rm = t.calls().filter((c) => c[0] === 'rm');
-    expect(rm.length).toBeGreaterThanOrEqual(2);
+    expect(t.running()).toEqual([]);
     // Resumed: it continues from the answers it has (no request asked twice).
     await t.api('put', '/gpu-worker/paused').send({ paused: false });
     await t.worker.tick();
@@ -331,7 +331,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     await t.api('post', `/audio/subtitle-jobs/${id}/cancel`).send({});
     await second;
     expect((await t.api('get', `/books/${t.book}/speakers`)).body.job.state).toBe('cancelled');
-    expect(fs.readdirSync(t.state).filter((f) => f.endsWith('.pid'))).toEqual([]);
+    expect(t.running()).toEqual([]);
   });
 
   it('a request longer than the lease keeps the job; a pause ends a request at once', async () => {
@@ -355,7 +355,38 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     await ticking;
     job = (await t.api('get', `/books/${t.book}/speakers`)).body.job;
     expect(job).toMatchObject({ state: 'queued', attempts: 0 });
-    expect(fs.readdirSync(t.state).filter((f) => f.endsWith('.pid'))).toEqual([]);
+    expect(t.running()).toEqual([]);
+  });
+
+  it('waits while the PC is full, steps aside when it fills up, and continues by itself', async () => {
+    const t = await workerEnv();
+    t.pc.use = { ...ROOMY, memoryUsedMiB: 88_000 };
+    await t.api('post', `/books/${t.book}/speakers/run`).send({});
+    const ticking = t.worker.tick();
+    const job = async () => (await t.api('get', `/books/${t.book}/speakers`)).body.job;
+    await until('the page says why it waits', async () =>
+      /Waiting for room on the PC: the PC's memory is 88 % full/.test((await job()).message ?? ''),
+    );
+    expect(t.starts()).toEqual([]);
+    // Room: it starts. The first request is answered; the second one is held.
+    fs.writeFileSync(path.join(t.state, 'hold-from'), '2');
+    t.pc.use = ROOMY;
+    await until('the second request asked', () => t.requests().length === 2);
+    t.pc.use = { ...ROOMY, gpuFreeMiB: 500 };
+    await until('the program gone', () => t.running().length === 0);
+    await until('the page says why', async () =>
+      /other programs need the graphics card/.test((await job()).message ?? ''),
+    );
+    fs.rmSync(path.join(t.state, 'hold-from'));
+    t.pc.use = ROOMY;
+    await ticking;
+    expect(await job()).toMatchObject({ state: 'done', attempts: 1 });
+    // The held request was asked again; the answered one was not.
+    const prompts = t.requests().map((r) => r.prompt);
+    expect(prompts.length).toBe(4);
+    expect(prompts[2]).toBe(prompts[1]);
+    expect(new Set(prompts).size).toBe(3);
+    expect(t.running()).toEqual([]);
   });
 
   it('says why: the model did not load; the speaker program missing', async () => {
@@ -365,7 +396,7 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     const job = (await t.api('get', `/books/${t.book}/speakers`)).body.job;
     expect(job).toMatchObject({ state: 'failed' });
     expect(job.error).toMatch(/stopped while loading/);
-    fs.writeFileSync(path.join(t.state, 'mode'), 'no-speaker-image');
+    t.s.speakerProgramPath = path.join(t.state, 'not-there.exe');
     const r = await t.worker.readiness();
     expect(r.kinds).not.toContain('attribute_speakers');
     expect(r.problem).toMatch(/speaker program is not on the PC \(node main\.js pull-speakers\)/);

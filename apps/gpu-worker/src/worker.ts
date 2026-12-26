@@ -40,6 +40,7 @@ import { LiveReader } from './live';
 import { isStopped, removeDeletedModels, runClipsWithEngine, runTtsJob } from './tts';
 import { OcrStopped, runOcrJob } from './ocr';
 import { writeVoiceWords } from './voice-words';
+import { type PcUse, programInstalled, stopLeftoverProgram } from './speaker-program';
 import { removeDeletedSpeakerModels, runSpeakerJob } from './speakers';
 
 const TTS_KINDS: JobKind[] = [
@@ -62,8 +63,10 @@ const TTS_KINDS: JobKind[] = [
  * words of their clips written down while idle (voice-words.ts).
  * 1.9.0: the Discord status can show the book's cover.
  * 1.10.0: described voices in other languages, and voice models the user added (voices image 2).
+ * 1.11.0: the speaker program runs directly on Windows below normal priority, leaves the graphics
+ * card and memory other programs need, and steps aside when the PC fills up (speaker-program.ts).
  */
-export const WORKER_VERSION = '1.10.0';
+export const WORKER_VERSION = '1.11.0';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
@@ -116,6 +119,8 @@ export interface WorkerDeps {
   log: Logger;
   /** Free bytes on the work folder's drive; null when unknown. */
   freeBytes?: (dir: string) => Promise<number | null>;
+  /** How full the PC is, for speaker jobs (tests set it). */
+  pcUse?: () => Promise<PcUse>;
 }
 
 async function statfsFree(dir: string): Promise<number | null> {
@@ -143,7 +148,10 @@ export class Worker {
   readonly engine: VoiceEngine;
   private readonly live: LiveReader;
 
+  private readonly pcUse?: () => Promise<PcUse>;
+
   constructor(deps: WorkerDeps) {
+    this.pcUse = deps.pcUse;
     this.s = deps.settings;
     this.api = deps.api;
     this.log = deps.log;
@@ -187,7 +195,7 @@ export class Worker {
     const tts = await has(this.s.ttsImage);
     // 1.8.0: told to the server, which keeps other languages' voices waiting without it.
     const voices = await has(this.s.voicesImage);
-    const speakers = await has(this.s.speakerImage);
+    const speakers = programInstalled(this.s);
     // Manga part E: both OCR images (pages.py runs in NDLOCR's).
     const ocr = (await has(this.s.ocrImage)) && (await has(this.s.ndlocrImage));
     const kinds: JobKind[] = [
@@ -209,6 +217,7 @@ export class Worker {
   /** Empties the work folder of jobs left by an earlier run (the PC was switched off). */
   async clearLeftovers(): Promise<void> {
     await fsp.mkdir(this.s.workDir, { recursive: true });
+    if (await stopLeftoverProgram(this.s)) this.log.info('Stopped a leftover speaker program');
     for (const name of await fsp.readdir(this.s.workDir)) {
       if (/^job-\d+$/.test(name)) {
         await fsp.rm(path.join(this.s.workDir, name), { recursive: true, force: true });
@@ -397,7 +406,13 @@ export class Worker {
         }
       } else if (job.kind === 'attribute_speakers') {
         // Session 5: the speaker model (llama.cpp) answers the server's requests.
-        await runSpeakerJob({ job, s: this.s, api: this.api, log: this.log });
+        await runSpeakerJob({
+          job,
+          s: this.s,
+          api: this.api,
+          log: this.log,
+          pcUse: this.pcUse,
+        });
       } else if (job.kind === 'sentence_audio') {
         // 1.2.0: Enrich's clips are read by the voice kept loaded.
         await runClipsWithEngine({

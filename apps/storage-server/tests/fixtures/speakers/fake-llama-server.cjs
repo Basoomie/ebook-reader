@@ -49,6 +49,9 @@ const server = http.createServer((req, res) => {
           }) + '\n',
         );
       }
+      // "hold-from" n: the nth request and later ones are never answered (until it is removed).
+      const asked = fs.readFileSync(path.join(state, 'requests.jsonl'), 'utf8').trim().split('\n');
+      if (asked.length >= num('hold-from', Infinity)) return;
       await new Promise((r) => setTimeout(r, num('request-ms', 0)));
       const a = fake.answer({
         prompt: body.prompt,
