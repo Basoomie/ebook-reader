@@ -22,6 +22,7 @@
     type CleanupStatus
   } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { needsOf, type Need } from '$lib/cleanup/needs';
   import { heldOf, stopsOf, type StopNote } from '$lib/cleanup/page-notes';
   import { STEP, stagesOf, type RunStage } from '$lib/cleanup/run-steps';
   import {
@@ -62,13 +63,6 @@
   let slowTimer: ReturnType<typeof setTimeout> | undefined;
   let now = Date.now();
 
-  /** What waits for the user, each with the step that explains it. */
-  interface Need {
-    step: string;
-    count: number;
-    title: string;
-    until: string;
-  }
   let needs: Need[] = [];
   let guesses = 0;
   let settleMinutes: number | null = null;
@@ -166,113 +160,25 @@
       return 0;
     }
   };
-  const sumOf = (o: unknown): number =>
-    o && typeof o === 'object'
-      ? Object.values(o as Record<string, unknown>).reduce(
-          (a: number, v) => a + (typeof v === 'number' ? v : 0),
-          0
-        )
-      : 0;
-
   /** The slower figures: what waits for the user and the safety rows. */
   async function loadSlow() {
     if (destroyed) return;
     clearTimeout(slowTimer);
     const passes = rules.passes;
-    const has3 = rules.stages.includes(3);
-    const [pairs3, moveHeld, langReview, editions, seriesPairs, nearCopies, review, fits] =
-      await Promise.all([
-        has3
-          ? total(
-              () => api.stage3Pairs('review', { limit: 1 }),
-              (r: { total: number }) => r.total
-            )
-          : 0,
-        passes && library.primary
-          ? total(
-              () => api.moveHeld(null, 0, 1),
-              (r: { total: number }) => r.total
-            )
-          : 0,
-        passes
-          ? total(
-              () => primaryApi.langMoveReview(null, 0, 1),
-              (r: { total: number }) => r.total
-            )
-          : 0,
-        passes
-          ? total(
-              () => api.sharedIdsEditions(0, 1),
-              (r: { total: number }) => r.total
-            )
-          : 0,
-        passes
-          ? total(
-              () => api.seriesPairs(),
-              (r: { progress?: { counts?: { review?: number } } }) => r.progress?.counts?.review
-            )
-          : 0,
-        passes
-          ? total(
-              () => api.formatsBooks('review', null, 0, 1),
-              (r: { total: number }) => r.total
-            )
-          : 0,
-        total(
-          () => api.review(),
-          (r: { total: number }) => r.total
-        ),
-        total(
-          () => api.titleFits(0, 1),
-          (r: { total: number }) => r.total
-        )
-      ]);
+    const [found, review, fits] = await Promise.all([
+      needsOf(api, library, primaryApi, arrivals?.reviews ?? 0),
+      total(
+        () => api.review(),
+        (r: { total: number }) => r.total
+      ),
+      total(
+        () => api.titleFits(0, 1),
+        (r: { total: number }) => r.total
+      )
+    ]);
     if (destroyed) return;
     guesses = review;
-    needs = [
-      {
-        step: 'compare',
-        count: arrivals?.reviews ?? 0,
-        title: 'New books to look at',
-        until: 'Until you decide, they are not added.'
-      },
-      {
-        step: 's3',
-        count: pairs3,
-        title: 'Same text: which copy stays?',
-        until: 'Until you decide, both copies stay.'
-      },
-      {
-        step: 'mv',
-        count: moveHeld,
-        title: 'Manga held back',
-        until: 'Until you decide, they stay in this library.'
-      },
-      {
-        step: 'lm',
-        count: library.primary ? langReview : 0,
-        title: 'Books that may be English',
-        until: 'Until you decide, they stay in their library.'
-      },
-      {
-        step: 'sid',
-        count: editions,
-        title: 'Two editions sharing an id',
-        until: 'Until you choose, both books keep the id.'
-      },
-      {
-        step: 'sp',
-        count: seriesPairs,
-        title: 'Series under two names',
-        until: 'Until you decide, they stay two series.'
-      },
-      {
-        step: 'fm',
-        count: nearCopies,
-        title: 'Near copies of EPUB books',
-        until: 'Until you decide, both books stay.'
-      }
-    ].filter((x) => x.count > 0);
+    needs = found;
 
     const next: Record<string, string> = {};
     if (fits) next.titles = `${n(fits)} ${fits === 1 ? 'title' : 'titles'}`;

@@ -24,6 +24,8 @@
   import CataloguePageHeader from '$lib/components/catalogue-page-header.svelte';
   import CleanupAudiobooks from '$lib/components/cleanup/cleanup-audiobooks.svelte';
   import CleanupBooks from '$lib/components/cleanup/cleanup-books.svelte';
+  import { libraryLine, needsOf } from '$lib/cleanup/needs';
+  import { stopsOf } from '$lib/cleanup/page-notes';
   import CleanupSettings from '$lib/components/cleanup/cleanup-settings.svelte';
   import SettingsSection from '$lib/components/settings/settings-section.svelte';
   import {
@@ -158,6 +160,7 @@
   onDestroy(() => {
     destroyed = true;
     clearTimeout(timer);
+    clearTimeout(linesTimer);
   });
 
   function describe(err: unknown): string {
@@ -200,13 +203,47 @@
     }
   }
 
-  /** "58,812 books · 5 of 5 stages On · paused" */
-  function summary(l: CleanupLibrarySummary): string {
-    const modes =
-      l.on === 0 && l.preview === 0
-        ? 'every stage Off'
-        : `${l.on} of ${l.rules?.stages.length ?? 5} stages On${l.preview ? `, ${l.preview} in Preview` : ''}`;
-    return `${n(l.present)} books · ${modes}${l.paused ? ' · paused' : ''}`;
+  /** Per library: whether its run works now, what is stopped and how many questions wait. */
+  let lines: Record<string, { running: boolean; stopped: number; questions: number }> = {};
+  let linesTimer: ReturnType<typeof setTimeout> | undefined;
+  const LINES_POLL_MS = 60_000;
+
+  async function loadLines() {
+    clearTimeout(linesTimer);
+    const list = libraries ?? [];
+    if (api && list.length > 1 && tab === 'cleanup') {
+      const first = apiOf(primaryId);
+      const next: typeof lines = {};
+      for (const l of list) {
+        if (!l.rules.arrivals) continue;
+        try {
+          const a = apiOf(l.id);
+          const [s, arr] = await Promise.all([a.status(), a.arrivals()]);
+          const needs = await needsOf(a, l, first, arr.reviews ?? 0);
+          next[l.id] = {
+            running: !!arr.run,
+            stopped: stopsOf(s, arr).length,
+            questions: needs.length
+          };
+        } catch {
+          // The line stays as it was: the page of that library says what is wrong.
+          if (lines[l.id]) next[l.id] = lines[l.id];
+        }
+      }
+      if (destroyed) return;
+      lines = next;
+    }
+    if (!destroyed)
+      linesTimer = setTimeout(
+        () => void loadLines(),
+        document.visibilityState !== 'hidden' ? LINES_POLL_MS : LINES_POLL_MS * 6
+      );
+  }
+  // Asked once the libraries are known, then once a minute.
+  let linesStarted = false;
+  $: if (libraries && libraries.length > 1 && api && !linesStarted) {
+    linesStarted = true;
+    void loadLines();
   }
 </script>
 
@@ -260,7 +297,7 @@
           {#each libraries as l (l.id)}
             <div class="min-w-0" data-testid="cleanup-column-{l.folder}">
               <h2 class="mt-6 font-mincho text-xl font-bold">{l.name}</h2>
-              <p class="text-sm text-c-muted">{summary(l)}</p>
+              <p class="text-sm text-c-muted">{libraryLine(l.present, lines[l.id])}</p>
               <CleanupBooks
                 api={apiOf(l.id)}
                 library={l}
@@ -287,7 +324,7 @@
                 data-testid="cleanup-pick-{l.folder}"
               >
                 <span class="font-bold">{l.name}</span>
-                <span class="text-xs text-c-muted">{summary(l)}</span>
+                <span class="text-xs text-c-muted">{libraryLine(l.present, lines[l.id])}</span>
               </button>
             {/each}
           </div>
