@@ -1652,7 +1652,8 @@
 
   function scheduleAutoSave() {
     clearTimeout(autoSaveTimer);
-    if ($manualBookmark$ || !$autoBookmark$) return;
+    // As in the text reader: "Only save my place by hand" stops the save on leaving, not this one.
+    if (!$autoBookmark$) return;
     const seconds = Math.max(1, Number($autoBookmarkTime$) || 3);
     autoSaveTimer = setTimeout(() => void savePlace(false), seconds * 1000);
   }

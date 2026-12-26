@@ -32,7 +32,7 @@ import { hangLimits } from './helpers/limits';
 import { HAS_FFMPEG, ttsEnv } from './helpers/tts-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { HITSUJI, type Track } from './helpers/worker-env';
-import { until } from './helpers/wait';
+import { until, untilFile } from './helpers/wait';
 
 const FAKE_DOCKER = path.join(__dirname, 'fixtures', 'speakers', 'fake-speaker-docker.cjs');
 const FAKE_PROGRAM = path.join(__dirname, 'fixtures', 'speakers', 'fake-speaker-program.cjs');
@@ -147,13 +147,17 @@ async function workerEnv(mode = 'ok', leaseSeconds?: number) {
     huggingFaceUrl: `http://127.0.0.1:${(hf.address() as AddressInfo).port}`,
   };
   const log = memoryLogger();
-  const pc = { use: ROOMY };
+  /** How full the PC is, and how often the worker looked. */
+  const pc = { use: ROOMY, looks: 0 };
   const worker = new Worker({
     settings: s,
     api: new ServerApi(s),
     log,
     freeBytes: async () => null,
-    pcUse: async () => pc.use,
+    pcUse: async () => {
+      pc.looks++;
+      return pc.use;
+    },
   });
   closers.push(async () => worker.engine.kill());
   /**
@@ -394,13 +398,15 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
 
   it('makes way when paused and continues; Stop ends it; the program goes each time', async () => {
     const t = await workerEnv();
-    fs.writeFileSync(path.join(t.state, 'request-ms'), '150');
+    // The second request is never finished: the run can't end before the pause reaches it.
+    fs.writeFileSync(path.join(t.state, 'hold-from'), '2');
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
     const ticking = t.worker.tick();
     // Pause once the first request is answered.
-    await until('the first request answered', () => t.requests().length >= 1);
+    await until('the first request answered', () => t.requests().length === 2);
     await t.api('put', '/gpu-worker/paused').send({ paused: true });
     await ticking;
+    fs.rmSync(path.join(t.state, 'hold-from'));
     let job = (await t.api('get', `/books/${t.book}/speakers`)).body.job;
     expect(job).toMatchObject({ state: 'queued', attempts: 0 });
     const answered = t.requests().length;
@@ -416,7 +422,8 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     expect(new Set(prompts).size).toBe(3);
     expect(prompts.length).toBeLessThanOrEqual(4);
     expect(answered).toBeLessThan(3);
-    // Stop while it runs.
+    // Stop while it runs (its first request is never finished).
+    fs.writeFileSync(path.join(t.state, 'hold-from'), String(prompts.length + 1));
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
     const second = t.worker.tick();
     await until('the second run asking', () => t.requests().length >= prompts.length + 1);
@@ -431,9 +438,27 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     // The live run (2026-11-17): a busy PC took minutes per request and the job was given up
     // as "The PC stopped responding". The PC checks in while it waits on the model.
     const t = await workerEnv('ok', 1);
-    fs.writeFileSync(path.join(t.state, 'request-ms'), '2500');
+    const lease = () =>
+      t.e.db
+        .prepare("SELECT lease_expires_at FROM worker_jobs WHERE state = 'running'")
+        .pluck()
+        .get() as number | undefined;
+    fs.writeFileSync(path.join(t.state, 'hold-from'), '1');
     await t.api('post', `/books/${t.book}/speakers/run`).send({});
-    await t.worker.tick();
+    const working = t.worker.tick();
+    await untilFile(path.join(t.state, 'held-1'));
+    // The server's clock moves only here: 1.8 s pass during the request, 0.6 s at a time, each
+    // once a check-in renewed the 1 s lease. The worker looks at the PC's room after each
+    // check-in, so the second look after a step comes after a check-in made since that step.
+    for (let step = 0; step < 3; step++) {
+      t.tick(600);
+      const looks = t.pc.looks;
+      await until('a check-in renewing the lease', () => lease() === t.now() + 1000, {
+        gone: () => (t.pc.looks >= looks + 2 ? 'the PC went on without checking in' : null),
+      });
+    }
+    fs.writeFileSync(path.join(t.state, 'finish-held'), '');
+    await working;
     let job = (await t.api('get', `/books/${t.book}/speakers`)).body.job;
     expect(job).toMatchObject({ state: 'done', attempts: 1 });
     expect(t.requests().length).toBe(3);
@@ -512,8 +537,8 @@ describe.skipIf(!HAS_FFMPEG)('the worker running speaker jobs (1.4.0)', () => {
     fs.writeFileSync(path.join(t.state, 'hold-from'), '3');
     fs.writeFileSync(path.join(t.state, 'hold-after'), '0.6');
     const ticking = run(t);
-    await until('the third request asked', () => t.requests().length === 3);
-    await new Promise((r) => setTimeout(r, 300));
+    // The part of the third answer is with the worker: only then is there something to go on with.
+    await untilFile(path.join(t.state, 'held-3'));
     t.pc.use = { ...ROOMY, gpuFreeMiB: 500 };
     await until('the program gone', () => t.running().length === 0);
     fs.rmSync(path.join(t.state, 'hold-from'));
