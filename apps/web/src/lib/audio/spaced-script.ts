@@ -17,8 +17,14 @@
  * Dialogue (a voice of its own when the user chooses one): a quote in “ ” or " " is speech when it
  * opens its paragraph or follows punctuation (He said, “…”), and it ends with punctuation inside
  * or runs on to the paragraph's end. Anything else in quotes is a title or a word quoted (the song
- * “Yesterday”), read by the narrator. In a paragraph without those marks ‘ ’ counts the same way;
- * its closing mark is also the apostrophe, so it closes only after punctuation.
+ * “Yesterday”), read by the narrator. In a paragraph without those marks ‘ ’ counts the same way,
+ * and without those ' ': the closing mark is also the apostrophe, so it closes only after
+ * punctuation. Two things look like speech and aren't (measured on real books, 2026-12-26): an
+ * article's title in a list of references, and words taken over inside a sentence (for us, “the
+ * part we like,” is…), which start with a small letter with no speech before them.
+ *
+ * A change here raises the number of the rule (`dialogueRule`, voice-map.ts on the server), so
+ * speakers found before are matched to the new quotes by their text.
  */
 
 import { isFullStop } from '$lib/anki/sentence';
@@ -117,23 +123,62 @@ export function spacedRanges(display: string[], max: number): SpacedRange[] {
 const ENDS_SPEECH = /[.,!?…—–\-;:]/u;
 const BEFORE_SPEECH = /[.,!?…—–\-;:)”"’]/u;
 
+const YEAR = '(?:1[5-9]|20)\\d\\d';
+/** What stands before a title in a list of references: an author's name, a year or a bracket. */
+const AUTHOR_BEFORE = new RegExp(`(?:\\p{Lu}[\\p{L}.’'-]*|${YEAR}[a-z]?|[)\\]])[.,:]\\s*$`, 'u');
+const YEAR_BEFORE = new RegExp(`\\(${YEAR}[a-z]?\\)[.,:]\\s*$`, 'u');
+/** What follows it: where it was printed. */
+const SOURCE_AFTER = new RegExp(
+  `\\([^()]*\\b${YEAR}\\b[^()]*\\)|, ${YEAR}\\b|https?:|www\\.|\\bvol\\.|\\bno\\. ?\\d|\\bpp?\\. ?\\d|\\d ?\\(\\d|\\d: ?\\d`,
+  'iu'
+);
+/** Words that tell a story, so no list of references. */
+const NARRATION = /\b(?:I|he|she|it|we|they|you|his|her|their|was|were|had|is|are|has|did)\b/iu;
+const SAID =
+  /\b(?:said|says?|saying|asked|whispered|shouted|muttered|replied|cried|murmured)[,:]?\s*$/iu;
+
+/** Whether a quote is the title of an article in a list of references. */
+function isReference(before: string, quote: string, after: string): boolean {
+  if (!/[.,]$/u.test(quote) || /\bI\b/u.test(quote)) return false;
+  if (!/^\s*(?:in\b|[\p{Lu}(*\d])/u.test(after)) return false;
+  if (YEAR_BEFORE.test(before)) return true;
+
+  const source = SOURCE_AFTER.exec(after.slice(0, 200));
+
+  if (!source || NARRATION.test(after.slice(0, source.index))) return false;
+
+  const titled = quote.split(/\s+/u).every((w) => w.length < 5 || !/^\p{Ll}/u.test(w));
+
+  return AUTHOR_BEFORE.test(before) || (titled && !/\p{L}/u.test(before));
+}
+
 /** The dialogue of one paragraph [p0, p1): spans of display characters, quote marks included. */
 function paragraphQuotes(display: string[], p0: number, p1: number) {
   const out: { start: number; end: number }[] = [];
   let curly = false;
   let straight = false;
+  let single = false;
 
   for (let k = p0; k < p1; k += 1) {
     if (display[k] === '“') curly = true;
     else if (display[k] === '"') straight = true;
+    else if (display[k] === '‘') single = true;
   }
 
-  const open = curly ? '“' : straight ? '"' : '‘';
-  const close = curly ? '”' : straight ? '"' : '’';
+  const open = curly ? '“' : straight ? '"' : single ? '‘' : "'";
+  const close = curly ? '”' : straight ? '"' : single ? '’' : "'";
+  // ‘ ’ and ' ' are apostrophes too.
+  const apostrophe = open === '‘' || open === "'";
+  const text = (from: number, to: number) => display.slice(from, to).join('');
   let k = p0;
 
   while (k < p1) {
-    if (display[k] !== open) {
+    // An opening ' stands right before a word, never inside or after one.
+    if (
+      display[k] !== open ||
+      (open === "'" &&
+        ((k > p0 && !/[\s([—–“-]/u.test(display[k - 1])) || SPACE.test(display[k + 1] ?? ' ')))
+    ) {
       k += 1;
       continue;
     }
@@ -142,7 +187,7 @@ function paragraphQuotes(display: string[], p0: number, p1: number) {
 
     while (
       c < p1 &&
-      !(display[c] === close && (open !== '‘' || ENDS_SPEECH.test(display[c - 1] ?? '')))
+      !(display[c] === close && (!apostrophe || ENDS_SPEECH.test(display[c - 1] ?? '')))
     ) {
       c += 1;
     }
@@ -150,7 +195,7 @@ function paragraphQuotes(display: string[], p0: number, p1: number) {
     const closed = c < p1;
 
     // ’Tis and the like, or a quoted word: no closing mark after punctuation.
-    if (!closed && open === '‘') {
+    if (!closed && apostrophe) {
       k += 1;
       continue;
     }
@@ -159,9 +204,16 @@ function paragraphQuotes(display: string[], p0: number, p1: number) {
 
     while (b >= p0 && SPACE.test(display[b])) b -= 1;
 
+    const before = text(p0, k);
+    // Words taken over inside a sentence, not the rest of a speech (“Come,” he said, “and sit.”).
+    const takenOver =
+      b >= p0 && !out.length && /\p{Ll}/u.test(display[k + 1] ?? '') && !SAID.test(before);
+
     if (
       (b < p0 || BEFORE_SPEECH.test(display[b])) &&
-      (!closed || ENDS_SPEECH.test(display[c - 1]))
+      (!closed || ENDS_SPEECH.test(display[c - 1])) &&
+      !takenOver &&
+      !(closed && isReference(before, text(k + 1, c), text(c + 1, p1)))
     ) {
       out.push({ start: k, end: closed ? c + 1 : p1 });
     }

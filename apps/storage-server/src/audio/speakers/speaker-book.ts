@@ -11,7 +11,7 @@
  *   has its stored quotes renumbered by their text first (speaker-store.ts `rekey`).
  */
 import type { ScriptChapter } from '../book-script';
-import { DIALOGUE_RULE } from '../voice-map';
+import { dialogueRule } from '../voice-map';
 import type { SubtitleJobService, WorkerJob } from '../subtitle-jobs';
 import type { TtsJobService } from '../tts-jobs';
 import { nameIsIn } from './speaker-language';
@@ -98,9 +98,11 @@ export class SpeakerBookService {
     bookId: string,
   ): Promise<{ book: SpeakerBook; renumbered: boolean }> {
     const script = await this.o.tts.bookScript(userId, bookId);
+    const language = this.o.tts.languageOf(userId, bookId);
+    const rule = dialogueRule(language);
     const book = speakerBook(
       script as { version: number; characters: number; chapters: ScriptChapter[] },
-      this.o.tts.languageOf(userId, bookId),
+      language,
     );
     const row = this.o.store.book(userId, bookId);
     let renumbered = false;
@@ -109,12 +111,12 @@ export class SpeakerBookService {
       if (
         row.fileKey !== fileKey ||
         row.scriptVersion !== script.version ||
-        row.dialogueRule !== DIALOGUE_RULE
+        row.dialogueRule !== rule
       ) {
         this.o.store.rekey(userId, bookId, book.quotes, {
           fileKey,
           scriptVersion: script.version,
-          dialogueRule: DIALOGUE_RULE,
+          dialogueRule: rule,
         });
         this.o.speakerVoices.changed(userId, bookId);
         renumbered = true;

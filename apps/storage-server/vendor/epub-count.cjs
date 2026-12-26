@@ -4,7 +4,7 @@
  * Rebuild with `pnpm build:server-counter` in apps/web after changing that code.
  * epub-count-version: 1
  * word-count-version: 1
- * build: 7cade3fade3237bd
+ * build: 877dac811e8152e4
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -15434,34 +15434,58 @@ function spacedRanges(display, max) {
 }
 var ENDS_SPEECH = /[.,!?…—–\-;:]/u;
 var BEFORE_SPEECH = /[.,!?…—–\-;:)”"’]/u;
+var YEAR = "(?:1[5-9]|20)\\d\\d";
+var AUTHOR_BEFORE = new RegExp(`(?:\\p{Lu}[\\p{L}.’'-]*|${YEAR}[a-z]?|[)\\]])[.,:]\\s*$`, "u");
+var YEAR_BEFORE = new RegExp(`\\(${YEAR}[a-z]?\\)[.,:]\\s*$`, "u");
+var SOURCE_AFTER = new RegExp(
+  `\\([^()]*\\b${YEAR}\\b[^()]*\\)|, ${YEAR}\\b|https?:|www\\.|\\bvol\\.|\\bno\\. ?\\d|\\bpp?\\. ?\\d|\\d ?\\(\\d|\\d: ?\\d`,
+  "iu"
+);
+var NARRATION = /\b(?:I|he|she|it|we|they|you|his|her|their|was|were|had|is|are|has|did)\b/iu;
+var SAID = /\b(?:said|says?|saying|asked|whispered|shouted|muttered|replied|cried|murmured)[,:]?\s*$/iu;
+function isReference(before, quote, after) {
+  if (!/[.,]$/u.test(quote) || /\bI\b/u.test(quote)) return false;
+  if (!/^\s*(?:in\b|[\p{Lu}(*\d])/u.test(after)) return false;
+  if (YEAR_BEFORE.test(before)) return true;
+  const source = SOURCE_AFTER.exec(after.slice(0, 200));
+  if (!source || NARRATION.test(after.slice(0, source.index))) return false;
+  const titled = quote.split(/\s+/u).every((w) => w.length < 5 || !/^\p{Ll}/u.test(w));
+  return AUTHOR_BEFORE.test(before) || titled && !/\p{L}/u.test(before);
+}
 function paragraphQuotes(display, p0, p1) {
   const out = [];
   let curly = false;
   let straight = false;
+  let single = false;
   for (let k2 = p0; k2 < p1; k2 += 1) {
     if (display[k2] === "“") curly = true;
     else if (display[k2] === '"') straight = true;
+    else if (display[k2] === "‘") single = true;
   }
-  const open = curly ? "“" : straight ? '"' : "‘";
-  const close = curly ? "”" : straight ? '"' : "’";
+  const open = curly ? "“" : straight ? '"' : single ? "‘" : "'";
+  const close = curly ? "”" : straight ? '"' : single ? "’" : "'";
+  const apostrophe = open === "‘" || open === "'";
+  const text = (from, to) => display.slice(from, to).join("");
   let k = p0;
   while (k < p1) {
-    if (display[k] !== open) {
+    if (display[k] !== open || open === "'" && (k > p0 && !/[\s([—–“-]/u.test(display[k - 1]) || SPACE.test(display[k + 1] ?? " "))) {
       k += 1;
       continue;
     }
     let c = k + 1;
-    while (c < p1 && !(display[c] === close && (open !== "‘" || ENDS_SPEECH.test(display[c - 1] ?? "")))) {
+    while (c < p1 && !(display[c] === close && (!apostrophe || ENDS_SPEECH.test(display[c - 1] ?? "")))) {
       c += 1;
     }
     const closed = c < p1;
-    if (!closed && open === "‘") {
+    if (!closed && apostrophe) {
       k += 1;
       continue;
     }
     let b = k - 1;
     while (b >= p0 && SPACE.test(display[b])) b -= 1;
-    if ((b < p0 || BEFORE_SPEECH.test(display[b])) && (!closed || ENDS_SPEECH.test(display[c - 1]))) {
+    const before = text(p0, k);
+    const takenOver = b >= p0 && !out.length && /\p{Ll}/u.test(display[k + 1] ?? "") && !SAID.test(before);
+    if ((b < p0 || BEFORE_SPEECH.test(display[b])) && (!closed || ENDS_SPEECH.test(display[c - 1])) && !takenOver && !(closed && isReference(before, text(k + 1, c), text(c + 1, p1)))) {
       out.push({ start: k, end: closed ? c + 1 : p1 });
     }
     k = c + 1;
