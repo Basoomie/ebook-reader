@@ -75,6 +75,7 @@ import {
   termCard,
   termsLine,
   titleNote,
+  withPages,
   type TermLookup,
 } from './terms';
 import { askAll, type Progress } from './ask-all';
@@ -3261,7 +3262,7 @@ export async function finishRun(
   ];
   return {
     ...run,
-    cards,
+    cards: withPages(book, cards, o.pageChars),
     leftOut,
     asked,
     report: {
@@ -3714,7 +3715,11 @@ export async function runCards(
 
   return {
     facts,
-    cards: o.until === 'cards' ? code.cards : [...quoted.cards, ...own],
+    cards: withPages(
+      book,
+      o.until === 'cards' ? code.cards : [...quoted.cards, ...own],
+      o.pageChars,
+    ),
     leftOut,
     rewordings,
     rewrites,

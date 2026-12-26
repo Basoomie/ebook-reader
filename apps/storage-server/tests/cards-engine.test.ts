@@ -59,6 +59,7 @@ import {
   termCard,
   termQuestion,
   titleNote,
+  withPages,
 } from '../src/cards/terms';
 import { wikipediaLookup } from '../src/cards/wikipedia';
 import { planWorth, settleMended } from '../src/cards/worth';
@@ -2240,6 +2241,41 @@ describe('a run through the shared layer', () => {
     );
     expect(bookSource(book, 'inner weight', 0)?.text).toContain('inner and outer weight');
     expect(bookSource(book, 'upper weight', 0)).toBeNull();
+  });
+
+  it('every quote from the book says its page; an article’s quote has none', () => {
+    const long = 'x'.repeat(40);
+    const book = new CardBook(
+      scriptOf([
+        { title: 'One', paragraphs: [[`${long} first words here.`]] },
+        { title: 'Two', paragraphs: [[`${long} the drift is a slow turn.`]] },
+      ]),
+      'en',
+    );
+    const at = book.find('the drift is a slow turn', 1)!;
+    const idea = {
+      quote: 'the drift is a slow turn',
+      position: at.position,
+      chapter: 1,
+      glossary: [{ quote: 'first words here', sourceTitle: 'THE BOOK' }],
+    } as unknown as Card;
+    const word = (sourceTitle: string) =>
+      ({
+        quote: '',
+        position: 0,
+        chapter: 0,
+        outside: {
+          quote: 'the drift is a slow turn',
+          sourceTitle,
+          more: [{ quote: 'first words here', sourceTitle: 'THE BOOK' }],
+        },
+      }) as unknown as Card;
+    const [a, b, c] = withPages(book, [idea, word('THE BOOK'), word('Drift')], 30);
+    const page = Math.floor(at.position / 30) + 1;
+    expect(page).toBeGreaterThan(2);
+    expect([a.page, a.glossary![0].page]).toEqual([page, 2]);
+    expect([b.page, b.outside!.page, b.outside!.more![0].page]).toEqual([page, page, 2]);
+    expect([c.page, c.outside!.page, c.outside!.more![0].page]).toEqual([undefined, undefined, 2]);
   });
 
   it('a rounded number that says "about" is its source’s number', () => {

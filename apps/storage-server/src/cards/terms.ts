@@ -408,6 +408,42 @@ export function termQuestion(t: CardTerm): string {
 }
 
 /** A term's own card, placed where the first card that uses it stands, with the book's sentence. */
+/** The page a reader position stands on, pages of `pageChars` reader characters. */
+export const pageAt = (position: number, pageChars: number): number =>
+  Math.floor(Math.max(0, position) / Math.max(1, pageChars)) + 1;
+
+/**
+ * Every quote from the book gets its page: a card's own quote from its position, a term's quote
+ * (and each further one) from where the book has it. Nothing else on a card changes.
+ */
+export function withPages(book: CardBook, cards: Card[], pageChars: number): Card[] {
+  const of = (quote: string, chapter: number): number | undefined => {
+    const at = quote ? book.find(quote, 1, chapter) : null;
+    return at ? pageAt(at.position, pageChars) : undefined;
+  };
+  const paged = <T extends { quote: string; sourceTitle: string; page?: number }>(
+    x: T,
+    chapter: number,
+  ): T => {
+    if (x.sourceTitle !== BOOK_SOURCE) return x;
+    const page = of(x.quote, chapter);
+    return page ? { ...x, page } : x;
+  };
+  const term = (t: CardTerm, chapter: number): CardTerm => {
+    const x = paged(t, chapter);
+    return x.more ? { ...x, more: x.more.map((m) => paged(m, chapter)) } : x;
+  };
+  return cards.map((c0) => {
+    // The words explained on the card rest on quotes too.
+    const c = c0.glossary?.length
+      ? { ...c0, glossary: c0.glossary.map((g) => term(g, c0.chapter)) }
+      : c0;
+    if (!c.outside) return c.quote ? { ...c, page: pageAt(c.position, pageChars) } : c;
+    const outside = term(c.outside, c.chapter);
+    return { ...c, outside, ...(outside.page ? { page: outside.page } : {}) };
+  });
+}
+
 /** A book's name as one says it: no subtitle, no volume number. */
 export const bookName = (title: string): string =>
   title

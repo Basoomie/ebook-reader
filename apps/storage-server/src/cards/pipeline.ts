@@ -88,8 +88,14 @@ export interface CardOptions {
   remarks: Remark[];
   /** A term is explained when fewer than this many of 100 ordinary adult readers could say what it means. */
   explainBelow: number;
+  /**
+   * Reader characters counted as one page, for a book whose file carries no printed page numbers:
+   * every quote from the book says its page (the user, 2026-12-25).
+   */
+  pageChars: number;
 }
 export const DEFAULT_CARD_OPTIONS: CardOptions = {
+  pageChars: 1500,
   windowChars: 60_000,
   minQuoteForm: 20,
   passageChars: 1500,

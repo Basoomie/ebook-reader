@@ -164,7 +164,7 @@ export function cardsListing(
       lines.push('', `Its answer comes from: ${c.outside.source} ${c.outside.url}`);
     lines.push(
       '',
-      `> ${c.quote.replace(/\s+/g, ' ')}`,
+      `> ${c.quote.replace(/\s+/g, ' ')}${c.page ? ` (p. ${c.page})` : ''}`,
       '',
       `(pos ${c.position}; cites ${c.cites.join(', ')})`,
     );
