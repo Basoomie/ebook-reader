@@ -20,6 +20,8 @@
   export let wide = false;
   export let several = false;
   export let testid: string | undefined = undefined;
+  /** The DOM id links from Settings › Setup name. */
+  export let id: string | undefined = undefined;
 
   const query = getContext<Readable<string>>('cleanup-settings-query');
   const groupName = getContext<string | undefined>('cleanup-settings-group') ?? '';
@@ -29,6 +31,7 @@
 
 {#if several}
   <div
+    {id}
     class="cs-row"
     class:cs-wide={wide}
     hidden={!hit}
@@ -43,7 +46,7 @@
     <span class="cs-ctl"><slot /></span>
   </div>
 {:else}
-  <label class="cs-row" class:cs-wide={wide} hidden={!hit} data-testid={testid}>
+  <label {id} class="cs-row" class:cs-wide={wide} hidden={!hit} data-testid={testid}>
     <span class="cs-text">
       <span class="cs-label">{label}</span>
       {#if help}<small>{help}</small>{/if}

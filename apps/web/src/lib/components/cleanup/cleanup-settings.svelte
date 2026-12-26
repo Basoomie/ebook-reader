@@ -1208,6 +1208,7 @@
                 />
               </Row>
               <Row
+                id="cleanup-set-audio-nudge"
                 label="Tell Audiobookshelf about a new book it doesn’t show yet"
                 help={help('audiobooks.arrivalsAbsNudge')}
               >
@@ -2302,6 +2303,7 @@
             <h4>Audiobooks</h4>
             <div class="cs-card">
               <Row
+                id="cleanup-set-audio-pace"
                 label="Reading speed for comparing files (MB/s, 0 = no limit)"
                 help={help('audiobooks.readMbPerSecond')}
               >

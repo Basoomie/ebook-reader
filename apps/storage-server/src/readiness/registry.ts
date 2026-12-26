@@ -287,7 +287,7 @@ const CLEANUP: SettingEntry[] = [
     role: 'works',
     startsAs: 'No limit',
     why: 'The shared disk lock already keeps one reader of disk1 at a time.',
-    href: cleanup('audiobooks'),
+    href: cleanup('audio-pace'),
   },
   {
     key: 'cleanup.audiobooks.arrivalsTimeZone',
@@ -302,7 +302,7 @@ const CLEANUP: SettingEntry[] = [
     role: 'optional',
     startsAs: 'Off',
     why: 'Audiobookshelf finds new folders on its own scan; on the NAS its nudge didn’t move a renamed folder.',
-    href: cleanup('audiobooks'),
+    href: cleanup('audio-nudge'),
     features: ['audiobook-cleanup'],
   },
   {
