@@ -214,6 +214,8 @@ export function parseSpeakers(
   /** Only lines from here on (a second look: after the model's thinking). */
   from = 0,
   clean: CleanName = cleanName,
+  /** The character a new name means (English: any wording for the narrator), else null. */
+  known: (name: string) => number | null = () => null,
 ): Map<number, SpeakerAnswer> {
   const asked = new Set(quotes);
   const out = new Map<number, SpeakerAnswer>();
@@ -240,7 +242,9 @@ export function parseSpeakers(
     const p = probs ? sureness(probs, starts, content, at, to, validSpeakers) : null;
     // "+C2" is C2 written as a new name (measured in English: it became a character "C2").
     const id = /^\+?C(\d+)$/.exec(value);
+    const meant = value.startsWith('+') ? known(value.slice(1)) : null;
     if (id && valid.has(Number(id[1]))) out.set(quote, { kind: 'character', id: Number(id[1]), p });
+    else if (meant !== null) out.set(quote, { kind: 'character', id: meant, p });
     else if (value.startsWith('+')) {
       // A name that is only a note (or "we", "unknown") counts as unknown.
       // An id that isn't in the list, or the example copied ("+name"), is no name.

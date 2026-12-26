@@ -1,6 +1,6 @@
 /** Who speaks in an English book (docs/design/audiobook-languages.md 7j). */
 import { describe, expect, it } from 'vitest';
-import { ENGLISH_SPEAKERS, englishNameIsIn } from '../src/audio/speakers/speaker-english';
+import { ENGLISH_SPEAKERS, englishNameIsIn, saysI } from '../src/audio/speakers/speaker-english';
 import { CharacterMerger, type Gender } from '../src/audio/speakers/speaker-merge';
 import { SpeakerRun, type LlmAnswer } from '../src/audio/speakers/speaker-run';
 import { speakerBook } from '../src/audio/speakers/speaker-text';
@@ -123,5 +123,59 @@ describe('a run over an English book', () => {
     const name = (id: number | null) => r.characters.find((c) => c.id === id)?.name;
     expect(r.quotes.map((q) => name(q.character))).toEqual(['Narrator', 'Ishmael']);
     expect(r.characters.find((c) => c.narrator)?.name).toBe('Narrator');
+  });
+
+  it('keeps a nameless narrator one character, whatever the model calls them', () => {
+    // Four parts; the narration of each says "I".
+    const sentences = [1, 2, 3, 4].map((quote) => ({
+      text: '“Go on,” I said to him.',
+      position: quote * 30,
+      paragraphEnd: true,
+      parts: [{ start: 0, end: 8, quote }],
+    }));
+    const book = {
+      version: 1,
+      characters: 120,
+      chapters: [{ index: 0, title: 'One', startCharacter: 0, characters: 120, sentences }],
+    } as unknown as BookScript;
+    const opts = { charWindow: 20, speakerWindow: 20 };
+    const play = (narrators: { firstPerson: boolean; name: string | null }[], speaker: string) => {
+      const run = new SpeakerRun(speakerBook(book, 'en'), [], opts, 'en');
+      const answers = new Map<number, LlmAnswer>();
+      const asked: string[] = [];
+      for (;;) {
+        const r = run.next(answers).request;
+        if (!r) break;
+        const content =
+          r.stage === 'characters'
+            ? JSON.stringify({
+                characters: [
+                  { name: 'Ishmael', aliases: [], gender: 'male' },
+                  { name: 'Unnamed Narrator', aliases: [], gender: 'unknown' },
+                ],
+                narrator: narrators[r.window],
+              })
+            : r.stage === 'groups'
+              ? '{"same":[]}'
+              : `Q${r.window + 1}=${speaker}\n`;
+        if (r.stage === 'speakers') asked.push(r.messages[1].content);
+        answers.set(r.seq, { content });
+      }
+      return { asked, ...run.result(answers) };
+    };
+    const I = (name: string | null) => ({ firstPerson: true, name });
+    const none = { firstPerson: false, name: null };
+    const r = play([I('Unnamed Narrator'), I('the narrator'), I('Ishmael'), none], '+Narrator');
+    // Two parts can't name them and one says Ishmael: not clear enough, his name stands.
+    expect(r.characters.find((c) => c.narrator)?.name).toBe('Ishmael');
+    const n = play([I('Unnamed Narrator'), I('the narrator'), I('I'), none], '+Unnamed narrator');
+    expect(n.characters.map((c) => c.name)).toEqual(['Ishmael', 'Narrator']);
+    expect(n.quotes.map((q) => q.character)).toEqual([2, 2, 2, 2]);
+    // Also in the part the model took for third person: its narration says "I".
+    for (const text of n.asked) expect(text).toContain('"I" is C2');
+    expect(saysI(speakerBook(book, 'en').paragraphs)).toBe(true);
+    expect(saysI([{ text: '“I know,” he said.', quotes: [{ start: 0, end: 9 }] } as never])).toBe(
+      false,
+    );
   });
 });

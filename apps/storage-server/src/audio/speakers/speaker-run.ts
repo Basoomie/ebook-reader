@@ -24,7 +24,7 @@ import {
   tokenProbs,
   type SpeakerAnswer,
 } from './speaker-parse';
-import { ENGLISH_SPEAKERS } from './speaker-english';
+import { ENGLISH_SPEAKERS, isNarrator, saysI } from './speaker-english';
 import type { SpeakerBook, SpeakerParagraph } from './speaker-text';
 
 /** Bumped when the prompts or the windows change (recorded with each run). */
@@ -318,7 +318,11 @@ export class SpeakerRun {
       const names = firstPersonWindows.map((n) => n.name).filter((n): n is string => !!n);
       const counts = new Map<string, number>();
       for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
-      const best = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+      let best: string | undefined = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+      // English: an "I" that far more parts couldn't name than named is someone without a name;
+      // the name some parts gave is the person they talk with (Ishmael: 63 parts to 13).
+      if (this.english && best && firstPersonWindows.length - names.length > 2 * counts.get(best)!)
+        best = undefined;
       if (best) narrator = merger.setNarrator(best);
       // English: an "I" the text never names still speaks (half of many books' dialogue).
       if (narrator === null && this.english) {
@@ -372,7 +376,9 @@ export class SpeakerRun {
       }
       const valid = new Set(listed.map((c) => c.id));
       const probs = a.probs === undefined ? null : tokenProbs(a.probs);
-      const parsed = parseSpeakers(a.content, probs, win.quotes, valid, 0, clean);
+      const parsed = parseSpeakers(a.content, probs, win.quotes, valid, 0, clean, (name) =>
+        this.english && isNarrator(name) ? narrator : null,
+      );
       for (const q of win.quotes) {
         const ans: SpeakerAnswer | undefined = parsed.get(q);
         if (!ans) {
@@ -637,9 +643,16 @@ export class SpeakerRun {
     const scene = narration[this.charWindowOf.get(first.index) ?? -1];
     const pov = scene?.name ? merger.idOf(scene.name) : null;
     if (this.english) {
-      const narrator = scene?.firstPerson
-        ? (pov ?? merger.characters().find((c) => c.narrator)?.id ?? null)
-        : null;
+      const main = merger.characters().find((c) => c.narrator);
+      // A nameless narrator tells the whole book: a name one part gave is a mistake there, and a
+      // part the model took for third person is theirs too when its narration says "I".
+      const nameless = main?.name === ENGLISH_SPEAKERS.unnamedNarrator;
+      const narrator =
+        nameless && (scene?.firstPerson || saysI(win.paragraphs))
+          ? main.id
+          : scene?.firstPerson
+            ? (pov ?? main?.id ?? null)
+            : null;
       const ids = listed.map((c) => c.id);
       return {
         seq,

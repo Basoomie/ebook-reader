@@ -42,7 +42,7 @@ const GENERIC = set(
 const PRONOUNS = set('i me my myself we us our you he she they him her them it');
 
 const NOT_A_NAME = new Set(
-  `narrator|the narrator|narration|protagonist|the protagonist|main character|i|me|we|us|you|he|she|they|unknown|unnamed|none|null|n/a|no one|nobody|someone|somebody|everyone|everybody|both|all|crowd|the crowd|author|the author|reader`.split(
+  `narrator|the narrator|narration|protagonist|the protagonist|main character|i|me|we|us|you|he|she|they|unknown|unnamed|none|null|n/a|no one|nobody|someone|somebody|everyone|everybody|both|all|crowd|the crowd|author|the author|reader|speaker|unknown speaker|unnamed speaker|listener|the listener`.split(
     '|',
   ),
 );
@@ -122,6 +122,22 @@ export function englishNameIsIn(text: string, names: string[]): boolean {
   });
 }
 
+/** Any wording for the narrator: "I", "the narrator", "Unnamed Narrator". */
+export const isNarrator = (name: string) => /^\s*I\s*$|\bnarrator\b/i.test(name);
+
+/** Whether the narration (the text outside the quotes) says "I". */
+export function saysI(paragraphs: SpeakerParagraph[]): boolean {
+  return paragraphs.some((p) => {
+    let out = '';
+    let at = 0;
+    for (const q of p.quotes) {
+      out += p.text.slice(at, q.start) + ' ';
+      at = q.end;
+    }
+    return /(?:^|[\s—–(])I(?=[\s,'’—–]|$)/u.test(out + p.text.slice(at));
+  });
+}
+
 /** A name as the model wrote it, without a note in brackets or after a comma. */
 function cleanName(raw: string): string | null {
   const s = raw
@@ -130,7 +146,9 @@ function cleanName(raw: string): string | null {
     .replace(/^["'“‘\s]+|["'”’\s]+$/gu, '')
     .replace(/\s+/gu, ' ')
     .trim();
-  if (!s || NOT_A_NAME.has(s.toLowerCase()) || !/[\p{L}\p{N}]/u.test(s)) return null;
+  // "Unnamed Narrator", "Ishmael's Narrator": the narrator is one character, not one per wording.
+  if (!s || NOT_A_NAME.has(s.toLowerCase()) || isNarrator(s) || !/[\p{L}\p{N}]/u.test(s))
+    return null;
   return s;
 }
 
@@ -199,7 +217,7 @@ const CHARACTER_SCHEMA = {
 
 export const ENGLISH_SPEAKERS = {
   /** Raised when the prompts or the windows below change; apart from Japanese's numbers. */
-  version: 101,
+  version: 102,
   /** A letter says less than a kana: longer windows, about as many tokens. */
   options: { charWindow: 20000, speakerWindow: 6000, contextChars: 3000 } as Partial<RunOptions>,
   nameLength: 40,
