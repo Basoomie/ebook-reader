@@ -31,7 +31,7 @@ import { readSourceFile, resolveInside, statFile } from '../calibre/source-fs';
 import { BatchError, type BatchRow, type BatchService, type ItemState } from './batches';
 import { coverForCalibre, readCoverBytes } from './file-metadata';
 import { presentBookCount } from './handoff';
-import { getSettings } from './settings';
+import { getSettings, type CleanupSettings } from './settings';
 import { listFieldPauses } from './stage2-gate';
 import { heldByGroup, isMangaLibrary } from './format-gate';
 import { stage5Holds } from './stage5/hold';
@@ -669,25 +669,10 @@ export class Stage2Batches {
   }
 
   /**
-   * `analysisId` (WP20g): plan the proposals of a new-arrivals run (arrivals:<run>) instead of the
-   * stage's current analysis; then only that run's own proposals (no decided ones of the library).
-   * `checkedLabelsOnly` (stage 5 in Preview, the labels-only write of checked-pictures.ts): only
-   * the changes of checked picture books that add their label are looked at; every other proposal
-   * of the stage is left exactly as it is (not written, not held, not lifted, not set aside).
+   * Which of the stage's changes a write leaves alone: a field (or term set) its gate paused, a
+   * field the stage never writes. `readManga` first, for stage 5's rows.
    */
-  async plan(
-    libraryId: string,
-    opts: { analysisId?: string; checkedLabelsOnly?: boolean } = {},
-  ): Promise<{ batch: BatchRow | null; reason: string | null }> {
-    if (this.batches.open()) return { batch: null, reason: 'A batch is being applied' };
-    const labelsOnly = opts.checkedLabelsOnly === true;
-    if (labelsOnly && (this.stage !== 5 || opts.analysisId || isMangaLibrary(this.db, libraryId)))
-      return { batch: null, reason: null };
-    if (!labelsOnly) {
-      this.reviewSplitNames(libraryId);
-      await this.liftNameHolds(libraryId);
-    }
-    const settings = getSettings(this.db);
+  private holds(libraryId: string, settings: CleanupSettings) {
     const pauses = listFieldPauses(this.db, libraryId, this.stage);
     const expand = (f: string) => (this.stage === 4 ? (STAGE4_PAUSED_FIELDS[f] ?? [f]) : [f]);
     // Manga D2: stages 4 and 5 hold a field by its group's gate (format-gate.ts): the text
@@ -726,6 +711,79 @@ export class Stage2Batches {
         : this.stage === 5
           ? new Set<string>(STAGE5_WRITTEN_FIELDS)
           : null;
+    return {
+      checkedLabels,
+      readManga: async (rows: { calibre_uuid: string; new_json: string }[]): Promise<void> => {
+        arrivalManga = await this.arrivalMangaCache.books(
+          this.db,
+          this.deps.main,
+          libraryId,
+          rows.filter((r) => r.new_json.includes(MANGA_TAG)).map((r) => r.calibre_uuid),
+          {
+            folders: settings.move.arrivalMangaFolders,
+            maxChars: settings.move.arrivalMangaMaxChars,
+          },
+        );
+      },
+      held: (r: {
+        calibre_uuid: string;
+        field: string;
+        new_json: string;
+        evidence_json: string;
+      }): boolean =>
+        (holds5
+          ? holds5(r.calibre_uuid, r.new_json, r.evidence_json)
+          : isHeld(r.calibre_uuid, r.field)) ||
+        (written !== null && !written.has(r.field)),
+    };
+  }
+
+  /**
+   * Whether a write of this analysis would have anything to send: a change still proposed that
+   * no pause holds (reads only). A new-arrivals run waits for the safety checks only then.
+   */
+  async hasWritable(libraryId: string, analysisId: string): Promise<boolean> {
+    const rows = this.db
+      .prepare(
+        `SELECT calibre_uuid, field, new_json, evidence_json FROM proposed_changes
+           INDEXED BY proposed_changes_counts
+         WHERE stage = ? AND library_id = ? AND state = 'proposed' AND class = 'auto'
+           AND analysis_id = ?`,
+      )
+      .all(this.stage, libraryId, analysisId) as {
+      calibre_uuid: string;
+      field: string;
+      new_json: string;
+      evidence_json: string;
+    }[];
+    if (!rows.length) return false;
+    const holds = this.holds(libraryId, getSettings(this.db));
+    if (this.stage === 5 && !isMangaLibrary(this.db, libraryId)) await holds.readManga(rows);
+    return rows.some((r) => !holds.held(r));
+  }
+
+  /**
+   * `analysisId` (WP20g): plan the proposals of a new-arrivals run (arrivals:<run>) instead of the
+   * stage's current analysis; then only that run's own proposals (no decided ones of the library).
+   * `checkedLabelsOnly` (stage 5 in Preview, the labels-only write of checked-pictures.ts): only
+   * the changes of checked picture books that add their label are looked at; every other proposal
+   * of the stage is left exactly as it is (not written, not held, not lifted, not set aside).
+   */
+  async plan(
+    libraryId: string,
+    opts: { analysisId?: string; checkedLabelsOnly?: boolean } = {},
+  ): Promise<{ batch: BatchRow | null; reason: string | null }> {
+    if (this.batches.open()) return { batch: null, reason: 'A batch is being applied' };
+    const labelsOnly = opts.checkedLabelsOnly === true;
+    if (labelsOnly && (this.stage !== 5 || opts.analysisId || isMangaLibrary(this.db, libraryId)))
+      return { batch: null, reason: null };
+    if (!labelsOnly) {
+      this.reviewSplitNames(libraryId);
+      await this.liftNameHolds(libraryId);
+    }
+    const settings = getSettings(this.db);
+    const holds = this.holds(libraryId, settings);
+    const { checkedLabels } = holds;
     let rows = this.db
       .prepare(
         `SELECT id, calibre_id, calibre_uuid, field, old_json, new_json, evidence_json, created_at,
@@ -766,16 +824,7 @@ export class Stage2Batches {
     // after the series step's own hold (new arrivals).
     if (this.stage === 4) rows = this.holdCrossBook(rows, opts.analysisId);
     if (this.stage === 5 && rows.length > 0 && !isMangaLibrary(this.db, libraryId))
-      arrivalManga = await this.arrivalMangaCache.books(
-        this.db,
-        this.deps.main,
-        libraryId,
-        rows.filter((r) => r.new_json.includes(MANGA_TAG)).map((r) => r.calibre_uuid),
-        {
-          folders: settings.move.arrivalMangaFolders,
-          maxChars: settings.move.arrivalMangaMaxChars,
-        },
-      );
+      await holds.readManga(rows);
     // Counted only when something is left: this plan runs every round while other stages
     // apply, and the count reads 60,000+ rows (it blocked the server between stage 3's batches).
     const present = rows.length > 0 ? presentBookCount(this.deps.main, libraryId) : 0;
@@ -792,13 +841,7 @@ export class Stage2Batches {
     const twice: { id: number; reason: string }[] = [];
     const twoValues = new Set<string>();
     for (const r of rows) {
-      if (
-        holds5
-          ? holds5(r.calibre_uuid, r.new_json, r.evidence_json)
-          : isHeld(r.calibre_uuid, r.field)
-      )
-        continue;
-      if (written && !written.has(r.field)) continue;
+      if (holds.held(r)) continue;
       const key = `${r.calibre_uuid}|${r.field}`;
       if (twoValues.has(key)) {
         twice.push({ id: r.id, reason: TWO_VALUES_REASON });

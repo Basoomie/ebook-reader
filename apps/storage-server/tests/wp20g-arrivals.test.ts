@@ -21,7 +21,13 @@ import { buildArgs } from '../../cleanup-apply/src/calibredb';
 import { clockNow } from '../src/cleanup/audio/arrivals-schedule';
 import { ArrivalBatches } from '../src/cleanup/arrivals/add-batches';
 import { entrySkip } from '../src/cleanup/arrivals/archives';
-import { classifyName, settled, sniffFormat, walkSource } from '../src/cleanup/arrivals/catalog';
+import {
+  classifyName,
+  lookAgain,
+  settled,
+  sniffFormat,
+  walkSource,
+} from '../src/cleanup/arrivals/catalog';
 import { qualityOfFile } from '../src/cleanup/arrivals/compare';
 import {
   continueArrivalsStage4,
@@ -361,6 +367,66 @@ describe('wp20g: the catalog walk', () => {
     const t = await walkSource(db, 'p', root);
     expect(t!.errors.join(' ')).toMatch(/empty/);
     expect(rows().filter((r) => r.gone_at === null).length).toBeGreaterThan(0);
+    db.close();
+  });
+
+  it('a second look brings the waiting files to what a whole walk would, reading no others', async () => {
+    const dir = tmp();
+    const state = initCleanupDatabase(dir);
+    if (!state.ok) throw new Error(state.error);
+    const db = state.db;
+    const root = path.join(dir, 'src');
+    fs.mkdirSync(path.join(root, 'a'), { recursive: true });
+    const put = (rel: string, data: string) => fs.writeFileSync(path.join(root, rel), data);
+    for (const f of ['same', 'changed', 'gone', 'decided']) put(`a/${f}.epub`, f);
+    put('a/set.7z.001', '1');
+    put('a/set.7z.002', '2');
+    put('a/song.mp3', 'mp3');
+    // Two catalogs of the same folder: one is walked again, the other looked at again.
+    const hour = 3_600_000;
+    for (const pair of ['walk', 'look']) await walkSource(db, pair, root);
+    // "decided" had settled when it was seen and was decided: a second look leaves it alone.
+    db.prepare(
+      `UPDATE calibre_arrival_files SET outcome = 'new', first_seen_at = seen_at - ?,
+         mtime_ms = CASE WHEN pair_key = 'look' THEN mtime_ms - ? ELSE mtime_ms END
+       WHERE rel_path = 'a/decided.epub'`,
+    ).run(hour, hour);
+    db.prepare(
+      `UPDATE calibre_arrival_files SET outcome = 'waiting' WHERE kind = 'epub' AND outcome = 'pending'`,
+    ).run();
+    db.prepare(
+      `UPDATE calibre_arrival_files SET outcome = 'skipped' WHERE kind IN ('archive', 'volume')`,
+    ).run();
+    put('a/changed.epub', 'changed since');
+    fs.rmSync(path.join(root, 'a', 'gone.epub'));
+    // A volume that came since: the set must not be taken for complete.
+    put('a/set.7z.003', '3');
+    // A book that came since is the next walk's.
+    put('a/later.epub', 'later');
+    await walkSource(db, 'walk', root);
+    const t = await lookAgain(db, 'look', root, { settleMs: 1_800_000 });
+    const rows = (pair: string) =>
+      db
+        .prepare(
+          `SELECT rel_path, size, kind, outcome, gone_at IS NOT NULL AS gone FROM calibre_arrival_files
+           WHERE pair_key = ? AND rel_path NOT IN ('a/decided.epub', 'a/later.epub')
+           ORDER BY rel_path, size`,
+        )
+        .all(pair);
+    expect(rows('look')).toEqual(rows('walk'));
+    expect(t).toMatchObject({ files: 5, newVersions: 2, gone: 1, errors: [] });
+    expect(
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM calibre_arrival_files WHERE pair_key = 'look' AND rel_path = 'a/later.epub'`,
+        )
+        .get(),
+    ).toEqual({ n: 0 });
+    // An unmounted share: nothing is marked gone.
+    fs.rmSync(path.join(root, 'a'), { recursive: true });
+    const empty = await lookAgain(db, 'look', root, { settleMs: 1_800_000 });
+    expect(empty!.errors.join(' ')).toMatch(/empty/);
+    expect(empty!.gone).toBe(0);
     db.close();
   });
 });
@@ -1297,6 +1363,112 @@ describe('wp20g: a run end to end', () => {
     });
     env.service.arrivals.stopRun();
   });
+
+  it('a failing safety check holds a run only while it has something to write, and is named in it', async () => {
+    const beat = async (loginOk: boolean) => {
+      const b = healthyHeartbeat();
+      await request(env.app)
+        .post('/api/v1/cleanup-apply/heartbeat')
+        .set(auth(apply))
+        .send({
+          ...b,
+          version: '1.4.0',
+          checks: b.checks.map((c) => (c.name === 'login' ? { ...c, ok: loginOk } : c)),
+        })
+        .expect(200);
+    };
+    // What the runs before left (their adds, their proposals) is out of the way.
+    env.cleanupDb
+      .prepare("UPDATE proposed_changes SET state = 'skipped' WHERE state = 'proposed'")
+      .run();
+    env.cleanupDb
+      .prepare(
+        `UPDATE batches SET ingested_at = 1, state = CASE WHEN state IN ('planned', 'claimed') THEN 'failed' ELSE state END`,
+      )
+      .run();
+    env.cleanupDb
+      .prepare(
+        `UPDATE calibre_arrival_files SET outcome = 'identical' WHERE outcome IN ('new', 'better')`,
+      )
+      .run();
+    env.cleanupDb
+      .prepare("UPDATE calibre_arrival_batches SET state = 'done' WHERE state <> 'done'")
+      .run();
+    const last = () =>
+      env.cleanupDb
+        .prepare(
+          'SELECT id, state, phase, progress_json, report_json FROM calibre_arrival_runs ORDER BY id DESC',
+        )
+        .get() as {
+        id: number;
+        state: string;
+        phase: string;
+        progress_json: string;
+        report_json: string;
+      };
+    const before = last().id;
+    await beat(false);
+    env.service.arrivals.setMode('on');
+    await requestWhenFree();
+    for (let round = 0; round < 3; round++) {
+      await steps();
+      await env.index();
+    }
+    expect(last().id).toBeGreaterThan(before);
+    expect(last()).toMatchObject({ state: 'done', phase: 'done' });
+    expect(JSON.parse(last().progress_json)).not.toHaveProperty('checkWaits');
+
+    // With a book to add it waits, and the run keeps which check it was.
+    fs.writeFileSync(
+      path.join(src, 'Discord', 'F.epub'),
+      makeTextEpub({ title: 'F', chapters: chaptersOf(16) }),
+    );
+    await requestWhenFree();
+    for (let round = 0; round < 3; round++) await steps();
+    const run = env.service.arrivals.currentRun()!;
+    expect(run.p.phase).toBe('add');
+    const failing = env.service.checksPass(env.libraryId()).failing;
+    expect(failing).toHaveLength(1);
+    expect(run.p.checkWaits).toEqual({
+      add: { failing, since: expect.any(Number), until: expect.any(Number) },
+    });
+    // The check passes again: the book is added. It fails once more: the step that removes copies
+    // has none to remove and goes on; stage 2's changes to the new book wait.
+    await beat(true);
+    await steps();
+    expect(env.service.arrivals.currentRun()!.p.addPlanned).toBe(true);
+    await playAdds();
+    await beat(false);
+    for (let round = 0; round < 6; round++) {
+      await steps();
+      await env.index();
+    }
+    const later = env.service.arrivals.currentRun()!.p;
+    expect(later.scope.import).toHaveLength(1);
+    expect(later.phase).toBe('write2');
+    expect(Object.keys(later.checkWaits!)).toEqual(['add', 'write2']);
+    expect(later.writes.s2.batches).toEqual([]);
+    // A change a paused field holds is no reason to wait.
+    const lib = env.libraryId();
+    const analysis = `arrivals:${env.service.arrivals.currentRun()!.id}`;
+    const fields = env.cleanupDb
+      .prepare(
+        "SELECT DISTINCT field FROM proposed_changes WHERE analysis_id = ? AND stage = 2 AND class = 'auto' AND state = 'proposed'",
+      )
+      .pluck()
+      .all(analysis) as string[];
+    const planner = (env.service as unknown as { batches: { stage2: Stage2Batches } }).batches
+      .stage2;
+    const writable = () => planner.hasWritable(lib, analysis);
+    expect(await writable()).toBe(true);
+    for (const field of fields) pauseField(env.cleanupDb, lib, 2, field, 'review_alarm', null);
+    expect(await writable()).toBe(false);
+    env.cleanupDb.prepare("DELETE FROM stage_field_pauses WHERE reason = 'review_alarm'").run();
+    await beat(true);
+    await steps();
+    expect(env.service.arrivals.currentRun()!.p.writes.s2.batches).toHaveLength(1);
+    env.service.arrivals.stopRun();
+  });
 });
 
 describe('wp20g: the queries at the catalog’s end size (lessons 3-4)', () => {
@@ -1540,6 +1712,9 @@ describe('wp20g: the settle time on a folder’s first look', () => {
       .run();
     // Today's scheduled run already ran (it would look at them too, and comes first).
     const later = Date.now() + 61_000;
+    // A book that came since the first run: the follow-up looks only at the files that waited,
+    // so it is the next day's (a folder that converts picture books is always read whole).
+    fs.writeFileSync(path.join(src, 'later.epub'), 'later');
     env.cleanupDb
       .prepare('UPDATE calibre_arrivals_state SET last_scheduled_day = ?')
       .run(clockNow(later, env.service.arrivals.zone()).day);
@@ -1583,6 +1758,33 @@ describe('wp20g: the settle time on a folder’s first look', () => {
     expect(mid.p.counts.identify).toEqual({ done: N, total: N });
     const bar = runBar(mid.p, Date.now() + 1000);
     expect(bar).toMatchObject({ phase: 'compare', total: N });
+    expect(mid.p.walked).toEqual(['ja|books/japanese']);
+    const enough = () =>
+      (
+        env.service.arrivals as unknown as {
+          lookAgainEnough(run: { id: number }, lib: string, key: string): boolean;
+        }
+      ).lookAgainEnough({ id: mid.id }, env.libraryId()!, 'ja|books/japanese');
+    expect(enough()).toBe(true);
+    const a = getSettings(env.cleanupDb).arrivals;
+    updateSettings(env.cleanupDb, {
+      arrivals: { ...a, pairs: a.pairs.map((x) => ({ ...x, convert: true })) },
+    });
+    expect(enough()).toBe(false);
+    updateSettings(env.cleanupDb, { arrivals: a });
+    // Nor after a run that did not read the folder to its end.
+    const first = env.cleanupDb
+      .prepare('SELECT id, progress_json FROM calibre_arrival_runs WHERE id < ? ORDER BY id DESC')
+      .get(mid.id) as { id: number; progress_json: string };
+    const setFirst = env.cleanupDb.prepare(
+      'UPDATE calibre_arrival_runs SET progress_json = ? WHERE id = ?',
+    );
+    setFirst.run(
+      JSON.stringify({ ...JSON.parse(first.progress_json), walked: undefined }),
+      first.id,
+    );
+    expect(enough()).toBe(false);
+    setFirst.run(first.progress_json, first.id);
     expect(bar.secondsLeft).not.toBeNull();
     await drive();
     expect(counts()).toEqual({ new: N });

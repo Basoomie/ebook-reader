@@ -66,7 +66,7 @@ import { arrivalAnalysisId } from '../stage4/analysis';
 import { clockNow, nextScheduledRun, scheduledRunDue } from '../audio/arrivals-schedule';
 import { ArrivalBatches } from './add-batches';
 import { BookArchives } from './archives';
-import { classifyName, CONVERTED, settled, sniffFormat, walkSource } from './catalog';
+import { classifyName, CONVERTED, lookAgain, settled, sniffFormat, walkSource } from './catalog';
 import {
   ArrivalConversions,
   CONVERT_SIDECAR_VERSION,
@@ -504,6 +504,13 @@ export interface RunProgress {
   /** Batches the run planned per stage (ids), and what they wrote. */
   /** Why a run started besides its trigger: 'settle' (files waiting to settle have settled). */
   followUp?: string;
+  /** The folders (pair keys) this run read to the end: a follow-up run then looks only at the waiting files. */
+  walked?: string[];
+  /**
+   * What the run waited for before a write: per phase, the safety checks that failed (their
+   * labels, every one seen during the wait) and from when to when.
+   */
+  checkWaits?: Partial<Record<RunPhase, { failing: string[]; since: number; until: number }>>;
   writes: Record<
     string,
     {
@@ -585,6 +592,8 @@ export interface RunReport {
   existingSeriesChanges: number;
   aiCost: number;
   check: RunProgress['check'];
+  /** The safety checks the run waited for, per phase (absent when it waited for none). */
+  checkWaits?: RunProgress['checkWaits'];
   /**
    * English books part I: the run's changes still proposed per stage (automatic and review), so
    * a Preview shows what On would write. Only in an English run's report.
@@ -1723,16 +1732,26 @@ export class BookArrivals {
             c.done++;
             continue;
           }
+          // A follow-up run looks only at the files that were waiting to settle.
+          const again = p.followUp === 'settle' && this.lookAgainEnough(run, libraryId, pair.key);
+          const settleMs = settings.arrivals.settleMinutes * 60_000;
           const t = await this.withDisk(
             p,
-            () => walkSource(this.db, pair.key, root, { shouldStop }),
+            () =>
+              again
+                ? lookAgain(this.db, pair.key, root, { shouldStop, settleMs })
+                : walkSource(this.db, pair.key, root, { shouldStop }),
             shouldStop,
           );
           if (!t) return 'wait';
           c.done++;
           c.bytesTotal = (c.bytesTotal ?? 0) + t.bytes;
+          // Read to its end only without a problem (a folder that couldn't be read, an empty share).
+          if (!t.errors.length) (p.walked ??= []).push(pair.key);
           this.log(
-            `New arrivals: ${pair.source}: ${t.files} files, ${t.newVersions} new or changed`,
+            again
+              ? `New arrivals: ${pair.source}: looked again at the ${t.files} files that waited, ${t.newVersions} changed since`
+              : `New arrivals: ${pair.source}: ${t.files} files, ${t.newVersions} new or changed`,
           );
         }
         this.next(run.id, p, 'archives');
@@ -1819,7 +1838,8 @@ export class BookArrivals {
         }
         const id = arrivalAnalysisId(run.id);
         this.writeCount(p, 'removals', [1, 3], libraryId, run.id);
-        if (this.checksWait(p)) return 'wait';
+        const c = this.count(p, 'removals');
+        if (c.done < c.total && this.checksWait(p)) return 'wait';
         for (const stage of [1, 3] as const) {
           const r =
             stage === 1
@@ -3726,6 +3746,22 @@ export class BookArrivals {
   }
 
   /**
+   * Whether a follow-up run may look only at a folder's waiting files: the library's run before it
+   * read the folder to its end (it did not stop or fail on the way, and the folder is not new since),
+   * and the folder doesn't convert picture books (a page that came since must hold its volume back).
+   */
+  private lookAgainEnough(run: RunRow, libraryId: string, key: string): boolean {
+    if (this.convertingPairs([key]).length) return false;
+    const before = this.db
+      .prepare(
+        `SELECT json_extract(progress_json, '$.walked') AS walked FROM calibre_arrival_runs
+         WHERE library_id = ? AND id < ? ORDER BY id DESC LIMIT 1`,
+      )
+      .get(libraryId, run.id) as { walked: string | null } | undefined;
+    return !!before?.walked && (JSON.parse(before.walked) as string[]).includes(key);
+  }
+
+  /**
    * Whether some file of a folder set up now, waiting to settle, has settled (a follow-up run
    * looks at it; a folder no longer set up never starts one).
    */
@@ -3777,14 +3813,34 @@ export class BookArrivals {
     ).map((r) => r.id);
   }
 
-  /** Why a write (an add, a removal, a field write) must wait: the safety checks. */
+  /**
+   * Why a write (an add, a removal, a field write) must wait: the safety checks. Asked only when
+   * there is something to write.
+   */
   private checksWait(p: RunProgress): boolean {
-    const c = this.deps.checksPass?.(p.libraryId ?? this.deps.targetLibrary() ?? '');
+    const c = this.checksOf(p);
     if (c && !c.ok) {
       waitFor(p, 'setup', `Waiting for the safety checks: ${c.failing.join('; ')}`);
+      // Kept in the run: a wait of two hours (run 108, 2026-12-25) could not be explained later.
+      const now = Date.now();
+      const w = ((p.checkWaits ??= {})[p.phase] ??= { failing: [], since: now, until: now });
+      w.until = now;
+      const more = c.failing.filter((x) => !w.failing.includes(x));
+      if (more.length) {
+        w.failing.push(...more);
+        this.log(`New arrivals: ${p.phase} waits for the safety checks: ${more.join('; ')}`);
+      }
       return true;
     }
     return false;
+  }
+
+  private checksOf(p: RunProgress): { ok: boolean; failing: string[] } | undefined {
+    return this.deps.checksPass?.(p.libraryId ?? this.deps.targetLibrary() ?? '');
+  }
+
+  private checksOk(p: RunProgress): boolean {
+    return this.checksOf(p)?.ok !== false;
   }
 
   private async addStep(
@@ -3797,13 +3853,14 @@ export class BookArrivals {
     // Planned once the adds are planned (a run saved before says so by its count). Before that the
     // bar counts the books read to be added.
     p.addPlanned ??= c.total > 0;
+    const plan = !p.addPlanned && !this.addBatches.busy(run.id);
+    let ids = plan ? this.filesToAdd(run, p) : [];
+    if (plan && !ids.length) {
+      this.next(run.id, p, 'index');
+      return 'more';
+    }
     if (!p.addPlanned && this.checksWait(p)) return 'wait';
-    if (!p.addPlanned && !this.addBatches.busy(run.id)) {
-      let ids = this.filesToAdd(run, p);
-      if (!ids.length) {
-        this.next(run.id, p, 'index');
-        return 'more';
-      }
+    if (plan) {
       // A book is hashed when it is added (the sidecar checks the copy it is sent against it,
       // and the check step the library's copy), in slices under the disk lock.
       const unhashed = this.db
@@ -4987,21 +5044,33 @@ export class BookArrivals {
           : this.deps.stage5Batches;
     const w = (p.writes[`s${stage}`] ??= { batches: [], applied: 0, failed: 0 });
     this.writeCount(p, p.phase, [stage], libraryId, run.id);
-    if (this.checksWait(p)) return 'wait';
+    // The safety checks hold a run only while it has something to write: its own changes, or those
+    // an earlier run held (a change a paused field still holds is neither). With nothing to write
+    // and a check failing it goes on, planning nothing (a plan could lift a hold and hand out a
+    // batch).
+    const ready = this.checksOk(p);
+    if (!ready) {
+      let any = stage === 5 && heldRuns5(this.db, libraryId, run.id).length > 0;
+      for (const a of [arrivalAnalysisId(run.id), ...this.heldAnalyses(stage, libraryId, run.id)])
+        any ||= await planner.hasWritable(libraryId, a);
+      if (any && this.checksWait(p)) return 'wait';
+    }
     if (this.deps.batches.open()) {
       waitFor(p, 'batch', 'A batch is being applied');
       return 'wait';
     }
-    const r = await planner.plan(libraryId, { analysisId: arrivalAnalysisId(run.id) });
+    const r = ready
+      ? await planner.plan(libraryId, { analysisId: arrivalAnalysisId(run.id) })
+      : { batch: null, reason: null };
     if (r.batch) {
       w.batches.push(r.batch.id);
       waitFor(p, 'batch', `Writing stage ${stage}'s changes to Calibre`);
       return 'wait';
     }
-    if (stage === 5) this.reproposeHeld5(libraryId, run.id);
+    if (stage === 5 && ready) this.reproposeHeld5(libraryId, run.id);
     // Changes an earlier run held (a field its gate paused, resumed since): written now, through
     // the same planner and its checks (a book changed in Calibre since is skipped).
-    for (const older of this.heldAnalyses(stage, libraryId, run.id)) {
+    for (const older of ready ? this.heldAnalyses(stage, libraryId, run.id) : []) {
       const o = await planner.plan(libraryId, { analysisId: older });
       if (o.batch) {
         w.batches.push(o.batch.id);
@@ -5816,6 +5885,7 @@ export class BookArrivals {
       existingSeriesChanges: p.ai?.series?.existingChanged ?? 0,
       aiCost: p.cost,
       check: p.check,
+      ...(p.checkWaits ? { checkWaits: p.checkWaits } : {}),
       ...(p.en && lib ? { proposed: this.proposedCounts(runId, lib) } : {}),
       ...(p.lang
         ? {

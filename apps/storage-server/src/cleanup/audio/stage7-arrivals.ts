@@ -55,7 +55,8 @@ import { clockNow, nextScheduledRun, scheduledRunDue } from './arrivals-schedule
 import { compareManifests, compareNewTree, walkTree, type ManifestEntry } from './build-check';
 import { gatesPassed, loadPlanInputs, stageIds } from './build-inputs';
 import { planBuildSliced } from './build-plan';
-import { AUDIO_EXTS } from './walk';
+import { AUDIO_EXTS, type WalkResult } from './walk';
+import type { AudioStage1Progress } from './stage1-identity';
 import { librarySwitched } from './switch-state';
 import { JAPANESE_AUDIO, ownerOf, stageRow, type AudioLibrary } from './library';
 import { libraryFolder } from './library-plan';
@@ -173,8 +174,11 @@ export interface Stage7Deps {
   aiSettings: () => AiSettings;
   roots: { torrents: string; library: string; media: string | null };
   lock: DiskLock;
-  /** Starts a stage's analysis again (the service's "Run the analysis again"). */
-  reanalyse: (stage: 1 | 2) => void;
+  /**
+   * Starts a stage's analysis again (the service's "Run the analysis again"); stage 2 with the
+   * listing stage 1 just made, when it can be used.
+   */
+  reanalyse: (stage: 1 | 2, listing?: WalkResult | null) => void;
   /** Audiobookshelf, or null when it isn't set up. */
   abs: () => { baseUrl: string; apiKey: string; timeoutMs: number } | null;
   fetchImpl?: typeof fetch;
@@ -1052,6 +1056,21 @@ export class AudioStage7 {
 
   // stages 2-5 --------------------------------------------------------------------------------
 
+  /**
+   * The listing of both folders this run's stage 1 made last (after the archives were unpacked,
+   * when some were), for stage 2 to use instead of making its own. Null, and stage 2 lists the
+   * folders itself: a folder could not be read, a file changed while it was hashed, or stage 1
+   * was started again since.
+   */
+  private listingOfRun(p: Stage7Progress): WalkResult | null {
+    const s1 = getAudioStage(this.db, this.r(1)).progress as Partial<AudioStage1Progress>;
+    const before = p.asked.s1b !== undefined ? p.asked.s1b : p.asked.s1;
+    if (before === undefined || s1.analysisId === before) return null;
+    if (s1.phase !== 'done' || s1.error || !s1.walk) return null;
+    if (s1.walk.errors.length || s1.hashChanged) return null;
+    return s1.walk;
+  }
+
   private stagesStep(p: Stage7Progress): 'wait' | 'more' {
     for (const n of [2, 3, 4, 5]) {
       const st = getAudioStage(this.db, this.r(n));
@@ -1065,7 +1084,7 @@ export class AudioStage7 {
       p.asked.s2 =
         (getAudioStage(this.db, this.r(2)).progress as { analysisId?: string }).analysisId ?? null;
       this.save(p);
-      this.deps.reanalyse(2);
+      this.deps.reanalyse(2, this.listingOfRun(p));
       return 'wait';
     }
     const s2 = getAudioStage(this.db, this.r(2)).progress as { analysisId?: string };
