@@ -121,6 +121,58 @@ describe('book-reader', () => {
   });
 });
 
+describe('page-text-fix', () => {
+  it('keeps a corrected bubble for a book, reaches another device, and can be taken back', async () => {
+    const t = setup();
+    const a = await t.device('A');
+    const b = await t.device('B');
+    const book = insertBook(t.db);
+    const at = Date.now();
+    const good = { crc32: 4_000_000_000, bytes: 1234, box: [10, 20, 110, 220.5], createdAt: at };
+    const change = (data: Record<string, unknown>, id = `${book}:${randomUUID()}`) => ({
+      kind: 'page-text-fix',
+      id,
+      updatedAt: at,
+      data,
+    });
+    const mine = `${book}:${randomUUID()}`;
+    const results = await t.push(a.auth, [
+      change({ ...good, text: '野菜\nじゃん', was: '野莱じゃん' }, mine),
+      change({ ...good, text: 'あれ' }),
+      change({ ...good, text: '  ' }),
+      change({ ...good, text: 'あ'.repeat(2001) }),
+      change({ ...good, text: 'あ', box: [10, 20, 10, 220] }),
+      change({ ...good, text: 'あ', box: [10, 20, 110] }),
+      change({ ...good, text: 'あ', crc32: -1 }),
+      change({ ...good, text: 'あ', bytes: 0 }),
+      change({ ...good, text: 'あ' }, book),
+      change({ ...good, text: 'あ' }, `${randomUUID()}:${randomUUID()}`),
+    ]);
+    expect(results.map((r) => r.error?.code ?? r.status)).toEqual([
+      'applied',
+      'applied',
+      'invalid_data',
+      'invalid_data',
+      'invalid_data',
+      'invalid_data',
+      'invalid_data',
+      'invalid_data',
+      'invalid_id',
+      'unknown_book',
+    ]);
+    const kept = async (auth: typeof a.auth) =>
+      (await t.pull(auth)).filter((r) => r.kind === 'page-text-fix' && r.id === mine);
+    expect((await kept(b.auth)).map((r) => r.data)).toEqual([
+      { ...good, text: '野菜\nじゃん', was: '野莱じゃん' },
+    ]);
+    const gone = await t.push(b.auth, [
+      { kind: 'page-text-fix', id: mine, updatedAt: at + 1, deletedAt: at + 1 },
+    ]);
+    expect(gone.map((r) => r.error?.code ?? r.status)).toEqual(['applied']);
+    expect((await kept(a.auth)).map((r) => [r.deletedAt, r.data])).toEqual([[at + 1, {}]]);
+  });
+});
+
 describe('book-language', () => {
   it('keeps a language code or none, for a book of the server', async () => {
     const t = setup();
