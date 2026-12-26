@@ -57,6 +57,8 @@ interface Session {
   chars: number;
   /** Picture reader sessions only: pages turned. */
   pages?: number;
+  /** Picture reader sessions only: the seconds read on pages whose text is known. */
+  textSeconds?: number;
   lookups: number;
   source: StatSessionSource;
   closed: boolean;
@@ -113,6 +115,7 @@ export class SessionRecorder {
   private charDebt = 0;
   private secondDebt = 0;
   private pageDebt = 0;
+  private textSecondDebt = 0;
   private debtDay: string | null = null;
   private target: Promise<SessionTarget | null> | null = null;
   private chain: Promise<boolean> = Promise.resolve(true);
@@ -133,8 +136,16 @@ export class SessionRecorder {
   }
 
   /** `pages` (the picture reader only): pages turned, back as a negative number. */
-  add(day: string, seconds: number, chars: number, at: number, pages?: number): void {
+  add(
+    day: string,
+    seconds: number,
+    chars: number,
+    at: number,
+    pages?: number,
+    textSeconds?: number
+  ): void {
     try {
+      const t = textSeconds === undefined ? 0 : finite(Math.round(textSeconds));
       const s = finite(Math.round(seconds));
       const c = finite(Math.round(chars));
       const p = pages === undefined ? 0 : finite(Math.round(pages));
@@ -144,6 +155,7 @@ export class SessionRecorder {
         this.charDebt = 0;
         this.secondDebt = 0;
         this.pageDebt = 0;
+        this.textSecondDebt = 0;
         this.debtDay = day;
       }
       if (!this.open) {
@@ -152,6 +164,7 @@ export class SessionRecorder {
           this.charDebt += Math.max(0, -c);
           this.secondDebt += Math.max(0, -s);
           this.pageDebt += Math.max(0, -p);
+          this.textSecondDebt += Math.max(0, -t);
           return;
         }
         this.open = {
@@ -183,6 +196,13 @@ export class SessionRecorder {
           session.pages ?? 0,
           p,
           this.pageDebt
+        );
+      }
+      if (pages !== undefined && (t || session.textSeconds !== undefined)) {
+        [session.textSeconds, this.textSecondDebt] = SessionRecorder.apply(
+          session.textSeconds ?? 0,
+          t,
+          this.textSecondDebt
         );
       }
       session.endedAt = Math.max(session.endedAt, at);
@@ -369,7 +389,11 @@ export class SessionRecorder {
       readThroughId: s.readThroughId ?? null,
       source: s.source,
       closed: s.closed,
-      ...(s.pages === undefined ? {} : { pages: s.pages })
+      ...(s.pages === undefined ? {} : { pages: s.pages }),
+      // Never more than the session's seconds (the server refuses that).
+      ...(s.pages === undefined || s.textSeconds === undefined
+        ? {}
+        : { textSeconds: Math.min(s.textSeconds, s.seconds) })
     };
     return this.deps.put(STAT_SESSION_KIND, id, { ...data }, target.bookId);
   }

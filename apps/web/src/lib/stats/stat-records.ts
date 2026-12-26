@@ -44,6 +44,11 @@ export interface StatSessionData {
    * the book has any.
    */
   pages?: number;
+  /**
+   * Picture reader (package 5): the part of `seconds` read on pages whose text is known (page
+   * text, or a page of words): the time the characters an hour of picture books go by.
+   */
+  textSeconds?: number;
 }
 
 export interface StatSessionFixData {

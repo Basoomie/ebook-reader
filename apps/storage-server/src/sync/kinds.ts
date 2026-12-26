@@ -1043,6 +1043,10 @@ function timestamp(value: unknown, field: string): number {
  *   pages          picture reader only (docs/design/picture-reader.md section 7): pages
  *                  turned. A session that has it is counted in pages; one without it is
  *                  stored exactly as before.
+ *   textSeconds    picture reader only (section 7, package 5): the part of `seconds` read on
+ *                  pages whose text is known (page text, or a page of words), what the
+ *                  characters an hour of picture books are worked out from. Only with
+ *                  `pages`, never more than `seconds`.
  */
 const statSessionKind: KindSpec = {
   policy: () => 'owner',
@@ -1072,6 +1076,13 @@ const statSessionKind: KindSpec = {
     }
     const pages =
       obj.pages === undefined ? undefined : boundedWhole(obj.pages, 'pages', MAX_SESSION_PAGES);
+    const textSeconds =
+      obj.textSeconds === undefined
+        ? undefined
+        : boundedWhole(obj.textSeconds, 'textSeconds', MAX_SESSION_SECONDS);
+    if (textSeconds !== undefined && (pages === undefined || textSeconds > seconds)) {
+      throw new RecordError('invalid_data', 'textSeconds needs pages and is at most seconds');
+    }
     const readThroughId = obj.readThroughId ?? null;
     if (readThroughId !== null) {
       const rt = typeof readThroughId === 'string' ? parseReadThroughId(readThroughId) : null;
@@ -1092,6 +1103,7 @@ const statSessionKind: KindSpec = {
         source,
         closed: bool(obj.closed, 'closed'),
         ...(pages === undefined ? {} : { pages }),
+        ...(textSeconds === undefined ? {} : { textSeconds }),
       },
     };
   },

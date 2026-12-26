@@ -232,7 +232,14 @@ describe('counting a picture reader session', () => {
     expect(changeLine('pageSpeed', view([session(NOVEL, 60, 10)]).summary, then, 'x')).toBeNull();
 
     const totals = totalsOf(statEntriesFromRecords(records()));
-    const pages = { pages: 100, chars: 150, speedSeconds: 1800, speedPages: 90 };
+    const pages = {
+      pages: 100,
+      chars: 150,
+      speedSeconds: 1800,
+      speedPages: 90,
+      textSeconds: 0,
+      textChars: 0
+    };
     expect(measureOf(totals, 'pages', null, pages)).toBe(100);
     expect(measureOf(totals, 'pageSpeed', null, pages)).toBe(180);
     expect(measureOf(totals, 'pageSpeed', null, null)).toBeNull();
@@ -261,5 +268,79 @@ describe('counting a picture reader session', () => {
       value: 5400,
       met: true
     });
+  });
+});
+
+describe('characters an hour of picture books (package 5)', () => {
+  it('records the time read on pages whose text is known, only when there is any', async () => {
+    const read = recorderSetup();
+    // 10 s on a page with text, a turn (120 characters), 5 s on a page without, 8 s with.
+    read.recorder.add(DAY, 10, 0, T + 10_000, 0, 10);
+    read.recorder.add(DAY, 0, 120, T + 10_000, 1, 0);
+    read.recorder.add(DAY, 5, 0, T + 15_000, 0, 0);
+    read.recorder.add(DAY, 8, 0, T + 23_000, 0, 8);
+    // "Adjust after idle" takes time back on the page it was read on.
+    read.recorder.add(DAY, -3, 0, T + 23_000, 0, -3);
+    await read.recorder.flush();
+    expect(read.puts.at(-1)?.data).toMatchObject({
+      seconds: 20,
+      chars: 120,
+      pages: 1,
+      textSeconds: 15
+    });
+
+    // A book without page text: the record has no such field, exactly as before.
+    const plain = recorderSetup();
+    plain.recorder.add(DAY, 5, 0, T + 5000, 0, 0);
+    plain.recorder.add(DAY, 0, 0, T + 5000, 1, 0);
+    await plain.recorder.flush();
+    expect('textSeconds' in (plain.puts.at(-1)?.data ?? {})).toBe(false);
+    // And the text reader's record is untouched by the new argument's absence.
+    const text = recorderSetup();
+    text.recorder.add(DAY, 5, 300, T + 5000);
+    await text.recorder.flush();
+    expect(Object.keys(text.puts.at(-1)?.data ?? {})).not.toContain('textSeconds');
+  });
+
+  it('is the text of the pages over that time, apart from text books and from books without text', () => {
+    const records = [
+      session(NOVEL, 3600, 20_000),
+      // A manga read with its page text: 1,500 characters in 30 min, 20 of them on text pages.
+      session(MANGA, 1800, 1500, { pages: 60, textSeconds: 1200 }),
+      // Another sitting before its pages were read: time and pages, no text.
+      session(MANGA, 600, 0, { pages: 30 }),
+      // "Complete book" adds characters without time: never part of a speed.
+      session(MANGA, 0, 400, { pages: 10, source: 'completion' })
+    ];
+    const { summary, books } = view(records);
+    // 1,500 characters in 1,200 s = 4,500 an hour.
+    expect(summary).toMatchObject({ pages: 100, pageChars: 1900, pageCharSpeed: 4500 });
+    // The text books' own numbers are what they were.
+    expect(summary).toMatchObject({ chars: 20_000, speed: 20_000 });
+    expect(books.find((b) => b.bookId === MANGA)).toMatchObject({ pageCharSpeed: 4500 });
+    expect(books.find((b) => b.bookId === NOVEL)?.pageCharSpeed).toBeUndefined();
+
+    // Without any such time there is no figure at all (not a 0).
+    const none = view([session(MANGA, 600, 150, { pages: 30 })]);
+    expect('pageCharSpeed' in none.summary).toBe(false);
+    expect('pageCharSpeed' in (none.books[0] ?? {})).toBe(false);
+  });
+
+  it('never counts more text time than a corrected session has', () => {
+    const paged = session(MANGA, 1800, 1500, { pages: 60, textSeconds: 1200 });
+    const fix = record('stat-session-fix', paged.id, MANGA, { seconds: 600 });
+    const [entry] = statEntriesFromRecords([paged, fix]);
+    expect(entry).toMatchObject({ seconds: 600, textSeconds: 600 });
+  });
+
+  it('gets a tile change line like the other speeds', () => {
+    const now = view([session(MANGA, 1800, 1500, { pages: 60, textSeconds: 1200 })]).summary;
+    const then = view([session(MANGA, 1800, 1000, { pages: 60, textSeconds: 1200 })]).summary;
+    expect(changeLine('pageCharSpeed', now, then, 'last week')).toBe(
+      '+1,500 / h (+50%) vs last week'
+    );
+    expect(
+      changeLine('pageCharSpeed', view([session(NOVEL, 60, 10)]).summary, then, 'x')
+    ).toBeNull();
   });
 });

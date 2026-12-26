@@ -158,6 +158,7 @@
   import PageOverviewDialog from './page-overview-dialog.svelte';
   import PageTimerDialog from './page-timer-dialog.svelte';
   import PageAnkiNotice from './page-anki-notice.svelte';
+  import { getCharacterCount } from '$lib/functions/get-character-count';
   import PageCropDialog from './page-crop-dialog.svelte';
   import PageSearchDialog from './page-search-dialog.svelte';
   import { ankiAutoEnrich$, ankiNoticeSeconds$ } from '$lib/anki/settings';
@@ -266,6 +267,7 @@
     byUser: boolean;
   } | null = null;
   $: canEnrich = hasPageText && !!bookId;
+  $: if (canEnrich) startAutoEnrich();
   $: ankiInBar =
     canEnrich && !!resolveBottomBar($readerBottomBar$).find((e) => e.id === 'anki')?.shown;
 
@@ -509,7 +511,10 @@
 
   let autoLoading = false;
   function startAutoEnrich() {
-    if (destroyed || autoLoading || autoEnricher || !ankiAutoEnrich$.getValue()) return;
+    // Only for a book that can be enriched: Anki is never asked from a book without page text.
+    if (destroyed || autoLoading || autoEnricher || !canEnrich || !ankiAutoEnrich$.getValue()) {
+      return;
+    }
     autoLoading = true;
     import('$lib/anki/reader-auto-enrich')
       .then(({ createReaderAutoEnricher }) => {
@@ -1698,10 +1703,33 @@
 
   const dayKeyAt = (at: number) => getDateKey(startDayHoursForTracker$.getValue(), new Date(at));
 
-  /** The text of a page, where it has any (a page of pictures has none in this package). */
+  /**
+   * The text of a page, where it is known: a page of words, or a picture page of a book whose
+   * pages were read (its speech bubbles, counted as the text reader counts characters).
+   */
+  let bubbleChars = new Map<number, number>();
+  $: if (textPages) bubbleChars = new Map();
   function charsOfPage(index: number): number {
     const entry = pages[index];
-    return entry?.kind === 'text' ? entry.chars : 0;
+    if (entry?.kind === 'text') return entry.chars;
+    if (entry?.kind !== 'picture' || !hasPageText) return 0;
+    let chars = bubbleChars.get(index);
+    if (chars === undefined) {
+      try {
+        const words = textOfPage(textPages.get(index)).join('');
+        chars = words ? getCharacterCount(document.createTextNode(words)) : 0;
+      } catch {
+        chars = 0;
+      }
+      bubbleChars.set(index, chars);
+    }
+    return chars;
+  }
+
+  /** Whether the page's text is known, so time on it counts for characters an hour. */
+  function textKnown(index: number): boolean {
+    const entry = pages[index];
+    return entry?.kind === 'text' || (entry?.kind === 'picture' && hasPageText);
   }
 
   function startTimer() {
@@ -1722,7 +1750,7 @@
         idleSeconds: () => Number(trackerIdleTime$.getValue()) || 0,
         rollBackIdle: () => !!adjustStatisticsAfterIdleTime$.getValue(),
         add: (day, seconds, chars, at, turned) => {
-          rec.add(day, seconds, chars, at, turned);
+          rec.add(day, seconds, chars, at, turned, seconds && textKnown(page) ? seconds : 0);
           visitSeconds = Math.max(0, visitSeconds + seconds);
           visitChars = Math.max(0, visitChars + chars);
           visitPages = Math.max(0, visitPages + turned);

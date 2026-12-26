@@ -78,7 +78,11 @@
   /** A book's speed in its own unit: pages an hour, words per minute, or characters an hour. */
   function speedText(row: StatsBookRow): string {
     if (row.pageSpeed !== undefined) {
-      return row.pageSpeed ? `${formatNumber(row.pageSpeed)} pages / h` : '–';
+      const pagesAnHour = row.pageSpeed ? `${formatNumber(row.pageSpeed)} pages / h` : '–';
+      // A picture book read with its page text: its characters an hour too.
+      return row.pageCharSpeed
+        ? `${pagesAnHour} · ${formatNumber(row.pageCharSpeed)} chars / h`
+        : pagesAnHour;
     }
     if (row.wordSpeed !== undefined) {
       return row.wordSpeed ? `${formatNumber(row.wordSpeed)} wpm` : '–';
