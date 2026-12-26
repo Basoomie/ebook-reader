@@ -2221,6 +2221,11 @@ describe('a run through the shared layer', () => {
     expect(
       of('heart attack', 'What is a heart attack, also called infarction?', ['infarction']),
     ).toBe('What is a heart attack, also called infarction?');
+    // A second question, or part of the answer in brackets, is not the term's question.
+    expect(
+      of('drift', 'In Slow Roads, what is a drift, and where do all drifts end (the long drift)?'),
+    ).toBe('What does “drift” mean?');
+    expect(of('drift', 'In Slow Roads, what is a drift?')).toBe('In Slow Roads, what is a drift?');
     expect(of('vagus nerve', 'What does the vagus nerve control?')).toBe(
       'What does “vagus nerve” mean?',
     );

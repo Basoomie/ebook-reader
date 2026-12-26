@@ -404,6 +404,12 @@ export function termQuestion(t: CardTerm): string {
   });
   const end = Math.max(...ends);
   if (end < 0) return plainly;
+  // One question, about the thing alone: what is left without its names is a few words ("what is
+  // a …, also called …?"), never a second question or part of the answer.
+  const rest = [t.term, ...(t.also ?? [])]
+    .sort((x, y) => y.length - x.length)
+    .reduce((q, n) => q.split(n.toLowerCase()).join(' '), text);
+  if (wordCount(rest) > 8) return plainly;
   return /^(e?s)?["”’')]*\s*(mean)?\s*\?$/.test(text.slice(end)) ? t.question : plainly;
 }
 
