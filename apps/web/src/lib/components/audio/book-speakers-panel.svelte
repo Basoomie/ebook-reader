@@ -159,7 +159,7 @@
       ]);
       if (destroyed || id !== bookId) return;
       overview = o;
-      dispatch('changed', o);
+      if (o) dispatch('changed', o);
       if (v) voices = v.voices;
       worker = w;
       now = Date.now();
