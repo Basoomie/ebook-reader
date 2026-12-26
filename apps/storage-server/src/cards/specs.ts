@@ -2275,12 +2275,14 @@ export const DEFINE_AGAIN_SPEC: AiStageSpec<
 > = {
   ...DEFINE_SPEC,
   stage: 'cards.define-again',
-  promptVersion: `t4.6.${EFFORT}`,
+  promptVersion: `t4.7.${EFFORT}`,
   system: `${DEFINE_SPEC.system}
 
 These terms are tried a second time: OFF says what was wrong the first time, and the meaning that was refused, if any. Correct exactly that, in as few words as before: no exceptions, shares of cases or history of the word added to be safe. Where the article is said to be out of date or too narrow on a detail, leave that detail out.
 - An article on the same thing under another name, or a paragraph of an article on the wider thing, will do when it says what this term means in the sense the cards use.
-- The article titled "THE BOOK" is the book itself, its passages joined with "…". Use it when no other article explains the term in the cards' sense (a term of the book's own, a named method or scale): the quote then stands in one passage, and the meaning says only what the book says. It may also be the second sentence (more_page) beside another article's, for the side of the thing the book speaks of.`,
+- The article titled "THE BOOK" is the book itself, its passages joined with "…". Use it when no other article explains the term in the cards' sense (a term of the book's own, a named method or scale): the quote then stands in one passage, and the meaning says only what the book says. It may also be the second sentence (more_page) beside another article's, for the side of the thing the book speaks of.
+- A meaning taken from THE BOOK says what the thing is as the book describes it: what it consists of, how it works or, for a method, what one does in it. A sentence about its place in the book (that the book teaches it, that the rest is built on it) tells the reader nothing: leave it out. Don't open with "In this book": the program puts the book's name into the question.
+- OFF may hold a note the reader wrote on the term's earlier card, which they removed. The note says what that meaning lacked or got wrong: mend exactly that from the articles, as far as they say it, and leave out what they don't say.`,
   userText: (e) =>
     `BOOK: ${e.title}\n\n${allTerms(e.all)}${e.terms.map((t) => `${termBlock(t)}\nOFF: ${t.off}\n${t.sources.map((x) => `ARTICLE "${x.title}":\n${x.text}`).join('\n\n') || 'ARTICLE: none found'}`).join('\n\n---\n\n')}`,
 };
@@ -2313,14 +2315,14 @@ export interface DefineVerdict {
 
 export const DEFINE_CHECK_SPEC: AiStageSpec<DefineCheckEvidence, ModelRole> = {
   stage: 'cards.define-check',
-  promptVersion: `t3.5.${EFFORT}`,
+  promptVersion: `t3.6.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You check the meanings of terms on flashcards. For each term you get the cards that use it, the book's lines around it, the text of the article (or the two) it was worded from, and the MEANING to check. A wrong meaning teaches a reader something false for years, so read every word of it. The standard is a good dictionary for general readers: what such a dictionary would print is right, though a specialist could name an exception, a rare sort or a neighbouring class. A meaning made longer to cover those serves the reader worse. Where a card itself says what the term means and says it more narrowly than the reference works (a measure counted for one outcome only, where they count any), the standard meaning is right and sense is same: the card's use is one case of it.
 - wrong: what the meaning says that the article doesn't, says differently, or leaves out so that it becomes false or fits something else as well; also anything any standard reference work would call wrong, and a kind of thing that is true of only some of what the word covers. "True of only some" is meant of what a general reader knows the word for (medicine said to be what keeps blood from clotting), not of a rare sort. That it leaves out a further part, sort, share of cases or exception is not wrong as long as it doesn't deny it. "" when nothing.
 - here: what the cards and the book's lines say the thing is or does there, in a few words; "" when they only name it.
 - first: what the meaning says first that the thing does or is for, in a few words.
 - sense: put the meaning in the term's place on each of the cards and read the card again. same: every card still says what it said, about the same kind of creature, thing and situation. other: a card becomes odd or untrue (the meaning is of another field's sense, in microbes when the card is about people), or it explains a wider or narrower thing without saying so, or it contradicts what a card says of the thing (another number of parts), or first is another side of the thing than here (aspirin first as a painkiller, in a book on the heart), unless the articles say nothing of that side. When you say other, wrong tells which card becomes odd or untrue, and how.
-- tells: what a reader who has never met the word learns from the meaning, in a few words; plain words for a word made of foreign parts tell something. "" when it only says the word again in other words ("overheating: getting hotter than is good for something"), or names too much, too little, fast or slow and leaves the reader asking what is normal and how they would tell, or explains a measure without saying which values are normal for what the cards measure, though an article gives them.
+- tells: what a reader who has never met the word learns from the meaning, in a few words; plain words for a word made of foreign parts tell something. "" when it only says the word again in other words ("overheating: getting hotter than is good for something"), or names too much, too little, fast or slow and leaves the reader asking what is normal and how they would tell, or explains a measure without saying which values are normal for what the cards measure, though an article gives them, or only says where the thing stands in the book (that the book teaches it, that its method rests on it) without saying what it is.
 - like: the id of another term, here or under OTHER MEANINGS, whose meaning would do for this one just as well, so that a reader who knows both couldn't say how they differ; "" when there is none. A whole and its part, or a thing and its opposite, are easily told apart.
 - verdict: right only when wrong is "", sense is same, tells isn't "" and like is ""; else wrong. Plainer words for the same thing are right, and so is leaving out what isn't needed to know what it is.`,
   userText: (e) =>
@@ -2664,6 +2666,8 @@ export interface NotesEvidence {
     id: string;
     /** A term's own card. */
     word: boolean;
+    /** The reader removed the card: the note may say what would have made it worth keeping. */
+    removed?: boolean;
     front: string;
     back: string;
     context: string;
@@ -2685,7 +2689,7 @@ const NOTE_KINDS: NoteAskKind[] = [
 
 export const NOTES_SPEC: AiStageSpec<NotesEvidence, ModelRole> = {
   stage: 'cards.notes',
-  promptVersion: `n1.1.${EFFORT}`,
+  promptVersion: `n1.2.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `A reader went through flashcards made from a non-fiction book, kept these, and left a note on each (THE READER). For each card, list what the note asks to have changed on THAT card. The program then does exactly that and leaves everything else on the card as the reader kept it, so what you list is binding: something the note asks for and you leave out is not done, and something you add changes a card the reader was content with.
 One entry for each thing the note asks:
@@ -2698,12 +2702,13 @@ One entry for each thing the note asks:
 - kind "card-type": a picture, a sound, a new field, the layout, the order of the cards: the form of the card, which no wording gives.
 - what: at most 15 words that say what is to be done, as an instruction ("say which of the diseases the claim is about"). term is "" for every kind but "term"; for "question" what is the question itself.
 Don't read more into a note than it says. Praise, a note that the card is fine, and anything the note itself takes back ask for nothing. A note that speaks of all cards of a kind is listed for this card only. A note that asks for a card on another subject is not about this card: nothing.
+A card marked REMOVED BY THE READER is a word's own card the reader threw out. List what its note says must be different for the card to be worth having, the same way. A note that says the card isn't wanted at all (the word is common, the thing doesn't matter to them) asks for nothing.
 Give every card's id exactly once, with asks [] when the note asks for nothing.`,
   userText: (e) =>
     `BOOK: ${e.title}\nAUTHOR: ${e.author}\n\n${e.cards
       .map(
         (c) =>
-          `CARD ${c.id}${c.word ? " (a word's own card)" : ''}\nQUESTION: ${c.front}\nANSWER: ${c.back}${c.context ? `\nCONTEXT: ${c.context}` : ''}${c.action ? `\nACTION: ${c.action}` : ''}${c.caution ? `\nCAUTION: ${c.caution}` : ''}${c.terms ? `\nTERMS: ${c.terms}` : ''}\nTHE READER: ${c.note.replace(/\s+/g, ' ')}`,
+          `CARD ${c.id}${c.word ? " (a word's own card)" : ''}${c.removed ? ' REMOVED BY THE READER' : ''}\nQUESTION: ${c.front}\nANSWER: ${c.back}${c.context ? `\nCONTEXT: ${c.context}` : ''}${c.action ? `\nACTION: ${c.action}` : ''}${c.caution ? `\nCAUTION: ${c.caution}` : ''}${c.terms ? `\nTERMS: ${c.terms}` : ''}\nTHE READER: ${c.note.replace(/\s+/g, ' ')}`,
       )
       .join('\n\n')}`,
   schema: {

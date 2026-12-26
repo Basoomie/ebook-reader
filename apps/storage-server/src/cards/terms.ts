@@ -78,9 +78,12 @@ export function bookLines(
   chapter: number,
   most = 3,
   around = 200,
+  /** Up to three words may stand between the term's words ("inner and outer wall" for "inner wall"). */
+  loose = false,
 ): string[] {
   const text = book.chapters[chapter]?.text ?? '';
-  const word = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]");
+  const strict = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]");
+  const word = loose ? strict.split(/\s+/).join('(?:\\s+[^\\s.!?]+){0,3}\\s+') : strict;
   const out: string[] = [];
   let end = -1;
   for (const m of text.matchAll(new RegExp(word, 'giu'))) {
@@ -130,7 +133,10 @@ export function bookSentence(book: CardBook, term: string, chapter: number): str
 /** The book's own lines on a term, from the whole book, as a source. */
 export function bookSource(book: CardBook, term: string, chapter: number): SourcePage | null {
   const order = [chapter, ...book.chapters.map((c) => c.index).filter((c) => c !== chapter)];
-  const lines = order.flatMap((c) => bookLines(book, term, c, 3, 500)).slice(0, 5);
+  let lines = order.flatMap((c) => bookLines(book, term, c, 3, 500)).slice(0, 5);
+  // The book may never write the term's words side by side.
+  if (!lines.length && /\s/.test(term.trim()))
+    lines = order.flatMap((c) => bookLines(book, term, c, 3, 500, true)).slice(0, 5);
   return lines.length
     ? { site: 'The book', title: BOOK_SOURCE, url: '', text: lines.join(' … ') }
     : null;
@@ -402,8 +408,27 @@ export function termQuestion(t: CardTerm): string {
 }
 
 /** A term's own card, placed where the first card that uses it stands, with the book's sentence. */
-export function termCard(t: CardTerm, on: Card, example: string): Card {
-  const front = termQuestion(t);
+/** A book's name as one says it: no subtitle, no volume number. */
+export const bookName = (title: string): string =>
+  title
+    .split(/[:(]/)[0]
+    .replace(/\s+\d+\s*$/, '')
+    .trim();
+
+/**
+ * A term's own card, placed where the first card that uses it stands, with the book's sentence.
+ * A meaning that is the book's own (not a reference work's) is asked as the book's: the reader
+ * knows the word in another sense (the user, 2026-12-25).
+ */
+export function termCard(t: CardTerm, on: Card, example: string, bookTitle = ''): Card {
+  const plain = termQuestion(t);
+  const name = bookName(bookTitle);
+  const named =
+    t.sourceTitle === BOOK_SOURCE &&
+    !!name &&
+    !name.toLowerCase().includes(t.term.toLowerCase()) &&
+    !plain.toLowerCase().includes(name.toLowerCase());
+  const front = named ? `In ${name}, ${plain[0].toLowerCase()}${plain.slice(1)}` : plain;
   return {
     id: cardId([t.url], front, t.meaning),
     kind: 'concept',

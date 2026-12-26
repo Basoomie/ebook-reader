@@ -1929,6 +1929,8 @@ export async function explainTerms(
   progress: Progress,
   /** Meanings on cards the reader kept: they stay word for word. */
   settled: CardTerm[] = [],
+  /** Terms whose own card the reader removed with a note: worded again with the note. */
+  objections: { term: CardTerm; note: string }[] = [],
 ): Promise<{
   terms: Explained[];
   open: OpenTerm[];
@@ -1965,10 +1967,19 @@ export async function explainTerms(
   const listed = cleanTerms(found, cards, o.explainBelow);
   const { common } = listed;
   const done: Explained[] = [];
+  const objected: OpenTerm[] = [];
   const terms = listed.terms.filter((t) => {
     const term = settled.find((x) => sameTerm(x, t));
     if (term) done.push({ term, cards: t.cards, taught: t.taught });
-    return !term;
+    if (term) return false;
+    const ob = objections.find((x) => sameTerm(x.term, t));
+    if (ob)
+      objected.push({
+        found: t,
+        off: readerSaid(ob.note),
+        meaning: ob.term.meaning,
+      });
+    return !ob;
   });
   const titles = [...new Set(terms.flatMap((t) => t.titles))];
   progress('looking the terms up (dictionary, Wikipedia)', 0, titles.length);
@@ -1991,8 +2002,17 @@ export async function explainTerms(
     refusals,
     progress,
   );
-  return { open: r.open, terms: [...done, ...r.terms], listed: listed.terms.length, common };
+  return {
+    open: [...objected, ...r.open],
+    terms: [...done, ...r.terms],
+    listed: listed.terms.length,
+    common,
+  };
 }
+
+/** What the definer is told of a term whose own card the reader removed with a note. */
+const readerSaid = (note: string): string =>
+  `the reader removed this term's card with this note: ${note.replace(/\s+/g, ' ')}`;
 
 type Explained = {
   term: CardTerm;
@@ -2449,7 +2469,16 @@ export async function explainCards(
   o: CardOptions,
   refusals: CardRunReport['refusals'],
   progress: Progress,
-  reader: { kept: Set<string>; terms: CardTerm[]; words?: Card[]; wanted?: string[] } = {
+  reader: {
+    kept: Set<string>;
+    terms: CardTerm[];
+    words?: Card[];
+    wanted?: string[];
+    /** Terms whose own card the reader removed with a note that says what to mend. */
+    objections?: { term: CardTerm; note: string }[];
+    /** Terms whose own card the reader removed for good: no card of their own again. */
+    gone?: CardTerm[];
+  } = {
     kept: new Set(),
     terms: [],
   },
@@ -2484,6 +2513,7 @@ export async function explainCards(
       refusals,
       progress,
       reader.terms,
+      reader.objections,
     );
   // 6b. A term still without a meaning is tried again.
   let missing: OpenTerm[] = [];
@@ -2509,7 +2539,13 @@ export async function explainCards(
         refusals,
         progress,
       );
-      missing = more.open;
+      // The reader's note holds in every try, whatever else the last one found.
+      missing = more.open.map((x) => {
+        const ob = reader.objections?.find((y) => sameTerm(y.term, x.found));
+        return ob && !x.off.includes(readerSaid(ob.note))
+          ? { ...x, off: `${x.off}; ${readerSaid(ob.note)}` }
+          : x;
+      });
       explained.terms.push(...more.terms);
     }
     // No article said more: the meaning that passed stands.
@@ -2630,13 +2666,14 @@ export async function explainCards(
   for (const t of explained.terms) {
     const on = t.cards.map((id) => keptById.get(id) ?? replaced.get(id)).find((c) => !!c);
     if (!on) continue;
+    if (reader.gone?.some((g) => sameTerm(g, t.term))) continue;
     // A word only a term's own card uses gets a card when the reader's note asked for it.
     if (on.outside && !reader.wanted?.some((w) => sameTerm({ term: w }, t.term))) continue;
     if (keptById.has(t.taught)) taught++;
     // Two words one article explains (orthodontist, orthodontics) are one card.
     else if (t.like || (!t.again && own.some((c) => c.outside!.url === t.term.url))) same++;
     else {
-      const card = termCard(t.term, on, bookSentence(book, t.term.term, on.chapter));
+      const card = termCard(t.term, on, bookSentence(book, t.term.term, on.chapter), b.title);
       const front = evidenceForm(card.front);
       if (asked.has(front)) taught++;
       else own.push(card);
@@ -2695,7 +2732,7 @@ function takeSuggestion(c: Card, s: CardSuggestion): Card {
 async function readNotes(
   d: EngineDeps,
   b: CardBookInput,
-  cards: { card: Card; note: string }[],
+  cards: { card: Card; note: string; removed?: boolean }[],
   role: ModelRole,
   label: string,
   refusals: CardRunReport['refusals'],
@@ -2714,9 +2751,10 @@ async function readNotes(
         evidence: {
           title: b.title,
           author: b.author,
-          cards: cards.map(({ card: c, note }) => ({
+          cards: cards.map(({ card: c, note, removed }) => ({
             id: c.id,
             word: !!c.outside,
+            ...(removed ? { removed } : {}),
             front: c.front,
             back: c.back,
             context: c.context,
@@ -2762,6 +2800,8 @@ export async function finishRun(
   type Kept = { old: Card; now: Card; note: string; asks: NoteAsk[]; got: Set<string> };
   const kept = new Map<string, Kept>();
   const removed: CardTerm[] = [];
+  /** Removed word cards with a note: the note may say what would have made the card worth keeping. */
+  const removedNoted: { card: Card; note: string }[] = [];
   const input: Card[] = [];
   /** Cards made from a question on another card: they pass as they are, behind that card. */
   const asked4: Card[] = [];
@@ -2770,6 +2810,7 @@ export async function finishRun(
     // A card the reader removed doesn't come back.
     if (m?.kept === false) {
       if (c.outside) removed.push(c.outside);
+      if (c.outside && m.remark.trim()) removedNoted.push({ card: c, note: m.remark.trim() });
       continue;
     }
     if (c.from) {
@@ -2812,7 +2853,10 @@ export async function finishRun(
   const read = await readNotes(
     dd,
     b,
-    notedCards.map((k) => ({ card: k.old, note: k.note })),
+    [
+      ...notedCards.map((k) => ({ card: k.old, note: k.note })),
+      ...removedNoted.map((x) => ({ ...x, removed: true })),
+    ],
     conf.checker,
     at,
     refusals,
@@ -2824,6 +2868,13 @@ export async function finishRun(
     if (asks) k.asks = asks;
     else unread.push(k);
   }
+  // A removed word card whose note says what was wrong with it is worded again with that note.
+  const mending = removedNoted.flatMap((x) => {
+    const asks = (read.get(x.card.id) ?? []).filter((a) =>
+      ['wording', 'term', 'question'].includes(a.kind),
+    );
+    return asks.length ? [{ ...x, asks }] : [];
+  });
   const wants = (k: Kept, kind: NoteAsk['kind']) => k.asks.some((a) => a.kind === kind);
   const suggest = (k: Kept, s: CardSuggestion) => {
     if (turnedDown.has(plainLine(s.text))) return;
@@ -2991,8 +3042,22 @@ export async function finishRun(
       .flatMap((c) => c.outside ?? c.glossary ?? [])
       .filter((t) => !removed.some((x) => sameTerm(x, t))),
     // A term's own card whose note asks for a word: the words step reads that card too.
-    words: [...kept.values()].filter((k) => k.now.outside && wants(k, 'term')).map((k) => k.now),
-    wanted: notedCards.flatMap((k) => k.asks.filter((a) => a.kind === 'term').map((a) => a.term)),
+    words: [
+      ...[...kept.values()].filter((k) => k.now.outside && wants(k, 'term')).map((k) => k.now),
+      ...mending.filter((x) => x.asks.some((a) => a.kind === 'term')).map((x) => x.card),
+    ],
+    wanted: [
+      ...notedCards.flatMap((k) => k.asks.filter((a) => a.kind === 'term').map((a) => a.term)),
+      ...mending.flatMap((x) => [
+        x.card.outside!.term,
+        ...x.asks.filter((a) => a.kind === 'term').map((a) => a.term),
+      ]),
+    ],
+    objections: mending.map((x) => ({ term: x.card.outside!, note: x.note })),
+    // A note that asks for nothing on a removed word card: the reader doesn't want the card.
+    gone: removedNoted
+      .filter((x) => read.has(x.card.id) && !mending.some((y) => y.card === x.card))
+      .map((x) => x.card.outside!),
   };
   const bare = (c: Card): Card => ({
     ...c,
@@ -3124,7 +3189,10 @@ export async function finishRun(
       .filter((c) => !c.outside && !done.cards.some((x) => x.id === c.id))
       .map((c) => kept.get(c.id)!.now),
     ...[...kept.values()].filter((k) => k.now.outside).map((k) => k.now),
-    ...ownActed.cards.filter((c) => !kept.has(c.id)),
+    // A word's card that comes out exactly as the one the reader removed stays out.
+    ...ownActed.cards.filter(
+      (c) => !kept.has(c.id) && said.get(`${c.front}\n${c.back}`)?.kept !== false,
+    ),
   ];
   // A card made from a question stands behind the card the question was written on.
   for (const c of asked4) {
@@ -3142,6 +3210,18 @@ export async function finishRun(
       done: false,
       why: 'the note was not read: the model gave no answer for this card, so the card is unchanged',
     })),
+    ...mending.map((x) => {
+      const done = cards.some((c) => c.outside && sameTerm(c.outside, x.card.outside!));
+      return {
+        id: x.card.id,
+        front: x.card.front,
+        kind: 'removed',
+        term: x.card.outside!.term,
+        what: x.asks.map((a) => a.what).join('; '),
+        done,
+        why: done ? '' : 'no new meaning for the word passed the check',
+      };
+    }),
     ...notedCards.flatMap((k) =>
       k.asks.map((a) => {
         const term = { term: a.term };

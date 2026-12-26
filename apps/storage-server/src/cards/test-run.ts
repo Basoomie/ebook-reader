@@ -159,7 +159,9 @@ export function cardsListing(
     if (c.terms) lines.push('', `Terms: ${c.terms}`);
     if (c.references) lines.push('', `References: ${c.references.replace(/\n/g, ' / ')}`);
     if (c.reverse) lines.push('', `Also asked in reverse, answer: ${c.reverse}`);
-    if (c.outside) lines.push('', `Its answer comes from: ${c.outside.source} ${c.outside.url}`);
+    // No link = the book's own words (the user, 2026-12-25): only an outside source is named.
+    if (c.outside?.url)
+      lines.push('', `Its answer comes from: ${c.outside.source} ${c.outside.url}`);
     lines.push(
       '',
       `> ${c.quote.replace(/\s+/g, ' ')}`,

@@ -52,9 +52,11 @@ import { healthEvidence, medlinePages, pubmedPages } from '../src/cards/health-s
 import { entryText, wiktionaryEntry } from '../src/cards/dictionary';
 import {
   bookSentence,
+  bookSource,
   checkDefined,
   cleanTerms,
   sourceText,
+  termCard,
   termQuestion,
   titleNote,
 } from '../src/cards/terms';
@@ -1081,8 +1083,9 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
             m[2] === 'turbinate'
               ? 'a sentence the article does not have'
               : 'is an air-filled space',
-          meaning:
-            m[2] === 'fever' && u.includes('ARTICLE "Body temperature"')
+          meaning: u.includes('the reader removed this term’s card'.replace('’', "'"))
+            ? `A ${m[2]}, said as the reader asked.`
+            : m[2] === 'fever' && u.includes('ARTICLE "Body temperature"')
               ? 'What a fever is, and what is normal.'
               : `What a ${m[2]} is, in plain words.`,
           look_up: m[2] === 'fever' ? ['Body temperature'] : [],
@@ -1787,6 +1790,49 @@ describe('a run through the shared layer', () => {
       ['term', 'fever', true],
     ]);
     expect(out.get('c')!.terms).toBe('as the reader kept it');
+    // A word's card removed with a note that says what is wrong is worded again with that note;
+    // one removed without such a note gets no card again.
+    const words = run.cards.slice(2);
+    const again = await finishRun(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'alike', title: 'Alike' },
+      { ...CARD_SETUPS.ideas, evidence: undefined },
+      'ideas',
+      {
+        cards: run.cards,
+        facts: [],
+        leftOut: [],
+        rewordings: [],
+        rewrites: [],
+        report: {} as never,
+      },
+      {
+        ...OPTIONS,
+        remarks: [
+          mark(words[0], false, 'the context is off'),
+          mark(words[1], false, 'a common word'),
+        ],
+      },
+      () => {},
+      {
+        pages: async (titles) =>
+          new Map(
+            titles.map((t) => [
+              t,
+              { site: 'Wikipedia', title: t, url: t, text: `The ${t} is an air-filled space.` },
+            ]),
+          ),
+        search: async () => [],
+        entry: async () => null,
+      },
+      null,
+    );
+    expect(again.cards.filter((c) => c.outside).map((c) => [c.front, c.back])).toEqual([
+      ['What is a fever?', 'A fever, said as the reader asked.'],
+    ]);
+    expect(again.report.notes!.map((n) => [n.kind, n.term, n.done])).toEqual([
+      ['removed', 'fever', true],
+    ]);
   });
 
   it('a question on a word card: answered as context, a card of its own only at the reader’s yes', async () => {
@@ -2172,6 +2218,28 @@ describe('a run through the shared layer', () => {
     expect(of('vagus nerve', 'What does the vagus nerve control?')).toBe(
       'What does “vagus nerve” mean?',
     );
+  });
+
+  it('a term the book uses in its own sense is asked as the book’s; its words may stand apart in the book', () => {
+    const on = { chapter: 0, chapterTitle: '', position: 0 } as Card;
+    const term = (t: string, sourceTitle: string) =>
+      ({ term: t, question: `What is ${t}?`, meaning: 'x', url: '', sourceTitle }) as CardTerm;
+    const title = 'Slow Roads 2: A Guide (new edition)';
+    expect(termCard(term('drift', 'THE BOOK'), on, '', title).front).toBe(
+      'In Slow Roads, what is drift?',
+    );
+    // A reference work's meaning is the usual one; the book's own name needs no book named.
+    expect(termCard(term('drift', 'Drift'), on, '', title).front).toBe('What is drift?');
+    expect(termCard(term('slow roads', 'THE BOOK'), on, '', title).front).toBe(
+      'What is slow roads?',
+    );
+    expect(termCard(term('drift', 'THE BOOK'), on, '').front).toBe('What is drift?');
+    const book = new CardBook(
+      scriptOf([{ title: 'One', paragraphs: [['Drop the inner and outer weight first.']] }]),
+      'en',
+    );
+    expect(bookSource(book, 'inner weight', 0)?.text).toContain('inner and outer weight');
+    expect(bookSource(book, 'upper weight', 0)).toBeNull();
   });
 
   it('a rounded number that says "about" is its source’s number', () => {
