@@ -15,6 +15,7 @@ import type {
   SeriesPairsView
 } from './series-pairs-text';
 import type { ArrivalsStatus } from './arrivals-text';
+import type { RunDetail } from './run-view';
 import type { MoveBook, MoveHold, MoveMode, MoveStatus } from './move-text';
 import type { LangMoveBook, LangMoveStatus, LangOtherBook } from './lang-move-text';
 import type { InheritMode, InheritStatus } from './inherit-text';
@@ -2844,6 +2845,11 @@ export class CleanupApi {
 
   arrivals(): Promise<ArrivalsStatus> {
     return this.request('GET', '/cleanup/arrivals') as Promise<ArrivalsStatus>;
+  }
+
+  /** What one run did, step by step (asked once per run, not on the poll). */
+  arrivalsRunDetail(id: number): Promise<RunDetail> {
+    return this.request('GET', `/cleanup/arrivals/runs/${id}/detail`) as Promise<RunDetail>;
   }
 
   setArrivalsMode(mode: 'off' | 'analyse' | 'on'): Promise<ArrivalsStatus> {

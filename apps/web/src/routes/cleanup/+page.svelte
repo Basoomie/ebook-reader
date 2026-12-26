@@ -23,7 +23,7 @@
   import AppHeader from '$lib/components/app-nav/app-header.svelte';
   import CataloguePageHeader from '$lib/components/catalogue-page-header.svelte';
   import CleanupAudiobooks from '$lib/components/cleanup/cleanup-audiobooks.svelte';
-  import CleanupLibrary from '$lib/components/cleanup/cleanup-library.svelte';
+  import CleanupBooks from '$lib/components/cleanup/cleanup-books.svelte';
   import CleanupSettings from '$lib/components/cleanup/cleanup-settings.svelte';
   import SettingsSection from '$lib/components/settings/settings-section.svelte';
   import {
@@ -118,6 +118,7 @@
         libraries[0] ??
         null);
   $: columns = $cleanupLibrariesAs$ === 'columns' && (libraries?.length ?? 0) > 1;
+  $: primaryId = (libraries?.find((l) => l.primary) ?? libraries?.[0])?.id ?? '';
 
   function href(next: Tab, library: string | null): string {
     const q = new URLSearchParams();
@@ -260,7 +261,12 @@
             <div class="min-w-0" data-testid="cleanup-column-{l.folder}">
               <h2 class="mt-6 font-mincho text-xl font-bold">{l.name}</h2>
               <p class="text-sm text-c-muted">{summary(l)}</p>
-              <CleanupLibrary api={apiOf(l.id)} primary={l.primary} />
+              <CleanupBooks
+                api={apiOf(l.id)}
+                library={l}
+                primaryApi={apiOf(primaryId)}
+                {libraries}
+              />
             </div>
           {/each}
         </div>
@@ -292,7 +298,12 @@
         {/if}
         {#if shown}
           {#key shown.id}
-            <CleanupLibrary api={apiOf(shown.id)} primary={shown.primary} />
+            <CleanupBooks
+              api={apiOf(shown.id)}
+              library={shown}
+              primaryApi={apiOf(primaryId)}
+              {libraries}
+            />
           {/key}
         {/if}
       {/if}

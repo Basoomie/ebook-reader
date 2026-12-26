@@ -116,6 +116,13 @@
   export let api: CleanupApi;
   /** The primary library (japanese-library): the move to the manga library is its card. */
   export let primary = true;
+  /**
+   * The redesigned page (2026-12-26) opens one piece at a time in a step's panel: 's1'…'s5', a
+   * card's key, 'checks', 'changes', 'review', 'titles'. null: everything, as before.
+   */
+  export let only: string | null = null;
+  $: show = (key: string) => only === null || only === key;
+  $: if (only === 's1' || only === 's2' || only === 's3') spotStage = Number(only.slice(1));
   let status: CleanupStatus | null = null;
   let batches: CleanupBatch[] = [];
   let loadError = '';
@@ -423,9 +430,9 @@
 {:else}
   {#if loadError}<p class="c-notice" role="alert">{loadError}</p>{/if}
   {#if actionError}<p class="c-notice font-bold" role="alert">{actionError}</p>{/if}
-  <section class="mt-6 flex flex-col gap-4" data-testid="cleanup-status">
-    <SettingsSection jp="状況" title="Status" />
-    {#if stage1}
+  <section class="{only ? '' : 'mt-6'} flex flex-col gap-4" data-testid="cleanup-status">
+    {#if !only}<SettingsSection jp="状況" title="Status" />{/if}
+    {#if stage1 && show('s1')}
       <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-1">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="font-mincho font-bold">1 · {stage1.name}</h3>
@@ -505,7 +512,7 @@
         </CleanupDetails>
       </div>
     {/if}
-    {#if stage2}
+    {#if stage2 && show('s2')}
       <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="font-mincho font-bold">2 · {stage2.name}</h3>
@@ -629,7 +636,7 @@
         </CleanupDetails>
       </div>
     {/if}
-    {#if stage3}
+    {#if stage3 && show('s3')}
       <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="font-mincho font-bold">3 · {stage3.name}</h3>
@@ -734,7 +741,9 @@
         </CleanupDetails>
       </div>
     {/if}
-    {#if stage4 && api && isEn4Status(status.stage4)}
+    {#if !show('s4')}
+      <!-- another piece is shown -->
+    {:else if stage4 && api && isEn4Status(status.stage4)}
       <!-- English books parts D-E: an English library's stage 4. -->
       <Stage4EnCard
         {api}
@@ -755,20 +764,18 @@
       />
     {/if}
     {#if stage4 && api && passes}
-      <BookmeterCard {api} />
+      {#if show('bm')}<BookmeterCard {api} />{/if}
+      {#if show('links')}<LinksCard {api} />{/if}
+      {#if show('bl')}<ListingsCard {api} />{/if}
+      {#if show('sp')}<SeriesPairsCard {api} />{/if}
+      {#if show('rdb')}<RdbSeriesCard {api} />{/if}
+      {#if show('sid')}<SharedIdsCard {api} />{/if}
+      {#if show('sl')}<SeriesLinksCard {api} />{/if}
+      {#if show('wv')}<WrongVolumeCard {api} />{/if}
     {/if}
-    {#if stage4 && api && passes}
-      <LinksCard {api} />
-      <ListingsCard {api} />
-    {/if}
-    {#if stage4 && api && passes}
-      <SeriesPairsCard {api} />
-      <RdbSeriesCard {api} />
-      <SharedIdsCard {api} />
-      <SeriesLinksCard {api} />
-      <WrongVolumeCard {api} />
-    {/if}
-    {#if stage5 && api && isEn5Status(status.stage5)}
+    {#if !show('s5')}
+      <!-- another piece is shown -->
+    {:else if stage5 && api && isEn5Status(status.stage5)}
       <!-- English books part F: an English library's stage 5. -->
       <Stage5EnCard stage={stage5} status={status.stage5} {setMode} {analyseAgain} />
     {:else if stage5 && api}
@@ -783,56 +790,80 @@
     {/if}
     <!-- Manga part B: the move goes from the primary library to the manga library: its card
          is the primary library's. -->
-    {#if api && primary && passes}
+    {#if api && primary && passes && show('mv')}
       <MoveCard {api} />
     {/if}
     <!-- Move books by language: from every library with the Japanese passes to the one English
          library; one card, in the primary library's view. -->
-    {#if api && primary && passes}
+    {#if api && primary && passes && show('lm')}
       <LangMoveCard {api} />
     {/if}
     <!-- Books without an EPUB: each library's own pass. -->
-    {#if api && passes}
+    {#if api && passes && show('fm')}
       <FormatsCard {api} />
     {/if}
     <!-- Calibre's trash, emptied at disk1's pace (each library's own trash). -->
-    {#if api && passes}
+    {#if api && passes && show('kept')}
       <TrashCard {api} />
     {/if}
     <!-- The cleanup quarantine (one for every library), trimmed at disk1's pace: its card is
          the primary library's (quarantine-trim.md). -->
-    {#if api && primary}
+    {#if api && primary && show('kept')}
       <QuarantineCard {api} />
     {/if}
     <!-- Manga part E: text from the pages of this library's picture books. -->
-    {#if api}
+    {#if api && show('ocr')}
       <OcrCard {api} />
     {/if}
-    {#if api && arrivals}
+    {#if api && arrivals && !only}
       <ArrivalsCard {api} />
     {/if}
     <!-- Replaced books: what a new arrival kept over a library book takes over from it. -->
-    {#if api && passes}
+    {#if api && passes && show('inherit')}
       <InheritCard {api} />
     {/if}
     <!-- Converted books' placeholders: the values taken from calibre's placeholders put back. -->
-    {#if api && passes}
+    {#if api && passes && show('once')}
       <PlaceholdersCard {api} />
     {/if}
-    {#if rules?.note}
+    {#if rules?.note && !only}
       <p class="max-w-prose text-sm text-c-muted" data-testid="cleanup-no-rules">{rules.note}.</p>
     {/if}
   </section>
 
-  <section class="mt-10 flex flex-col gap-3" data-testid="cleanup-checks">
-    <SettingsSection jp="安全確認" title="Safety checks" />
-    {#if checksSummary(status.checks, status.sidecar.online)}
-      <!-- Every required check passes: one line, the list in the fold. -->
-      <p class="text-sm" data-testid="cleanup-checks-summary">
-        {checksSummary(status.checks, status.sidecar.online)}
-      </p>
-      <CleanupDetails id="checks" testid="cleanup-checks-details">
-        <ul class="flex flex-col gap-1">
+  {#if show('checks')}
+    <section class="{only ? '' : 'mt-10'} flex flex-col gap-3" data-testid="cleanup-checks">
+      {#if !only}<SettingsSection jp="安全確認" title="Safety checks" />{/if}
+      {#if checksSummary(status.checks, status.sidecar.online)}
+        <!-- Every required check passes: one line, the list in the fold. -->
+        <p class="text-sm" data-testid="cleanup-checks-summary">
+          {checksSummary(status.checks, status.sidecar.online)}
+        </p>
+        <CleanupDetails id="checks" testid="cleanup-checks-details">
+          <ul class="flex flex-col gap-1">
+            {#each status.checks as c (c.name)}
+              <li class="flex gap-3" data-testid="cleanup-check-{c.name}">
+                <span class="w-4 shrink-0 font-bold" aria-label={c.ok ? 'passes' : 'fails'}>
+                  {checkMark(c.ok, c.required)}
+                </span>
+                <span>
+                  {c.label}{c.required ? '' : ' (optional)'}
+                  {#if c.detail}<span class="text-c-muted"> · {c.detail}</span>{/if}
+                </span>
+              </li>
+            {/each}
+          </ul>
+          <p class="text-c-muted">
+            Sidecar: {status.sidecar.online ? 'running' : 'not running'}
+            {#if status.sidecar.lastSeenAt}· last seen {formatWhen(status.sidecar.lastSeenAt)}{/if}
+            {#if status.sidecar.calibredb}· {status.sidecar.calibredb}{/if}
+            {#if status.sidecar.serverVersion}· content server {status.sidecar.serverVersion}{/if}
+            {#if status.sidecar.problem}· {status.sidecar.problem}{/if}
+          </p>
+        </CleanupDetails>
+      {:else}
+        <p class="text-sm font-bold">Nothing is changed in Calibre until every check passes.</p>
+        <ul class="flex flex-col gap-1 text-sm">
           {#each status.checks as c (c.name)}
             <li class="flex gap-3" data-testid="cleanup-check-{c.name}">
               <span class="w-4 shrink-0 font-bold" aria-label={c.ok ? 'passes' : 'fails'}>
@@ -845,89 +876,71 @@
             </li>
           {/each}
         </ul>
-        <p class="text-c-muted">
+        <p class="text-sm text-c-muted">
           Sidecar: {status.sidecar.online ? 'running' : 'not running'}
           {#if status.sidecar.lastSeenAt}· last seen {formatWhen(status.sidecar.lastSeenAt)}{/if}
           {#if status.sidecar.calibredb}· {status.sidecar.calibredb}{/if}
           {#if status.sidecar.serverVersion}· content server {status.sidecar.serverVersion}{/if}
           {#if status.sidecar.problem}· {status.sidecar.problem}{/if}
         </p>
-      </CleanupDetails>
-    {:else}
-      <p class="text-sm font-bold">Nothing is changed in Calibre until every check passes.</p>
-      <ul class="flex flex-col gap-1 text-sm">
-        {#each status.checks as c (c.name)}
-          <li class="flex gap-3" data-testid="cleanup-check-{c.name}">
-            <span class="w-4 shrink-0 font-bold" aria-label={c.ok ? 'passes' : 'fails'}>
-              {checkMark(c.ok, c.required)}
-            </span>
-            <span>
-              {c.label}{c.required ? '' : ' (optional)'}
-              {#if c.detail}<span class="text-c-muted"> · {c.detail}</span>{/if}
-            </span>
-          </li>
-        {/each}
-      </ul>
-      <p class="text-sm text-c-muted">
-        Sidecar: {status.sidecar.online ? 'running' : 'not running'}
-        {#if status.sidecar.lastSeenAt}· last seen {formatWhen(status.sidecar.lastSeenAt)}{/if}
-        {#if status.sidecar.calibredb}· {status.sidecar.calibredb}{/if}
-        {#if status.sidecar.serverVersion}· content server {status.sidecar.serverVersion}{/if}
-        {#if status.sidecar.problem}· {status.sidecar.problem}{/if}
-      </p>
-    {/if}
-  </section>
-
-  <CleanupSection
-    id="found"
-    jp="重複"
-    title="Identical copies"
-    summary={found ? `${n(found.total)} ${foundLabel(foundState).toLowerCase()}` : ''}
-    testid="cleanup-found"
-  >
-    <div class="flex flex-wrap items-center gap-2">
-      <label class="flex items-center gap-2 text-sm">
-        Show
-        <select class="c-input" bind:value={foundState} on:change={() => loadFound(0)}>
-          <option value="proposed">To remove</option>
-          <option value="applied">Removed</option>
-          <option value="undone">Brought back</option>
-          <option value="skipped">Skipped</option>
-          <option value="">All</option>
-        </select>
-      </label>
-      <button class="c-btn c-btn-ghost" on:click={() => loadFound(foundOffset)}>Refresh</button>
-    </div>
-    {#if found}
-      {#if found.items.length === 0}
-        <p class="text-sm text-c-muted">None.</p>
-      {:else}
-        <p class="text-sm text-c-muted">
-          {n(foundOffset + 1)}–{n(foundOffset + found.items.length)} of {n(found.total)}
-        </p>
-        <ul class="flex flex-col gap-2">
-          {#each found.items as item (item.id)}
-            <CopyRow {item} />
-          {/each}
-        </ul>
-        <div class="flex gap-2">
-          <button
-            class="c-btn c-btn-secondary"
-            disabled={foundOffset === 0}
-            on:click={() => loadFound(Math.max(0, foundOffset - 50))}>Previous</button
-          >
-          <button
-            class="c-btn c-btn-secondary"
-            disabled={foundOffset + found.items.length >= found.total}
-            on:click={() => loadFound(foundOffset + 50)}>Next</button
-          >
-        </div>
       {/if}
-    {/if}
-  </CleanupSection>
+    </section>
+  {/if}
 
-  {#if stage2}
+  {#if show('s1')}
     <CleanupSection
+      always={!!only}
+      id="found"
+      jp="重複"
+      title="Identical copies"
+      summary={found ? `${n(found.total)} ${foundLabel(foundState).toLowerCase()}` : ''}
+      testid="cleanup-found"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="flex items-center gap-2 text-sm">
+          Show
+          <select class="c-input" bind:value={foundState} on:change={() => loadFound(0)}>
+            <option value="proposed">To remove</option>
+            <option value="applied">Removed</option>
+            <option value="undone">Brought back</option>
+            <option value="skipped">Skipped</option>
+            <option value="">All</option>
+          </select>
+        </label>
+        <button class="c-btn c-btn-ghost" on:click={() => loadFound(foundOffset)}>Refresh</button>
+      </div>
+      {#if found}
+        {#if found.items.length === 0}
+          <p class="text-sm text-c-muted">None.</p>
+        {:else}
+          <p class="text-sm text-c-muted">
+            {n(foundOffset + 1)}–{n(foundOffset + found.items.length)} of {n(found.total)}
+          </p>
+          <ul class="flex flex-col gap-2">
+            {#each found.items as item (item.id)}
+              <CopyRow {item} />
+            {/each}
+          </ul>
+          <div class="flex gap-2">
+            <button
+              class="c-btn c-btn-secondary"
+              disabled={foundOffset === 0}
+              on:click={() => loadFound(Math.max(0, foundOffset - 50))}>Previous</button
+            >
+            <button
+              class="c-btn c-btn-secondary"
+              disabled={foundOffset + found.items.length >= found.total}
+              on:click={() => loadFound(foundOffset + 50)}>Next</button
+            >
+          </div>
+        {/if}
+      {/if}
+    </CleanupSection>
+  {/if}
+
+  {#if stage2 && show('s2')}
+    <CleanupSection
+      always={!!only}
       id="changes"
       jp="書誌"
       title="Metadata from the files"
@@ -1010,8 +1023,9 @@
     </CleanupSection>
   {/if}
 
-  {#if stage3 && api}
+  {#if stage3 && api && show('s3')}
     <CleanupSection
+      always={!!only}
       id="stage3"
       jp="本文重複"
       title="Same text in other files"
@@ -1024,8 +1038,9 @@
     </CleanupSection>
   {/if}
 
-  {#if api}
+  {#if api && show('titles')}
     <CleanupSection
+      always={!!only}
       id="title-fits"
       jp="題名の短縮"
       title="Shortened titles"
@@ -1035,108 +1050,122 @@
     </CleanupSection>
   {/if}
 
-  <CleanupSection
-    id="review"
-    jp="確認待ち"
-    title="Review"
-    summary={review && review.total > 0 ? `${n(review.total)} to look at` : 'nothing to review'}
-    testid="cleanup-review"
-  >
-    {#if !review || review.total === 0}
-      <p class="text-sm text-c-muted">
-        Nothing to review. (Identical copies never need review; copies with the same text are
-        reviewed under “Same text in other files”; later stages add their questions here.)
-      </p>
-    {:else}
-      <p class="max-w-prose text-sm text-c-muted">
-        Optional: nothing waits for these. Apply writes the proposed value in a later batch; Keep as
-        is leaves Calibre’s value for good.
-      </p>
-      <ul class="flex flex-col gap-2">
-        {#each review.items as item (item.id)}
-          <li class="flex flex-col gap-2">
-            {#if item.stage === 2}
-              <FieldRow {item} />
-            {:else}
-              <CopyRow {item} />
-            {/if}
-            <div class="flex gap-2">
-              <button class="c-btn c-btn-secondary" on:click={() => decide(item, 'apply')}
-                >Apply</button
-              >
-              <button class="c-btn c-btn-secondary" on:click={() => decide(item, 'keep')}
-                >Keep as is</button
-              >
-            </div>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  </CleanupSection>
-
-  <CleanupSection
-    id="batches"
-    jp="一括処理"
-    title="Batches"
-    summary={batches.length ? `${n(batches.length)}` : 'none yet'}
-    testid="cleanup-batches-section"
-  >
-    {#if api}
-      <CleanupBatches {api} {batches} on:changed={refresh} />
-    {/if}
-  </CleanupSection>
-
-  <CleanupSection id="spot" jp="抜き取り検査" title="Spot check" testid="cleanup-spot">
-    <p class="max-w-prose text-sm text-c-muted">
-      Optional: 30 random changes that were made, to look at by hand.
-    </p>
-    <div class="flex flex-wrap gap-2">
-      {#if stage2}
-        <label class="flex items-center gap-2 text-sm">
-          Stage
-          <select
-            class="c-input"
-            bind:value={spotStage}
-            on:change={() => (spot = null)}
-            data-testid="cleanup-spot-stage"
-          >
-            <option value={1}>1 · Identical files</option>
-            <option value={2}>2 · Metadata from the files</option>
-            {#if stage3}<option value={3}>3 · Same text in other files</option>{/if}
-          </select>
-        </label>
-      {/if}
-      <button class="c-btn c-btn-secondary" on:click={loadSpot}
-        >{spot
-          ? 'Show 30 others'
-          : spotStage === 2
-            ? 'Show 30 random written changes'
-            : 'Show 30 random removed copies'}</button
-      >
-      {#if spot}
-        <button
-          class="c-btn c-btn-ghost"
-          data-testid="cleanup-spot-hide"
-          on:click={() => (spot = null)}>Hide</button
-        >
-      {/if}
-    </div>
-    {#if spot}
-      {#if spot.length === 0}
+  {#if show('review')}
+    <CleanupSection
+      always={!!only}
+      id="review"
+      jp="確認待ち"
+      title="Review"
+      summary={review && review.total > 0 ? `${n(review.total)} to look at` : 'nothing to review'}
+      testid="cleanup-review"
+    >
+      {#if !review || review.total === 0}
         <p class="text-sm text-c-muted">
-          {spotStage === 2 ? 'Nothing written yet.' : 'Nothing removed yet.'}
+          Nothing to review. (Identical copies never need review; copies with the same text are
+          reviewed under “Same text in other files”; later stages add their questions here.)
         </p>
       {:else}
+        <p class="max-w-prose text-sm text-c-muted">
+          Optional: nothing waits for these. Apply writes the proposed value in a later batch; Keep
+          as is leaves Calibre’s value for good.
+        </p>
         <ul class="flex flex-col gap-2">
-          {#each spot as item (item.id)}
-            {#if spotStage === 2}
-              <FieldRow {item} />
-            {:else}
-              <CopyRow {item} />
-            {/if}
+          {#each review.items as item (item.id)}
+            <li class="flex flex-col gap-2">
+              {#if item.stage === 2}
+                <FieldRow {item} />
+              {:else}
+                <CopyRow {item} />
+              {/if}
+              <div class="flex gap-2">
+                <button class="c-btn c-btn-secondary" on:click={() => decide(item, 'apply')}
+                  >Apply</button
+                >
+                <button class="c-btn c-btn-secondary" on:click={() => decide(item, 'keep')}
+                  >Keep as is</button
+                >
+              </div>
+            </li>
           {/each}
         </ul>
       {/if}
-    {/if}
-  </CleanupSection>
+    </CleanupSection>
+  {/if}
+
+  {#if show('changes')}
+    <CleanupSection
+      always={!!only}
+      id="batches"
+      jp="一括処理"
+      title="Batches"
+      summary={batches.length ? `${n(batches.length)}` : 'none yet'}
+      testid="cleanup-batches-section"
+    >
+      {#if api}
+        <CleanupBatches {api} {batches} on:changed={refresh} />
+      {/if}
+    </CleanupSection>
+  {/if}
+
+  {#if only === null || only === 's1' || only === 's2' || only === 's3'}
+    <CleanupSection
+      always={!!only}
+      id="spot"
+      jp="抜き取り検査"
+      title="Spot check"
+      testid="cleanup-spot"
+    >
+      <p class="max-w-prose text-sm text-c-muted">
+        Optional: 30 random changes that were made, to look at by hand.
+      </p>
+      <div class="flex flex-wrap gap-2">
+        {#if stage2 && !only}
+          <label class="flex items-center gap-2 text-sm">
+            Stage
+            <select
+              class="c-input"
+              bind:value={spotStage}
+              on:change={() => (spot = null)}
+              data-testid="cleanup-spot-stage"
+            >
+              <option value={1}>1 · Identical files</option>
+              <option value={2}>2 · Metadata from the files</option>
+              {#if stage3}<option value={3}>3 · Same text in other files</option>{/if}
+            </select>
+          </label>
+        {/if}
+        <button class="c-btn c-btn-secondary" on:click={loadSpot}
+          >{spot
+            ? 'Show 30 others'
+            : spotStage === 2
+              ? 'Show 30 random written changes'
+              : 'Show 30 random removed copies'}</button
+        >
+        {#if spot}
+          <button
+            class="c-btn c-btn-ghost"
+            data-testid="cleanup-spot-hide"
+            on:click={() => (spot = null)}>Hide</button
+          >
+        {/if}
+      </div>
+      {#if spot}
+        {#if spot.length === 0}
+          <p class="text-sm text-c-muted">
+            {spotStage === 2 ? 'Nothing written yet.' : 'Nothing removed yet.'}
+          </p>
+        {:else}
+          <ul class="flex flex-col gap-2">
+            {#each spot as item (item.id)}
+              {#if spotStage === 2}
+                <FieldRow {item} />
+              {:else}
+                <CopyRow {item} />
+              {/if}
+            {/each}
+          </ul>
+        {/if}
+      {/if}
+    </CleanupSection>
+  {/if}
 {/if}

@@ -45,6 +45,14 @@ export interface ArrivalsReport {
   /** Copies the run was to remove and kept, because a file changed meanwhile (first 100 named). */
   keptChanged?: { total: number; books: { calibreId: number; title: string; why: string }[] };
   estimate: { books: number; aiUsd: number; seconds: number } | null;
+  /** Move books by language: the run's books read, to move (moved in an On run), for review. */
+  language?: {
+    checked: number;
+    toMove: number;
+    moved: number;
+    review: number;
+    note: string | null;
+  };
 }
 
 export interface ArrivalsPair {
@@ -86,6 +94,10 @@ export interface ArrivalsStatus {
   mode: ArrivalsMode;
   pause: { reason: string; detail: string | null; at: number | null } | null;
   nextRunAt: number | null;
+  /** The library this answer is about. */
+  libraryId?: string;
+  /** Another library's run is working now: this library's run waits for it. */
+  otherRun?: { id: number; libraryId: string | null } | null;
   timeZone: string;
   importProblem: string | null;
   design: 'E' | 'F' | 'J';

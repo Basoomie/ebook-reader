@@ -41,6 +41,12 @@
   } from '$lib/confirm/confirm-copy';
 
   export let api: CleanupApi;
+  /**
+   * The redesigned page (2026-12-26) shows the card in pieces, each beside the step it belongs
+   * to: 'switch' (Off / Preview / On with its notes), 'pairs' (the folders' lines), or a list's
+   * id. null: the whole card, as before.
+   */
+  export let only: string[] | null = null;
 
   const MODES: ArrivalsMode[] = ['off', 'analyse', 'on'];
   const POLL_MS = 5000;
@@ -55,6 +61,7 @@
     { id: 'pictures', title: 'Picture books (converted on import)' },
     { id: 'not_imported', title: 'Not imported' },
     { id: 'too_long', title: 'Too long for a folder name' },
+    { id: 'failed', title: 'Failed' },
     { id: 'waiting', title: 'Waiting or still downloading' },
     { id: 'archives', title: 'Archives' },
     { id: 'removed', title: 'Removed by you or by Undo' },
@@ -85,7 +92,20 @@
 
   $: bar = arrivalsBar(status);
   // The picture books' list only where a folder converts them (manga part C).
-  $: shownLists = LISTS.filter((l) => l.id !== 'pictures' || status?.pairs.some((p) => p.convert));
+  $: shownLists = LISTS.filter(
+    (l) =>
+      (l.id !== 'pictures' || status?.pairs.some((p) => p.convert)) &&
+      (!only || only.includes(l.id))
+  );
+  $: part = (name: string) => !only || only.includes(name);
+  // Shown in pieces, a list is open from the start (there is no card around it to open it from).
+  const asked = new Set<string>();
+  $: if (only && status)
+    for (const l of shownLists)
+      if (!asked.has(l.id)) {
+        asked.add(l.id);
+        void load(l.id);
+      }
   $: running = !!status?.run;
 
   async function refresh() {
@@ -199,10 +219,10 @@
   }
 </script>
 
-<div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="arrivals-card">
+<div class="{only ? '' : 'c-tile rounded p-3'} flex flex-col gap-2" data-testid="arrivals-card">
   <div class="flex flex-wrap items-center justify-between gap-2">
-    <h3 class="font-mincho font-bold">New arrivals (books)</h3>
-    {#if status}
+    {#if !only}<h3 class="font-mincho font-bold">New arrivals (books)</h3>{/if}
+    {#if status && part('switch')}
       <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="New arrivals">
         {#each MODES as mode (mode)}
           <button
@@ -219,8 +239,8 @@
   </div>
   {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
   {#if status}
-    <p class="text-sm text-c-muted">{ARRIVALS_HINTS[status.mode]}</p>
-    {#if status.pause}
+    {#if part('switch')}<p class="text-sm text-c-muted">{ARRIVALS_HINTS[status.mode]}</p>{/if}
+    {#if status.pause && part('switch')}
       <p class="c-notice text-sm" role="alert" data-testid="arrivals-paused">
         <b>Paused:</b>
         {status.pause.detail ?? status.pause.reason}
@@ -231,12 +251,12 @@
         >
       </p>
     {/if}
-    {#if status.importProblem && status.mode !== 'off'}
+    {#if status.importProblem && status.mode !== 'off' && part('switch')}
       <p class="c-notice text-sm" data-testid="arrivals-import-problem">
         The import is off: {status.importProblem}. Books added in Calibre are still checked.
       </p>
     {/if}
-    {#if bar}
+    {#if bar && !only}
       <div class="flex flex-col gap-1" data-testid="arrivals-progress">
         <div class="flex flex-wrap justify-between gap-x-4 text-sm">
           <span>{bar.label}</span>
@@ -264,9 +284,11 @@
         </p>
       {/if}
     {/if}
-    <p class="text-sm" data-testid="arrivals-summary">{arrivalsSummary(status)}</p>
-    {#if nextRunText(status)}<p class="text-sm text-c-muted">{nextRunText(status)}</p>{/if}
-    {#each status.pairs as p (p.key)}
+    {#if !only}
+      <p class="text-sm" data-testid="arrivals-summary">{arrivalsSummary(status)}</p>
+      {#if nextRunText(status)}<p class="text-sm text-c-muted">{nextRunText(status)}</p>{/if}
+    {/if}
+    {#each part('pairs') ? status.pairs : [] as p (p.key)}
       <div class="flex flex-wrap items-center gap-2 text-sm" data-testid="arrivals-pair">
         <span><b>{p.source}</b>: {pairLine(p, status.mode)}</span>
       </div>
@@ -274,19 +296,19 @@
         <p class="text-sm" data-testid="arrivals-pictures">{picturesLine(p)}</p>
       {/if}
     {:else}
-      {#if status.mode !== 'off'}
+      {#if status.mode !== 'off' && part('pairs') && !status.pairs.length}
         <p class="text-sm text-c-muted">
           No source folder is set: Settings › New arrivals (books). Books added in Calibre are still
           checked.
         </p>
       {/if}
     {/each}
-    {#if status.reviews > 0}
+    {#if status.reviews > 0 && !only}
       <p class="text-sm" data-testid="arrivals-open">
         To look at: {n(status.reviews)} (the list below)
       </p>
     {/if}
-    {#if status.mode !== 'off'}
+    {#if status.mode !== 'off' && !only}
       <div class="flex flex-wrap gap-2">
         <button
           class="c-btn c-btn-secondary"
@@ -304,7 +326,7 @@
         {/if}
       </div>
     {/if}
-    <details data-testid="arrivals-details">
+    <details data-testid="arrivals-details" hidden={!part('report')}>
       <summary class="cursor-pointer text-sm text-c-muted">Details</summary>
       <div class="mt-2 flex flex-col gap-1 text-sm">
         <p>AI setup for new books: {status.design} (Settings › AI).</p>
@@ -315,7 +337,11 @@
     </details>
     <div class="flex flex-col gap-1">
       {#each shownLists as l (l.id)}
-        <details on:toggle={(e) => toggled(l.id, e)} data-testid="arrivals-list-{l.id}">
+        <details
+          open={!!only}
+          on:toggle={(e) => toggled(l.id, e)}
+          data-testid="arrivals-list-{l.id}"
+        >
           <summary class="cursor-pointer text-sm">
             {l.title}{lists[l.id] ? ` (${n(lists[l.id].total)})` : ''}
           </summary>

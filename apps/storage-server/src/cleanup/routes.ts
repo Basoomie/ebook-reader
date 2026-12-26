@@ -34,6 +34,7 @@ import { FormatsError } from './formats/pass';
 import { FORMATS_CONVERT_SIDECAR_VERSION, FORMATS_STAGE } from './field-stages';
 import type { JobFacts } from './formats/check';
 import { arrivalsList, arrivalsStatus, notImportedCsv } from './arrivals/views';
+import { runDetail } from './arrivals/run-detail';
 import { embedClaim, embedDone, type EmbedResult } from './arrivals/embed';
 import { FOLLOW_BASE, followClaim, followDone } from './epub-follow/follow';
 import { ImportError, importQuarantineCover, quarantineCovers } from './edits/cover-import';
@@ -2924,6 +2925,14 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   router.get('/cleanup/arrivals', (req, res) => {
     const service = serviceOr503(options);
     res.json(arrivalsStatus(service.arrivals, service.db, libOf(service, req)));
+  });
+
+  // What one run did, step by step (reading only; asked once per run, not on the page's poll).
+  router.get('/cleanup/arrivals/runs/:id/detail', (req, res) => {
+    const service = serviceOr503(options);
+    const d = runDetail(service.db, Number(req.params.id));
+    if (!d) return void res.status(404).json({ error: 'No such run' });
+    res.json(d);
   });
 
   router.put('/cleanup/arrivals/mode', (req, res) => {

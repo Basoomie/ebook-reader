@@ -18,6 +18,8 @@
   /** Shown beside the title, also when closed (e.g. "3,700"). */
   export let summary = '';
   export let testid = '';
+  /** Inside a step's panel (the redesigned page): always open, with a plain heading. */
+  export let always = false;
 
   const KEY = `ttsu.cleanup.open.${id}`;
   let open = false;
@@ -40,25 +42,34 @@
   }
 </script>
 
-<section class="mt-10 flex flex-col gap-3" data-testid={testid || undefined}>
-  <button
-    class="flex min-h-[3rem] w-full flex-wrap items-baseline gap-x-4 gap-y-1 border-b pb-2 text-left"
-    style="border-color: var(--c-gold)"
-    aria-expanded={open}
-    aria-controls="cleanup-section-{id}"
-    data-testid={testid ? `${testid}-toggle` : undefined}
-    on:click={toggle}
-  >
-    <span class="c-jp-label" aria-hidden="true">{jp}</span>
-    <h2 class="font-mincho text-xl font-bold">
-      <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-      {title}
-    </h2>
-    {#if summary}<span class="text-sm text-c-muted">{summary}</span>{/if}
-  </button>
-  {#if open}
-    <div id="cleanup-section-{id}" class="flex flex-col gap-3">
-      <slot />
-    </div>
-  {/if}
-</section>
+{#if always}
+  <section class="flex flex-col gap-3" data-testid={testid || undefined}>
+    <h3 class="font-bold">
+      {title}{#if summary}<span class="font-normal text-c-muted"> · {summary}</span>{/if}
+    </h3>
+    <slot />
+  </section>
+{:else}
+  <section class="mt-10 flex flex-col gap-3" data-testid={testid || undefined}>
+    <button
+      class="flex min-h-[3rem] w-full flex-wrap items-baseline gap-x-4 gap-y-1 border-b pb-2 text-left"
+      style="border-color: var(--c-gold)"
+      aria-expanded={open}
+      aria-controls="cleanup-section-{id}"
+      data-testid={testid ? `${testid}-toggle` : undefined}
+      on:click={toggle}
+    >
+      <span class="c-jp-label" aria-hidden="true">{jp}</span>
+      <h2 class="font-mincho text-xl font-bold">
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        {title}
+      </h2>
+      {#if summary}<span class="text-sm text-c-muted">{summary}</span>{/if}
+    </button>
+    {#if open}
+      <div id="cleanup-section-{id}" class="flex flex-col gap-3">
+        <slot />
+      </div>
+    {/if}
+  </section>
+{/if}
