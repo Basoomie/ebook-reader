@@ -37,8 +37,13 @@ import { until } from './helpers/wait';
 const FAKE_DOCKER = path.join(__dirname, 'fixtures', 'speakers', 'fake-speaker-docker.cjs');
 const FAKE_PROGRAM = path.join(__dirname, 'fixtures', 'speakers', 'fake-speaker-program.cjs');
 
-/** A PC with room: 60 of 100 GB in use, 8 GB of the card free. */
-const ROOMY: PcUse = { memoryUsedMiB: 60_000, memoryLimitMiB: 100_000, gpuFreeMiB: 8_000 };
+/** A PC with room: 60 of 100 GB in use, 30 GB really free, 8 GB of the card free. */
+const ROOMY: PcUse = {
+  memoryUsedMiB: 60_000,
+  memoryLimitMiB: 100_000,
+  memoryFreeMiB: 30_000,
+  gpuFreeMiB: 8_000,
+};
 
 const track: Track = { envs: [], services: [] };
 const closers: (() => Promise<void>)[] = [];
@@ -221,17 +226,24 @@ describe('speaker worker pieces', () => {
   });
 
   it('takes only its share of the card, less when memory is tight, and says why it waits', () => {
-    const use = (percent: number, gpuFreeMiB: number): PcUse => ({
+    const use = (percent: number, gpuFreeMiB: number, memoryFreeMiB = 30_000): PcUse => ({
       memoryUsedMiB: percent * 1000,
       memoryLimitMiB: 100_000,
+      memoryFreeMiB,
       gpuFreeMiB,
     });
+    const model = 13_000;
     // 8,000 MiB really free on the card: 3,072 of them stay free.
-    expect(cardShare(s, use(60, 8_000))).toBe(4_928);
+    expect(cardShare(s, use(60, 8_000), model)).toBe(4_928);
     // At 83 % only 3,464 fit under 88 % beside the program's own 1,536.
-    expect(cardShare(s, use(83, 8_000))).toBe(3_464);
-    expect(cardShare(s, use(86, 8_000))).toBe("the PC's memory is 86 % full");
-    expect(cardShare(s, use(50, 4_000))).toMatch(/graphics card/);
+    expect(cardShare(s, use(83, 8_000), model)).toBe(3_464);
+    expect(cardShare(s, use(86, 8_000), model)).toBe("the PC's memory is 86 % full");
+    expect(cardShare(s, use(50, 4_000), model)).toMatch(/graphics card/);
+    // The mapped model fills real memory that the percentage doesn't show: 8,192 stay free.
+    expect(cardShare(s, use(60, 8_000, 21_192), model)).toBe(4_928);
+    expect(cardShare(s, use(60, 8_000, 21_191), model)).toMatch(/only 20.7 GB .* is free/);
+    expect(mustStepAside(s, use(60, 8_000, 8_192))).toBeNull();
+    expect(mustStepAside(s, use(60, 8_000, 8_191))).toMatch(/only 8.0 GB .* is free/);
     // The program believes 11,106 MiB are free whatever others use.
     expect(11_106 - fitTarget(11_106, 4_928)).toBe(4_928);
     // Running: it steps aside over the limit, or when the card is nearly full.

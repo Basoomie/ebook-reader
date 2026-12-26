@@ -250,7 +250,8 @@ export async function runSpeakerJob({
       lastReport = Date.now();
       await report(null, message);
     };
-    let share = cardShare(s, await pcUse());
+    const modelMiB = Math.ceil((await fsp.stat(modelFile)).size / 1024 ** 2);
+    let share = cardShare(s, await pcUse(), modelMiB);
     looked = Date.now();
     let good = typeof share === 'string' ? 0 : again ? 1 : GOOD_LOOKS;
     while (typeof share === 'string' || good < GOOD_LOOKS) {
@@ -260,7 +261,7 @@ export async function runSpeakerJob({
       await tell(`Waiting for room on the PC: ${why}. It continues by itself.`);
       await sleep();
       if (Date.now() - looked >= Math.min(LOOK_EVERY_MS, s.reportSeconds * 1000)) {
-        share = cardShare(s, await pcUse());
+        share = cardShare(s, await pcUse(), modelMiB);
         looked = Date.now();
         good = typeof share === 'string' ? 0 : good + 1;
       }

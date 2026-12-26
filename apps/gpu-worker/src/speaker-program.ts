@@ -3,8 +3,9 @@
  * in Docker, where the whole model was kept in the PC's memory (about 14 GB) and the graphics card
  * was nearly full, so other programs stuttered (measured 2026-12-25).
  *
- * - The model file is mapped (`-lm mmap`): Windows can take that memory back at any time, so only
- *   the part on the graphics card and about 1 GB count.
+ * - The model file is mapped (`-lm mmap`): Windows doesn't count it as promised memory, but while
+ *   the model works it does fill that much of the PC's real memory (12.8 GB, measured 2026-12-25).
+ *   So the really free memory is checked as well as the promised one.
  * - llama.cpp on Windows doesn't see what other programs use on the card (it says 11.1 GB free
  *   when 7.5 are), so `--fit-target` is worked out from what nvidia-smi says is really free.
  * - Priority below normal: every other program goes first. (At the lowest one it got a third of one
@@ -109,6 +110,8 @@ export interface PcUse {
   /** Memory promised to programs (Windows' "committed"), MiB, and its limit. */
   memoryUsedMiB: number;
   memoryLimitMiB: number;
+  /** Real memory free now, MiB (what Windows can hand out at once). */
+  memoryFreeMiB: number;
   /** The graphics card's really free memory, MiB. */
   gpuFreeMiB: number;
 }
@@ -119,18 +122,19 @@ export async function readPcUse(): Promise<PcUse> {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      '$o=Get-CimInstance Win32_OperatingSystem -Property FreeVirtualMemory,TotalVirtualMemorySize; "$($o.TotalVirtualMemorySize) $($o.FreeVirtualMemory)"',
+      '$o=Get-CimInstance Win32_OperatingSystem -Property FreeVirtualMemory,TotalVirtualMemorySize,FreePhysicalMemory; "$($o.TotalVirtualMemorySize) $($o.FreeVirtualMemory) $($o.FreePhysicalMemory)"',
     ]),
     run('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits']),
   ]);
-  const [total, free] = mem.trim().split(/\s+/).map(Number);
+  const [total, free, real] = mem.trim().split(/\s+/).map(Number);
   const gpuFreeMiB = Number(gpu.trim().split(/\s+/)[0]);
-  if (![total, free, gpuFreeMiB].every(Number.isFinite)) {
+  if (![total, free, real, gpuFreeMiB].every(Number.isFinite)) {
     throw new Error("The PC's free memory could not be read");
   }
   return {
     memoryUsedMiB: Math.round((total - free) / 1024),
     memoryLimitMiB: Math.round(total / 1024),
+    memoryFreeMiB: Math.round(real / 1024),
     gpuFreeMiB,
   };
 }
@@ -146,18 +150,22 @@ const GPU_LOW_MIB = 1024;
 
 const percent = (u: PcUse) => Math.round((100 * u.memoryUsedMiB) / u.memoryLimitMiB);
 const FULL = (u: PcUse) => `the PC's memory is ${percent(u)} % full`;
+const LOW = (u: PcUse) =>
+  `only ${(u.memoryFreeMiB / 1024).toFixed(1)} GB of the PC's memory is free`;
 const CARD = "other programs need the graphics card's memory";
 
 /**
  * How much of the graphics card the model may take now (MiB): what is really free less the margin,
  * and no more than the PC's memory has room for (Windows counts the card's share there too). With
- * less it is slower but runs. A text: it can't start, and why.
+ * less it is slower but runs. The whole model file must fit in the really free memory, with the
+ * other programs' room left over. A text: it can't start, and why.
  */
-export function cardShare(s: WorkerSettings, u: PcUse): number | string {
+export function cardShare(s: WorkerSettings, u: PcUse, modelMiB: number): number | string {
   const card = u.gpuFreeMiB - s.speakerGpuMarginMiB;
   const limit = ((s.speakerMemoryMaxPercent - START_ROOM_PERCENT) / 100) * u.memoryLimitMiB;
   const memory = limit - u.memoryUsedMiB - BESIDE_CARD_MIB;
   if (memory < SMALLEST_SHARE_MIB) return FULL(u);
+  if (u.memoryFreeMiB < modelMiB + s.speakerMemoryFreeMiB) return LOW(u);
   if (card < SMALLEST_SHARE_MIB) return CARD;
   return Math.floor(Math.min(card, memory));
 }
@@ -165,6 +173,7 @@ export function cardShare(s: WorkerSettings, u: PcUse): number | string {
 /** Why the running program must step aside; null while there is room. */
 export function mustStepAside(s: WorkerSettings, u: PcUse): string | null {
   if (percent(u) > s.speakerMemoryMaxPercent) return FULL(u);
+  if (u.memoryFreeMiB < s.speakerMemoryFreeMiB) return LOW(u);
   return u.gpuFreeMiB < GPU_LOW_MIB ? CARD : null;
 }
 

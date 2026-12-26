@@ -174,6 +174,7 @@ is downloaded and tested with one sentence first). Needs the image `ttsu-voices:
 | speakerGpuMarginMiB      | 3072                                      | Graphics memory the speaker model leaves free for other programs |
 | speakerThreads           | 8                                         | Processor threads of the speaker model (below normal priority)   |
 | speakerMemoryMaxPercent  | 89                                        | Above this share of the PC's memory it waits or steps aside      |
+| speakerMemoryFreeMiB     | 8192                                      | Real memory it leaves free for other programs, or steps aside    |
 
 ## Development
 

@@ -96,6 +96,12 @@ export interface WorkerSettings {
   speakerThreads: number;
   /** 1.11.0: the speaker model waits, or steps aside, above this share of the PC's memory (%). */
   speakerMemoryMaxPercent: number;
+  /**
+   * 1.11.0: really free memory (MiB) the speaker model leaves for other programs. Windows doesn't
+   * count a mapped model file in the share above, so that one alone let it fill the PC (0 GB free,
+   * 2026-12-25).
+   */
+  speakerMemoryFreeMiB: number;
   /** Session 5: speaker models (GGUF files), shared by every Windows account. */
   speakerModelsDir: string;
   /** Session 5: the local port llama.cpp's server listens on (127.0.0.1 only). */
@@ -161,6 +167,7 @@ export const DEFAULTS: Omit<WorkerSettings, 'serverUrl' | 'token'> = {
   speakerProgramPrefixArgs: [] as string[],
   speakerThreads: 8,
   speakerMemoryMaxPercent: 89,
+  speakerMemoryFreeMiB: 8192,
   speakerModelsDir: 'C:\\Data\\LLM\\Models\\ttsu-reader-speakers',
   speakerPort: 8791,
   speakerLoadMaxMinutes: 30,
@@ -263,6 +270,7 @@ export function parseSettings(raw: unknown): WorkerSettings {
     speakerProgramPrefixArgs: (programPrefix as string[] | undefined) ?? [],
     speakerThreads: Math.max(1, Math.round(num(r, 'speakerThreads', 1))),
     speakerMemoryMaxPercent: Math.min(100, num(r, 'speakerMemoryMaxPercent', 1)),
+    speakerMemoryFreeMiB: Math.round(num(r, 'speakerMemoryFreeMiB', 0)),
     speakerModelsDir: str(r, 'speakerModelsDir'),
     speakerPort: Math.round(num(r, 'speakerPort', 1024)),
     speakerLoadMaxMinutes: num(r, 'speakerLoadMaxMinutes', 0.01),
