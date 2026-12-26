@@ -132,6 +132,8 @@ It copies Qwen3-VL-8B (only when the volume has none), PaddleOCR-VL, manga-ocr a
 
 1.5.4 (measured on 6 real manga, every page's text the same): each manga's pages are read by two manga-ocr readers at once (`ocrMokuroReaders`), and while a manga is read the server may hand out a book of text pages to read beside it on the processor (the reader's OCR settings, `scansBesideManga`).
 
+1.10.2: "Text from the pages" also reads a book whose page pictures are backgrounds (it asks the server for the pictures of the reader's own page list and reads the ones its own listing missed). Needs the server of the same day; with an older server it reads as before. Install and restart only, no `build-ocr`.
+
 1.10.1: a manga whose pages one script draws (Open Manga Format: its second package lists the pictures) can be read by "Text from the pages". The job now runs the page listing installed beside the program (`app\ocr\pages.py`), so this update needs only the install and a restart, no `build-ocr`.
 
 1.10.0: voices described in words for other languages than Japanese, and voice models added in Settings > Audiobooks (each

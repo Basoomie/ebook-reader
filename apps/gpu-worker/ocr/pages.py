@@ -7,7 +7,8 @@ spine order), so mokuro's natural sort of the file names IS the reading order. T
 pairs each NNNN with the picture inside the EPUB by path and SHA-256, so the OCR's text boxes
 can be put on the right page later even after Calibre rewrites the EPUB's metadata.
 
-    python pages.py <book.epub> <out dir>      writes <out>/pages/NNNN.ext and <out>/manifest.json
+    python pages.py <book.epub> <out dir> [list.json]
+                                               writes <out>/pages/NNNN.ext and <out>/manifest.json
 
 A book whose first package gives no page at all (Open Manga Format: one document that draws
 the pages with a script, and a second package whose spine is the pictures themselves) is read
@@ -15,6 +16,12 @@ again, package by package as META-INF/container.xml lists them, with a spine ent
 itself a picture counted as a page; the first package that gives pages is the book. The
 storage server's page list does the same (`src/pages/book-pages.ts` `readPackage`). A book
 whose first package gives a page is read exactly as before.
+
+list.json (optional, `{"pictures": [path in the file, ...]}`: the pictures of the storage
+server's page list, in reading order): every picture of it that the reading above did not find
+is added as a page after the others (a page whose picture is its background, a bare picture
+between documents, a picture named under another extension). The pages found above keep their
+numbers and files; the text is matched to pages by the picture's path, never by the number.
 
 Only the standard library. Never writes outside <out>.
 """
@@ -99,7 +106,7 @@ def image_size(data):
     return None
 
 
-def main(epub, out):
+def main(epub, out, listed=None):
     pages_dir = os.path.join(out, "pages")
     os.makedirs(pages_dir, exist_ok=False)
     h = hashlib.sha256()
@@ -152,6 +159,17 @@ def main(epub, out):
                 if found:
                     opf_path = package
                     break
+        if listed:
+            try:
+                with open(listed, encoding="utf-8") as f:
+                    wanted = json.load(f).get("pictures") or []
+            except (OSError, ValueError):
+                wanted = []
+            have = {pic for _, pic in found}
+            for pic in wanted:
+                if isinstance(pic, str) and pic in images and pic not in have:
+                    have.add(pic)
+                    found.append((None, pic))
         for doc, pic in found:
             shown.add(pic)
             ext = posixpath.splitext(pic)[1].lower()
@@ -215,4 +233,4 @@ def pictures_zip(z, zip_sha, pages_dir, out):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)

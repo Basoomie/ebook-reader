@@ -89,6 +89,33 @@ export function createOcrWorkerRouter(
       await sendBookFile(db, catalog, { id: job.userId }, job.bookId!, res);
     }),
   );
+  // PC program 1.10.2: the pictures of the book's pages as the reader's own page list has them,
+  // in order, each once (their paths in the file). The PC's own listing reads only pictures a
+  // page names; with this it also reads the ones the list knows another way (a page whose
+  // picture is its background, a bare picture between documents). 404 when there is no list.
+  router.get(
+    '/worker/jobs/:id/ocr/list',
+    asyncHandler(async (req, res) => {
+      let job;
+      try {
+        job = service().held(jobId(req.params.id));
+      } catch (err) {
+        rethrow(err);
+      }
+      const none = () => new ApiError(404, 'not_found', 'No page list for this job');
+      if (!catalog.pages || !job.bookId) throw none();
+      const answer = await catalog.pages.list({ id: job.userId }, job.bookId);
+      if (answer.status !== 'ready') throw none();
+      const pictures: string[] = [];
+      const seen = new Set<string>();
+      for (const p of answer.list.pages) {
+        if (p.kind !== 'picture' || seen.has(p.path)) continue;
+        seen.add(p.path);
+        pictures.push(p.path);
+      }
+      res.json({ version: answer.list.version, pictures });
+    }),
+  );
   // 12b: the pages of a book that is not in the library (a ZIP of the pictures, stored).
   router.get(
     '/worker/jobs/:id/ocr/pages',

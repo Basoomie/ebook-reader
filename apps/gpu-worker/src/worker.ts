@@ -64,8 +64,10 @@ const TTS_KINDS: JobKind[] = [
  * 1.10.0: described voices in other languages, and voice models the user added (voices image 2).
  * 1.10.1: a manga whose pages one script draws (Open Manga Format) can be read: the page listing
  * reads its second package, and the job runs the listing installed beside the app (ocr.ts).
+ * 1.10.2: the page listing also takes the pictures of the reader's own page list (a page whose
+ * picture is its background, a bare picture between documents), asked from the server per job.
  */
-export const WORKER_VERSION = '1.10.1';
+export const WORKER_VERSION = '1.10.2';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 

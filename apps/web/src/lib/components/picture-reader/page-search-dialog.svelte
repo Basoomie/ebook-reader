@@ -1,18 +1,22 @@
 <script lang="ts">
   /**
    * Search in a picture book (docs/design/picture-reader.md, package 2): the words are looked
-   * for in the text of the book's pages; a result goes to its page.
+   * for in the text of the book's pages and on its pages of words; a result goes to its page.
    */
   import { createEventDispatcher, onMount } from 'svelte';
   import Modal from '$lib/components/modal/modal.svelte';
   import {
+    hitSnippet,
     searchPageText,
+    type PageText,
     type PageTextHit,
     type ServerPageText
   } from '$lib/picture-reader/page-text';
 
   export let title = '';
   export let text: Pick<ServerPageText, 'pages'> | null = null;
+  /** The book's pages of words, read from the device (or fetched) while the dialog is open. */
+  export let words: (() => Promise<PageText[]>) | null = null;
   /** How many results are listed at most. */
   export let limit = 200;
   export let resolver: (arg0: number | undefined) => void;
@@ -21,10 +25,21 @@
   let query = '';
   let input: HTMLInputElement | undefined;
   let hits: PageTextHit[] = [];
-  $: hits = searchPageText(text, query, limit);
+  let wordPages: PageText[] = [];
+  let reading = false;
+  $: all = wordPages.length > 0 ? { pages: [...(text?.pages ?? []), ...wordPages] } : text;
+  $: hits = searchPageText(all, query, limit);
   $: searched = query.trim() !== '';
 
-  onMount(() => input?.focus());
+  onMount(() => {
+    input?.focus();
+    if (!words) return;
+    reading = true;
+    words()
+      .then((pages) => (wordPages = pages))
+      .catch(() => undefined)
+      .finally(() => (reading = false));
+  });
 
   function pick(n: number) {
     resolver(n);
@@ -58,6 +73,9 @@
     />
     {#if searched}
       <p class="mt-3 text-sm opacity-70" data-testid="page-search-count">
+        {#if reading}
+          Still reading the pages of words…
+        {/if}
         {#if hits.length === 0}
           Nothing found on the pages.
         {:else if hits.length >= limit}
@@ -68,21 +86,22 @@
       </p>
       <ul class="psd-list" data-testid="page-search-results">
         {#each hits as hit}
-          <li>
-            <button
-              type="button"
-              class="c-btn c-btn-ghost psd-hit"
-              data-testid="page-search-hit"
-              data-n={hit.n}
-              on:click={() => pick(hit.n)}
-            >
-              <span class="psd-page">Page {hit.n + 1}</span>
-              <span class="psd-text" lang="ja"
-                >{hit.text.slice(0, hit.start)}<mark>{hit.text.slice(hit.start, hit.end)}</mark
-                >{hit.text.slice(hit.end)}</span
+          {#each [hitSnippet(hit)] as cut}
+            <li>
+              <button
+                type="button"
+                class="c-btn c-btn-ghost psd-hit"
+                data-testid="page-search-hit"
+                data-n={hit.n}
+                on:click={() => pick(hit.n)}
               >
-            </button>
-          </li>
+                <span class="psd-page">Page {hit.n + 1}</span>
+                <span class="psd-text" lang="ja"
+                  >{cut.before}<mark>{cut.match}</mark>{cut.after}</span
+                >
+              </button>
+            </li>
+          {/each}
         {/each}
       </ul>
     {/if}
