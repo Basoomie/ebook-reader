@@ -4,7 +4,7 @@
  * Rebuild with `pnpm build:server-counter` in apps/web after changing that code.
  * epub-count-version: 1
  * word-count-version: 1
- * build: 877dac811e8152e4
+ * build: f652bb691b300252
  */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -15435,16 +15435,30 @@ function spacedRanges(display, max) {
 var ENDS_SPEECH = /[.,!?…—–\-;:]/u;
 var BEFORE_SPEECH = /[.,!?…—–\-;:)”"’]/u;
 var YEAR = "(?:1[5-9]|20)\\d\\d";
-var AUTHOR_BEFORE = new RegExp(`(?:\\p{Lu}[\\p{L}.’'-]*|${YEAR}[a-z]?|[)\\]])[.,:]\\s*$`, "u");
+var AUTHOR_BEFORE = new RegExp(
+  `(?:\\p{Lu}[\\p{L}.’'-]*|${YEAR}[a-z]?|[)\\]]|\\bet al\\.)[.,:]*\\s*$`,
+  "u"
+);
 var YEAR_BEFORE = new RegExp(`\\(${YEAR}[a-z]?\\)[.,:]\\s*$`, "u");
 var SOURCE_AFTER = new RegExp(
   `\\([^()]*\\b${YEAR}\\b[^()]*\\)|, ${YEAR}\\b|https?:|www\\.|\\bvol\\.|\\bno\\. ?\\d|\\bpp?\\. ?\\d|\\d ?\\(\\d|\\d: ?\\d`,
   "iu"
 );
+var CHAPTER_BEFORE = /\bchapter \d+[,:]\s*$/iu;
+var EDITED_AFTER = /^\s*in \p{Lu}[^.]{0,80}(?:\p{Lu}\.[^.]{0,40})*,? eds?\./u;
 var NARRATION = /\b(?:I|he|she|it|we|they|you|his|her|their|was|were|had|is|are|has|did)\b/iu;
-var SAID = /\b(?:said|says?|saying|asked|whispered|shouted|muttered|replied|cried|murmured)[,:]?\s*$/iu;
+var SAID = /\b(?:sa(?:id|ys?|ying)|ask(?:ed|s|ing)?|whisper|shout|yell|mutter|murmur|scream|call|answer|repl(?:y|ied)|cried|cry|told|tell|add(?:ed|s|ing)|continued|began|went on|repeat|insist|finish|snap|growl|sigh|laugh|mumbl|stammer|breath|hiss|joke)[^.!?”"’]*$/iu;
+var BROKEN_OFF = /[”"’'][—–][^”"]*[—–]$/u;
+var NEAR = 300;
+function goesOn(display, p0, p1) {
+  for (let k = p0 + 1; k < p1 && display[k] !== "“"; k += 1) {
+    if (display[k] === "”" && /[,.!?—]/u.test(display[k - 1])) return true;
+  }
+  return false;
+}
 function isReference(before, quote, after) {
   if (!/[.,]$/u.test(quote) || /\bI\b/u.test(quote)) return false;
+  if (CHAPTER_BEFORE.test(before) || EDITED_AFTER.test(after)) return true;
   if (!/^\s*(?:in\b|[\p{Lu}(*\d])/u.test(after)) return false;
   if (YEAR_BEFORE.test(before)) return true;
   const source = SOURCE_AFTER.exec(after.slice(0, 200));
@@ -15457,38 +15471,44 @@ function paragraphQuotes(display, p0, p1) {
   let curly = false;
   let straight = false;
   let single = false;
+  let angled = false;
   for (let k2 = p0; k2 < p1; k2 += 1) {
     if (display[k2] === "“") curly = true;
     else if (display[k2] === '"') straight = true;
     else if (display[k2] === "‘") single = true;
+    else if (display[k2] === "«") angled = true;
   }
-  const open = curly ? "“" : straight ? '"' : single ? "‘" : "'";
-  const close = curly ? "”" : straight ? '"' : single ? "’" : "'";
+  const open = curly ? "“" : straight ? '"' : single ? "‘" : angled ? "«" : "'";
+  const close = curly ? "”" : straight ? '"' : single ? "’" : angled ? "»" : "'";
   const apostrophe = open === "‘" || open === "'";
   const text = (from, to) => display.slice(from, to).join("");
+  const spaceAt = (i) => i < p0 || i >= p1 || SPACE.test(display[i]);
+  const opensHere = (i) => open === '"' && (spaceAt(i - 1) || /[([—–]/u.test(display[i - 1])) && !spaceAt(i + 1);
+  const closesHere = (i) => open === '"' && !spaceAt(i - 1) && spaceAt(i + 1);
+  const afterSpeech = curly && display[p0] !== "“" && goesOn(display, p0, p1);
   let k = p0;
   while (k < p1) {
-    if (display[k] !== open || open === "'" && (k > p0 && !/[\s([—–“-]/u.test(display[k - 1]) || SPACE.test(display[k + 1] ?? " "))) {
+    if (display[k] !== open || closesHere(k) || open === "'" && (k > p0 && !/[\s([—–“-]/u.test(display[k - 1]) || SPACE.test(display[k + 1] ?? " "))) {
       k += 1;
       continue;
     }
     let c = k + 1;
-    while (c < p1 && !(display[c] === close && (!apostrophe || ENDS_SPEECH.test(display[c - 1] ?? "")))) {
+    while (c < p1 && !(display[c] === open && opensHere(c)) && !(display[c] === close && (!apostrophe || ENDS_SPEECH.test(display[c - 1] ?? "")))) {
       c += 1;
     }
-    const closed = c < p1;
+    const closed = c < p1 && !(display[c] === open && opensHere(c));
     if (!closed && apostrophe) {
       k += 1;
       continue;
     }
     let b = k - 1;
     while (b >= p0 && SPACE.test(display[b])) b -= 1;
-    const before = text(p0, k);
-    const takenOver = b >= p0 && !out.length && /\p{Ll}/u.test(display[k + 1] ?? "") && !SAID.test(before);
-    if ((b < p0 || BEFORE_SPEECH.test(display[b])) && (!closed || ENDS_SPEECH.test(display[c - 1])) && !takenOver && !(closed && isReference(before, text(k + 1, c), text(c + 1, p1)))) {
-      out.push({ start: k, end: closed ? c + 1 : p1 });
+    const before = text(Math.max(p0, k - NEAR), k);
+    const takenOver = b >= p0 && !out.length && /\p{Ll}/u.test(display[k + 1] ?? "") && !/[?!…]/u.test(display[c - 1] ?? "") && !SAID.test(before) && !BROKEN_OFF.test(before) && !afterSpeech;
+    if ((b < p0 || BEFORE_SPEECH.test(display[b])) && (!closed || ENDS_SPEECH.test(display[c - 1])) && !takenOver && !(closed && isReference(before, text(k + 1, c), text(c + 1, Math.min(p1, c + 1 + NEAR))))) {
+      out.push({ start: k, end: closed ? c + 1 : c });
     }
-    k = c + 1;
+    k = closed ? c + 1 : c;
   }
   return out;
 }

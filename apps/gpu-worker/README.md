@@ -23,6 +23,8 @@ The job folder uses plain names (`book\book.epub`, `book\audio-<key>.m4b`), beca
 
 SubPlz also keeps every chapter's transcript in `cache` as `<audio file name>.<chapter>.<model>.subs` and reuses it whenever a file of that name comes again. So `<key>` is made from the real audio file's name and size: each audiobook gets its own name, and a retry of the same audiobook reuses its own transcripts. Worker 1.1.0 and older named every audio `audio.m4b`, so a book got the transcripts of the book before it. The `audio.m4b.*.subs` files they left in `cache` are never read again and can be deleted.
 
+For books that are not Japanese the container may use `recognitionMemoryGB` (6). SubPlz prepares a chapter in one piece, so since 1.12.0 a chapter too long for that is cut in the worker's copy of the audio, in a pause (the file name gets `-<n>parts`), and when SubPlz is stopped for memory after saving chapters it is started again and goes on after them. Japanese books run as before.
+
 The SubPlz image is pinned by digest: `kanjieater/subplz@sha256:58cddc13c51789d65edb2b81ef47b2dd76613e54f9c4726cc96d94f2aff7b310`. That digest is `kanjieater/subplz:latest` as published on 2025-10-24. It changes only on purpose (`image` in `config.json`).
 
 ## Set up on the PC

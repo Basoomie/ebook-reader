@@ -21,7 +21,12 @@ import {
   type WorkerSettings,
 } from '../../gpu-worker/src/config';
 import { memoryLogger } from '../../gpu-worker/src/log';
-import { cutPlaces, longestPartMinutes, longestPause } from '../../gpu-worker/src/long-chapters';
+import {
+  cutPlaces,
+  longestPartMinutes,
+  longestPause,
+  quietest,
+} from '../../gpu-worker/src/long-chapters';
 import { LineSplitter, subplzArgs, SubplzProgress, Tail } from '../../gpu-worker/src/subplz';
 import {
   audioNameFor,
@@ -144,6 +149,11 @@ describe('worker settings and helpers', () => {
       'silence_start: 70\nsilence_end: 72 | silence_duration: 2\nsilence_start: 119';
     expect(longestPause(heard, 1000)).toBe(1071);
     expect(longestPause('nothing', 1000)).toBeNull();
+    // Music under the voice: no silence, so the quietest half second.
+    const level = (at: number, db: number) =>
+      `frame:1 pts:1 pts_time:${at}\nlavfi.astats.Overall.RMS_level=${db}\n`;
+    expect(quietest(level(0, -21.5) + level(40, -27.1) + level(90, -22), 1000)).toBe(1040.25);
+    expect(quietest('', 1000)).toBeNull();
   });
 
   it('turns SubPlz lines into one progress for the whole run', () => {

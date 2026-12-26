@@ -64,8 +64,47 @@ describe('dialogue in a language with spaces', () => {
     ['So said Bob Smith. “It was fun.” Then he left on May 5, 1998.', ['“It was fun.”']],
     ['When we wash our hair, “the part we like,” we think.', []],
     ['“Come,” he said, “and sit.”', ['“Come,”', '“and sit.”']],
+    ['“The mine”—his eyes darted—“took me along once.”', ['“took me along once.”']],
+    ['He gave me a warm smile—“shall we be off?”', ['“shall we be off?”']],
+    [
+      'Perhaps,” she ended hopefully, “despair has driven him dotty.”',
+      ['“despair has driven him dotty.”']
+    ],
+    ['"One. "Two." He asked: "Three?" The end.', ['"One. ', '"Two."', '"Three?"']],
+    ['ourselves." He rose. "Go," he said.', ['"Go,"']],
+    ['"Wait—" he said—"no."', ['"Wait—"', '"no."']],
+    ['«Okay boys, hang on to him!»', ['«Okay boys, hang on to him!»']],
+    ['Eric Klopack et al., “Social stressors in adults,” Proceedings 119, no. 25 (June 2022).', []],
+    ['See Chapter 4, “Wu-wei,” above, pp. 74–98.', []],
+    ['His speech: “Kendall—Biographical,” in Tore Frängsmyr, ed., The Nobel Prizes.', []],
+    ['She said to him softly, “no.”', ['“no.”']],
+    ['It is identified as, e.g., “tr. Watson.”', []],
     ['She whispered, “no.”', ['“no.”']]
   ])('%s', (text, expected) => {
     expect(speech(text)).toEqual(expected);
+  });
+
+  it('reads a chapter in one paragraph once, not again for every quote', () => {
+    // Counts the characters read: a book like this took minutes when each quote read them all.
+    const reads = (times: number) => {
+      let n = 0;
+      const text = [
+        ...'It is, “so called,” and he said, “Go on.” Then, “the rest,” went. '.repeat(times)
+      ];
+
+      spacedDialogue(
+        new Proxy(text, {
+          get(target, key) {
+            n += 1;
+
+            return Reflect.get(target, key);
+          }
+        })
+      );
+
+      return n;
+    };
+
+    expect(reads(400)).toBeLessThan(reads(200) * 2.2);
   });
 });

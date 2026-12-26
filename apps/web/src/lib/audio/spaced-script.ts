@@ -18,7 +18,7 @@
  * opens its paragraph or follows punctuation (He said, “…”), and it ends with punctuation inside
  * or runs on to the paragraph's end. Anything else in quotes is a title or a word quoted (the song
  * “Yesterday”), read by the narrator. In a paragraph without those marks ‘ ’ counts the same way,
- * and without those ' ': the closing mark is also the apostrophe, so it closes only after
+ * then « », then ' ': the closing mark is also the apostrophe, so it closes only after
  * punctuation. Two things look like speech and aren't (measured on real books, 2026-12-26): an
  * article's title in a list of references, and words taken over inside a sentence (for us, “the
  * part we like,” is…), which start with a small letter with no speech before them.
@@ -125,21 +125,46 @@ const BEFORE_SPEECH = /[.,!?…—–\-;:)”"’]/u;
 
 const YEAR = '(?:1[5-9]|20)\\d\\d';
 /** What stands before a title in a list of references: an author's name, a year or a bracket. */
-const AUTHOR_BEFORE = new RegExp(`(?:\\p{Lu}[\\p{L}.’'-]*|${YEAR}[a-z]?|[)\\]])[.,:]\\s*$`, 'u');
+const AUTHOR_BEFORE = new RegExp(
+  `(?:\\p{Lu}[\\p{L}.’'-]*|${YEAR}[a-z]?|[)\\]]|\\bet al\\.)[.,:]*\\s*$`,
+  'u'
+);
 const YEAR_BEFORE = new RegExp(`\\(${YEAR}[a-z]?\\)[.,:]\\s*$`, 'u');
 /** What follows it: where it was printed. */
 const SOURCE_AFTER = new RegExp(
   `\\([^()]*\\b${YEAR}\\b[^()]*\\)|, ${YEAR}\\b|https?:|www\\.|\\bvol\\.|\\bno\\. ?\\d|\\bpp?\\. ?\\d|\\d ?\\(\\d|\\d: ?\\d`,
   'iu'
 );
+/** A chapter named by its number, or a piece in a book somebody edited. */
+const CHAPTER_BEFORE = /\bchapter \d+[,:]\s*$/iu;
+const EDITED_AFTER = /^\s*in \p{Lu}[^.]{0,80}(?:\p{Lu}\.[^.]{0,40})*,? eds?\./u;
 /** Words that tell a story, so no list of references. */
 const NARRATION = /\b(?:I|he|she|it|we|they|you|his|her|their|was|were|had|is|are|has|did)\b/iu;
+/** A speaking verb in the sentence before a quote: she said softly, “no.” */
 const SAID =
-  /\b(?:said|says?|saying|asked|whispered|shouted|muttered|replied|cried|murmured)[,:]?\s*$/iu;
+  /\b(?:sa(?:id|ys?|ying)|ask(?:ed|s|ing)?|whisper|shout|yell|mutter|murmur|scream|call|answer|repl(?:y|ied)|cried|cry|told|tell|add(?:ed|s|ing)|continued|began|went on|repeat|insist|finish|snap|growl|sigh|laugh|mumbl|stammer|breath|hiss|joke)[^.!?”"’]*$/iu;
+/** Speech broken off by an action: “The mine”—his eyes darted—“took me along once.” */
+const BROKEN_OFF = /[”"’'][—–][^”"]*[—–]$/u;
+
+/**
+ * How much of the paragraph a quote is judged by, on each side. A whole chapter can be one
+ * paragraph with thousands of quotes, so it is never read again for each of them.
+ */
+const NEAR = 300;
+
+/** Whether a speech from the paragraph before ends here: … Perhaps,” she ended, “he is.” */
+function goesOn(display: string[], p0: number, p1: number): boolean {
+  for (let k = p0 + 1; k < p1 && display[k] !== '“'; k += 1) {
+    if (display[k] === '”' && /[,.!?—]/u.test(display[k - 1])) return true;
+  }
+
+  return false;
+}
 
 /** Whether a quote is the title of an article in a list of references. */
 function isReference(before: string, quote: string, after: string): boolean {
   if (!/[.,]$/u.test(quote) || /\bI\b/u.test(quote)) return false;
+  if (CHAPTER_BEFORE.test(before) || EDITED_AFTER.test(after)) return true;
   if (!/^\s*(?:in\b|[\p{Lu}(*\d])/u.test(after)) return false;
   if (YEAR_BEFORE.test(before)) return true;
 
@@ -158,24 +183,33 @@ function paragraphQuotes(display: string[], p0: number, p1: number) {
   let curly = false;
   let straight = false;
   let single = false;
+  let angled = false;
 
   for (let k = p0; k < p1; k += 1) {
     if (display[k] === '“') curly = true;
     else if (display[k] === '"') straight = true;
     else if (display[k] === '‘') single = true;
+    else if (display[k] === '«') angled = true;
   }
 
-  const open = curly ? '“' : straight ? '"' : single ? '‘' : "'";
-  const close = curly ? '”' : straight ? '"' : single ? '’' : "'";
+  const open = curly ? '“' : straight ? '"' : single ? '‘' : angled ? '«' : "'";
+  const close = curly ? '”' : straight ? '"' : single ? '’' : angled ? '»' : "'";
   // ‘ ’ and ' ' are apostrophes too.
   const apostrophe = open === '‘' || open === "'";
   const text = (from: number, to: number) => display.slice(from, to).join('');
+  // A plain " says by its neighbours which way it faces; between two spaces it can be either.
+  const spaceAt = (i: number) => i < p0 || i >= p1 || SPACE.test(display[i]);
+  const opensHere = (i: number) =>
+    open === '"' && (spaceAt(i - 1) || /[([—–]/u.test(display[i - 1])) && !spaceAt(i + 1);
+  const closesHere = (i: number) => open === '"' && !spaceAt(i - 1) && spaceAt(i + 1);
+  const afterSpeech = curly && display[p0] !== '“' && goesOn(display, p0, p1);
   let k = p0;
 
   while (k < p1) {
     // An opening ' stands right before a word, never inside or after one.
     if (
       display[k] !== open ||
+      closesHere(k) ||
       (open === "'" &&
         ((k > p0 && !/[\s([—–“-]/u.test(display[k - 1])) || SPACE.test(display[k + 1] ?? ' ')))
     ) {
@@ -185,14 +219,16 @@ function paragraphQuotes(display: string[], p0: number, p1: number) {
 
     let c = k + 1;
 
+    // A speech over several paragraphs opens again without having closed.
     while (
       c < p1 &&
+      !(display[c] === open && opensHere(c)) &&
       !(display[c] === close && (!apostrophe || ENDS_SPEECH.test(display[c - 1] ?? '')))
     ) {
       c += 1;
     }
 
-    const closed = c < p1;
+    const closed = c < p1 && !(display[c] === open && opensHere(c));
 
     // ’Tis and the like, or a quoted word: no closing mark after punctuation.
     if (!closed && apostrophe) {
@@ -204,21 +240,27 @@ function paragraphQuotes(display: string[], p0: number, p1: number) {
 
     while (b >= p0 && SPACE.test(display[b])) b -= 1;
 
-    const before = text(p0, k);
+    const before = text(Math.max(p0, k - NEAR), k);
     // Words taken over inside a sentence, not the rest of a speech (“Come,” he said, “and sit.”).
     const takenOver =
-      b >= p0 && !out.length && /\p{Ll}/u.test(display[k + 1] ?? '') && !SAID.test(before);
+      b >= p0 &&
+      !out.length &&
+      /\p{Ll}/u.test(display[k + 1] ?? '') &&
+      !/[?!…]/u.test(display[c - 1] ?? '') &&
+      !SAID.test(before) &&
+      !BROKEN_OFF.test(before) &&
+      !afterSpeech;
 
     if (
       (b < p0 || BEFORE_SPEECH.test(display[b])) &&
       (!closed || ENDS_SPEECH.test(display[c - 1])) &&
       !takenOver &&
-      !(closed && isReference(before, text(k + 1, c), text(c + 1, p1)))
+      !(closed && isReference(before, text(k + 1, c), text(c + 1, Math.min(p1, c + 1 + NEAR))))
     ) {
-      out.push({ start: k, end: closed ? c + 1 : p1 });
+      out.push({ start: k, end: closed ? c + 1 : c });
     }
 
-    k = c + 1;
+    k = closed ? c + 1 : c;
   }
 
   return out;

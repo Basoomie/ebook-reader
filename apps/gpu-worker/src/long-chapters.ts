@@ -3,7 +3,7 @@
  * chapter (or a recording without chapters) in one piece, and its memory grows with the length:
  * 2.0 GB for 30 minutes, 5.3 GB for 90 (measured, `gen`, the pinned image). A chapter that can't
  * fit in the memory limit gets extra chapter marks in the worker's own copy of the audio, each
- * in the longest pause near its place. The sound isn't changed, and neither is the user's file.
+ * in the longest pause near its place, or where it is quietest. The sound isn't changed, and neither is the user's file.
  */
 import { spawn } from 'child_process';
 import { promises as fsp } from 'fs';
@@ -37,6 +37,18 @@ export function longestPause(output: string, from: number): number | null {
       if (!best || t - start > best.length) best = { at: (start + t) / 2, length: t - start };
       start = null;
     }
+  }
+  return best && from + best.at;
+}
+
+/** The middle of the quietest half second (music under the voice leaves no silence), or null. */
+export function quietest(levels: string, from: number): number | null {
+  let best: { at: number; level: number } | null = null;
+  for (const m of levels.matchAll(
+    /pts_time:([\d.]+)\s+lavfi\.astats\.Overall\.RMS_level=(-[\d.]+)/g,
+  )) {
+    const level = Number(m[2]);
+    if (!best || level < best.level) best = { at: Number(m[1]) + 0.25, level };
   }
   return best && from + best.at;
 }
@@ -117,7 +129,7 @@ export async function cutLongChapters(o: CutOptions): Promise<string | null> {
     let start = c.start;
     for (const place of cutPlaces(c, longest)) {
       const from = place - LOOK_SECONDS;
-      const { said } = await tool(o, 'ffmpeg', [
+      const { said, answer } = await tool(o, 'ffmpeg', [
         '-hide_banner',
         '-nostdin',
         '-ss',
@@ -129,12 +141,13 @@ export async function cutLongChapters(o: CutOptions): Promise<string | null> {
         '-map',
         '0:a:0',
         '-af',
-        'silencedetect=noise=-35dB:d=0.3',
+        'silencedetect=noise=-35dB:d=0.3,aresample=8000,asetnsamples=4000,astats=metadata=1:reset=1,' +
+          'ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-',
         '-f',
         'null',
         '-',
       ]);
-      const at = longestPause(said, from) ?? place;
+      const at = longestPause(said, from) ?? quietest(answer, from) ?? place;
       spans.push({ start, end: at });
       start = at;
       cuts = true;
