@@ -336,8 +336,8 @@
         </div>
         {#if !overview.run}
           <p class="mt-1 text-xs text-c-muted">
-            On the PC, about 10–20 minutes for a novel, after 1–2 minutes to load. It makes way for
-            read-aloud and sentence audio, and continues afterwards.
+            On the PC, about 10–50 minutes for a novel. It makes way for read-aloud and sentence
+            audio, and continues afterwards.
           </p>
         {/if}
         {#if !overview.models.length}
