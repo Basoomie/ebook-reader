@@ -105,7 +105,18 @@ export function pcProgramNote(o: SpeakerOverview, worker: GpuWorkerStatus | null
   return '';
 }
 
+/**
+ * The other names to show: one that differs from the name, or from one already there, only by
+ * its apostrophe or its capitals says nothing new ("Jun’ichi", "Jun'ichi").
+ */
+export function shownAliases(c: Pick<SpeakerCharacter, 'name' | 'aliases'>): string[] {
+  const plain = (n: string) => n.replace(/[‘’ʼ]/g, "'").toLowerCase();
+  const seen = new Set([plain(c.name)]);
+  return c.aliases.filter((n) => !seen.has(plain(n)) && !!seen.add(plain(n)));
+}
+
 /** "ホロ (賢狼, ホロさん)" */
 export function characterLabel(c: Pick<SpeakerCharacter, 'name' | 'aliases'>): string {
-  return c.aliases.length ? `${c.name} (${c.aliases.slice(0, 3).join(', ')})` : c.name;
+  const names = shownAliases(c);
+  return names.length ? `${c.name} (${names.slice(0, 3).join(', ')})` : c.name;
 }

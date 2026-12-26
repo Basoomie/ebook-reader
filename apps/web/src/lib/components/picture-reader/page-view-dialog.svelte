@@ -51,6 +51,8 @@
   export let pageTextState: 'read' | 'none' | 'unknown' = 'unknown';
   /** The book's page in the library (where "Text from the pages" is). */
   export let bookPagePath = '';
+  /** The book has pages of words, so it can be searched without the text over its pages. */
+  export let wordPages = false;
   /** Answers what to open next: the page's text or the search (the reader opens it). */
   export let resolver: (arg0: 'text' | 'search' | undefined) => void;
 
@@ -197,6 +199,18 @@
         Whether this book’s pages have been read could not be asked (no connection to the library
         server).
       </p>
+    {/if}
+    {#if pageTextState !== 'read' && wordPages}
+      <div class="mt-2 flex flex-wrap gap-2">
+        <button
+          type="button"
+          class="c-btn c-btn-secondary"
+          data-testid="page-view-search"
+          on:click={() => leaveFor('search')}
+        >
+          Search in this book
+        </button>
+      </div>
     {/if}
   </ModalSection>
 

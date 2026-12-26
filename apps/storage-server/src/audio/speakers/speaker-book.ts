@@ -11,10 +11,10 @@
  *   has its stored quotes renumbered by their text first (speaker-store.ts `rekey`).
  */
 import type { ScriptChapter } from '../book-script';
-import { DIALOGUE_RULE } from '../voice-map';
+import { dialogueRule } from '../voice-map';
 import type { SubtitleJobService, WorkerJob } from '../subtitle-jobs';
 import type { TtsJobService } from '../tts-jobs';
-import { normalizeName } from './speaker-merge';
+import { nameIsIn } from './speaker-language';
 import type { SpeakerJobService } from './speaker-jobs';
 import type { SpeakerModel, SpeakerModelService } from './speaker-models';
 import type { SpeakerStore, StoredCharacter, StoredQuote } from './speaker-store';
@@ -42,6 +42,8 @@ export interface QuoteItem {
 }
 
 export interface SpeakerOverview {
+  /** The book's language ('ja', 'en'). */
+  language: string;
   job: WorkerJob | null;
   /** The PC's program runs speaker jobs (null: no PC seen yet). */
   pcCanRun: boolean | null;
@@ -96,8 +98,11 @@ export class SpeakerBookService {
     bookId: string,
   ): Promise<{ book: SpeakerBook; renumbered: boolean }> {
     const script = await this.o.tts.bookScript(userId, bookId);
+    const language = this.o.tts.languageOf(userId, bookId);
+    const rule = dialogueRule(language);
     const book = speakerBook(
       script as { version: number; characters: number; chapters: ScriptChapter[] },
+      language,
     );
     const row = this.o.store.book(userId, bookId);
     let renumbered = false;
@@ -106,12 +111,12 @@ export class SpeakerBookService {
       if (
         row.fileKey !== fileKey ||
         row.scriptVersion !== script.version ||
-        row.dialogueRule !== DIALOGUE_RULE
+        row.dialogueRule !== rule
       ) {
         this.o.store.rekey(userId, bookId, book.quotes, {
           fileKey,
           scriptVersion: script.version,
-          dialogueRule: DIALOGUE_RULE,
+          dialogueRule: rule,
         });
         this.o.speakerVoices.changed(userId, bookId);
         renumbered = true;
@@ -124,15 +129,12 @@ export class SpeakerBookService {
     book: SpeakerBook,
     q: StoredQuote,
     chars: Map<number, StoredCharacter>,
+    language: string,
   ): boolean {
     const c = q.character != null ? chars.get(q.character) : undefined;
     if (!c || q.paragraph == null) return false;
     const around = [-1, 0, 1].map((d) => narrationOf(book.paragraphs[q.paragraph! + d])).join(' ');
-    const squeezed = around.replace(/[\s・]/gu, '');
-    return [c.name, ...c.aliases]
-      .map((n) => normalizeName(n))
-      .filter((n) => Array.from(n).length >= 2)
-      .some((n) => squeezed.includes(n));
+    return nameIsIn(language, around, [c.name, ...c.aliases]);
   }
 
   private toCheck(q: StoredQuote, below: number, nearby: boolean): boolean {
@@ -143,6 +145,7 @@ export class SpeakerBookService {
 
   async overview(userId: string, bookId: string, below: number): Promise<SpeakerOverview> {
     const job = this.o.speakerJobs.latest(userId, bookId);
+    const language = this.o.tts.languageOf(userId, bookId);
     const row = this.o.store.book(userId, bookId);
     let renumbered = false;
     let book: SpeakerBook | null = null;
@@ -154,7 +157,8 @@ export class SpeakerBookService {
     const counts = {
       quotes: live.length,
       check: book
-        ? live.filter((q) => this.toCheck(q, below, this.nameNearby(book!, q, byId))).length
+        ? live.filter((q) => this.toCheck(q, below, this.nameNearby(book!, q, byId, language)))
+            .length
         : 0,
       unsure: live.filter((q) => !q.corrected && q.modelP !== null && q.modelP < below).length,
       none: live.filter((q) => q.character == null || byId.get(q.character)?.hidden).length,
@@ -163,6 +167,7 @@ export class SpeakerBookService {
     };
     const model = row?.modelId ? this.o.models.get(row.modelId) : null;
     return {
+      language,
       job,
       pcCanRun: this.o.speakerJobs.pcCanRun(),
       models: this.o.models.list(),
@@ -198,10 +203,11 @@ export class SpeakerBookService {
     const below = parseBelow(q.below);
     const offset = Math.max(0, Math.floor(Number(q.offset) || 0));
     const limit = Math.min(100, Math.max(1, Math.floor(Number(q.limit) || 50)));
+    const language = this.o.tts.languageOf(userId, bookId);
     const { book } = await this.current(userId, bookId);
     const chars = new Map(this.o.store.characters(userId, bookId).map((c) => [c.id, c]));
     const all = this.o.store.quotes(userId, bookId);
-    const nearby = new Map(all.map((x) => [x.key, this.nameNearby(book, x, chars)]));
+    const nearby = new Map(all.map((x) => [x.key, this.nameNearby(book, x, chars, language)]));
     const character = Number(q.character);
     let list = all.filter((x) => {
       switch (filter) {

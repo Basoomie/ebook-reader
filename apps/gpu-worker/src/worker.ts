@@ -34,12 +34,14 @@ import path from 'path';
 import { type ClaimedJob, type JobKind, ServerApi, ServerError, type Stage } from './api';
 import type { WorkerSettings } from './config';
 import type { Logger } from './log';
-import { runDocker, SubplzProgress, SubplzRun, subplzArgs } from './subplz';
+import { cutLongChapters, longestPartMinutes } from './long-chapters';
+import { runDocker, SubplzProgress, savedChapters, SubplzRun, subplzArgs } from './subplz';
 import { VoiceEngine } from './engine';
 import { LiveReader } from './live';
 import { isStopped, removeDeletedModels, runClipsWithEngine, runTtsJob } from './tts';
 import { OcrStopped, runOcrJob } from './ocr';
 import { writeVoiceWords } from './voice-words';
+import { type PcUse, programInstalled, stopLeftoverProgram } from './speaker-program';
 import { removeDeletedSpeakerModels, runSpeakerJob } from './speakers';
 
 const TTS_KINDS: JobKind[] = [
@@ -64,8 +66,12 @@ const TTS_KINDS: JobKind[] = [
  * 1.10.0: described voices in other languages, and voice models the user added (voices image 2).
  * 1.10.1: a manga whose pages one script draws (Open Manga Format) can be read: the page listing
  * reads its second package, and the job runs the listing installed beside the app (ocr.ts).
+ * 1.10.2: the page listing also takes the pictures of the reader's own page list (a page whose
+ * picture is its background, a bare picture between documents), asked from the server per job.
+ * 1.11.0: the speaker program runs directly on Windows below normal priority, leaves the graphics
+ * card and memory other programs need, and steps aside when the PC fills up (speaker-program.ts).
  */
-export const WORKER_VERSION = '1.10.1';
+export const WORKER_VERSION = '1.12.0';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
@@ -118,6 +124,8 @@ export interface WorkerDeps {
   log: Logger;
   /** Free bytes on the work folder's drive; null when unknown. */
   freeBytes?: (dir: string) => Promise<number | null>;
+  /** How full the PC is, for speaker jobs (tests set it). */
+  pcUse?: () => Promise<PcUse>;
 }
 
 async function statfsFree(dir: string): Promise<number | null> {
@@ -145,7 +153,10 @@ export class Worker {
   readonly engine: VoiceEngine;
   private readonly live: LiveReader;
 
+  private readonly pcUse?: () => Promise<PcUse>;
+
   constructor(deps: WorkerDeps) {
+    this.pcUse = deps.pcUse;
     this.s = deps.settings;
     this.api = deps.api;
     this.log = deps.log;
@@ -189,7 +200,7 @@ export class Worker {
     const tts = await has(this.s.ttsImage);
     // 1.8.0: told to the server, which keeps other languages' voices waiting without it.
     const voices = await has(this.s.voicesImage);
-    const speakers = await has(this.s.speakerImage);
+    const speakers = programInstalled(this.s);
     // Manga part E: both OCR images (pages.py runs in NDLOCR's).
     const ocr = (await has(this.s.ocrImage)) && (await has(this.s.ndlocrImage));
     const kinds: JobKind[] = [
@@ -211,6 +222,7 @@ export class Worker {
   /** Empties the work folder of jobs left by an earlier run (the PC was switched off). */
   async clearLeftovers(): Promise<void> {
     await fsp.mkdir(this.s.workDir, { recursive: true });
+    if (await stopLeftoverProgram(this.s)) this.log.info('Stopped a leftover speaker program');
     for (const name of await fsp.readdir(this.s.workDir)) {
       if (/^job-\d+$/.test(name)) {
         await fsp.rm(path.join(this.s.workDir, name), { recursive: true, force: true });
@@ -399,7 +411,13 @@ export class Worker {
         }
       } else if (job.kind === 'attribute_speakers') {
         // Session 5: the speaker model (llama.cpp) answers the server's requests.
-        await runSpeakerJob({ job, s: this.s, api: this.api, log: this.log });
+        await runSpeakerJob({
+          job,
+          s: this.s,
+          api: this.api,
+          log: this.log,
+          pcUse: this.pcUse,
+        });
       } else if (job.kind === 'sentence_audio') {
         // 1.2.0: Enrich's clips are read by the voice kept loaded.
         await runClipsWithEngine({
@@ -446,7 +464,7 @@ export class Worker {
     this.currentJobId = job.id;
     const jobDir = jobDirFor(this.s.workDir, job.id);
     const bookDir = path.join(jobDir, 'book');
-    const audioName = audioNameFor(job.audioFileName, job.audioSize);
+    let audioName = audioNameFor(job.audioFileName, job.audioSize);
     const title = job.bookTitle ?? job.audioFileName;
     this.log.info(`Job ${job.id}: "${title}"`);
 
@@ -513,27 +531,63 @@ export class Worker {
       const tracker = new SubplzProgress(job.audioSeconds ?? null);
       await report();
       if (cancelled) throw new Stopped();
-      this.log.info(`Job ${job.id}: SubPlz started`);
-      run = new SubplzRun({
-        dockerPath: this.s.dockerPath,
-        dockerPrefixArgs: this.s.dockerPrefixArgs,
-        args: subplzArgs({
+      const longest = longestPartMinutes(this.s.recognitionMemoryGB) * 60;
+      if (job.language && (job.audioSeconds ?? Infinity) > longest) {
+        const cut = await cutLongChapters({
+          dockerPath: this.s.dockerPath,
+          dockerPrefixArgs: this.s.dockerPrefixArgs,
+          image: this.s.image,
           jobId: job.id,
           jobDir,
-          cacheDir: this.s.cacheDir,
-          image: this.s.image,
-          language: job.language,
+          audioName,
           memoryGB: this.s.recognitionMemoryGB,
-        }),
-        jobId: job.id,
-        maxRunMs: this.s.maxRunHours * 3600 * 1000,
-        onLine: (line) => {
-          tracker.feed(line);
-          const v = jobProgress(tracker.value());
-          if (v !== null) progress = v;
-        },
-      });
-      const result = await run.done;
+        }).catch((err: Error) => {
+          // SubPlz may still manage the chapter as it is.
+          this.log.error(`Job ${job.id}: could not cut its long chapters: ${err.message}`);
+          return null;
+        });
+        if (cut) {
+          audioName = cut;
+          this.log.info(`Job ${job.id}: chapters too long for SubPlz were cut, now ${cut}`);
+        }
+        if (cancelled) throw new Stopped();
+      }
+      this.log.info(`Job ${job.id}: SubPlz started`);
+      const deadline = Date.now() + this.s.maxRunHours * 3600 * 1000;
+      const start = () =>
+        new SubplzRun({
+          dockerPath: this.s.dockerPath,
+          dockerPrefixArgs: this.s.dockerPrefixArgs,
+          args: subplzArgs({
+            jobId: job.id,
+            jobDir,
+            cacheDir: this.s.cacheDir,
+            image: this.s.image,
+            language: job.language,
+            memoryGB: this.s.recognitionMemoryGB,
+          }),
+          jobId: job.id,
+          maxRunMs: Math.max(1, deadline - Date.now()),
+          onLine: (line) => {
+            tracker.feed(line);
+            const v = jobProgress(tracker.value());
+            if (v !== null) progress = v;
+          },
+        });
+      let saved0 = await savedChapters(this.s.cacheDir, audioName);
+      run = start();
+      let result = await run.done;
+      // Past the memory limit (only a book that is not Japanese has one): go on after the
+      // chapters it saved, as long as each run adds one.
+      while (job.language && result.code === 137 && !result.stopped && !cancelled) {
+        const saved = await savedChapters(this.s.cacheDir, audioName);
+        if (saved <= saved0) break;
+        saved0 = saved;
+        this.log.info(`Job ${job.id}: SubPlz used up its memory, goes on after ${saved} chapters`);
+        tracker.resume();
+        run = start();
+        result = await run.done;
+      }
       tail = result.tail;
       if (cancelled || result.stopped === 'cancel') throw new Stopped();
       if (result.stopped === 'timeout') {

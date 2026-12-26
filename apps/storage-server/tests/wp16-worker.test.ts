@@ -21,6 +21,12 @@ import {
   type WorkerSettings,
 } from '../../gpu-worker/src/config';
 import { memoryLogger } from '../../gpu-worker/src/log';
+import {
+  cutPlaces,
+  longestPartMinutes,
+  longestPause,
+  quietest,
+} from '../../gpu-worker/src/long-chapters';
 import { LineSplitter, subplzArgs, SubplzProgress, Tail } from '../../gpu-worker/src/subplz';
 import {
   audioNameFor,
@@ -132,6 +138,24 @@ describe('worker settings and helpers', () => {
     expect(subplzArgs({ ...base, language: '' })).toEqual(japanese);
   });
 
+  it('cuts only a chapter that needs more memory than SubPlz gets, in a pause', () => {
+    const longest = longestPartMinutes(6) * 60;
+    expect(cutPlaces({ start: 0, end: 88 * 60 }, longest)).toEqual([]);
+    const places = cutPlaces({ start: 600, end: 600 + 10 * 3600 }, longest);
+    const ends = [600, ...places, 600 + 10 * 3600];
+    expect(Math.max(...ends.slice(1).map((e, i) => e - ends[i]))).toBeLessThanOrEqual(3600);
+    const heard =
+      'silence_start: 3.1\nsilence_end: 3.5 | silence_duration: 0.4\n' +
+      'silence_start: 70\nsilence_end: 72 | silence_duration: 2\nsilence_start: 119';
+    expect(longestPause(heard, 1000)).toBe(1071);
+    expect(longestPause('nothing', 1000)).toBeNull();
+    // Music under the voice: no silence, so the quietest half second.
+    const level = (at: number, db: number) =>
+      `frame:1 pts:1 pts_time:${at}\nlavfi.astats.Overall.RMS_level=${db}\n`;
+    expect(quietest(level(0, -21.5) + level(40, -27.1) + level(90, -22), 1000)).toBe(1040.25);
+    expect(quietest('', 1000)).toBeNull();
+  });
+
   it('turns SubPlz lines into one progress for the whole run', () => {
     // Lines as the pinned image prints them (from a real run, 2026-11-12).
     const at = (msg: string, level = 'TQDM') =>
@@ -216,6 +240,8 @@ async function workerEnv(
   const workDir = path.join(makeTempDir('wp16-work'), 'work');
   const s: WorkerSettings = {
     ...hangLimits(DEFAULTS),
+    // Any file that is there: no speaker job runs here.
+    speakerProgramPath: process.execPath,
     serverUrl: `http://127.0.0.1:${port}`,
     token: t.worker.Authorization.slice('Bearer '.length),
     cacheDir: path.join(makeTempDir('wp16-cache'), 'Sync Cache 同期'),
@@ -295,11 +321,9 @@ describe('the worker against the server', () => {
         image: PINNED_IMAGE,
       }),
     );
-    // WP17: image checks (SubPlz, then the TTS program; session 5: the speaker program;
-    // 1.7.0: other languages' voices).
+    // WP17: image checks (SubPlz, then the TTS program; 1.7.0: other languages' voices).
     expect(t.calls().map((c) => c[0])).toEqual([
       'info',
-      'image',
       'image',
       'image',
       'image',
@@ -383,6 +407,25 @@ describe('the worker against the server', () => {
     }
   });
 
+  it('goes on after the saved chapters when a book in English passes the memory limit', async () => {
+    for (const [language, runs, state] of [
+      ['en', 3, 'done'],
+      [undefined, 1, 'failed'],
+    ] as const) {
+      const t = await workerEnv('oom-chapters');
+      const claim = t.api.claim.bind(t.api);
+      t.api.claim = async (...a: Parameters<typeof claim>) => {
+        const c = await claim(...a);
+        if (c) Object.assign(c, { language, audioSeconds: 1000 });
+        return c;
+      };
+      await queued(t);
+      await t.worker.tick();
+      expect(await t.latest(HITSUJI), String(language)).toMatchObject({ state });
+      expect(t.calls().filter((c) => c[0] === 'run')).toHaveLength(runs);
+    }
+  });
+
   it('stops SubPlz with docker kill when the job is stopped in the reader', async () => {
     const t = await workerEnv('hang');
     const id = await queued(t);
@@ -422,6 +465,7 @@ describe('the worker against the server', () => {
       ],
     ] as const) {
       const t = await workerEnv(mode);
+      if (mode === 'no-image') t.s.speakerProgramPath = path.join(__dirname, 'not-there.exe');
       await queued(t);
       expect(await t.worker.tick()).toBeLessThanOrEqual(1);
       expect((await t.latest(HITSUJI)).state).toBe('queued');

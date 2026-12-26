@@ -12,19 +12,20 @@
  *                                            part E), once per Windows account
  *   node C:\ttsu-worker\app\main.js ocr-models  copy the page readers' models into the fast
  *                                            Docker volume (1.5.4), once per Windows account
- *   node C:\ttsu-worker\app\main.js pull-speakers  download the speaker program's image (season 2
- *                                            phase 12 session 5, llama.cpp), once per Windows account
+ *   node C:\ttsu-worker\app\main.js pull-speakers  download the speaker program (season 2
+ *                                            phase 12 session 5, llama.cpp), once per PC
  *
  * Settings: C:\ttsu-worker\config.json (see config.example.json). Only one worker runs at
  * a time (a lock file next to the work folder).
  */
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { ServerApi } from './api';
 import { ConfigError, configPath, loadSettings, type WorkerSettings } from './config';
 import { DiscordPresence } from './discord';
 import { fileLogger } from './log';
+import { installProgram, programCommand, programInstalled } from './speaker-program';
 import { runDocker } from './subplz';
 import { Worker, WORKER_VERSION } from './worker';
 
@@ -206,27 +207,19 @@ async function check(s: WorkerSettings): Promise<boolean> {
   } catch (err) {
     line(false, 'Models folder', (err as Error).message);
   }
-  // Session 5: the speaker program (llama.cpp's server, pinned) and its models folder.
-  let speakersOk = false;
-  if (dockerOk) {
-    try {
-      await docker(['image', 'inspect', '--format', '{{.Id}}', s.speakerImage]);
-      speakersOk = true;
-      line(true, 'Speaker program on the PC', s.speakerImage);
-    } catch {
-      line(false, 'Speaker program on the PC', 'run: node main.js pull-speakers');
-    }
-  }
-  if (speakersOk) {
-    try {
-      const out = await docker(
-        ['run', '--rm', '--gpus', 'all', s.speakerImage, '--list-devices'],
-        5 * 60_000,
-      );
-      line(/CUDA/i.test(out), 'GPU visible to the speaker program', out.trim().split('\n').pop());
-    } catch (err) {
-      line(false, 'GPU visible to the speaker program', (err as Error).message);
-    }
+  // 1.11.0: the speaker program (llama.cpp's server for Windows, pinned) and its models folder.
+  if (programInstalled(s)) {
+    const { file, prefix } = programCommand(s);
+    line(true, 'Speaker program on the PC', file);
+    const r = spawnSync(file, [...prefix, '--list-devices'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 2 * 60_000,
+    });
+    const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim();
+    line(/CUDA/i.test(out), 'GPU visible to the speaker program', out.split('\n').pop());
+  } else {
+    line(false, 'Speaker program on the PC', 'run: node main.js pull-speakers');
   }
   try {
     fs.mkdirSync(s.speakerModelsDir, { recursive: true });
@@ -355,23 +348,16 @@ function copyOcrModels(s: WorkerSettings): Promise<number> {
   });
 }
 
-/** Session 5: downloads the speaker program's image (pinned by digest). */
-function pullSpeakers(s: WorkerSettings): Promise<number> {
-  console.log(`Downloading ${s.speakerImage} (about 4.4 GB the first time)...`);
-  return new Promise((resolve) => {
-    const child = spawn(s.dockerPath, [...s.dockerPrefixArgs, 'pull', s.speakerImage], {
-      stdio: 'inherit',
-      windowsHide: true,
-    });
-    child.on('error', (err) => {
-      console.error(err.message);
-      resolve(1);
-    });
-    child.on('close', (code) => {
-      console.log(code === 0 ? 'Done. Check it with: node main.js check' : 'The download failed.');
-      resolve(code ?? 1);
-    });
-  });
+/** 1.11.0: downloads the speaker program (llama.cpp for Windows, sha256 checked), once per PC. */
+async function pullSpeakers(s: WorkerSettings): Promise<number> {
+  try {
+    await installProgram(s, (l) => console.log(l));
+    console.log('Done. Check it with: node main.js check');
+    return 0;
+  } catch (err) {
+    console.error((err as Error).message);
+    return 1;
+  }
 }
 
 async function main(): Promise<void> {

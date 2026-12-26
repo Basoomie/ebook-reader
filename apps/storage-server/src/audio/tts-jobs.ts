@@ -48,7 +48,7 @@ import type { VoiceService } from '../voices/voice-service';
 import { getLink, saveLink } from './audio-links';
 import {
   DEFAULT_PAUSES,
-  DIALOGUE_RULE,
+  dialogueRule,
   narrationVoice,
   normalizeVoiceMap,
   type Pauses,
@@ -317,7 +317,7 @@ export function buildVoiceMap(
     mapVersion: 2,
     voices: two ? { narration, dialogue: dialogue! } : { narration },
     roles: { narration: 'narration', dialogue: two ? 'dialogue' : 'narration' },
-    dialogueRule: DIALOGUE_RULE,
+    dialogueRule: dialogueRule(language),
     model: {
       id: model.id,
       source: model.source,
@@ -724,6 +724,11 @@ export class TtsJobService {
   }
 
   // ---------------------------------------------------------------- starting jobs
+
+  /** The language a book is read in ('ja', 'en'). */
+  languageOf(userId: string, bookId: string): string {
+    return audioLanguage(this.db, userId, bookId);
+  }
 
   /** Throws for a book in a language no voice reads yet: it is never read as Japanese. */
   assertReadable(userId: string, bookId: string, feature: 'tts' | 'speakers' = 'tts'): void {

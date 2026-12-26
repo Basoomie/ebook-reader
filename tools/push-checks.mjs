@@ -11,6 +11,7 @@
 //   (the server uses built bundles in its vendor/ folder, which are its own files).
 // Usage: node tools/push-checks.mjs <base..head> [...]   (PNPM: how to run pnpm, default pnpm)
 import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -216,6 +217,21 @@ console.log(
 );
 let ok = true;
 
+const code = present.filter((f) => LINTED.test(f));
+
+// Lint reads the web app's types settings, which extend a file only `svelte-kit sync` makes (the
+// first half of the web's `check`). A new worktree doesn't have it yet, and lint, started next to
+// that check, could read it too early and refuse the push (2026-12-26): there, make it first.
+const WEB_TYPES = path.join(ROOT, 'apps/web/.svelte-kit/tsconfig.json');
+if (code.some((f) => f.startsWith('apps/web/')) && !fs.existsSync(WEB_TYPES))
+  ok = await run('new worktree, svelte-kit sync', PNPM, [
+    '-C',
+    'apps/web',
+    'exec',
+    'svelte-kit',
+    'sync'
+  ]);
+
 // Types, per app: started first, each its own program, running while lint and formatting go.
 const apps = [
   ['web', 'apps/web/', ['-C', 'apps/web', 'check']],
@@ -229,7 +245,6 @@ for (const [name, dir, args] of apps) {
 }
 
 // Lint and formatting, in parts on a few threads.
-const code = present.filter((f) => LINTED.test(f));
 ok = (await lintAndFormatting(code, present)) && ok;
 
 for (const passed of await Promise.all(types)) ok = passed && ok;

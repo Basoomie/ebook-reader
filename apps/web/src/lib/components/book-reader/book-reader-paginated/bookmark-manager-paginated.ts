@@ -4,7 +4,14 @@
  * All rights reserved.
  */
 
-import type { BehaviorSubject, Observable } from 'rxjs';
+import {
+  filter,
+  take,
+  takeWhile,
+  type BehaviorSubject,
+  type Observable,
+  type Subscription
+} from 'rxjs';
 
 import type { BookmarkManager } from '$lib/components/book-reader/types';
 import type { BooksDbBookmarkData } from '$lib/data/database/books-db/versions/books-db';
@@ -12,6 +19,8 @@ import type { PageManagerPaginated } from './page-manager-paginated';
 import type { SectionCharacterStatsCalculator } from './section-character-stats-calculator';
 
 export class BookmarkManagerPaginated implements BookmarkManager {
+  private waiting: Subscription | undefined;
+
   constructor(
     private calculator: SectionCharacterStatsCalculator,
     private pageManager: PageManagerPaginated,
@@ -32,18 +41,28 @@ export class BookmarkManagerPaginated implements BookmarkManager {
       this.setIntendedCharCount(charCount);
     };
 
-    const currentSectionIndex = this.sectionIndex$.getValue();
+    // A newer place replaces one still waiting for its section.
+    this.waiting?.unsubscribe();
+    this.waiting = undefined;
 
-    if (currentSectionIndex === index) {
+    const entered = this.sectionIndex$.getValue() === index;
+
+    if (entered && this.calculator.currentSectionIndex === index) {
       scroll(this.calculator);
       return;
     }
 
-    const subscription = this.sectionReady$.subscribe((updatedCalc) => {
-      scroll(updatedCalc);
-      subscription.unsubscribe();
-    });
-    this.sectionIndex$.next(index);
+    // A window that changes size sends "ready" for the section still drawn. Scrolling then used
+    // up the only try, and the book opened at the start of the right section (2026-12-26).
+    this.waiting = this.sectionReady$
+      .pipe(
+        takeWhile(() => this.sectionIndex$.getValue() === index),
+        filter((readyCalc) => readyCalc.currentSectionIndex === index),
+        take(1)
+      )
+      .subscribe(scroll);
+
+    if (!entered) this.sectionIndex$.next(index);
   }
 
   /** WP11a: counted characters before the section on the page. */

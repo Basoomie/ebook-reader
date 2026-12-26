@@ -38,6 +38,10 @@ export const DEFAULT_PAUSES: Pauses = {
 
 /** The dialogue rule the book script's `parts` follow (book-script.ts DIALOGUE_RULE_VERSION). */
 export const DIALOGUE_RULE = 1;
+/** The same for languages with spaces between words (spaced-script.ts), counted on its own. */
+export const SPACED_DIALOGUE_RULE = 2;
+export const dialogueRule = (language: string): number =>
+  language === 'ja' ? DIALOGUE_RULE : SPACED_DIALOGUE_RULE;
 
 export interface VoiceRef {
   voiceId: string | null;

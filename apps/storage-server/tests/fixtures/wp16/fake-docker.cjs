@@ -8,6 +8,7 @@
  *                 the audio>" when missing, reused when the same name comes again)
  *       fail      prints a few lines and exits 1
  *       oom       exits 137
+ *       oom-chapters  saves a chapter and exits 137, twice; the third run writes the file
  *       nosrt     exits 0 without a file
  *       hang      prints progress and waits until `kill` (records its pid by container name)
  *       progress  prints SubPlz-shaped log lines over ~1 s, then ok: two "Transcribe:" bars in
@@ -100,6 +101,16 @@ if (args[0] === 'run') {
     process.exit(1);
   }
   if (mode === 'oom') process.exit(137);
+  // Like SubPlz past its memory limit: saves one more chapter and is stopped, twice; then done.
+  if (mode === 'oom-chapters') {
+    const cache = path.join(config.slice(0, config.length - ':/config'.length), 'cache');
+    fs.mkdirSync(cache, { recursive: true });
+    const n = fs.readdirSync(cache).length;
+    if (n < 2) {
+      fs.writeFileSync(path.join(cache, `${audio}.${n}.tiny.subs`), 'chapter');
+      process.exit(137);
+    }
+  }
   if (mode === 'nosrt') process.exit(0);
   if (mode === 'hang') {
     fs.writeFileSync(path.join(state, `${name}.pid`), String(process.pid));

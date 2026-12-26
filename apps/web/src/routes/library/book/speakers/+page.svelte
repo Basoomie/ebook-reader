@@ -197,7 +197,7 @@
   >
     ← Back to the book
   </button>
-  <h1 class="mt-2 text-xl font-bold" lang="ja">{title || 'Who speaks'}</h1>
+  <h1 class="mt-2 text-xl font-bold" lang={overview?.language ?? 'ja'}>{title || 'Who speaks'}</h1>
 
   {#if noConnection}
     <p class="mt-4" data-testid="speakers-no-connection">
@@ -269,21 +269,21 @@
       {#each items as q (q.quote)}
         <li class="c-qrow py-4" data-testid="speakers-quote" data-quote={q.quote}>
           {#if q.before}
-            <p class="text-sm text-c-muted" lang="ja">{q.before}</p>
+            <p class="text-sm text-c-muted" lang={overview?.language ?? 'ja'}>{q.before}</p>
           {/if}
           {#if q.paragraph}
-            <p class="mt-1 break-words text-[17px]" lang="ja">
+            <p class="mt-1 break-words text-[17px]" lang={overview?.language ?? 'ja'}>
               {q.paragraph.text.slice(0, q.paragraph.start)}<mark class="c-quote"
                 >{q.paragraph.text.slice(q.paragraph.start, q.paragraph.end)}</mark
               >{q.paragraph.text.slice(q.paragraph.end)}
             </p>
           {:else}
-            <p class="mt-1 break-words text-[17px]" lang="ja">
+            <p class="mt-1 break-words text-[17px]" lang={overview?.language ?? 'ja'}>
               <mark class="c-quote">{q.text}</mark>
             </p>
           {/if}
           {#if q.after}
-            <p class="mt-1 text-sm text-c-muted" lang="ja">{q.after}</p>
+            <p class="mt-1 text-sm text-c-muted" lang={overview?.language ?? 'ja'}>{q.after}</p>
           {/if}
           <div class="mt-2 flex flex-wrap items-end gap-x-4 gap-y-2">
             <label class="block text-sm text-c-muted">

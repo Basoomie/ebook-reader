@@ -191,6 +191,8 @@
     pageTextMinSizeOf,
     pageTextModeOf,
     textOfPage,
+    wordPageText,
+    type PageText,
     type StoredPageText
   } from '$lib/picture-reader/page-text';
   import { refreshPageText, storedPageText } from '$lib/picture-reader/picture-books';
@@ -287,6 +289,8 @@
     at: number;
     byUser: boolean;
   } | null = null;
+  $: hasWordPages = pages.some((p) => p.kind === 'text');
+  $: canSearch = hasPageText || hasWordPages;
   $: canEnrich = hasPageText && !!bookId;
   $: if (canEnrich) startAutoEnrich();
   $: ankiInBar =
@@ -1123,6 +1127,7 @@
       if (was === 'strip') leaveStrip();
       if (next === 'double') page = pairs[page] ?? page;
       void show(page);
+      saveSoonUnlessShown();
       return;
     }
     if (next !== 'double') return;
@@ -1132,6 +1137,7 @@
     if (want.length === have.length && want.every((p, i) => p === have[i])) return;
     page = want[0];
     void show(page);
+    saveSoonUnlessShown();
   }
 
   function changeBookView(next: BookView): PictureView {
@@ -1629,9 +1635,25 @@
 
   let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** The saved place is on the screen (either page of two). */
+  function savedIsShown(): boolean {
+    if (savedPage === null) return false;
+    const on = mode === 'double' ? screenPages(starts, page) : [page];
+    return on.includes(savedPage);
+  }
+
+  /**
+   * The page shown changed without a page turn (the book opened, the pairs moved): saved
+   * like a turn's, unless the saved place is still on the screen.
+   */
+  function saveSoonUnlessShown() {
+    if (!savedIsShown()) scheduleAutoSave();
+  }
+
   function scheduleAutoSave() {
     clearTimeout(autoSaveTimer);
-    if ($manualBookmark$ || !$autoBookmark$) return;
+    // As in the text reader: "Only save my place by hand" stops the save on leaving, not this one.
+    if (!$autoBookmark$) return;
     const seconds = Math.max(1, Number($autoBookmarkTime$) || 3);
     autoSaveTimer = setTimeout(() => void savePlace(false), seconds * 1000);
   }
@@ -2177,6 +2199,7 @@
       getZoom: () => zoom,
       setZoom: (next: number) => setZoom(next),
       pageTextState: hasPageText ? 'read' : pageTextAsked ? 'none' : 'unknown',
+      wordPages: hasWordPages,
       bookPagePath: bookId ? `/library/book?id=${encodeURIComponent(bookId)}` : ''
     });
     if (next === 'text') await openPageText();
@@ -2200,8 +2223,25 @@
   }
 
   async function openSearch() {
-    if (!hasPageText) return;
-    const target = await ask<number>(PageSearchDialog, { title, text: shownText });
+    if (!canSearch) return;
+    const forBook = bookId;
+    const list = pages;
+    // The pages of words, from the device's copy (fetched as when they are read).
+    const words = async (): Promise<PageText[]> => {
+      const out: PageText[] = [];
+      for (let n = 0; n < list.length; n++) {
+        const entry = list[n];
+        if (entry?.kind !== 'text' || destroyed) continue;
+        const value = await downloads.part(forBook, entry.part).catch(() => undefined);
+        if (value && !(value instanceof Blob)) out.push(wordPageText(n, value.blocks));
+      }
+      return out;
+    };
+    const target = await ask<number>(PageSearchDialog, {
+      title,
+      text: hasPageText ? shownText : null,
+      words: hasWordPages ? words : null
+    });
     if (typeof target === 'number') go(target);
   }
 
@@ -2305,7 +2345,7 @@
   async function leaveReader(routeId: string, forgetLast = leavingForgetsLastBook(routeId)) {
     if (leaving) return;
     showHeader = false;
-    if ($confirmClose$ && savedPage !== page) {
+    if ($confirmClose$ && !savedIsShown()) {
       const leave = await confirmDestructive({
         ...leaveUnbookmarkedCopy(),
         testid: 'leave-unbookmarked-dialog'
@@ -2463,6 +2503,8 @@
     if (!record.complete && record.stoppedBy !== 'user') void downloads.start(bookId, page);
     await show(page);
     modeWas = mode;
+    // A page a link opened is shown without being saved as the place.
+    if (!(jump && typeof jump.page === 'number')) saveSoonUnlessShown();
     void scanSizes();
     void readBlur();
     void afterOpen(startedWithoutPlace);
@@ -2873,7 +2915,7 @@
       hasBookmarkData={savedPage !== null}
       hasBookState={!!bookId}
       hasPages={pageCount > 0}
-      {hasPageText}
+      {canSearch}
       {canEnrich}
       on:ankiEnrichClick={() => run('ankiEnrichClick')}
       on:searchClick={() => run('searchClick')}

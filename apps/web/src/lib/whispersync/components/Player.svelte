@@ -766,7 +766,7 @@
 
     if ($playerEnableSubtitleCopy$) {
       navigator.clipboard
-        .writeText($currentSubtitles$.get(id)?.text || '')
+        ?.writeText($currentSubtitles$.get(id)?.text || '')
         .catch(({ message }) => console.log(`failed to copy subtitle: ${message}`));
     }
   }

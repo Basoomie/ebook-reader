@@ -92,6 +92,12 @@ describe('names as the model writes them (live run, 2026-11-17)', () => {
       { name: 'ピアスキー', aliases: ['差出人'], firstPerson: [], gender: '男' },
     ]);
     expect(c.narrator.name).toBeNull();
+    const copied = parseSpeakers('Q1=+C1\nQ2=+name\nQ3=+C9\n', null, [1, 2, 3], new Set([1]));
+    expect([...copied.values()].map((a) => (a.kind === 'character' ? a.id : a.kind))).toEqual([
+      1,
+      'unknown',
+      'unknown',
+    ]);
     const r = parseSpeakers('Q1=+兵士of_the_army (※\nQ2=+私たち\n', null, [1, 2], new Set([1]));
     expect(r.get(1)).toEqual({ kind: 'new', name: '兵士', p: null });
     expect(r.get(2)).toEqual({ kind: 'unknown', p: null });
@@ -171,7 +177,11 @@ describe('stage 3 answers', () => {
 describe('the speaker grammar', () => {
   it('asks for every quote in order, with the listed ids', () => {
     const g = speakerGrammar([3, 4], [1, 12]);
-    expect(g).toContain('root ::= "Q3=" speaker "\\n" "Q4=" speaker "\\n"');
+    // The last line may end where the model stops ("C1" must not become "C11").
+    expect(g).toContain('root ::= "Q3=" speaker "\\n" "Q4=" speaker "\\n"?\n');
+    expect(parseSpeakers('Q3=C1\nQ4=C1', null, [3, 4], new Set([1, 11])).get(4)).toMatchObject({
+      id: 1,
+    });
     expect(g).toContain('speaker ::= "?" | "+" name | "C1" | "C12"');
   });
 });

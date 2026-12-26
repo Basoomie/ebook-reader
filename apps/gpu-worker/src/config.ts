@@ -30,14 +30,6 @@ export const TTS_IMAGE = 'ttsu-irodori:3';
 export const VOICES_IMAGE = 'ttsu-voices:2';
 
 /**
- * Season 2 Phase 12 session 5: the speaker model's runtime, llama.cpp's server with CUDA,
- * pinned by digest (ghcr.io/ggml-org/llama.cpp:server-cuda as published 2026-11-16, build
- * 12429, the one measured in step A). Pulled once per Windows account (main.js pull-speakers).
- */
-export const SPEAKER_IMAGE =
-  'ghcr.io/ggml-org/llama.cpp@sha256:d68ec493c0ff9105ddfe2e909fff304117bc6e1fffbbd8d94182bd455983c264';
-
-/**
  * Manga part E (1.5.0): the OCR images, built on this PC from apps/gpu-worker/ocr by
  * `main.js build-ocr`. Bump a tag whenever its folder changes.
  */
@@ -96,8 +88,20 @@ export interface WorkerSettings {
    * reported; the next one loads the voice again), seconds.
    */
   liveReadMaxSeconds: number;
-  /** Session 5: llama.cpp's server image (speaker jobs). */
-  speakerImage: string;
+  /** 1.11.0: another speaker program than the one main.js pull-speakers installs (tests). */
+  speakerProgramPath: string;
+  /** Arguments before the speaker program's own (tests run a stand-in with node). */
+  speakerProgramPrefixArgs: string[];
+  /** 1.11.0: processor threads of the speaker model; it runs below normal priority. */
+  speakerThreads: number;
+  /** 1.11.0: the speaker model waits, or steps aside, above this share of the PC's memory (%). */
+  speakerMemoryMaxPercent: number;
+  /**
+   * 1.11.0: really free memory (MiB) the speaker model leaves for other programs. Windows doesn't
+   * count a mapped model file in the share above, so that one alone let it fill the PC (0 GB free,
+   * 2026-12-25).
+   */
+  speakerMemoryFreeMiB: number;
   /** Session 5: speaker models (GGUF files), shared by every Windows account. */
   speakerModelsDir: string;
   /** Session 5: the local port llama.cpp's server listens on (127.0.0.1 only). */
@@ -107,7 +111,8 @@ export interface WorkerSettings {
   /** Session 5: one request to the speaker model may take this long (minutes). */
   speakerRequestMaxMinutes: number;
   /**
-   * Session 5: graphics memory (MiB) the speaker model leaves free for the desktop (llama.cpp's
+   * Session 5: graphics memory (MiB) the speaker model leaves free of what is really free now
+   * (speaker-program.ts works out llama.cpp's
    * --fit-target). Too little and Windows swaps the model's memory when other programs draw.
    */
   speakerGpuMarginMiB: number;
@@ -158,12 +163,17 @@ export const DEFAULTS: Omit<WorkerSettings, 'serverUrl' | 'token'> = {
   ttsPrecision: 'bf16',
   idleWaitSeconds: 25,
   liveReadMaxSeconds: 120,
-  speakerImage: SPEAKER_IMAGE,
+  speakerProgramPath: '',
+  speakerProgramPrefixArgs: [] as string[],
+  speakerThreads: 8,
+  speakerMemoryMaxPercent: 89,
+  speakerMemoryFreeMiB: 8192,
   speakerModelsDir: 'C:\\Data\\LLM\\Models\\ttsu-reader-speakers',
   speakerPort: 8791,
   speakerLoadMaxMinutes: 30,
   speakerRequestMaxMinutes: 10,
-  speakerGpuMarginMiB: 4096,
+  // 1.11.0: 3 GB really free. The 4 GB before were counted from what llama.cpp believed was free.
+  speakerGpuMarginMiB: 3072,
   huggingFaceUrl: 'https://huggingface.co',
   ocrImage: OCR_IMAGE,
   ndlocrImage: NDLOCR_IMAGE,
@@ -226,6 +236,13 @@ export function parseSettings(raw: unknown): WorkerSettings {
   ) {
     throw new ConfigError('dockerPrefixArgs must be a list of text');
   }
+  const programPrefix = r.speakerProgramPrefixArgs;
+  if (
+    programPrefix !== undefined &&
+    !(Array.isArray(programPrefix) && programPrefix.every((a) => typeof a === 'string'))
+  ) {
+    throw new ConfigError('speakerProgramPrefixArgs must be a list of text');
+  }
   return {
     serverUrl,
     token,
@@ -249,7 +266,11 @@ export function parseSettings(raw: unknown): WorkerSettings {
     ttsChapterMaxMinutes: num(r, 'ttsChapterMaxMinutes', 0.01),
     idleWaitSeconds: Math.min(60, num(r, 'idleWaitSeconds', 0)),
     liveReadMaxSeconds: num(r, 'liveReadMaxSeconds', 1),
-    speakerImage: str(r, 'speakerImage'),
+    speakerProgramPath: str(r, 'speakerProgramPath'),
+    speakerProgramPrefixArgs: (programPrefix as string[] | undefined) ?? [],
+    speakerThreads: Math.max(1, Math.round(num(r, 'speakerThreads', 1))),
+    speakerMemoryMaxPercent: Math.min(100, num(r, 'speakerMemoryMaxPercent', 1)),
+    speakerMemoryFreeMiB: Math.round(num(r, 'speakerMemoryFreeMiB', 0)),
     speakerModelsDir: str(r, 'speakerModelsDir'),
     speakerPort: Math.round(num(r, 'speakerPort', 1024)),
     speakerLoadMaxMinutes: num(r, 'speakerLoadMaxMinutes', 0.01),

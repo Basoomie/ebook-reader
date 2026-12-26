@@ -55,6 +55,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('copying a line', () => {
+  it('works over plain http, where the browser has no Clipboard API', async () => {
+    const dom = new JSDOM('<body></body>');
+    let copied = '';
+    Object.assign(dom.window.document, {
+      execCommand: () => {
+        copied = (dom.window.document.activeElement as HTMLTextAreaElement)?.value ?? '';
+        copied ||= dom.window.document.querySelector('textarea')?.value ?? '';
+        return true;
+      }
+    });
+    vi.stubGlobal('window', dom.window);
+    vi.stubGlobal('document', dom.window.document);
+    vi.stubGlobal('navigator', {});
+    try {
+      await executeAction(Action.COPY_SUBTITLE, line('1', 'for you already know'));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(copied).toBe('for you already know');
+  });
+});
+
 describe('what a button changes is a new object, so the page shows it', () => {
   it.each([
     [Action.TOGGLE_BOOKMARK, bookmarkedSubtitles$],
