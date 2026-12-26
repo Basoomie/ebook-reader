@@ -40,6 +40,8 @@
   export let hasPages = false;
   /** The book's pages have text (package 2): the search can open. */
   export let hasPageText = false;
+  /** Enrich last Anki card can run (the book's pages have text; package 4). */
+  export let canEnrich = false;
 
   const dispatch = createEventDispatcher<Record<HeaderEvent, void>>();
 
@@ -94,7 +96,7 @@
     readingPoint: false,
     completeBook: true,
     statistics: true,
-    ankiEnrich: false,
+    ankiEnrich: canEnrich,
     bookStatus: hasBookState,
     addToCollection: hasBookState,
     zen: true,

@@ -14,7 +14,7 @@
   import { fly } from 'svelte/transition';
   import { swipe } from 'svelte-gestures';
   import Fa from 'svelte-fa';
-  import { faPause, faPlay, faSpinner } from '@fortawesome/free-solid-svg-icons';
+  import { faNoteSticky, faPause, faPlay, faSpinner } from '@fortawesome/free-solid-svg-icons';
   import { goto } from '$app/navigation';
   import BookCompletionConfetti from '$lib/components/book-reader/book-completion-confetti/book-completion-confetti.svelte';
   import AddToCollectionDialog from '$lib/components/collections/add-to-collection-dialog.svelte';
@@ -157,7 +157,21 @@
   import PageJumpDialog from './page-jump-dialog.svelte';
   import PageOverviewDialog from './page-overview-dialog.svelte';
   import PageTimerDialog from './page-timer-dialog.svelte';
+  import PageAnkiNotice from './page-anki-notice.svelte';
+  import PageCropDialog from './page-crop-dialog.svelte';
   import PageSearchDialog from './page-search-dialog.svelte';
+  import { ankiAutoEnrich$, ankiNoticeSeconds$ } from '$lib/anki/settings';
+  import { pageLinkPath } from '$lib/anki/reader-link';
+  import type { AutoEnricher, NewCard } from '$lib/anki/auto-enrich';
+  import type { ReaderEnrichContext, ReaderEnrichOutcome } from '$lib/anki/reader-enrich';
+  import { sharedPopupWatch, type DictionaryPopupWatch } from '$lib/dictionary/popup-watch';
+  import {
+    bubbleText,
+    findOnPages,
+    pageSentence,
+    type Crop,
+    type PageSentence
+  } from '$lib/picture-reader/page-anki';
   import PageTextDialog from './page-text-dialog.svelte';
   import PageTextLayer from './page-text-layer.svelte';
   import PageViewDialog from './page-view-dialog.svelte';
@@ -220,6 +234,340 @@
   $: hasPageText = textFits && !!pageText?.text;
   $: textMode = pageTextModeOf($pictureReaderPageText$);
   $: textMinSize = pageTextMinSizeOf($pictureReaderPageTextMinSize$);
+
+  // ---------------------------------------------------------------------------
+  // Anki (package 4): "Enrich last card" from a picture book. The sentence is a bubble's
+  // text (the user's selection, the bubble last looked at, or the card's own sentence found
+  // on the pages), the picture is that page, the link opens it. Every step is caught: Anki
+  // never gets in the way of reading.
+  // ---------------------------------------------------------------------------
+
+  let coverImage: Blob | string | undefined;
+  let ankiNotice = '';
+  let ankiRows: ReaderEnrichOutcome[] = [];
+  let ankiSetup = false;
+  let ankiBusy = false;
+  let ankiQueued = false;
+  let ankiTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The page's picture the last tap wrote: it can be framed from the notice. */
+  let ankiFrame: { noteId: number; field: string; value: string; page: number } | null = null;
+  let ankiPicturePage = 0;
+  let ankiChain: Promise<void> = Promise.resolve();
+  let autoEnricher: AutoEnricher | undefined;
+  let popupWatch: DictionaryPopupWatch | undefined;
+  /** The bubble under the pointer, the last lookup, and the last selection inside a bubble. */
+  let bubbleSeen: { n: number; text: string } | null = null;
+  let lookupLast: PageSentence | null = null;
+  let selectedLast: {
+    text: string;
+    n: number;
+    bubble: string;
+    at: number;
+    byUser: boolean;
+  } | null = null;
+  $: canEnrich = hasPageText && !!bookId;
+  $: ankiInBar =
+    canEnrich && !!resolveBottomBar($readerBottomBar$).find((e) => e.id === 'anki')?.shown;
+
+  function ankiExclusive(task: () => Promise<void>): Promise<void> {
+    const run = ankiChain.then(task, task);
+    ankiChain = run.catch(() => undefined);
+    return run;
+  }
+
+  /** The bubble an element belongs to: on the page, or in "Text of this page". */
+  function bubbleOf(target: EventTarget | Node | null): { n: number; text: string } | null {
+    const element =
+      target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+    const block = element?.closest('.pt-block');
+    if (block instanceof HTMLElement) {
+      const n = Number(block.closest<HTMLElement>('[data-testid=page-text-layer]')?.dataset.n);
+      const text = bubbleText(textPages.get(n), Number(block.dataset.block));
+      return text ? { n, text } : null;
+    }
+    const listed = element?.closest('.ptd-bubble');
+    if (listed instanceof HTMLElement) {
+      return { n: Number(listed.dataset.n), text: listed.textContent ?? '' };
+    }
+    return null;
+  }
+
+  function onAnkiPointer(event: Event) {
+    const hit = bubbleOf(event.target);
+    if (!hit) return;
+    bubbleSeen = hit;
+    // A tap on a bubble is looking at it.
+    if (event.type === 'pointerdown') lookupLast = pageSentence(hit.text, hit.n, Date.now());
+  }
+
+  function onAnkiSelection() {
+    try {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || !selection.rangeCount) return;
+      const hit = bubbleOf(selection.anchorNode);
+      const text = selection.toString().replace(/\s+/g, '');
+      if (!hit || !text) return;
+      selectedLast = {
+        text,
+        n: hit.n,
+        bubble: hit.text,
+        at: Date.now(),
+        byUser: popupWatch?.selectionByUser ?? true
+      };
+    } catch {
+      // Only this selection is not offered to Enrich.
+    }
+  }
+
+  /** A dictionary popup showed a word: the bubble it is in is the last lookup. */
+  function onAnkiPopup(change: { kind: string }) {
+    if (change.kind === 'close') return;
+    const now = Date.now();
+    const word =
+      selectedLast && !selectedLast.byUser && now - selectedLast.at < 2000 ? selectedLast : null;
+    const hit = word ? { n: word.n, text: word.bubble } : bubbleSeen;
+    if (hit) lookupLast = pageSentence(hit.text, hit.n, now, word?.text ?? '');
+  }
+
+  function closeAnkiNotice() {
+    clearTimeout(ankiTimer);
+    ankiNotice = '';
+    ankiRows = [];
+    ankiFrame = null;
+  }
+
+  function sayAnki(message: string) {
+    clearTimeout(ankiTimer);
+    ankiSetup = false;
+    ankiRows = [];
+    ankiFrame = null;
+    ankiNotice = message;
+  }
+
+  function showAnkiOutcome(outcomes: ReaderEnrichOutcome[]) {
+    clearTimeout(ankiTimer);
+    ankiNotice = outcomes.map((o) => o.message).join(' ');
+    ankiRows = outcomes;
+    ankiSetup = outcomes.some((o) => o.unmapped);
+    const last = outcomes[outcomes.length - 1];
+    ankiFrame =
+      outcomes.length === 1 && last?.picture && last.noteId !== undefined
+        ? {
+            noteId: last.noteId,
+            field: last.picture.field,
+            value: last.picture.value,
+            page: last.picture.page ?? ankiPicturePage
+          }
+        : null;
+    const seconds = Number($ankiNoticeSeconds$) || 0;
+    // Longer while the picture can be framed from it.
+    if (seconds > 0)
+      ankiTimer = setTimeout(closeAnkiNotice, Math.max(seconds, ankiFrame ? 10 : 0) * 1000);
+  }
+
+  async function pictureBlob(n: number): Promise<Blob | null> {
+    const target = pages[n];
+    if (!target || target.kind !== 'picture') return null;
+    const value = await downloads.part(bookId, target.part).catch(() => undefined);
+    return value instanceof Blob ? value : null;
+  }
+
+  function ankiContext(
+    sentence: Pick<ReaderEnrichContext, 'selection' | 'lookup' | 'placeCardSentence'>
+  ): ReaderEnrichContext {
+    const here = page;
+    return {
+      localId,
+      localTitle: title,
+      coverImage,
+      ...sentence,
+      noSentenceReason:
+        'select text in a speech bubble or look a word up first; the card has no sentence of its own that is on this book’s pages',
+      readingPosition: here,
+      bookCharacters: pageCount,
+      linkPath: (id, used) => pageLinkPath(id, (used as PageSentence | null)?.page ?? here),
+      picture: async (id, used) => {
+        const n = (used as PageSentence | null)?.page ?? here;
+        const blob = await pictureBlob(n);
+        if (!blob) return { skip: `page ${n + 1} has no picture that could be read` };
+        ankiPicturePage = n;
+        const { pagePictureFile } = await import('$lib/picture-reader/page-anki-send');
+        return pagePictureFile(id ?? `local-${localId}`, n, blob, null);
+      },
+      noAudioReason: 'a picture book has no sentence audio'
+    };
+  }
+
+  async function enrichAnkiCard() {
+    showHeader = false;
+    if (ankiQueued || !canEnrich) return;
+    // What the tap means is taken now; an automatic run in progress finishes first.
+    ankiQueued = true;
+    const near = page;
+    const selected = selectedLast;
+    const context = ankiContext({
+      selection: selected
+        ? {
+            at: selected.at,
+            byUser: selected.byUser,
+            sentence: () => pageSentence(selected.text, selected.n, selected.at)
+          }
+        : null,
+      lookup: lookupLast,
+      placeCardSentence: (text) => findOnPages(pageText, text, near, Date.now())
+    });
+    try {
+      await ankiExclusive(async () => {
+        ankiBusy = true;
+        sayAnki('Sending to Anki…');
+        try {
+          const { enrichFromReader } = await import('$lib/anki/reader-enrich');
+          const outcome = await enrichFromReader(context);
+          // Enriched by hand: never enriched by itself afterwards.
+          autoEnricher?.markHandled(outcome.noteId);
+          showAnkiOutcome([outcome]);
+        } catch (error) {
+          sayAnki(`Could not enrich the card: ${(error as Error)?.message ?? error}`);
+          logger.warn(`Anki: ${ankiNotice}`);
+        } finally {
+          ankiBusy = false;
+        }
+      });
+    } finally {
+      ankiQueued = false;
+    }
+  }
+
+  /** Cards just made with a dictionary, whose sentences are on the pages just read. */
+  async function autoEnrichCards(cards: NewCard[]) {
+    if (!cards.length || !canEnrich) return;
+    ankiBusy = true;
+    sayAnki('Sending to Anki…');
+    try {
+      const { enrichFromReader } = await import('$lib/anki/reader-enrich');
+      const outcomes: ReaderEnrichOutcome[] = [];
+      for (const { note, sentence } of cards) {
+        outcomes.push(
+          await enrichFromReader(
+            ankiContext({ selection: null, lookup: null, placeCardSentence: () => sentence }),
+            note
+          )
+        );
+      }
+      showAnkiOutcome(outcomes);
+    } catch (error) {
+      sayAnki(`Could not enrich the new card: ${(error as Error)?.message ?? error}`);
+      logger.warn(`Anki: ${ankiNotice}`);
+    } finally {
+      ankiBusy = false;
+    }
+  }
+
+  /** "Frame the picture": the part of the page the card keeps, drawn by the user. */
+  async function frameAnkiPicture() {
+    const frame = ankiFrame;
+    if (!frame || ankiBusy) return;
+    clearTimeout(ankiTimer);
+    const blob = await pictureBlob(frame.page);
+    if (!blob) return;
+    const answer = await ask<{ crop: Crop | null }>(PageCropDialog, {
+      title,
+      blob,
+      pageLabel: `Page ${frame.page + 1}`
+    });
+    if (!answer) return;
+    await ankiExclusive(async () => {
+      ankiBusy = true;
+      try {
+        const { framePicture } = await import('$lib/picture-reader/page-anki-send');
+        const value = await framePicture({
+          noteId: frame.noteId,
+          field: frame.field,
+          written: frame.value,
+          bookKey: bookId || `local-${localId}`,
+          page: frame.page,
+          blob,
+          crop: answer.crop
+        });
+        const kept = { ...frame, value };
+        sayAnki(
+          answer.crop
+            ? 'The card now shows the framed part of the page.'
+            : 'The card shows the whole page again.'
+        );
+        ankiFrame = kept;
+        const seconds = Number($ankiNoticeSeconds$) || 0;
+        if (seconds > 0) ankiTimer = setTimeout(closeAnkiNotice, Math.max(seconds, 10) * 1000);
+      } catch (error) {
+        sayAnki(`Could not frame the picture: ${(error as Error)?.message ?? error}`);
+        ankiFrame = frame;
+      } finally {
+        ankiBusy = false;
+      }
+    });
+  }
+
+  let autoLoading = false;
+  function startAutoEnrich() {
+    if (destroyed || autoLoading || autoEnricher || !ankiAutoEnrich$.getValue()) return;
+    autoLoading = true;
+    import('$lib/anki/reader-auto-enrich')
+      .then(({ createReaderAutoEnricher }) => {
+        if (destroyed) return;
+        autoEnricher = createReaderAutoEnricher({
+          exclusive: ankiExclusive,
+          enrich: autoEnrichCards,
+          // Only the pages just read: the same words may stand elsewhere in the book.
+          place: (text) =>
+            canEnrich
+              ? findOnPages(pageText, text, page, Date.now(), { from: page - 4, to: lastShown + 1 })
+              : null,
+          log: (message) => logger.warn(message)
+        });
+        autoEnricher.start();
+      })
+      .catch((error) => logger.warn(`Anki: automatic enrichment off: ${error?.message ?? error}`))
+      .finally(() => (autoLoading = false));
+  }
+
+  function onAnkiVisible() {
+    if (document.visibilityState === 'visible' && ankiAutoEnrich$.getValue()) {
+      void autoEnricher?.check();
+    }
+  }
+
+  onMount(() => {
+    let release = () => undefined as void;
+    let stopPopups = () => undefined as void;
+    try {
+      const popups = sharedPopupWatch(document, (message) => logger.warn(message));
+      popupWatch = popups.watch;
+      release = popups.release;
+      stopPopups = popups.watch.subscribe(onAnkiPopup);
+    } catch (error) {
+      logger.warn(`Anki: lookups not seen: ${(error as Error)?.message ?? error}`);
+    }
+    document.addEventListener('selectionchange', onAnkiSelection);
+    document.addEventListener('pointerover', onAnkiPointer, { passive: true });
+    document.addEventListener('pointerdown', onAnkiPointer, { passive: true });
+    document.addEventListener('visibilitychange', onAnkiVisible);
+    const autoSetting = ankiAutoEnrich$.subscribe((on) => {
+      if (on) autoEnricher?.reset();
+      startAutoEnrich();
+    });
+    return () => {
+      autoSetting.unsubscribe();
+      autoEnricher?.stop();
+      stopPopups();
+      release();
+      popupWatch = undefined;
+      clearTimeout(ankiTimer);
+      document.removeEventListener('selectionchange', onAnkiSelection);
+      document.removeEventListener('pointerover', onAnkiPointer);
+      document.removeEventListener('pointerdown', onAnkiPointer);
+      document.removeEventListener('visibilitychange', onAnkiVisible);
+    };
+  });
 
   async function loadText() {
     const id = bookId;
@@ -1177,7 +1525,8 @@
       dummyFn,
       toggleTimer,
       dummyFn,
-      toggleZen
+      toggleZen,
+      () => void enrichAnkiCard()
     );
     if (!handled) return;
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -1896,7 +2245,8 @@
     // Decision 16: the book opens in the text reader from now on. The place is saved first,
     // and nothing is removed here before the text reader has its copy (open-picture-book.ts).
     otherReaderClick: () => void leaveReader(readerSwitchPath(bookId, 'text'), false),
-    searchClick: () => void openSearch()
+    searchClick: () => void openSearch(),
+    ankiEnrichClick: () => void enrichAnkiCard()
   };
 
   function run(event: HeaderEvent) {
@@ -1932,6 +2282,7 @@
         ]);
         record = found;
         entryTitle = entry?.title;
+        coverImage = entry?.coverImage;
         unread = false;
       } catch (error) {
         logger.warn(`Picture reader: ${(error as Error)?.message ?? error}`);
@@ -2173,6 +2524,7 @@
             <div
               class="strip-page"
               class:strip-waiting={!item}
+              class:strip-sized={!!sizes[n]}
               data-n={n}
               use:stripPage={n}
               style:aspect-ratio={entry.kind === 'picture' ? stripRatio(n, sizes) : undefined}
@@ -2327,6 +2679,19 @@
     {/if}
   </div>
 
+  {#if ankiNotice}
+    <PageAnkiNotice
+      message={ankiNotice}
+      rows={ankiRows}
+      setup={ankiSetup}
+      canFrame={!!ankiFrame}
+      busy={ankiBusy}
+      on:close={closeAnkiNotice}
+      on:frame={() => void frameAnkiPicture()}
+      on:setup={() => void leaveReader(`${mergeEntries.SETTINGS.routeId}?tab=anki`, false)}
+    />
+  {/if}
+
   {#if blurred && shown}
     <div class="pointer-events-none fixed inset-x-0 top-1/2 z-10 text-center text-sm">
       <span class="rounded-[10px] bg-black/70 px-3 py-2 text-white">Tap to show the pages</span>
@@ -2392,6 +2757,8 @@
       hasBookState={!!bookId}
       hasPages={pageCount > 0}
       {hasPageText}
+      {canEnrich}
+      on:ankiEnrichClick={() => run('ankiEnrichClick')}
       on:searchClick={() => run('searchClick')}
       on:tocClick={() => run('tocClick')}
       on:appearanceClick={() => run('appearanceClick')}
@@ -2464,6 +2831,21 @@
         }}
       >
         <Fa icon={timerPaused ? faPlay : faPause} />
+      </div>
+    {/if}
+    {#if ankiInBar}
+      <div
+        tabindex="0"
+        role="button"
+        title="Enrich the last Anki card (E)"
+        aria-label="Enrich the last Anki card"
+        class="flex h-full min-w-[2.5rem] items-center justify-center text-sm sm:text-lg"
+        class:animate-pulse={ankiBusy}
+        data-testid="footer-anki"
+        on:click|stopPropagation={() => void enrichAnkiCard()}
+        on:keyup={dummyFn}
+      >
+        <Fa icon={faNoteSticky} />
       </div>
     {/if}
     {#if copyText}
@@ -2613,7 +2995,10 @@
     width: 100%;
   }
 
-  .strip-page:not(.strip-waiting) {
+  /* A page whose picture's size is known keeps its box while the picture is put in: without
+     it the box was 0 high for a moment, the strip got shorter, and a jump to the last pages
+     (End, a link) was left a screen short. */
+  .strip-page:not(.strip-waiting):not(.strip-sized) {
     aspect-ratio: auto !important;
   }
 

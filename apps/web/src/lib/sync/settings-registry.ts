@@ -210,6 +210,8 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   ankiTagPrefix: g('String'),
   ankiAudioMatchThreshold: g('Number'),
   ankiAudioMaxSeconds: g('Number'),
+  ankiPictureMaxSide: g('Number'), // picture reader package 4: the page's picture on a card
+  ankiPictureQuality: g('Number'),
   ankiAutoEnrich: g('Boolean'), // Phase 8: enrich a card made with Yomitan by itself
   ankiAutoEnrichSeconds: g('Number'), // how often auto-enrich asks Anki for new cards
 

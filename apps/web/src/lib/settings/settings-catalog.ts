@@ -2067,6 +2067,21 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
     description:
       'Cards get the book’s title as a tag. For example book:: gives book::タイトル; empty gives the title alone.'
   },
+  {
+    id: 'anki-picture-side',
+    section: 'anki-enrich',
+    title: 'Picture of the page: longest side',
+    description:
+      'In the picture reader a card can get the page it was made on (the field “Picture of the page” under Fields). The picture is made no larger than this.',
+    keywords: 'manga picture image page screenshot size'
+  },
+  {
+    id: 'anki-picture-quality',
+    section: 'anki-enrich',
+    title: 'Picture of the page: quality',
+    description: 'JPEG quality. Higher looks better and takes more room in Anki.',
+    keywords: 'manga picture image page jpeg quality'
+  },
   { id: 'anki-audio-max', section: 'anki-audio', title: 'Longest sentence audio' },
   {
     id: 'anki-audio-threshold',

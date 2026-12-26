@@ -44,7 +44,7 @@
       {#if page.bubbles.length}
         <ol class="ptd-list" lang="ja" data-testid="page-text-bubbles">
           {#each page.bubbles as bubble}
-            <li>{bubble}</li>
+            <li class="ptd-bubble" data-n={page.n}>{bubble}</li>
           {/each}
         </ol>
         {#if canCopy}
