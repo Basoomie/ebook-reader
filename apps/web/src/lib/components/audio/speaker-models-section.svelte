@@ -148,7 +148,7 @@
     {/if}
     <SettingRow
       title="Add a model"
-      description="Any chat model in GGUF form that llama.cpp runs. It must fit the PC: Gemma 4 26B A4B uses nearly all of a 12 GB graphics card and about 16 GB of Docker's memory. You choose one each time on a book's page (Characters)."
+      description="Any chat model in GGUF form that llama.cpp runs. It must fit the PC: Gemma 4 26B A4B is 13.6 GB, shared between the graphics card and the PC's memory. You choose one each time on a book's page (Characters)."
       layout="stack"
     >
       <div class="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
