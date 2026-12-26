@@ -263,7 +263,7 @@ describe('going on with an unfinished answer', () => {
     const r = request({ grammar: speakerGrammar([4, 5, 6], [1, 2]) });
     expect(cut(r, 'Q4=', 'C1', '\n', 'Q5=', 'C')).toEqual({
       kept: 'Q4=C1\n',
-      root: 'root ::= "Q5=" speaker "\\n" "Q6=" speaker "\\n"',
+      root: 'root ::= "Q5=" speaker "\\n" "Q6=" speaker "\\n"?',
     });
     expect(cut(r, 'Q4=', 'C1')).toBeNull();
   });
@@ -278,7 +278,7 @@ describe('going on with an unfinished answer', () => {
     });
     expect(cut(r, 'Holo', '</think>', '\n', 'Q4=', 'C2', '\n', 'Q5')).toEqual({
       kept: 'Holo</think>\nQ4=C2\n',
-      root: 'root ::= "Q5=" speaker "\\n"',
+      root: 'root ::= "Q5=" speaker "\\n"?',
     });
   });
 

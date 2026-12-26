@@ -25,7 +25,7 @@ export interface Resume {
   grammar: string;
 }
 
-const LINE = /"Q\d+=" speaker "\\n"/g;
+const LINE = /"Q\d+=" speaker "\\n"\??/g;
 const THINK = /^root ::= \[\^<\]\* ("(?:[^"\\]|\\.)*") \[ \\n\]\* answers\n/;
 
 /** The grammar after `text`, or null when `text` doesn't end where a line ends. */

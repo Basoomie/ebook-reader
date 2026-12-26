@@ -177,7 +177,11 @@ describe('stage 3 answers', () => {
 describe('the speaker grammar', () => {
   it('asks for every quote in order, with the listed ids', () => {
     const g = speakerGrammar([3, 4], [1, 12]);
-    expect(g).toContain('root ::= "Q3=" speaker "\\n" "Q4=" speaker "\\n"');
+    // The last line may end where the model stops ("C1" must not become "C11").
+    expect(g).toContain('root ::= "Q3=" speaker "\\n" "Q4=" speaker "\\n"?\n');
+    expect(parseSpeakers('Q3=C1\nQ4=C1', null, [3, 4], new Set([1, 11])).get(4)).toMatchObject({
+      id: 1,
+    });
     expect(g).toContain('speaker ::= "?" | "+" name | "C1" | "C12"');
   });
 });

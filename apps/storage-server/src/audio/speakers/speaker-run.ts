@@ -163,11 +163,15 @@ function gbnfString(s: string): string {
   return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`;
 }
 
-/** The grammar of a speaker answer: one line per quote, in order. */
+/**
+ * The grammar of a speaker answer: one line per quote, in order. The last line may end without a
+ * line break: there the model wants to stop, and with a break demanded the grammar took any digit
+ * that could follow ("C1" became "C11", 2026-12-25).
+ */
 export function speakerGrammar(quotes: number[], ids: number[], nameLength = 16): string {
   const speaker = ['"?"', '"+" name', ...ids.map((id) => gbnfString(`C${id}`))].join(' | ');
   return [
-    `root ::= ${quotes.map((q) => `${gbnfString(`Q${q}=`)} speaker "\\n"`).join(' ')}`,
+    `root ::= ${quotes.map((q) => `${gbnfString(`Q${q}=`)} speaker "\\n"`).join(' ')}?`,
     `speaker ::= ${speaker}`,
     `name ::= [^\\n=+?]{1,${nameLength}}`,
     '',
