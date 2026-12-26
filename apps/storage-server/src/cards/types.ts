@@ -149,6 +149,8 @@ export interface Card {
   position: number;
   /** The page the quote stands on, counted from its position (`CardOptions.pageChars`). */
   page?: number;
+  /** The page the example sentence (the book's own words) stands on. */
+  examplePage?: number;
   importance: Importance;
   topic: string;
 }

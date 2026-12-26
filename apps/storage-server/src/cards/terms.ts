@@ -427,6 +427,8 @@ export function withPages(book: CardBook, cards: Card[], pageChars: number): Car
     const at = quote ? book.find(quote, 1, chapter) : null;
     return at ? pageAt(at.position, pageChars) : undefined;
   };
+  const pageOf = (at: { position: number } | null): number | undefined =>
+    at ? pageAt(at.position, pageChars) : undefined;
   const paged = <T extends { quote: string; sourceTitle: string; page?: number }>(
     x: T,
     chapter: number,
@@ -440,10 +442,15 @@ export function withPages(book: CardBook, cards: Card[], pageChars: number): Car
     return x.more ? { ...x, more: x.more.map((m) => paged(m, chapter)) } : x;
   };
   return cards.map((c0) => {
+    // The example sentence is the book's too: in the card's chapter, else anywhere.
+    const shown = c0.example
+      ? (of(c0.example, c0.chapter) ?? pageOf(book.find(c0.example, 1)))
+      : undefined;
+    const c1 = shown ? { ...c0, examplePage: shown } : c0;
     // The words explained on the card rest on quotes too.
-    const c = c0.glossary?.length
-      ? { ...c0, glossary: c0.glossary.map((g) => term(g, c0.chapter)) }
-      : c0;
+    const c = c1.glossary?.length
+      ? { ...c1, glossary: c1.glossary.map((g) => term(g, c1.chapter)) }
+      : c1;
     if (!c.outside) return c.quote ? { ...c, page: pageAt(c.position, pageChars) } : c;
     const outside = term(c.outside, c.chapter);
     return { ...c, outside, ...(outside.page ? { page: outside.page } : {}) };

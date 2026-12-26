@@ -2268,6 +2268,8 @@ describe('a run through the shared layer', () => {
       position: at.position,
       chapter: 1,
       glossary: [{ quote: 'first words here', sourceTitle: 'THE BOOK' }],
+      // The example stands in another chapter than the card.
+      example: 'first words here.',
     } as unknown as Card;
     const word = (sourceTitle: string) =>
       ({
@@ -2283,7 +2285,8 @@ describe('a run through the shared layer', () => {
     const [a, b, c] = withPages(book, [idea, word('THE BOOK'), word('Drift')], 30);
     const page = Math.floor(at.position / 30) + 1;
     expect(page).toBeGreaterThan(2);
-    expect([a.page, a.glossary![0].page]).toEqual([page, 2]);
+    expect([a.page, a.glossary![0].page, a.examplePage]).toEqual([page, 2, 2]);
+    expect(b.examplePage).toBeUndefined();
     expect([b.page, b.outside!.page, b.outside!.more![0].page]).toEqual([page, page, 2]);
     expect([c.page, c.outside!.page, c.outside!.more![0].page]).toEqual([undefined, undefined, 2]);
   });

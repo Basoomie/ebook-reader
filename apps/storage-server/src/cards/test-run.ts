@@ -142,7 +142,8 @@ export function cardsListing(
       `**A:** ${c.back}`,
     );
     if (c.explanation) lines.push('', `Explanation: ${c.explanation}`);
-    if (c.example) lines.push('', `Example: ${c.example}`);
+    if (c.example)
+      lines.push('', `Example: ${c.example}${c.examplePage ? ` (p. ${c.examplePage})` : ''}`);
     if (c.context) lines.push('', `Context: ${c.context}`);
     if (c.action) lines.push('', `Action: ${c.action}`);
     if (c.caution) lines.push('', `Caution: ${c.caution}`);
