@@ -281,7 +281,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
     }
   }
   if (passage !== null) {
-    if (!(Number(passage) > 0) || !input.chapters?.length || job || worthFile) {
+    if (!(Number(passage) > 0) || !input.chapters?.length || job === 'read' || worthFile) {
       console.error('--passage needs a number of characters and --chapters to draw from.');
       return 1;
     }
