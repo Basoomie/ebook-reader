@@ -29,6 +29,7 @@
   } from '$lib/cleanup/shared-ids-text';
   import { n } from '$lib/cleanup/cleanup-text';
   import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
+  import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { sharedIdsOnCopy } from '$lib/confirm/confirm-copy';
   import GroupItem from './cleanup-shared-id-group.svelte';
@@ -115,6 +116,7 @@
     error = '';
     busy = true;
     try {
+      if (!(await confirmStartOver(api, 'shared-ids', 'Look again from the start'))) return;
       status = await api.sharedIdsAgain();
       spot = null;
       shown = {};

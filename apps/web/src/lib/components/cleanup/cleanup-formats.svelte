@@ -29,6 +29,7 @@
     type FormatsStatus
   } from '$lib/cleanup/formats-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { formatsOnCopy } from '$lib/confirm/confirm-copy';
 
@@ -105,6 +106,15 @@
     } finally {
       busy = false;
     }
+  }
+
+  async function startOver() {
+    if (busy) return;
+    await act(async () =>
+      (await confirmStartOver(api, 'formats', 'Look again from the start'))
+        ? api.formatsAgain()
+        : status!
+    );
   }
 
   async function loadSpot() {
@@ -228,7 +238,7 @@
         <button
           class="c-btn c-btn-ghost c-btn-sm"
           disabled={busy}
-          on:click={() => act(() => api.formatsAgain())}
+          on:click={startOver}
           data-testid="formats-again">Look again from the start</button
         >
       </div>

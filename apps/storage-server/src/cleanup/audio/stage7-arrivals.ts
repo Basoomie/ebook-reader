@@ -404,7 +404,7 @@ export function listProblemState(
 export class AudioStage7 {
   private running: Promise<void> | null = null;
   private handing = false;
-  private nextCache: { at: number; value: number } | null = null;
+  private nextCache: { at: number; key: string; value: number } | null = null;
   private reader: SwitchReader | null = null;
   /** WP21f-2: changes to books already in the library (a step of every run, after the arrivals). */
   readonly changes: LibraryChanges;
@@ -601,10 +601,18 @@ export class AudioStage7 {
   nextRunAt(): number | null {
     if (getAudioStage(this.db, this.r(STAGE7)).mode === 'off') return null;
     const now = this.now();
-    if (this.nextCache && now - this.nextCache.at < 60_000) return this.nextCache.value;
     const s = getSettings(this.db).audiobooks;
+    // A saved change of the schedule shows at once, not a minute later.
+    const key = [
+      s.arrivalsTime,
+      s.arrivalsQuietStart,
+      s.arrivalsQuietEnd,
+      s.arrivalsTimeZone,
+    ].join();
+    const cached = this.nextCache;
+    if (cached && cached.key === key && now - cached.at < 60_000) return cached.value;
     const value = nextScheduledRun(now, s, this.row().lastScheduledDay ?? null, this.zone());
-    this.nextCache = { at: now, value };
+    this.nextCache = { at: now, key, value };
     return value;
   }
 
