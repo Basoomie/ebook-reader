@@ -82,6 +82,16 @@ export interface ReaderEnrichContext {
   /** Where the reader is (for the link when there is no sentence). */
   readingPosition: number;
   bookCharacters: number;
+  /**
+   * Picture reader (package 4): the link's path for the book (to the sentence's page), the
+   * page's picture, and why there is no sentence audio. The text reader sets none of them.
+   */
+  linkPath?: (bookId: string, sentence: LookupSentence | null) => string;
+  picture?: (
+    bookId: string | null,
+    sentence: LookupSentence | null
+  ) => Promise<MediaFile | Unavailable>;
+  noAudioReason?: string;
 }
 
 export interface ReaderEnrichOutcome {
@@ -94,6 +104,8 @@ export interface ReaderEnrichOutcome {
   unmapped?: boolean;
   /** The note that was changed (or found to need nothing). */
   noteId?: number;
+  /** Picture reader: the page's picture this tap wrote, and the page it shows. */
+  picture?: { field: string; value: string; page: number | null };
 }
 
 /** No selection of the user's, no Sentence field on the card and no lookup seen. */
@@ -412,7 +424,9 @@ export async function enrichFromReader(
       noSentenceReason: ctx.noSentenceReason ?? NO_SENTENCE,
       link: (sentence) =>
         bookId
-          ? readerLinkPath(bookId, sentence?.position ?? ctx.readingPosition)
+          ? ctx.linkPath
+            ? ctx.linkPath(bookId, sentence as LookupSentence | null)
+            : readerLinkPath(bookId, sentence?.position ?? ctx.readingPosition)
           : { skip: 'the book is not in the library' },
       cover: async () => {
         const blob = await coverBlob(api, bookId, ctx.coverImage, asked);
@@ -424,7 +438,11 @@ export async function enrichFromReader(
           load: () => coverJpegBase64(blob)
         };
       },
-      audio: (s) => sentenceAudio(api, bookId, ctx, s as LookupSentence, audioFrom, asked),
+      ...(ctx.picture ? { picture: (s) => ctx.picture!(bookId, s as LookupSentence | null) } : {}),
+      audio: (s) =>
+        ctx.noAudioReason
+          ? Promise.resolve({ skip: ctx.noAudioReason })
+          : sentenceAudio(api, bookId, ctx, s as LookupSentence, audioFrom, asked),
       days: Math.max(1, Math.round(Number(ankiLookBackDays$.getValue()) || 1)),
       mapping,
       titleTag
@@ -463,7 +481,15 @@ export async function enrichFromReader(
       title: result.word ? `「${result.word}」` : 'The last card',
       lines: describeResultLines(result),
       unmapped: result.unmapped,
-      noteId: result.noteId
+      noteId: result.noteId,
+      ...(result.picture
+        ? {
+            picture: {
+              ...result.picture,
+              page: (result.sentence as { page?: number } | null)?.page ?? null
+            }
+          }
+        : {})
     };
   } catch (error) {
     const message =

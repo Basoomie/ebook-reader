@@ -241,7 +241,7 @@ export interface PageTextHit {
 }
 
 /** Folds what a search should not tell apart: width, case and the kana's two forms. */
-function fold(text: string): string {
+export function fold(text: string): string {
   let out = '';
   for (const ch of text.normalize('NFKC').toLowerCase()) {
     const code = ch.codePointAt(0) ?? 0;

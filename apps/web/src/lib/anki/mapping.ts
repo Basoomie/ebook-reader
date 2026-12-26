@@ -10,15 +10,23 @@ import { isFieldMode, type FieldMode } from './field-merge';
  * WP14: which field of a note type gets what. One mapping per note type, the same on
  * every device (a global setting). A role without a field is not used.
  */
-export type EnrichRole = 'sentence' | 'sentenceAudio' | 'cover' | 'link';
+export type EnrichRole = 'sentence' | 'sentenceAudio' | 'cover' | 'link' | 'picture';
 
-export const ENRICH_ROLES: readonly EnrichRole[] = ['sentence', 'sentenceAudio', 'cover', 'link'];
+export const ENRICH_ROLES: readonly EnrichRole[] = [
+  'sentence',
+  'sentenceAudio',
+  'cover',
+  'link',
+  'picture'
+];
 
 export const ROLE_LABELS: Record<EnrichRole, string> = {
   sentence: 'Sentence',
   sentenceAudio: 'Sentence audio',
   cover: 'Cover',
-  link: 'Link to the passage'
+  link: 'Link to the passage',
+  // Picture reader package 4: the page a card was made on (only in the picture reader).
+  picture: 'Picture of the page'
 };
 
 export interface FieldTarget {

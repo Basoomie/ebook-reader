@@ -1104,11 +1104,16 @@ export class BookArrivals {
     this.setState({ run_now: 1 }, lib);
   }
 
-  /** Stops the current run where it is (its batches already handed out finish on their own). */
-  stopRun(): void {
+  /**
+   * Stops the current run where it is (its batches already handed out finish on their own).
+   * With a library: only when the run is that library's (one run goes at a time across the
+   * libraries, and a library's card must not stop another library's run).
+   */
+  stopRun(libraryId?: string | null): void {
     const run = this.currentRun();
     if (!run) return;
     const lib = this.runLibrary(run);
+    if (libraryId && lib !== libraryId) return;
     this.stopRequested = true;
     this.finish(run.id, run.p, 'stopped', 'Stopped on the page');
     // Nothing starts again by itself (WP20g stop 2: a scheduled run that was due started at

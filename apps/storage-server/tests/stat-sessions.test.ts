@@ -202,6 +202,36 @@ describe('stat-session kind', () => {
         await a.push(bad.map((data) => ({ kind: 'stat-session', id: sid(), updatedAt: 1, data }))),
       ),
     ).toEqual(bad.map(() => 'invalid_data'));
+    // Package 5: the time read on pages whose text is known, only on a page session and never
+    // more than the session's time.
+    const timed = sid();
+    expect(
+      codes(
+        await a.push([
+          {
+            kind: 'stat-session',
+            id: timed,
+            updatedAt: 1,
+            data: session({ seconds: 600, chars: 900, pages: 20, textSeconds: 450 }),
+          },
+        ]),
+      ),
+    ).toEqual(['applied']);
+    expect(stored(timed)).toMatchObject({ seconds: 600, pages: 20, textSeconds: 450 });
+    expect('textSeconds' in stored(paged)).toBe(false);
+    const badTime = [
+      session({ seconds: 600, pages: 20, textSeconds: 601 }),
+      session({ seconds: 600, textSeconds: 10 }),
+      session({ seconds: 600, pages: 20, textSeconds: -1 }),
+      session({ seconds: 600, pages: 20, textSeconds: 1.5 }),
+    ];
+    expect(
+      codes(
+        await a.push(
+          badTime.map((data) => ({ kind: 'stat-session', id: sid(), updatedAt: 1, data })),
+        ),
+      ),
+    ).toEqual(badTime.map(() => 'invalid_data'));
     // A correction of the pages, from any device.
     const b = await t.device('B');
     expect(

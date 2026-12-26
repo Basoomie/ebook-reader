@@ -20,6 +20,8 @@
   const dispatch = createEventDispatcher<{ close: void }>();
 
   let rows: { label: string; summary: StatsSummary }[] | null = null;
+  /** Characters an hour: only for a book read on pages whose text is known. */
+  $: withChars = !!rows?.some((r) => r.summary.pageCharSpeed !== undefined);
   let failed = false;
 
   onMount(async () => {
@@ -68,20 +70,32 @@
       <thead>
         <tr class="text-xs uppercase tracking-wider text-c-muted">
           <th class="py-1 font-semibold" scope="col"><span class="sr-only">When</span></th>
-          <th class="py-1 text-right font-semibold" scope="col">Time</th>
-          <th class="py-1 text-right font-semibold" scope="col">Pages</th>
-          <th class="py-1 text-right font-semibold" scope="col">Pages an hour</th>
+          <th class="py-1 pl-3 text-right font-semibold" scope="col">Time</th>
+          <th class="py-1 pl-3 text-right font-semibold" scope="col">Pages</th>
+          <th class="py-1 pl-3 text-right font-semibold" scope="col">Pages an hour</th>
+          {#if withChars}
+            <th class="py-1 pl-3 text-right font-semibold" scope="col">Characters an hour</th>
+          {/if}
         </tr>
       </thead>
       <tbody>
         {#each rows as row (row.label)}
           <tr>
             <th class="py-1.5 font-normal" scope="row">{row.label}</th>
-            <td class="py-1.5 text-right tabular-nums">{formatDuration(row.summary.seconds)}</td>
-            <td class="py-1.5 text-right tabular-nums">{formatNumber(row.summary.pages ?? 0)}</td>
-            <td class="py-1.5 text-right tabular-nums">
+            <td class="py-1.5 pl-3 text-right tabular-nums"
+              >{formatDuration(row.summary.seconds)}</td
+            >
+            <td class="py-1.5 pl-3 text-right tabular-nums"
+              >{formatNumber(row.summary.pages ?? 0)}</td
+            >
+            <td class="py-1.5 pl-3 text-right tabular-nums">
               {row.summary.pageSpeed ? formatNumber(row.summary.pageSpeed) : '–'}
             </td>
+            {#if withChars}
+              <td class="py-1.5 pl-3 text-right tabular-nums" data-testid="page-timer-char-speed">
+                {row.summary.pageCharSpeed ? formatNumber(row.summary.pageCharSpeed) : '–'}
+              </td>
+            {/if}
           </tr>
         {/each}
       </tbody>

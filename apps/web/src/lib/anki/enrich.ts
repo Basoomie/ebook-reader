@@ -89,6 +89,11 @@ export interface EnrichInput {
   /** Resolved only when the note type maps a cover field. */
   cover: () => Promise<MediaFile | Unavailable>;
   /**
+   * Picture reader: the page the sentence is on (resolved only when the note type maps a
+   * Picture field). Left out by the text reader: the role is then passed over without a word.
+   */
+  picture?: (sentence: Sentence | null) => Promise<MediaFile | Unavailable>;
+  /**
    * Resolved only when the note type maps a sentence-audio field and there is a sentence.
    * Waiting (or a `load` that throws WaitError): the clip is added later.
    */
@@ -118,6 +123,11 @@ export interface EnrichResult {
   /** The sentence this tap used, and where it came from (null: none). */
   sentence: Sentence | null;
   sentenceSource: SentenceSource | null;
+  /**
+   * Picture reader: the page's picture as this tap wrote it into its field (`<img …>`, under
+   * the name Anki stored), so the reader can put a framed part in its place. Only when written.
+   */
+  picture?: { field: string; value: string };
 }
 
 export class EnrichError extends Error {
@@ -296,6 +306,11 @@ export async function enrichNote(
         const cover = await input.cover();
         if (isUnavailable(cover)) result.skipped.push({ what: label, reason: cover.skip });
         else media(role, 'image', cover);
+      } else if (role === 'picture') {
+        if (!input.picture) continue;
+        const picture = await input.picture(sentence);
+        if (isUnavailable(picture)) result.skipped.push({ what: label, reason: picture.skip });
+        else media(role, 'image', picture);
       } else if (role === 'sentenceAudio') {
         if (!sentence) {
           result.skipped.push({ what: label, reason: input.noSentenceReason ?? 'no sentence' });
@@ -487,6 +502,11 @@ export async function enrichNote(
   }
 
   if (waiting) result.waiting = waiting;
+
+  const pictureWritten = wanted.get('picture');
+  if (pictureWritten && mapping.picture && [...added, ...replaced].includes('picture')) {
+    result.picture = { field: mapping.picture.field, value: pictureWritten.value };
+  }
 
   // Anki's editor keeps the note it shows and saves it back, so a Browse window showing the
   // note is moved off it for the fields and the tag both, and put back afterwards.

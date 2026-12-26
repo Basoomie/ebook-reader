@@ -79,10 +79,24 @@ export interface PageTotals {
   /** Time and pages the pages an hour are computed from (no completions). */
   speedSeconds: number;
   speedPages: number;
+  /**
+   * Time read on pages whose text is known, and the characters of the sessions that have such
+   * time: what the characters an hour of picture books are computed from (package 5).
+   */
+  textSeconds: number;
+  textChars: number;
 }
 
 export function emptyPageTotals(): PageTotals {
-  return { pages: 0, chars: 0, speedSeconds: 0, speedPages: 0 };
+  return { pages: 0, chars: 0, speedSeconds: 0, speedPages: 0, textSeconds: 0, textChars: 0 };
+}
+
+/**
+ * Characters an hour of picture books (rounded): the text of their pages over the time read on
+ * pages whose text is known. 0 without such time. Never mixed with the speed of text books.
+ */
+export function pageCharSpeed(totals: PageTotals): number {
+  return totals.textSeconds > 0 ? Math.round((3600 * totals.textChars) / totals.textSeconds) : 0;
 }
 
 /** Pages an hour (rounded); 0 without time. */
@@ -97,6 +111,10 @@ function addPages(totals: PageTotals, entry: StatEntry): void {
   if (entry.source !== 'completion') {
     totals.speedSeconds += entry.seconds;
     totals.speedPages += entry.pages;
+    if (entry.textSeconds) {
+      totals.textSeconds += entry.textSeconds;
+      totals.textChars += entry.chars;
+    }
   }
 }
 
@@ -142,6 +160,8 @@ export interface StatsSummary {
   pageSpeed?: number;
   pageSeconds?: number;
   pageChars?: number;
+  /** Their characters an hour: only when some of it was read on pages whose text is known. */
+  pageCharSpeed?: number;
 }
 
 export interface StatsBookRow {
@@ -163,6 +183,8 @@ export interface StatsBookRow {
   pages?: number;
   pageSpeed?: number;
   pageChars?: number;
+  /** Its characters an hour, when it was read on pages whose text is known. */
+  pageCharSpeed?: number;
 }
 
 export interface StatsDayRow {
@@ -477,7 +499,8 @@ export function buildStatsView(input: StatsViewInput): StatsView {
         ? {
             pages: pageTotals.pages,
             pageSpeed: pageSpeed(pageTotals),
-            pageChars: pageTotals.chars
+            pageChars: pageTotals.chars,
+            ...(pageTotals.textSeconds > 0 ? { pageCharSpeed: pageCharSpeed(pageTotals) } : {})
           }
         : {})
     }))
@@ -524,13 +547,14 @@ export function buildStatsView(input: StatsViewInput): StatsView {
 
 function pageSummaryFields(
   totals: PageTotals | null
-): Pick<StatsSummary, 'pages' | 'pageSpeed' | 'pageSeconds' | 'pageChars'> {
+): Pick<StatsSummary, 'pages' | 'pageSpeed' | 'pageSeconds' | 'pageChars' | 'pageCharSpeed'> {
   if (!totals) return {};
   return {
     pages: totals.pages,
     pageSpeed: pageSpeed(totals),
     pageSeconds: totals.speedSeconds,
-    pageChars: totals.chars
+    pageChars: totals.chars,
+    ...(totals.textSeconds > 0 ? { pageCharSpeed: pageCharSpeed(totals) } : {})
   };
 }
 

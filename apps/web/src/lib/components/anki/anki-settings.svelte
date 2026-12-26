@@ -17,6 +17,11 @@
   import {
     ankiAudioMatchThreshold$,
     ankiAudioMaxSeconds$,
+    ankiPictureMaxSide$,
+    ankiPictureQuality$,
+    ANKI_PICTURE_SIDE,
+    ANKI_PICTURE_QUALITY,
+    withinRange,
     ankiAutoEnrich$,
     ankiAutoEnrichSeconds$,
     ankiConnectKey$,
@@ -252,6 +257,42 @@
       data-testid="anki-tag-prefix"
       bind:value={$ankiTagPrefix$}
     />
+  </SettingRow>
+  <SettingRow id="anki-picture-side" settingKey="ankiPictureMaxSide" let:labelId>
+    <SettingField unit="px">
+      <input
+        type="number"
+        min={ANKI_PICTURE_SIDE.min}
+        max={ANKI_PICTURE_SIDE.max}
+        step="50"
+        aria-labelledby={labelId}
+        data-testid="anki-picture-side"
+        value={$ankiPictureMaxSide$}
+        on:change={(e) => {
+          const kept = withinRange(e.currentTarget.value, ANKI_PICTURE_SIDE);
+          e.currentTarget.value = String(kept);
+          ankiPictureMaxSide$.next(kept);
+        }}
+      />
+    </SettingField>
+  </SettingRow>
+  <SettingRow id="anki-picture-quality" settingKey="ankiPictureQuality" let:labelId>
+    <SettingField unit="%">
+      <input
+        type="number"
+        min={ANKI_PICTURE_QUALITY.min}
+        max={ANKI_PICTURE_QUALITY.max}
+        step="5"
+        aria-labelledby={labelId}
+        data-testid="anki-picture-quality"
+        value={$ankiPictureQuality$}
+        on:change={(e) => {
+          const kept = withinRange(e.currentTarget.value, ANKI_PICTURE_QUALITY);
+          e.currentTarget.value = String(kept);
+          ankiPictureQuality$.next(kept);
+        }}
+      />
+    </SettingField>
   </SettingRow>
 </SettingsGroup>
 

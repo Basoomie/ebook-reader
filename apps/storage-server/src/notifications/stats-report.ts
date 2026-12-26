@@ -203,7 +203,8 @@ export type LineKey =
   | 'words'
   | 'wordSpeed'
   | 'pages'
-  | 'pageSpeed';
+  | 'pageSpeed'
+  | 'pageCharSpeed';
 export const LINE_KEYS: LineKey[] = ['chars', 'seconds', 'speed', 'lookups'];
 /**
  * English library part G: the lines of books counted in words, after Speed, only when the period
@@ -224,6 +225,7 @@ const LINE_LABEL: Record<LineKey, string> = {
   wordSpeed: 'Words per minute',
   pages: 'Pages',
   pageSpeed: 'Pages an hour',
+  pageCharSpeed: 'Characters an hour (picture books)',
 };
 
 /** The message's lines: the word and page lines only when the period has such reading. */
@@ -235,6 +237,7 @@ export function lineKeys(current: StatsSummary): LineKey[] {
     'speed',
     ...(current.words === undefined ? [] : WORD_LINE_KEYS),
     ...(current.pages === undefined ? [] : PAGE_LINE_KEYS),
+    ...(current.pageCharSpeed === undefined ? [] : (['pageCharSpeed'] as LineKey[])),
     'lookups',
   ];
 }
@@ -256,14 +259,19 @@ export type Change =
 
 export function formatValue(key: LineKey, value: number): string {
   if (key === 'seconds') return stats.formatDuration(value);
-  if (key === 'speed') return value ? `${stats.formatNumber(value)} / h` : '–';
+  if (key === 'speed' || key === 'pageCharSpeed') {
+    return value ? `${stats.formatNumber(value)} / h` : '–';
+  }
   if (key === 'wordSpeed') return value ? `${stats.formatNumber(value)} wpm` : '–';
   if (key === 'pageSpeed') return value ? `${stats.formatNumber(value)} pages / h` : '–';
   return stats.formatNumber(value);
 }
 
 export function changeOf(key: LineKey, cur: number, prev: number): Change {
-  if ((key === 'speed' || key === 'wordSpeed' || key === 'pageSpeed') && (!cur || !prev)) {
+  if (
+    (key === 'speed' || key === 'wordSpeed' || key === 'pageSpeed' || key === 'pageCharSpeed') &&
+    (!cur || !prev)
+  ) {
     return !cur ? { kind: 'none' } : { kind: 'speed-new' };
   }
   const diff = cur - prev;
@@ -272,7 +280,7 @@ export function changeOf(key: LineKey, cur: number, prev: number): Change {
   const amount =
     key === 'seconds'
       ? stats.formatDuration(Math.abs(diff))
-      : key === 'speed'
+      : key === 'speed' || key === 'pageCharSpeed'
         ? `${stats.formatNumber(Math.abs(diff))} / h`
         : key === 'wordSpeed'
           ? `${stats.formatNumber(Math.abs(diff))} wpm`

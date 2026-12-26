@@ -58,7 +58,8 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     // for the spot check (pipeline/empty-look.ts); no decision changes.
     // Re-pinned 2026-12-22 again: audioListing takes an optional page check that this card never
     // passes; no decision changes.
-    4: '3781f5a5cf9b1672',
+    // Re-pinned 2026-12-25: status() also says whether the look waits for stage 4; no decision changed.
+    4: 'd9e77947ddfb0618',
   };
 
   it('More direct links: its files are those of its version', () => {

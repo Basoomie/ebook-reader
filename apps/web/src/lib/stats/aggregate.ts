@@ -64,6 +64,11 @@ export interface StatEntry {
    * pages (see the rules above).
    */
   pages?: number;
+  /**
+   * Picture reader: the part of `seconds` read on pages whose text is known (only on a page
+   * session that recorded it): the time its characters an hour go by.
+   */
+  textSeconds?: number;
 }
 
 /** Whether the entry was read in the picture reader (counted in pages). */
@@ -101,12 +106,13 @@ export function statEntriesFromRecords(records: LocalRecord[]): StatEntry[] {
       const pagesFixed = paged && !!fix && typeof fix.pages === 'number';
       const corrected =
         (!!fix && (typeof fix.seconds === 'number' || typeof fix.chars === 'number')) || pagesFixed;
+      const shownSeconds = fix && typeof fix.seconds === 'number' ? count(fix.seconds) : seconds;
       out.push({
         id: r.id,
         bookId: parsed.bookId,
         deviceId: parsed.deviceId,
         day: d.day,
-        seconds: fix && typeof fix.seconds === 'number' ? count(fix.seconds) : seconds,
+        seconds: shownSeconds,
         chars: fix && typeof fix.chars === 'number' ? count(fix.chars) : chars,
         lookups: count(d.lookups),
         readThroughId: typeof d.readThroughId === 'string' ? d.readThroughId : null,
@@ -116,7 +122,11 @@ export function statEntriesFromRecords(records: LocalRecord[]): StatEntry[] {
         closed: d.closed === true,
         excluded: fix?.excluded === true,
         recorded: corrected ? { seconds, chars, ...(paged ? { pages } : {}) } : null,
-        ...(paged ? { pages: pagesFixed ? count(fix?.pages) : pages } : {})
+        ...(paged ? { pages: pagesFixed ? count(fix?.pages) : pages } : {}),
+        // A corrected time can only shorten it.
+        ...(paged && typeof d.textSeconds === 'number'
+          ? { textSeconds: Math.min(count(d.textSeconds), shownSeconds) }
+          : {})
       });
     } else if (r.kind === STAT_DAY_KIND) {
       const [bookPart, day] = r.id.split(':');

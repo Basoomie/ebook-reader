@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server copy of the Stats page code, bundled
  * from the web app (apps/web/src/lib/stats/server-entry.ts).
  * Rebuild with `pnpm build:server-stats` in apps/web after changing that code.
- * build: a6e1048b03a02015
+ * build: e8062b74b92167e7
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -170,12 +170,13 @@ function statEntriesFromRecords(records) {
       const pages = paged ? count(d.pages) : 0;
       const pagesFixed = paged && !!fix && typeof fix.pages === "number";
       const corrected = !!fix && (typeof fix.seconds === "number" || typeof fix.chars === "number") || pagesFixed;
+      const shownSeconds = fix && typeof fix.seconds === "number" ? count(fix.seconds) : seconds;
       out.push({
         id: r.id,
         bookId: parsed.bookId,
         deviceId: parsed.deviceId,
         day: d.day,
-        seconds: fix && typeof fix.seconds === "number" ? count(fix.seconds) : seconds,
+        seconds: shownSeconds,
         chars: fix && typeof fix.chars === "number" ? count(fix.chars) : chars,
         lookups: count(d.lookups),
         readThroughId: typeof d.readThroughId === "string" ? d.readThroughId : null,
@@ -185,7 +186,9 @@ function statEntriesFromRecords(records) {
         closed: d.closed === true,
         excluded: fix?.excluded === true,
         recorded: corrected ? { seconds, chars, ...paged ? { pages } : {} } : null,
-        ...paged ? { pages: pagesFixed ? count(fix?.pages) : pages } : {}
+        ...paged ? { pages: pagesFixed ? count(fix?.pages) : pages } : {},
+        // A corrected time can only shorten it.
+        ...paged && typeof d.textSeconds === "number" ? { textSeconds: Math.min(count(d.textSeconds), shownSeconds) } : {}
       });
     } else if (r.kind === STAT_DAY_KIND) {
       const [bookPart, day] = r.id.split(":");
@@ -366,7 +369,10 @@ function wordSpeed(totals) {
   return totals.speedSeconds > 0 ? Math.round(60 * totals.speedWords / totals.speedSeconds) : 0;
 }
 function emptyPageTotals() {
-  return { pages: 0, chars: 0, speedSeconds: 0, speedPages: 0 };
+  return { pages: 0, chars: 0, speedSeconds: 0, speedPages: 0, textSeconds: 0, textChars: 0 };
+}
+function pageCharSpeed(totals) {
+  return totals.textSeconds > 0 ? Math.round(3600 * totals.textChars / totals.textSeconds) : 0;
 }
 function pageSpeed(totals) {
   return totals.speedSeconds > 0 ? Math.round(3600 * totals.speedPages / totals.speedSeconds) : 0;
@@ -378,6 +384,10 @@ function addPages(totals, entry) {
   if (entry.source !== "completion") {
     totals.speedSeconds += entry.seconds;
     totals.speedPages += entry.pages;
+    if (entry.textSeconds) {
+      totals.textSeconds += entry.textSeconds;
+      totals.textChars += entry.chars;
+    }
   }
 }
 function unknownBookTitle(bookId) {
@@ -610,7 +620,8 @@ function buildStatsView(input) {
     ...pageTotals ? {
       pages: pageTotals.pages,
       pageSpeed: pageSpeed(pageTotals),
-      pageChars: pageTotals.chars
+      pageChars: pageTotals.chars,
+      ...pageTotals.textSeconds > 0 ? { pageCharSpeed: pageCharSpeed(pageTotals) } : {}
     } : {}
   })).filter(
     (row) => row.seconds > 0 || row.chars > 0 || !!row.words || !!row.pages || row.completed || row.lookups > 0
@@ -648,7 +659,8 @@ function pageSummaryFields(totals) {
     pages: totals.pages,
     pageSpeed: pageSpeed(totals),
     pageSeconds: totals.speedSeconds,
-    pageChars: totals.chars
+    pageChars: totals.chars,
+    ...totals.textSeconds > 0 ? { pageCharSpeed: pageCharSpeed(totals) } : {}
   };
 }
 
@@ -668,7 +680,7 @@ function formatDuration(seconds) {
 // src/lib/stats/period-compare.ts
 function formatSummaryValue(key, value) {
   if (key === "seconds") return formatDuration(value);
-  if (key === "speed") return value ? `${formatNumber(value)} / h` : "–";
+  if (key === "speed" || key === "pageCharSpeed") return value ? `${formatNumber(value)} / h` : "–";
   if (key === "wordSpeed") return value ? `${formatNumber(value)} wpm` : "–";
   if (key === "pageSpeed") return value ? `${formatNumber(value)} pages / h` : "–";
   return formatNumber(value);
@@ -680,13 +692,13 @@ var MINUS = "−";
 function changeLine(key, current, previous, against) {
   const cur = summaryValue(current, key);
   const prev = summaryValue(previous, key);
-  if ((key === "speed" || key === "wordSpeed" || key === "pageSpeed") && (!cur || !prev)) {
+  if ((key === "speed" || key === "wordSpeed" || key === "pageSpeed" || key === "pageCharSpeed") && (!cur || !prev)) {
     return !cur ? null : `${formatSummaryValue(key, cur)} vs no tracked reading ${against}`;
   }
   const diff = cur - prev;
   if (diff === 0) return `No change vs ${against}`;
   const sign = diff > 0 ? "+" : MINUS;
-  const amount = key === "seconds" ? formatDuration(Math.abs(diff)) : key === "speed" ? `${formatNumber(Math.abs(diff))} / h` : key === "wordSpeed" ? `${formatNumber(Math.abs(diff))} wpm` : key === "pageSpeed" ? `${formatNumber(Math.abs(diff))} pages / h` : formatNumber(Math.abs(diff));
+  const amount = key === "seconds" ? formatDuration(Math.abs(diff)) : key === "speed" || key === "pageCharSpeed" ? `${formatNumber(Math.abs(diff))} / h` : key === "wordSpeed" ? `${formatNumber(Math.abs(diff))} wpm` : key === "pageSpeed" ? `${formatNumber(Math.abs(diff))} pages / h` : formatNumber(Math.abs(diff));
   if (!prev) return `${sign}${amount} vs ${against} (none then)`;
   const percent = Math.abs(diff) / prev * 100;
   const pct = percent < 1 ? "<1" : String(Math.round(percent));
