@@ -114,6 +114,7 @@
   } from '$lib/confirm/confirm-copy';
   import { LibraryApiError } from '$lib/library/api';
   import { formatWhen } from '$lib/notes/notes-format';
+  import { checkName, checkNote, plainChecks } from '$lib/cleanup/check-names';
 
   const POLL_MS = 5000;
   const MODES: StageMode[] = ['off', 'analyse', 'on'];
@@ -169,7 +170,8 @@
    * A step's waiting line for its panel. The server's "Preview: nothing is changed in Calibre"
    * is left out: the switch below says what Preview does, and for new books it is not true.
    */
-  const standing = (w: string | null | undefined) => (w && !w.startsWith('Preview') ? w : '');
+  const standing = (w: string | null | undefined) =>
+    w && !w.startsWith('Preview') ? plainChecks(w, status?.checks ?? []) : '';
 
   /** Stage 1's and 3's totals: copies removed, left to remove, brought back, skipped. */
   function removalStats(counts: Record<string, number>): { n: string; label: string }[] {
@@ -554,42 +556,6 @@
     return required ? '✗' : '–';
   }
 
-  /** The safety checks by name, in the page's words (the server's label for one not listed). */
-  const CHECK_NAMES: Record<string, string> = {
-    sidecar_online: 'The helper that writes to Calibre is running',
-    calibre_settings: 'Calibre’s address, user and password are set',
-    content_server: 'Calibre can be reached',
-    login: 'The login works',
-    library_found: 'The library is found in Calibre',
-    versions_match: 'The helper and Calibre are the same version',
-    illustrator_column: 'The Illustrator column exists in Calibre',
-    quarantine_writable: 'The cleanup’s safety folder can be written, with free space',
-    trash_restore: 'Undo can bring books back from Calibre’s trash',
-    target_library: 'A library to clean is chosen',
-    reference_labels: 'The labeled books are found',
-    library_indexed: 'The reader’s index of the library is ready',
-    move_target: 'The manga library is set up the same way',
-    lang_move_target: 'The library that books are moved to by language is set up the same way'
-  };
-  /** A check's note or an unlisted label: dates as the page writes them, the server's terms in plain words. */
-  function checkNote(text: string): string {
-    return text
-      .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z/g, (iso) => {
-        const at = formatWhen(Date.parse(iso));
-        return at || iso;
-      })
-      .replace(/the stage 2 gate/gi, 'the check on the labeled books')
-      .replace(/stage 2 gate/gi, 'the check on the labeled books')
-      .replace(/the quarantine folder/gi, 'the cleanup’s safety folder')
-      .replace(/quarantine folder/gi, 'the cleanup’s safety folder')
-      .replace(/the content server/gi, 'Calibre’s server')
-      .replace(/content server/gi, 'Calibre’s server')
-      .replace(
-        /the apply sidecar|apply sidecar|the sidecar|sidecar/gi,
-        'the helper that writes to Calibre'
-      );
-  }
-  const checkName = (c: CleanupCheck) => CHECK_NAMES[c.name] ?? checkNote(c.label);
   /** How the checks stand, in one line. */
   function checksHead(checks: CleanupCheck[]): string {
     const failing = checks.filter((c) => !c.ok);
@@ -646,7 +612,9 @@
               </div>
             {/each}
             {#if !stage1.pauseReason && standing(status.waiting) && stage1.mode !== 'off'}
-              <p class="text-sm text-c-muted" data-testid="cleanup-waiting">{status.waiting}</p>
+              <p class="text-sm text-c-muted" data-testid="cleanup-waiting">
+                {standing(status.waiting)}
+              </p>
             {/if}
           </StepBlock>
         {/if}
@@ -708,7 +676,9 @@
               {/if}
             </div>
           {:else if status.waiting && stage1.mode !== 'off'}
-            <p class="text-sm text-c-muted" data-testid="cleanup-waiting">{status.waiting}</p>
+            <p class="text-sm text-c-muted" data-testid="cleanup-waiting">
+              {standing(status.waiting)}
+            </p>
           {/if}
           {#if countsLine(status.stage1.counts)}
             <p class="text-sm" data-testid="cleanup-counts">
@@ -790,7 +760,7 @@
             {/each}
             {#if !stage2.pauseReason && standing(status.stage2?.waiting) && stage2.mode !== 'off'}
               <p class="text-sm text-c-muted" data-testid="cleanup-waiting-2">
-                {status.stage2?.waiting}
+                {standing(status.stage2?.waiting)}
               </p>
             {/if}
           </StepBlock>
@@ -879,7 +849,7 @@
             </div>
           {:else if status.stage2?.waiting && stage2.mode !== 'off'}
             <p class="text-sm text-c-muted" data-testid="cleanup-waiting-2">
-              {status.stage2?.waiting}
+              {standing(status.stage2?.waiting)}
             </p>
           {/if}
           <CleanupDetails id="stage-2" testid="cleanup-details-2">
@@ -964,7 +934,7 @@
             {/each}
             {#if !stage3.pauseReason && standing(status.stage3?.waiting) && stage3.mode !== 'off'}
               <p class="text-sm text-c-muted" data-testid="cleanup-waiting-3">
-                {status.stage3?.waiting}
+                {standing(status.stage3?.waiting)}
               </p>
             {/if}
           </StepBlock>
@@ -1028,7 +998,7 @@
             </div>
           {:else if status.stage3?.waiting && stage3.mode !== 'off'}
             <p class="text-sm text-c-muted" data-testid="cleanup-waiting-3">
-              {status.stage3?.waiting}
+              {standing(status.stage3?.waiting)}
             </p>
           {/if}
           {#if status.stage3 && countsLine(status.stage3.counts)}

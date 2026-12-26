@@ -36,6 +36,7 @@
     stageTime,
     type RunDetail
   } from '$lib/cleanup/run-view';
+  import { checkName } from '$lib/cleanup/check-names';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { LibraryApiError } from '$lib/library/api';
 
@@ -248,6 +249,9 @@
     }
   }
 
+  /** Run now was accepted and the run has not started yet: the status has no word for that. */
+  let asked = false;
+  $: if (view?.running) asked = false;
   async function runNow() {
     if (!arrivals) return;
     const ok = await confirmDestructive({
@@ -261,7 +265,9 @@
       confirmLabel: 'Run now',
       irreversible: false
     });
-    if (ok) await act(() => api.arrivalsRunNow());
+    if (!ok) return;
+    await act(() => api.arrivalsRunNow());
+    asked = !actionError;
   }
 
   async function stopRun() {
@@ -440,8 +446,8 @@
         <span>
           {failing.length
             ? failing.length === 1
-              ? `This safety check does not pass: “${failing[0].label}”.`
-              : `${n(failing.length)} safety checks do not pass, the first: “${failing[0].label}”.`
+              ? `This safety check does not pass: “${checkName(failing[0])}”.`
+              : `${n(failing.length)} safety checks do not pass, the first: “${checkName(failing[0])}”.`
             : 'The helper that writes to Calibre is not running.'}
           Reading books is not affected. Writing starts again by itself when the check passes.
         </span>
@@ -534,6 +540,11 @@
             {:else}
               <b data-testid="cleanup-run-head">{view.head}</b>
               <span class="cb-sub">{view.sub}</span>
+              {#if asked}
+                <span class="cb-sub" role="status" data-testid="cleanup-run-asked"
+                  >You asked for a run now. It starts as soon as the cleanup is free.</span
+                >
+              {/if}
             {/if}
             {#if arrivals.otherRun}
               <span class="cb-sub"
