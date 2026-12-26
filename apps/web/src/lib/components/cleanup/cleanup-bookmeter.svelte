@@ -369,7 +369,11 @@
                 </div>
               {/if}
             {:else}
-              <p class="text-sm text-c-muted">Loading…</p>
+              {#if error}
+                <p class="c-notice text-sm" role="alert">{error}</p>
+              {:else}
+                <p class="text-sm text-c-muted">Loading…</p>
+              {/if}
             {/if}
           </StepList>
         {/if}
@@ -424,7 +428,11 @@
                 </div>
               {/if}
             {:else}
-              <p class="text-sm text-c-muted">Loading…</p>
+              {#if error}
+                <p class="c-notice text-sm" role="alert">{error}</p>
+              {:else}
+                <p class="text-sm text-c-muted">Loading…</p>
+              {/if}
             {/if}
           </StepList>
         {/if}
@@ -469,7 +477,11 @@
                 {/each}
               </div>
             {:else}
-              <p class="text-sm text-c-muted">Loading…</p>
+              {#if error}
+                <p class="c-notice text-sm" role="alert">{error}</p>
+              {:else}
+                <p class="text-sm text-c-muted">Loading…</p>
+              {/if}
             {/if}
           </StepList>
         {/if}

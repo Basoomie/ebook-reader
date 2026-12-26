@@ -391,7 +391,11 @@
                   {/each}
                 </ul>
               {:else}
-                <p class="text-sm text-c-muted">Loading…</p>
+                {#if error}
+                  <p class="c-notice text-sm" role="alert">{error}</p>
+                {:else}
+                  <p class="text-sm text-c-muted">Loading…</p>
+                {/if}
               {/if}
             {:else if list && list.which === row.which}
               <div class="flex flex-col gap-2" data-testid="formats-list">
@@ -404,7 +408,7 @@
                     >
                     {#each Object.entries(listed) as [r, count] (r)}
                       <button
-                        class="c-chip c-chip-sm"
+                        class="c-chip c-chip-sm h-auto max-w-full whitespace-normal py-1 text-left"
                         aria-pressed={reason === r}
                         data-testid="formats-reason-{r}"
                         on:click={() => pickReason(r)}
@@ -497,7 +501,11 @@
                 {/if}
               </div>
             {:else}
-              <p class="text-sm text-c-muted">Loading…</p>
+              {#if error}
+                <p class="c-notice text-sm" role="alert">{error}</p>
+              {:else}
+                <p class="text-sm text-c-muted">Loading…</p>
+              {/if}
             {/if}
           </StepList>
         {/each}

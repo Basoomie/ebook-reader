@@ -35,7 +35,7 @@ import { insideRoot } from './audio-source-fs';
 import { cutClip, type ToolPaths } from './probe';
 import { AudioStage1, identityCounts, type AudioStage1Progress } from './stage1-identity';
 import { AudioStage2, booksCounts } from './stage2-books';
-import { AudioStage3, stage3SettingsKey, type LoadedCopy } from './stage3-dups';
+import { AudioStage3, openReviewGroups, stage3SettingsKey, type LoadedCopy } from './stage3-dups';
 import {
   AudioStage4,
   STAGE4_UNITS_VERSION,
@@ -1638,7 +1638,13 @@ export class AudioCleanupService {
               gate: p3.gate ? { ...p3.gate, results: undefined } : null,
             }
           : null,
-        counts: p3?.counts ?? null,
+        // review_open: counted on every read (the user's choices change it), never stored.
+        counts: p3?.counts
+          ? {
+              ...p3.counts,
+              review_open: p3.counts.review ? openReviewGroups(this.db, p3.analysisId) : 0,
+            }
+          : null,
       },
       stage4: this.stage4Status(),
       stage5: { available: true, waiting: this.waiting5, ...this.stage5.status() },
@@ -2107,6 +2113,17 @@ export class AudioCleanupService {
             : list === 'damaged'
               ? `f.library = ? AND f.gone_at IS NULL AND h.header_ok = 1 AND (h.start_decode_ok = 0 OR h.end_decode_ok = 0)`
               : `f.library = ? AND f.gone_at IS NULL AND h.header_ok = 1 AND f.ext <> '.' || h.format AND NOT (h.format = 'mp4' AND f.ext IN ('.m4b', '.m4a', '.mp4', '.aac'))`;
+        params.push(this.library.key);
+        break;
+      case 'no_chapters':
+      case 'no_cover':
+        // The files behind stage 2's counts mp4_no_chapters and no_cover (booksCounts), read
+        // the same way: each library's own audio files that are still there.
+        from = 'audio_files f JOIN audio_file_health h ON h.file_id = f.id';
+        where =
+          list === 'no_chapters'
+            ? `f.library = ? AND f.gone_at IS NULL AND f.kind = 'audio' AND h.format = 'mp4' AND COALESCE(h.chapter_count, 0) = 0`
+            : `f.library = ? AND f.gone_at IS NULL AND f.kind = 'audio' AND h.has_cover = 0 AND h.header_ok = 1`;
         params.push(this.library.key);
         break;
       default:

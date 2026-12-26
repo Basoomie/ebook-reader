@@ -2157,6 +2157,23 @@ function canonical<T extends IdentityCopy>(list: T[]): T {
   )[0];
 }
 
+/**
+ * The groups to look at that have no choice of the user yet (the page's "waiting on you"
+ * number). Read on every status poll: the analysis' review groups through their index, each
+ * with one lookup of its key among the choices. Nothing is stored.
+ */
+export function openReviewGroups(db: Database.Database, analysisId: string): number {
+  return (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM audio_dup_groups g INDEXED BY audio_dup_groups_outcome
+         WHERE g.analysis_id = ? AND g.outcome = 'review'
+           AND NOT EXISTS (SELECT 1 FROM audio_dup_decisions d WHERE d.group_key = g.group_key)`,
+      )
+      .get(analysisId) as { n: number }
+  ).n;
+}
+
 /** Counts for the page and the report. */
 export function stage3Counts(
   db: Database.Database,

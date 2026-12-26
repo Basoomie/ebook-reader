@@ -3085,15 +3085,22 @@ export class CleanupApi {
     return this.request('POST', '/cleanup/shared-ids/again', {}) as Promise<SidStatus>;
   }
 
+  /**
+   * `daily`: the same list from the rows the step's daily pass keeps. Its answer says
+   * `run: 'new'`; an older server ignores the flag and answers the card's own rows without it.
+   */
   sharedIdsList(
     outcome: SidOutcome,
     offset: number,
-    limit: number
-  ): Promise<{ total: number; items: SidGroup[] }> {
+    limit: number,
+    daily = false
+  ): Promise<{ total: number; items: SidGroup[]; run?: 'new' }> {
     const q = new URLSearchParams({ outcome, offset: String(offset), limit: String(limit) });
+    if (daily) q.set('run', 'new');
     return this.request('GET', `/cleanup/shared-ids/list?${q}`) as Promise<{
       total: number;
       items: SidGroup[];
+      run?: 'new';
     }>;
   }
 
@@ -3165,15 +3172,22 @@ export class CleanupApi {
     return this.request('POST', '/cleanup/rdb-series/again', {}) as Promise<RdbStatus>;
   }
 
+  /**
+   * `daily`: the same list from the rows the step's daily pass keeps. Its answer says
+   * `run: 'new'`; an older server ignores the flag and answers the card's own rows without it.
+   */
   rdbSeriesList(
     outcome: RdbOutcome,
     offset: number,
-    limit: number
-  ): Promise<{ total: number; items: RdbBook[] }> {
+    limit: number,
+    daily = false
+  ): Promise<{ total: number; items: RdbBook[]; run?: 'new' }> {
     const q = new URLSearchParams({ outcome, offset: String(offset), limit: String(limit) });
+    if (daily) q.set('run', 'new');
     return this.request('GET', `/cleanup/rdb-series/list?${q}`) as Promise<{
       total: number;
       items: RdbBook[];
+      run?: 'new';
     }>;
   }
 
@@ -3208,21 +3222,28 @@ export class CleanupApi {
     return this.request('POST', '/cleanup/series-links/again', {}) as Promise<SlStatus>;
   }
 
+  /**
+   * `daily`: the same list from the rows the step's daily pass keeps. Its answer says
+   * `run: 'new'`; an older server ignores the flag and answers the card's own rows without it.
+   */
   seriesLinksList(
     part: SlPart | null,
     found: boolean,
     offset: number,
-    limit: number
-  ): Promise<{ total: number; items: SlLink[] }> {
+    limit: number,
+    daily = false
+  ): Promise<{ total: number; items: SlLink[]; run?: 'new' }> {
     const q = new URLSearchParams({
       found: found ? '1' : '0',
       offset: String(offset),
       limit: String(limit)
     });
     if (part) q.set('part', part);
+    if (daily) q.set('run', 'new');
     return this.request('GET', `/cleanup/series-links/list?${q}`) as Promise<{
       total: number;
       items: SlLink[];
+      run?: 'new';
     }>;
   }
 
@@ -3260,19 +3281,26 @@ export class CleanupApi {
     return this.request('POST', '/cleanup/wrong-volume/again', {}) as Promise<WvStatus>;
   }
 
+  /**
+   * `daily`: the same list from the rows the step's daily pass keeps. Its answer says
+   * `run: 'new'`; an older server ignores the flag and answers the card's own rows without it.
+   */
   wrongVolumeList(
     wrong: boolean,
     offset: number,
-    limit: number
-  ): Promise<{ total: number; items: WvRemoval[] }> {
+    limit: number,
+    daily = false
+  ): Promise<{ total: number; items: WvRemoval[]; run?: 'new' }> {
     const q = new URLSearchParams({
       wrong: wrong ? '1' : '0',
       offset: String(offset),
       limit: String(limit)
     });
+    if (daily) q.set('run', 'new');
     return this.request('GET', `/cleanup/wrong-volume/list?${q}`) as Promise<{
       total: number;
       items: WvRemoval[];
+      run?: 'new';
     }>;
   }
 
@@ -3312,15 +3340,22 @@ export class CleanupApi {
     return this.request('POST', '/cleanup/bookmeter-links/again', {}) as Promise<ListingsStatus>;
   }
 
+  /**
+   * `daily`: the same list from the rows the step's daily pass keeps. Its answer says
+   * `run: 'new'`; an older server ignores the flag and answers the card's own rows without it.
+   */
   bookmeterLinksList(
     state: ListingState,
     offset: number,
-    limit: number
-  ): Promise<{ total: number; items: ListingItem[] }> {
+    limit: number,
+    daily = false
+  ): Promise<{ total: number; items: ListingItem[]; run?: 'new' }> {
     const q = new URLSearchParams({ state, offset: String(offset), limit: String(limit) });
+    if (daily) q.set('run', 'new');
     return this.request('GET', `/cleanup/bookmeter-links/list?${q}`) as Promise<{
       total: number;
       items: ListingItem[];
+      run?: 'new';
     }>;
   }
 

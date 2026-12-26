@@ -706,6 +706,7 @@ describe('More Bookmeter coverage: the pass', () => {
     expect(await d.step()).toBe('idle'); // nothing handed over: nothing starts
     expect(d.noteRun(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'p', 'zz', 'a'])).toBe(10);
     expect(d.daily()).toMatchObject({ run: null, queued: 10 });
+    expect(d.daily()).not.toHaveProperty('lastBooks');
     await runDaily(d);
 
     // The card's own decisions for the same books (the whole-library test's a, b and d).
@@ -731,6 +732,9 @@ describe('More Bookmeter coverage: the pass', () => {
       pending: 1,
       listed: { rules: 1, ai: 1, second: 1 },
       none: 1,
+      // The finished pass still says how many books it looked at (the 10 handed over).
+      books: 0,
+      lastBooks: 10,
     });
     // Nothing is proposed, so nothing can be written and no other step waits for these books.
     expect(db.prepare('SELECT COUNT(*) AS n FROM proposed_changes').get()).toEqual({ n: 0 });

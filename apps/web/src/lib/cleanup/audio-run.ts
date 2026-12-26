@@ -673,6 +673,20 @@ export function openArrivals(s: AudioStatus): number {
 }
 
 /**
+ * The copy groups of "Same recording twice?" with no choice yet: the server's own count when it
+ * sends one, else the page's count from the list (`listed`), else every group to look at.
+ */
+export function openDups(s: AudioStatus, listed: number | null = null): number {
+  const k = s.stage3?.counts;
+  return k?.review_open ?? listed ?? c(k, 'review');
+}
+
+/** Whether the server counts the groups with no choice itself (the list need not be read). */
+export function countsOpenDups(s: AudioStatus | null): boolean {
+  return s?.stage3?.counts?.review_open !== undefined;
+}
+
+/**
  * What waits for the user. `dups` and `changes` are counted from the lists themselves when the
  * page has read them (null: not read, the status' own count is used).
  */
@@ -684,7 +698,7 @@ export function audioNeeds(
   const p8 = s.stage8?.available ? s.stage8.progress : null;
   const counts: Record<string, number> = {
     a_sort: openArrivals(s),
-    a3: dups ?? c(s.stage3?.counts, 'review'),
+    a3: openDups(s, dups),
     a8: p8 ? p8.counts.review + p8.values.seriesReview : 0,
     a_chg: changes ?? stage7(s)?.report?.changes?.counts.reviews ?? 0
   };

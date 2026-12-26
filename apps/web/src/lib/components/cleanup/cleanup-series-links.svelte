@@ -34,6 +34,7 @@
   import { seriesLinksOnCopy } from '$lib/confirm/confirm-copy';
   import StepBlock from './step/step-block.svelte';
   import StepCheck from './step/step-check.svelte';
+  import StepDailyList from './step/step-daily-list.svelte';
   import StepList from './step/step-list.svelte';
   import StepNote from './step/step-note.svelte';
   import StepStats from './step/step-stats.svelte';
@@ -92,6 +93,12 @@
   const partSum = (outcomes: Record<string, number>, state: string) =>
     Object.entries(outcomes).reduce((n, [k, v]) => (k.endsWith(`:${state}`) ? n + v : n), 0);
   $: counts = { found: partSum(o, 'found'), none: partSum(o, 'none') } as Record<string, number>;
+  /** "From the daily run": the same lists, read from the rows the daily runs' own look keeps. */
+  const DAILY_PARTS = SECTIONS.map((x) => ({ id: x.id, label: x.label }));
+  const loadDaily = (part: string, offset: number, limit: number) =>
+    api.seriesLinksList(null, part === 'found', offset, limit, true);
+  const dailyKey = (l: SlLink) => l.uuid + l.part;
+
   $: sections = SECTIONS.map((x) => ({
     ...x,
     count: counts[x.id] ?? 0,
@@ -299,10 +306,36 @@
               </div>
             {/if}
           {:else}
-            <p class="text-sm text-c-muted">Loading…</p>
+            {#if error}
+              <p class="c-notice text-sm" role="alert">{error}</p>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
           {/if}
         </StepList>
       {/each}
+      {#if status.daily}
+        <StepDailyList
+          parts={DAILY_PARTS}
+          load={loadDaily}
+          keyOf={dailyKey}
+          testid="sl-list-daily"
+          let:item
+        >
+          <div class="c-row flex flex-col border-b border-c-line py-2 text-sm">
+            <span>{bookLine(item)}</span>
+            <span class="text-c-muted"
+              >{PART_LABELS[item.part]}{item.value
+                ? ` · ${slLinks(item.part, item.value)
+                    .map((k) => `${k.label} ${k.id}`)
+                    .join(', ')}`
+                : ''}{item.storeTitle ? ` · ${item.storeTitle}` : ''}{item.why
+                ? ` · ${item.why}`
+                : ''}</span
+            >
+          </div>
+        </StepDailyList>
+      {/if}
       {#if status.spot.size > 0}
         <StepList
           name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'link' : 'links'}"
@@ -357,7 +390,11 @@
               {/each}
             </div>
           {:else}
-            <p class="text-sm text-c-muted">Loading…</p>
+            {#if error}
+              <p class="c-notice text-sm" role="alert">{error}</p>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
           {/if}
         </StepList>
       {/if}

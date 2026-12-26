@@ -37,6 +37,7 @@
   import { STEP } from '$lib/cleanup/run-steps';
   import StepBlock from './step/step-block.svelte';
   import StepCheck from './step/step-check.svelte';
+  import StepDailyList from './step/step-daily-list.svelte';
   import StepList from './step/step-list.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
@@ -85,6 +86,15 @@
         : status.spot.open > 0
           ? `Your check: ${n(status.spot.size - status.spot.open)} of ${n(status.spot.size)} marked so far. On opens when every one is marked and none is wrong.`
           : `Your check: ${n(status.spot.right)} of ${n(status.spot.size)} marked right.`;
+  /** "From the daily run": the same lists, read from the rows the daily runs' own look keeps. */
+  const DAILY_PARTS = OUTCOMES.map((o) => ({
+    id: o as string,
+    label: LIST_NAMES[o] ?? RDB_OUTCOME_LABELS[o]
+  }));
+  const loadDaily = (part: string, offset: number, limit: number) =>
+    api.rdbSeriesList(part as RdbOutcome, offset, limit, true);
+  const dailyKey = (b: RdbBook) => b.uuid;
+
   $: sections = OUTCOMES.map((o) => ({
     o,
     label: LIST_NAMES[o] ?? RDB_OUTCOME_LABELS[o],
@@ -293,10 +303,41 @@
               </div>
             {/if}
           {:else}
-            <p class="text-sm text-c-muted">Loading…</p>
+            {#if error}
+              <p class="c-notice text-sm" role="alert">{error}</p>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
           {/if}
         </StepList>
       {/each}
+      {#if status.daily}
+        <StepDailyList
+          parts={DAILY_PARTS}
+          load={loadDaily}
+          keyOf={dailyKey}
+          testid="rdb-list-daily"
+          let:item
+        >
+          <div class="c-row flex flex-col border-b border-c-line py-2 text-sm">
+            <span class="font-bold">{item.title}</span>
+            <span
+              >{rdbSeriesText(item.series, item.index)}{item.name
+                ? ` → ${rdbSeriesText(item.name, item.number)}`
+                : ''}</span
+            >
+            {#if item.why}<span class="text-xs text-c-muted">{item.why}</span>{/if}
+            {#if item.entry}
+              <a
+                class="text-xs text-c-muted underline"
+                href={ranobedbBookUrl(item.entry.bid)}
+                target="_blank"
+                rel="noreferrer">RanobeDB: {item.entry.title}</a
+              >
+            {/if}
+          </div>
+        </StepDailyList>
+      {/if}
       {#if status.spot.size > 0}
         <StepList
           name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'book' : 'books'}"
@@ -363,7 +404,11 @@
               {/each}
             </div>
           {:else}
-            <p class="text-sm text-c-muted">Loading…</p>
+            {#if error}
+              <p class="c-notice text-sm" role="alert">{error}</p>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
           {/if}
         </StepList>
       {/if}

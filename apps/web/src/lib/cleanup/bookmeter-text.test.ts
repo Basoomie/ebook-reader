@@ -93,6 +93,20 @@ describe('More Bookmeter matches: the lines about new books', () => {
     expect(dailyListed(status({ daily }))).toBe(748);
   });
 
+  it('says how many books the last finished look went through, when the server says', () => {
+    const lines = bookmeterDailyLines(status({ mode: 'on', daily: { ...daily, lastBooks: 1948 } }));
+    expect(lines[2]).toBe('Its last look went through 1,948 new books.');
+    expect(lines).toHaveLength(3);
+    expect(bookmeterDailyLines(status({ mode: 'on', daily: { ...daily, lastBooks: 1 } }))[2]).toBe(
+      'Its last look went through 1 new book.'
+    );
+    // Not while a pass works: that line says the books it is looking at now.
+    const working = bookmeterDailyLines(
+      status({ mode: 'on', daily: { ...daily, phase: 'ai', books: 60, lastBooks: 1948 } })
+    );
+    expect(working.filter((x) => x.startsWith('Its last look'))).toEqual([]);
+  });
+
   it('says what it is doing and what waits', () => {
     const lines = bookmeterDailyLines(
       status({

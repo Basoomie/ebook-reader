@@ -53,6 +53,8 @@ const LISTS: Record<ListKind, string[]> = {
     'unreadable',
     'damaged',
     'ext_mismatch',
+    'no_chapters',
+    'no_cover',
   ],
   books: ['', 'likely_copies', 'unclear', 'parts', 'decoded'],
   dups: ['gate', 'excluded', 'different', 'review', 'auto', 'unsure', 'damaged'],

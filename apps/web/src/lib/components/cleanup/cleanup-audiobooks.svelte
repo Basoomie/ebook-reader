@@ -78,7 +78,9 @@
     audioStagesOf,
     openArrivals,
     provenCopies,
-    undecidedDups
+    undecidedDups,
+    countsOpenDups,
+    openDups
   } from '$lib/cleanup/audio-run';
   import { absLine, changesLines, reportLines } from '$lib/cleanup/audio-arrivals-text';
   import CleanupAudioFiles from './cleanup-audio-files.svelte';
@@ -195,6 +197,8 @@
       { kind: 'files', id: 'damaged', name: 'Files that won’t play at the start or the end' },
       { kind: 'files', id: 'unreadable', name: 'Files that can’t be read' },
       { kind: 'files', id: 'ext_mismatch', name: 'Files named as another format' },
+      { kind: 'files', id: 'no_chapters', name: 'Files without chapters' },
+      { kind: 'files', id: 'no_cover', name: 'Files without a cover' },
       { kind: 'files', id: 'mojibake', name: 'Garbled Japanese names' },
       { kind: 'files', id: 'raw_names', name: 'Names that are not UTF-8' },
       { kind: 'books', id: 'parts', name: 'Books in parts' },
@@ -322,7 +326,8 @@
         totals = { ...totals, [`${l.kind}:${l.id}`]: null };
       }
     }
-    if (keys.includes('a3') && !destroyed) dupsOpen = await undecidedDups(api);
+    if (keys.includes('a3') && !destroyed && !countsOpenDups(status))
+      dupsOpen = await undecidedDups(api);
   }
 
   const rowOf = (key: string): AudioStageRow | null => rows[key] ?? null;
@@ -904,11 +909,11 @@
             </StepBlock>
           {/if}
 
-          {#if key === 'a3' && (dupsOpen ?? status.stage3?.counts?.review ?? 0) > 0}
+          {#if key === 'a3' && openDups(status, dupsOpen) > 0}
             <StepBlock title="Waiting on you">
               <StepList
                 name={AUDIO_NEEDS.a3.title}
-                count={dupsOpen ?? status.stage3?.counts?.review ?? 0}
+                count={openDups(status, dupsOpen)}
                 need={AUDIO_NEEDS.a3.until}
                 sub="Two recordings look like the same book but could not be proven identical. A choice you made can be changed here."
                 testid="audio-dups-review"

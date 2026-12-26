@@ -35,6 +35,7 @@
   import CleanupListingItem from './cleanup-listing-item.svelte';
   import StepBlock from './step/step-block.svelte';
   import StepCheck from './step/step-check.svelte';
+  import StepDailyList from './step/step-daily-list.svelte';
   import StepList from './step/step-list.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
@@ -59,6 +60,12 @@
   $: bar = listingsBar(status);
   $: lines = listingsLines(status);
   // The lists with their counts and loaded pages (no {@const}: prettier-plugin-svelte 4).
+  /** "From the daily run": the same lists, read from the rows the daily runs' own look keeps. */
+  const DAILY_PARTS = LISTING_LISTS.map((l) => ({ id: l.state as string, label: l.label }));
+  const loadDaily = (part: string, offset: number, limit: number) =>
+    api.bookmeterLinksList(part as ListingState, offset, limit, true);
+  const dailyKey = (m: ListingItem) => m.uuid;
+
   $: shown = LISTING_LISTS.map((l) => ({
     ...l,
     count: status?.books[l.state] ?? 0,
@@ -304,11 +311,26 @@
               </div>
             {/if}
           {:else}
-            <p class="text-sm text-c-muted">Loading…</p>
+            {#if error}
+              <p class="c-notice text-sm" role="alert">{error}</p>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
           {/if}
         </StepList>
       {/each}
 
+      {#if status.daily}
+        <StepDailyList
+          parts={DAILY_PARTS}
+          load={loadDaily}
+          keyOf={dailyKey}
+          testid="listings-list-daily"
+          let:item
+        >
+          <div class="c-row border-b border-c-line py-2"><CleanupListingItem m={item} /></div>
+        </StepDailyList>
+      {/if}
       {#if status.spot.size > 0}
         <StepList
           name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'book' : 'books'}"
@@ -350,7 +372,11 @@
               {/each}
             </div>
           {:else}
-            <p class="text-sm text-c-muted">Loading…</p>
+            {#if error}
+              <p class="c-notice text-sm" role="alert">{error}</p>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
           {/if}
         </StepList>
       {/if}

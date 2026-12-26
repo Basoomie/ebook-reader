@@ -140,6 +140,11 @@ export interface BmDaily {
   phase: BmPhase | 'idle';
   /** Books of the pass at work, and those waiting for the next one. */
   books: number;
+  /**
+   * Books the last finished pass looked at (the pass's own count, kept in its progress until
+   * the next pass starts). Missing while a pass works or before the first one.
+   */
+  lastBooks?: number;
   queued: number;
   /** Books stage 4 has not finished with (taken up again by the next pass). */
   pending: number;
@@ -2329,6 +2334,7 @@ export class BookmeterMore {
       run: started ? p.run : null,
       phase: !started ? 'idle' : p.phase,
       books: working ? p.books : 0,
+      ...(started && p.phase === 'done' ? { lastBooks: p.books } : {}),
       queued: q.queued ?? 0,
       pending: q.pending ?? 0,
       listed: {

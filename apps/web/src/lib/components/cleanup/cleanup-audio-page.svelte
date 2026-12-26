@@ -30,6 +30,7 @@
     audioStops,
     audioTimes,
     undecidedDups,
+    countsOpenDups,
     type AudioStop
   } from '$lib/cleanup/audio-run';
   import type { AudioStatus, CleanupApi } from '$lib/cleanup/cleanup-api';
@@ -160,7 +161,8 @@
   /** The two counts the status does not carry, read from their lists once a minute. */
   async function loadSlow() {
     slowAt = Date.now();
-    const open = await undecidedDups(api);
+    // An older server does not count the groups with no choice: read them from the list.
+    const open = countsOpenDups(status) ? null : await undecidedDups(api);
     if (destroyed) return;
     dups = open;
     try {

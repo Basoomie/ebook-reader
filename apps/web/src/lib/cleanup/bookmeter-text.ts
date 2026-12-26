@@ -119,6 +119,8 @@ export interface BookmeterDaily {
   run: number | null;
   phase: BookmeterPhase | 'idle';
   books: number;
+  /** Books the last finished pass looked at (missing while one works, and on an older server). */
+  lastBooks?: number;
   queued: number;
   /** Books stage 4 has not finished with (the next pass takes them up again). */
   pending: number;
@@ -398,6 +400,8 @@ export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
         `${count(d.shared, 'match of', 'matches of')} the same title, number and author ${d.shared === 1 ? 'stays' : 'stay'} listed: two of your books match the one listing (two copies of a volume), and a listing is given to one book only.`
       );
   }
+  if (d.run !== null && d.phase === 'done' && d.lastBooks !== undefined)
+    out.push(`Its last look went through ${count(d.lastBooks, 'new book', 'new books')}.`);
   if (d.run !== null && d.phase !== 'done' && d.phase !== 'idle')
     out.push(
       `Looking at ${count(d.books, 'new book', 'new books')} now: ${DAILY_STEPS[d.phase] ?? 'working'}${d.waiting ? ` (${d.waiting})` : ''}.`

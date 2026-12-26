@@ -37,6 +37,7 @@
   import { wrongVolumeOnCopy } from '$lib/confirm/confirm-copy';
   import StepBlock from './step/step-block.svelte';
   import StepCheck from './step/step-check.svelte';
+  import StepDailyList from './step/step-daily-list.svelte';
   import StepList from './step/step-list.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
@@ -81,6 +82,12 @@
   $: daily = status ? dailyIdsLines(status.mode, status.rules, status.daily) : [];
   $: more = daily.slice(1);
   $: v = status?.progress.verdicts ?? {};
+  /** "From the daily run": the same lists, read from the rows the daily runs' own look keeps. */
+  const DAILY_PARTS = SECTIONS.map((x) => ({ id: x.id, label: x.label }));
+  const loadDaily = (part: string, offset: number, limit: number) =>
+    api.wrongVolumeList(part === 'wrong', offset, limit, true);
+  const dailyKey = (b: WvRemoval) => b.uuid;
+
   $: sections = SECTIONS.map((x) => ({
     ...x,
     count: (x.wrong ? v.wrong : v.unknown) ?? 0,
@@ -279,10 +286,28 @@
               </div>
             {/if}
           {:else}
-            <p class="text-sm text-c-muted">Loading…</p>
+            {#if error}
+              <p class="c-notice text-sm" role="alert">{error}</p>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
           {/if}
         </StepList>
       {/each}
+      {#if status.daily}
+        <StepDailyList
+          parts={DAILY_PARTS}
+          load={loadDaily}
+          keyOf={dailyKey}
+          testid="wv-list-daily"
+          let:item
+        >
+          <div class="c-row flex flex-col border-b border-c-line py-2 text-sm">
+            <span>{wvBookLine(item)}</span>
+            <span class="text-c-muted">{wvListLine(item)}</span>
+          </div>
+        </StepDailyList>
+      {/if}
       {#if status.spot.size > 0}
         <StepList
           name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'id' : 'ids'}"
@@ -334,7 +359,11 @@
               {/each}
             </div>
           {:else}
-            <p class="text-sm text-c-muted">Loading…</p>
+            {#if error}
+              <p class="c-notice text-sm" role="alert">{error}</p>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
           {/if}
         </StepList>
       {/if}

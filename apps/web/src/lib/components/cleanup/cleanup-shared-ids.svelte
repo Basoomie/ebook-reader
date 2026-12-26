@@ -36,6 +36,7 @@
   import Editions from './cleanup-shared-id-editions.svelte';
   import StepBlock from './step/step-block.svelte';
   import StepCheck from './step/step-check.svelte';
+  import StepDailyList from './step/step-daily-list.svelte';
   import StepList from './step/step-list.svelte';
   import StepNote from './step/step-note.svelte';
   import StepStats from './step/step-stats.svelte';
@@ -63,6 +64,12 @@
     { o: 'settled', label: 'Ids taken off the books they do not belong to' },
     { o: 'review', label: 'Ids no record settles, never changed' }
   ];
+
+  /** "From the daily run": the same lists, read from the rows the daily runs' own look keeps. */
+  const DAILY_PARTS = SECTIONS.map((x) => ({ id: x.o as string, label: x.label }));
+  const loadDaily = (part: string, offset: number, limit: number) =>
+    api.sharedIdsList(part as SidOutcome, offset, limit, true);
+  const dailyKey = (g: SidGroup) => g.key + g.value;
 
   $: bar = sidBar(status);
   $: lines = sidLines(status);
@@ -293,10 +300,25 @@
               </div>
             {/if}
           {:else}
-            <p class="text-sm text-c-muted">Loading…</p>
+            {#if error}
+              <p class="c-notice text-sm" role="alert">{error}</p>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
           {/if}
         </StepList>
       {/each}
+      {#if status.daily}
+        <StepDailyList
+          parts={DAILY_PARTS}
+          load={loadDaily}
+          keyOf={dailyKey}
+          testid="sid-list-daily"
+          let:item
+        >
+          <div class="c-row border-b border-c-line py-2"><GroupItem g={item} /></div>
+        </StepDailyList>
+      {/if}
       {#if status.spot.size > 0}
         <StepList
           name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'book' : 'books'}"
@@ -338,7 +360,11 @@
               {/each}
             </div>
           {:else}
-            <p class="text-sm text-c-muted">Loading…</p>
+            {#if error}
+              <p class="c-notice text-sm" role="alert">{error}</p>
+            {:else}
+              <p class="text-sm text-c-muted">Loading…</p>
+            {/if}
           {/if}
         </StepList>
       {/if}

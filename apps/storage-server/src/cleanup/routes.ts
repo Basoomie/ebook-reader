@@ -1760,6 +1760,15 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ counts: pass.spotCounts(), passed: pass.spotPassed() });
   });
 
+  /**
+   * `?run=new` on a card's list route: the same list read from the rows its daily pass keeps
+   * (under the library's id + '#new'), by the same reader. Reading only. The answer says
+   * `run: 'new'`, so a page never takes the card's own rows for them.
+   */
+  const dailyRows = (req: Request) => (req.query as Record<string, unknown>).run === 'new';
+  const sendList = (req: Request, res: Response, list: { total: number; items: unknown[] }) =>
+    res.json(dailyRows(req) ? { ...list, run: 'new' } : list);
+
   // ---- Ids on several books: the pass over the values two books or more hold ----
 
   const sharedIdsOr503 = (req: Request) => {
@@ -1806,7 +1815,8 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   router.get('/cleanup/shared-ids/list', (req, res) => {
-    const { pass } = sharedIdsOr503(req);
+    const { service, pass, lib } = sharedIdsOr503(req);
+    const from = dailyRows(req) ? service.lp(lib).sharedIdsNew : pass;
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
@@ -1816,7 +1826,11 @@ export function createCleanupRouter(options: CleanupOptions): Router {
         : 'review';
     const key = typeof q.key === 'string' && /^[\w-]{1,30}$/.test(q.key) ? q.key : null;
     const how = q.how === 'evidence' || q.how === 'record' || q.how === 'elsewhere' ? q.how : null;
-    res.json(pass.listGroups({ outcome, key, how }, offset, limit));
+    if (!from) {
+      sendList(req, res, { total: 0, items: [] });
+      return;
+    }
+    sendList(req, res, from.listGroups({ outcome, key, how }, offset, limit));
   });
 
   router.get('/cleanup/shared-ids/spot', (req, res) => {
@@ -1948,7 +1962,8 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   router.get('/cleanup/rdb-series/list', (req, res) => {
-    const { pass } = rdbSeriesOr503(req);
+    const { service, pass, lib } = rdbSeriesOr503(req);
+    const from = dailyRows(req) ? service.lp(lib).rdbSeriesNew : pass;
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
@@ -1960,7 +1975,11 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       q.outcome === 'leave'
         ? q.outcome
         : 'review';
-    res.json(pass.listBooks(outcome, offset, limit));
+    if (!from) {
+      sendList(req, res, { total: 0, items: [] });
+      return;
+    }
+    sendList(req, res, from.listBooks(outcome, offset, limit));
   });
 
   router.get('/cleanup/rdb-series/spot', (req, res) => {
@@ -2028,12 +2047,17 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   router.get('/cleanup/series-links/list', (req, res) => {
-    const { pass } = seriesLinksOr503(req);
+    const { service, pass, lib } = seriesLinksOr503(req);
+    const from = dailyRows(req) ? service.lp(lib).seriesLinksNew : pass;
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
     const part = q.part === 'isbn' || q.part === 'amazon' ? q.part : null;
-    res.json(pass.listLinks(part, q.found !== '0', offset, limit));
+    if (!from) {
+      sendList(req, res, { total: 0, items: [] });
+      return;
+    }
+    sendList(req, res, from.listLinks(part, q.found !== '0', offset, limit));
   });
 
   router.get('/cleanup/series-links/spot', (req, res) => {
@@ -2101,11 +2125,16 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   router.get('/cleanup/wrong-volume/list', (req, res) => {
-    const { pass } = wrongVolumeOr503(req);
+    const { service, pass, lib } = wrongVolumeOr503(req);
+    const from = dailyRows(req) ? service.lp(lib).wrongVolumeNew : pass;
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
-    res.json(pass.list(q.wrong !== '0', offset, limit));
+    if (!from) {
+      sendList(req, res, { total: 0, items: [] });
+      return;
+    }
+    sendList(req, res, from.list(q.wrong !== '0', offset, limit));
   });
 
   router.get('/cleanup/wrong-volume/spot', (req, res) => {
@@ -2288,11 +2317,12 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     const state = (LISTING_STATES as readonly string[]).includes(q.state ?? '')
       ? (q.state as (typeof LISTING_STATES)[number])
       : 'change';
-    if (!lib) {
-      res.json({ total: 0, items: [] });
+    const from = dailyRows(req) ? service.lp(lib).listingsNew : pass;
+    if (!lib || !from) {
+      sendList(req, res, { total: 0, items: [] });
       return;
     }
-    res.json(pass.listBooks(lib, pass.state().progress.run, state, offset, limit));
+    sendList(req, res, from.listBooks(lib, from.state().progress.run, state, offset, limit));
   });
 
   router.get('/cleanup/bookmeter-links/spot', (req, res) => {

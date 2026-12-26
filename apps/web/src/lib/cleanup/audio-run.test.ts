@@ -10,6 +10,8 @@ import {
   AUDIO_STEP,
   audioHeld,
   audioNeeds,
+  countsOpenDups,
+  openDups,
   audioPosition,
   audioRowResult,
   audioRowTime,
@@ -230,6 +232,22 @@ describe('what waits and what is stopped', () => {
       ['a8', 178],
       ['a_chg', 2]
     ]);
+  });
+
+  it('takes the server’s count of copy groups with no choice yet, when it sends one', () => {
+    const open = (n: number) =>
+      status({ stage3: { waiting: null, progress: null, counts: { review: 76, review_open: n } } });
+    expect(openDups(status())).toBe(76);
+    expect(openDups(status(), 12)).toBe(12);
+    expect(countsOpenDups(status())).toBe(false);
+    expect(openDups(open(5))).toBe(5);
+    // The server's count is newer than the page's own reading of the list.
+    expect(openDups(open(5), 12)).toBe(5);
+    expect(countsOpenDups(open(5))).toBe(true);
+    expect(audioNeeds(open(5)).find((x) => x.step === 'a3')?.count).toBe(5);
+    // Every group decided: the question is gone, though the groups stay listed.
+    expect(audioNeeds(open(0)).map((x) => x.step)).toEqual(['a_sort', 'a8', 'a_chg']);
+    expect(audioNeeds(open(0), 3).map((x) => x.step)).toEqual(['a_sort', 'a8', 'a_chg']);
   });
 
   it('names what is stopped and what a check holds', () => {
