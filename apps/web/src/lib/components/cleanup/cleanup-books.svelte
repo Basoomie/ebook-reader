@@ -380,7 +380,7 @@
           ? api.resumeStage(r.stage)
           : r.kind === 'field'
             ? api.resumeField(r.stage, r.field)
-            : api.resumeSite(r.site)
+            : Promise.all(r.sites.map((site) => api.resumeSite(site)))
     );
   }
 
@@ -533,7 +533,9 @@
         <b>Nothing is being written to Calibre.</b>
         <span>
           {failing.length
-            ? `A safety check failed: ${failing[0].label}.`
+            ? failing.length === 1
+              ? `This safety check does not pass: “${failing[0].label}”.`
+              : `${n(failing.length)} safety checks do not pass, the first: “${failing[0].label}”.`
             : 'The helper that writes to Calibre is not running.'}
           Reading books is not affected. Writing starts again by itself when the check passes.
         </span>
@@ -677,7 +679,7 @@
               <span class="cb-dot">{stageState(i) === 'done' ? '✓' : i + 1}</span>
               <span class="cb-tx">
                 <span class="cb-nm">{g.n}</span>
-                <span class="cb-rs">{stageLine(g, i)}</span>
+                <span class="cb-rs">{stageLine(g, i) || '\u00a0'}</span>
                 {#if stageNote(g)}<span class="cb-at">{stageNote(g)}</span>{/if}
               </span>
             </button>
@@ -1122,6 +1124,10 @@
   }
   .cb-nm {
     font-weight: 700;
+  }
+  .cb-stg .cb-nm {
+    font-size: 0.9rem;
+    line-height: 1.25;
   }
   .cb-rs,
   .cb-w {

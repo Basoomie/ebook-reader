@@ -49,6 +49,7 @@ describe('what is stopped until the user acts', () => {
         fieldPauses: [],
         sites: [
           { site: 'amazon', pausedReason: '8 refusals in a row', queued: 9, leased: 1 },
+          { site: 'amazon_search', pausedReason: '8 refusals in a row', queued: 2, leased: 0 },
           { site: 'bookwalker', pausedReason: null, queued: 3, leased: 0 }
         ]
       }
@@ -60,9 +61,10 @@ describe('what is stopped until the user acts', () => {
       ['run', 'run', 'run'],
       ['stage3', 's3', 'stage'],
       ['field2:authors', 's2', 'field'],
-      ['site:amazon', 's4', 'site']
+      ['site:amazon,amazon_search', 's4', 'sites']
     ]);
-    expect(stops[3].detail).toBe('8 refusals in a row. Until you resume, 10 lookups wait.');
+    expect(stops[3].title.startsWith('Not asking ')).toBe(true);
+    expect(stops[3].detail).toBe('8 refusals in a row. Until you resume, 12 lookups wait.');
     // A field its check holds is no stop: it lifts by itself.
     expect(Object.keys(heldOf(s))).toEqual(['s2']);
   });

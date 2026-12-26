@@ -19,7 +19,7 @@ export type ResumeAction =
   | { kind: 'run' }
   | { kind: 'stage'; stage: number }
   | { kind: 'field'; stage: number; field: string }
-  | { kind: 'site'; site: string };
+  | { kind: 'sites'; sites: string[] };
 
 export interface StopNote {
   /** Stable key for the list. */
@@ -31,6 +31,13 @@ export interface StopNote {
   /** What "Resume" does; null when resuming alone would stop again (the step says what to do). */
   resume: ResumeAction | null;
   resumeLabel: string;
+}
+
+/** "A, B and C". */
+function listOf(names: string[]): string {
+  return names.length < 2
+    ? (names[0] ?? '')
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
 const STAGE_STEP: Record<number, string> = { 1: 's1', 2: 's2', 3: 's3', 4: 's4', 5: 's5' };
@@ -82,7 +89,10 @@ export function stopsOf(status: CleanupStatus | null, arrivals: ArrivalsStatus |
       });
     }
   const sites = (status as unknown as { stage4?: { sites?: unknown } }).stage4?.sites;
-  if (Array.isArray(sites))
+  if (Array.isArray(sites)) {
+    // Stores stopped for the same reason are one row (Amazon's pages, search and covers stop
+    // together): its Resume resumes each of them.
+    const groups = new Map<string, { names: string[]; ids: string[]; waits: number }>();
     for (const x of sites as {
       site: string;
       pausedReason: string | null;
@@ -90,17 +100,22 @@ export function stopsOf(status: CleanupStatus | null, arrivals: ArrivalsStatus |
       leased: number;
     }[]) {
       if (!x.pausedReason) continue;
-      const waits = (x.queued ?? 0) + (x.leased ?? 0);
-      const name = SITE_NAMES[x.site] ?? x.site;
+      const g = groups.get(x.pausedReason) ?? { names: [], ids: [], waits: 0 };
+      g.names.push(SITE_NAMES[x.site] ?? x.site);
+      g.ids.push(x.site);
+      g.waits += (x.queued ?? 0) + (x.leased ?? 0);
+      groups.set(x.pausedReason, g);
+    }
+    for (const [reason, g] of groups)
       out.push({
-        key: `site:${x.site}`,
+        key: `site:${g.ids.join(',')}`,
         step: 's4',
-        title: `${name} is not being asked`,
-        detail: `${x.pausedReason}. Until you resume, ${waits === 1 ? '1 lookup waits' : `${waits.toLocaleString('en-US')} lookups wait`}.`,
-        resume: { kind: 'site', site: x.site },
+        title: `Not asking ${listOf(g.names)}`,
+        detail: `${reason}. Until you resume, ${g.waits === 1 ? '1 lookup waits' : `${g.waits.toLocaleString('en-US')} lookups wait`}.`,
+        resume: { kind: 'sites', sites: g.ids },
         resumeLabel: 'Resume'
       });
-    }
+  }
   return out;
 }
 
