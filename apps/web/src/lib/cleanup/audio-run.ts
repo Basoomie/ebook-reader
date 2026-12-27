@@ -16,7 +16,7 @@ import { audioStage3Bar } from './audio-dup-text';
 import { stage8Bar } from './audio-ebooks-text';
 import { audioStage5Bar } from './audio-meta-text';
 import { audioStage4Bar } from './audio-online-text';
-import { audioStage1Bar, audioStage2Bar } from './audio-text';
+import { audioStage1Bar, audioStage2Bar, plainWords } from './audio-text';
 import type { AudioStatus, AudioStageRow, CleanupApi } from './cleanup-api';
 import { n, type ProgressBar } from './cleanup-text';
 import type { Need } from './needs';
@@ -323,13 +323,24 @@ export function audioRowResult(row: string, s: AudioStatus): string {
       const p = s.stage3?.progress;
       return p ? `${plural(p.copies, 'copy', 'copies')} compared` : '';
     }
+    // The run keeps no count of its own for these two steps: what it does keep is how many new
+    // recordings it found (the same number the first step shows). With none, nothing was new
+    // for them; with some, the row says so and gives the library's figure as the library's.
     case 'a4': {
       const k = s.stage4?.counts;
-      return k ? `${n(c(k, 'auto'))} matched · ${n(c(k, 'unknown'))} not found` : '';
+      if (!k) return '';
+      const fresh = o ? c(o, 'new') : null;
+      if (fresh === 0) return 'nothing new to look up';
+      const all = `${n(c(k, 'auto'))} matched in the whole library`;
+      return fresh === null ? all : `${plural(fresh, 'new recording')} · ${all}`;
     }
     case 'a5': {
       const p = s.stage5?.progress;
-      return p ? `${plural(p.units, 'recording')} decided` : '';
+      if (!p) return '';
+      const fresh = o ? c(o, 'new') : null;
+      if (fresh === 0) return 'nothing new to decide';
+      const all = `${plural(p.units, 'recording')} decided in the whole library`;
+      return fresh === null ? all : `${plural(fresh, 'new recording')} · ${all}`;
     }
     case 'a8': {
       const p = s.stage8?.available ? s.stage8.progress : null;
@@ -395,8 +406,11 @@ export function audioStageResult(g: RunStage, s: AudioStatus): string {
       return s.stage2.counts
         ? `${plural(c(s.stage2.counts, 'torrents.health.damaged'), 'file')} won’t play at an end`
         : '';
-    case 'a4':
-      return audioRowResult('a5', s);
+    case 'a4': {
+      // The stage's line is the library's figure (the prototype's "4,985 recordings decided").
+      const p = s.stage5?.progress;
+      return p ? `${plural(p.units, 'recording')} decided` : '';
+    }
     case 'a_sort':
       return audioRowResult('a_add', s);
     case 'a_chg':
@@ -587,7 +601,7 @@ export function audioRunView(
       blocked,
       running: true,
       head: `Running since ${clockText(run.startedAt, locale)}`,
-      sub: [progress, run.waiting ?? '', left].filter(Boolean).join(' · '),
+      sub: [progress, plainWords(run.waiting), left].filter(Boolean).join(' · '),
       at: audioPosition(stages, run.phase, working),
       progress,
       fraction: index < 0 ? null : index / AUDIO_RUN_STEPS.length,
@@ -677,7 +691,7 @@ export interface AudioStop {
 }
 
 function pauseText(row: AudioStageRow): string {
-  return row.pauseDetail ?? row.pauseReason ?? '';
+  return plainWords(row.pauseDetail ?? row.pauseReason);
 }
 
 /** Everything that stays stopped until the user acts, the daily run first. */

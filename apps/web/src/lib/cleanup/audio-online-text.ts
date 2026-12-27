@@ -124,6 +124,49 @@ export function siteLine(l: AudioSiteLine, now = Date.now()): string {
   return s;
 }
 
+/**
+ * A store's state in a word, as the list "The stores, one by one" ends each row (the prototype's
+ * "working" / "stopped: …"). From what the server gives per store: switched off, stopped with its
+ * reason, waiting after a refusal, and whether the program that asks the stores is running.
+ */
+export function siteState(l: AudioSiteLine, fetcherOnline: boolean, now = Date.now()): string {
+  if (!l.enabled) return 'switched off';
+  if (l.pausedReason) return `stopped: ${l.pausedReason}`;
+  if (!fetcherOnline) return 'not asking: the program that asks the stores is not running';
+  if (l.backoffUntil && l.backoffUntil > now)
+    return `waiting ${minutes(l.backoffUntil - now)}: ${l.backoffReason ?? 'backing off'}`;
+  return 'working';
+}
+
+/** What a store holds, without its state (the state is the row's last word). */
+export function siteCounts(l: AudioSiteLine): string {
+  const parts = [
+    `${n(l.done + l.gone)} answered`,
+    l.queued + l.leased > 0 ? `${n(l.queued + l.leased)} to ask` : null,
+    l.failed ? `${n(l.failed)} given up` : null,
+    l.refused || l.busy ? `${n(l.refused + l.busy)} refused or busy` : null,
+    l.errors ? count(l.errors, 'network error', 'network errors') : null
+  ].filter(Boolean);
+  return `${parts.join(' · ')} · one request every ${l.secondsPerRequest.toFixed(1)} s`;
+}
+
+/**
+ * How a store record was found, in words (the server keeps a short code: the ASIN in the name,
+ * the ASIN Audiobookshelf holds, or the words it searched for).
+ */
+export function foundBy(detail: string | null | undefined): string {
+  const d = detail ?? '';
+  if (!d) return '';
+  const rest = d.replace(/^[a-z_]+(:[^·(]*)?/, '').trim();
+  const tail = rest ? ` ${rest}` : '';
+  if (d.startsWith('asin_name')) return `Found by the ASIN in its name${tail}`;
+  if (d.startsWith('abs_asin')) return `Found by the ASIN Audiobookshelf holds${tail}`;
+  const m = /^(search|keywords|tag_search):([^·(]*)/.exec(d);
+  if (m)
+    return `Found by searching for ${m[1] === 'tag_search' ? 'the title in the file’s tags, ' : ''}“${m[2].trim()}”${tail}`;
+  return d;
+}
+
 const PHASES: Record<string, string> = {
   units: 'Finding the recordings',
   lookups: 'Looking up',

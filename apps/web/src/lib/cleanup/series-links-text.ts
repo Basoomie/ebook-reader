@@ -12,6 +12,7 @@ import { n } from './cleanup-text';
 import { WAITS_FOR_STORES, type DailyIds, type IdRules } from './daily-ids-text';
 import { waitingLookLine } from './empty-look-text';
 import {
+  authorsLine,
   NONE,
   dots,
   proposalWord,
@@ -262,7 +263,7 @@ export const SL_FACTS = [
 /** The book of a row. */
 export function slBook(l: SlLink, library: string | null, extra = ''): RowBook {
   return rowBook(l, library, l.calibreId, l.title, [
-    dots([seriesLine(l.series, l.number), `Calibre #${l.calibreId}`]),
+    dots([authorsLine(l), seriesLine(l.series, l.number)]),
     extra
   ]);
 }

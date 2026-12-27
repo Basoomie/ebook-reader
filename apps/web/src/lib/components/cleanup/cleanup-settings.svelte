@@ -2667,6 +2667,11 @@
     background: var(--c-soft-bg);
     color: var(--c-ink);
   }
+  /* E-ink: the soft fill is white there, so the chosen group is filled like a chosen switch. */
+  :global(html.eink) .cs-navbtn[aria-current='true'] {
+    background: var(--c-btn-bg);
+    color: var(--c-btn-ink);
+  }
   .cs-navbtn:focus-visible,
   .cs :global(.cs-linkbtn:focus-visible),
   .cs :global(.cs-adv > summary:focus-visible) {

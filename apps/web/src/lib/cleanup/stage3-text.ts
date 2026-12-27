@@ -469,6 +469,19 @@ export function pairQuestion(pictures: boolean): { title: string; until: string;
   };
 }
 
+/**
+ * Why a book's file could not be read, in plain words: the server sends its own code first
+ * ("bad_epub: End of central directory not found"). The program's message stays, after the words.
+ */
+export function readErrorText(error: string | null | undefined): string {
+  if (!error) return '';
+  const m = /^(bad_epub|file_missing)(?::\s*(.*))?$/s.exec(error);
+  if (!m) return error;
+  const words =
+    m[1] === 'file_missing' ? 'The file is not where Calibre says it is' : 'The file is damaged';
+  return m[2] ? `${words} (${m[2]})` : words;
+}
+
 /** A pair's two books as a card draws them: Left and Right, each with its facts. */
 export function pairSides(
   pair: Stage3Pair,
@@ -488,7 +501,7 @@ export function pairSides(
       [(b.formats ?? []).join(', '), bookFactsLine(b)].filter(Boolean).join(' · '),
       b.tags?.length ? `Tags: ${b.tags.join(', ')}` : 'no tags of yours',
       (b as { error?: string | null }).error
-        ? `Couldn’t be read: ${(b as { error?: string | null }).error}`
+        ? `Couldn’t be read: ${readErrorText((b as { error?: string | null }).error)}`
         : ''
     ].filter(Boolean),
     library,
@@ -503,7 +516,10 @@ export function pairSides(
  */
 export function pairWhy(pair: Stage3Pair, withKeep = true): string {
   const out: string[] = [];
-  const head = `${classText(pair.class, pair.source)}${pair.reason || pair.error ? `: ${pair.reason ?? pair.error}` : ''}`;
+  // The server's reason often opens with the class itself ("Same text (99.8 % …)"): said once.
+  const cls = classText(pair.class, pair.source);
+  const said = pair.reason ?? readErrorText(pair.error);
+  const head = !said ? cls : said.startsWith(cls) ? said : `${cls}: ${said}`;
   out.push(/[.!?]$/.test(head) ? head : `${head}.`);
   const overlap = overlapLine(pair);
   if (overlap) out.push(overlap);
@@ -538,6 +554,6 @@ export function stage3BookLines(b: {
     [typeof b.chars === 'number' ? `${n(b.chars)} characters` : '', kind]
       .filter(Boolean)
       .join(' · '),
-    b.error ?? ''
+    readErrorText(b.error)
   ].filter(Boolean);
 }

@@ -58,6 +58,17 @@
     }
   }
 
+  /**
+   * What is wrong with a file, in the page's words first; the player's own message follows as
+   * what it said (it is the only evidence there is, so it stays, marked as a quote).
+   */
+  function fileProblem(f: AudioFileRow): string {
+    const said = (m: string) => `The cleanup’s player said: “${plainWords(m).trim()}”`;
+    if (f.error) return `This file can’t be read. ${said(f.error)}`;
+    if (f.decode_error)
+      return `The start or the end of this file won’t play. ${said(f.decode_error)}`;
+    return plainWords(f.detail);
+  }
   const rootLabel = (root: string) => (root === 'torrents' ? 'Downloads' : 'Library');
   const last = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
   /** A library book's folder as the covers know it: under the library's own name. */
@@ -83,7 +94,7 @@
           f.duration ? ` · ${durationText(f.duration)}` : ''
         }${f.raw_name ? ' · the name is not UTF-8' : ''}`,
         ...(f.originals ?? []).map((o) => `Original: ${rootLabel(o.root)} / ${o.rel_path}`),
-        plainWords(f.error ?? f.decode_error ?? f.detail)
+        fileProblem(f)
       ]}
     />
   {/each}

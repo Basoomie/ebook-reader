@@ -86,6 +86,16 @@
   export let status: Stage4Status | null;
   export let setMode: (stage: CleanupStage, mode: StageMode) => void;
   export let analyseAgain: (stage: number) => void;
+  /** Puts the safety checks' names in a waiting sentence into the page's plain words. */
+  export let plain: (text: string) => string = (text) => text;
+
+  /** A source's name inside a sentence ("from the order of the series", "from Amazon (search)"). */
+  const fromName = (source: string) => {
+    const name = sourceName(source);
+    return /^(The|One|Both|Your|Generated) /.test(name)
+      ? name.charAt(0).toLowerCase() + name.slice(1)
+      : name;
+  };
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   const PAGE = 20;
@@ -326,7 +336,7 @@
   /** What it waits for, in the block "Where it stands". */
   $: waitingText = off
     ? ''
-    : [reading, progress.error ? '' : (status?.waiting ?? ''), status?.ai?.wait ?? '']
+    : [reading, progress.error ? '' : plain(status?.waiting ?? ''), status?.ai?.wait ?? '']
         .filter(Boolean)
         .join(' · ');
   $: working = !off && (bars.length > 0 || aiWorking);
@@ -425,7 +435,11 @@
         f.lastSeenAt ? `last seen ${formatWhen(f.lastSeenAt)}` : '',
         f.version ?? '',
         // The fetcher names its reading generator's program; the page says what it is.
-        f.sudachi ? `reading generator ${f.sudachi.replace(/^sudachipy\s*/i, '')}`.trim() : '',
+        f.sudachi
+          ? `reading generator ${f.sudachi
+              .replace(/^sudachipy\s*/i, '')
+              .replace(/,?\s*sudachidict[-\w]*\s*/i, ', its dictionary ')}`.trim()
+          : '',
         f.problem ?? '',
         `Amazon pace: ${s.amazonPace}`
       ]
@@ -516,7 +530,7 @@
             field={FIELD_NAMES[p.field] ?? p.field}
             old={valueText(p.old)}
             now={valueText(p.new)}
-            source="{changeKind(p)} · from {sourceName(p.source)}{p.reason ? ` · ${p.reason}` : ''}"
+            source="{changeKind(p)} · from {fromName(p.source)}{p.reason ? ` · ${p.reason}` : ''}"
           />
         {/each}
       </StepListView>

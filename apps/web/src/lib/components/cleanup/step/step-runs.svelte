@@ -71,4 +71,18 @@
   .rn-hist :global(.c-btn) {
     white-space: nowrap;
   }
+  /* A phone: the table fits its panel, so “Report” is reached without scrolling sideways. */
+  @media (max-width: 560px) {
+    .rn-hist {
+      font-size: 13px;
+    }
+    .rn-hist td,
+    .rn-hist th {
+      padding: 8px 3px;
+      overflow-wrap: anywhere;
+    }
+    .rn-hist :global(.c-btn) {
+      padding-inline: 6px;
+    }
+  }
 </style>

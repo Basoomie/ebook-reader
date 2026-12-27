@@ -288,7 +288,7 @@ export function reportLines(s: AudioStage7Status | null | undefined): string[] {
     );
   if (run.plan)
     out.push(
-      `Plan: ${n(run.plan.books)} books (${n(run.plan.ai)} AI), ${n(run.plan.links)} links, ${n(run.plan.pdfs)} PDFs, ${n(run.plan.folders)} new folders; names: ${n(run.plan.collisions.narrator)} {narrator}, ${n(run.plan.collisions.number)} (2)`
+      `Plan: ${n(run.plan.books)} books (${n(run.plan.ai)} AI), ${n(run.plan.links)} links, ${n(run.plan.pdfs)} PDFs, ${n(run.plan.folders)} new folders; names: ${n(run.plan.collisions.narrator)} with the narrator’s name added, ${n(run.plan.collisions.number)} with a copy number`
     );
   const a = run.archives;
   if (a.total)

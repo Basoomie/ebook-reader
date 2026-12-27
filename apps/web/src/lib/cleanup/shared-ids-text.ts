@@ -14,6 +14,7 @@ import { etaText, n, type ProgressBar } from './cleanup-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
 import { waitingLookLine } from './empty-look-text';
 import {
+  authorsLine,
   NONE,
   dots,
   proposalWord,
@@ -365,7 +366,9 @@ export function sidBook(
 ): RowBook {
   return rowBook(b, library, b.calibreId, b.title, [
     dots([
+      authorsLine(b),
       seriesLine(b.series ?? null, b.number ?? null),
+      // The books of one id often share a title: the Calibre number tells them apart.
       b.calibreId !== null ? `Calibre #${b.calibreId}` : '',
       extra
     ])

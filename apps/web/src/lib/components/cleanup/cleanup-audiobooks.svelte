@@ -54,7 +54,9 @@
     onlineMissLine,
     REASON_LABELS,
     SITE_LABELS,
-    siteLine
+    siteCounts,
+    siteLine,
+    siteState
   } from '$lib/cleanup/audio-online-text';
   import { bytesText, n, type ProgressBar } from '$lib/cleanup/cleanup-text';
   import { LibraryApiError } from '$lib/library/api';
@@ -189,7 +191,13 @@
   $: STEP_LISTS = {
     a1: [
       { kind: 'files', id: 'torrent_only', name: 'Download audio not in the library' },
-      { kind: 'files', id: 'torrent_copy', name: 'Download files that are copies of another' },
+      // The server's list holds the copies none of which is in the library; the count of every
+      // copy (in the numbers fold) is larger, so the name says which ones these are.
+      {
+        kind: 'files',
+        id: 'torrent_copy',
+        name: 'Download files that are copies of another, none in the library'
+      },
       { kind: 'files', id: 'library_only', name: 'Library files with no download file' },
       { kind: 'files', id: 'ai', name: 'Library files from the AI folder', more: true },
       { kind: 'files', id: 'archive_torrents', name: 'Archives in the downloads', more: true },
@@ -199,11 +207,17 @@
     ],
     a_arch: [{ kind: 'arrivals', id: 'archives', name: 'Archives' }],
     a2: [
-      { kind: 'files', id: 'damaged', name: 'Files that fail to play at an end' },
+      // These three lists hold a file under each of its names (in the downloads and in the
+      // library), so their counts are larger than the figures above, which count downloads only.
+      {
+        kind: 'files',
+        id: 'damaged',
+        name: 'Files that fail to play at an end (downloads and library)'
+      },
       { kind: 'books', id: 'parts', name: 'Books in parts' },
       { kind: 'books', id: 'likely_copies', name: 'Folders that look like full copies' },
-      { kind: 'files', id: 'no_chapters', name: 'Files without chapters' },
-      { kind: 'files', id: 'no_cover', name: 'Files without a cover' },
+      { kind: 'files', id: 'no_chapters', name: 'Files without chapters (downloads and library)' },
+      { kind: 'files', id: 'no_cover', name: 'Files without a cover (downloads and library)' },
       { kind: 'files', id: 'mojibake', name: 'Garbled Japanese names, read back', more: true },
       { kind: 'files', id: 'unreadable', name: 'Files that can’t be read', more: true },
       { kind: 'files', id: 'ext_mismatch', name: 'Files named as another format', more: true },
@@ -409,7 +423,7 @@
               },
               {
                 n: n(cnt(k, 'torrents.health.damaged')),
-                label: 'files fail to play at the start or the end'
+                label: 'files in your downloads fail to play at the start or the end'
               },
               { n: n(cnt(k, 'torrents.parts')), label: 'books in parts' }
             ]
@@ -882,7 +896,8 @@
           `${stage.stage === 6 ? 'Building the library' : (step?.n ?? stage.name)}: ${what}`
         ],
         confirmLabel: `Switch to ${word}`,
-        irreversible: false
+        irreversible: false,
+        danger: false
       });
       if (!ok) return;
     }
@@ -910,7 +925,8 @@
             title: `${again[0]}?`,
             message: [again[1]],
             confirmLabel: again[0],
-            irreversible: false
+            irreversible: false,
+            danger: false
           }
         : analyseAgainCopy('Plan again', 'The library is planned again from the steps before it.')
     );
@@ -960,7 +976,8 @@
         'Reads Audiobookshelf’s libraries and everyone’s listening progress now. Nothing in Audiobookshelf changes.'
       ],
       confirmLabel: 'Take a snapshot',
-      irreversible: false
+      irreversible: false,
+      danger: false
     });
     if (!ok) return;
     actionError = '';
@@ -1005,7 +1022,8 @@
       title: `Resume ${name}?`,
       message: [`The cleanup asks ${name} again, at its usual pace.`],
       confirmLabel: 'Resume',
-      irreversible: false
+      irreversible: false,
+      danger: false
     });
     if (!ok) return;
     actionError = '';
@@ -1025,7 +1043,8 @@
         `The questions ${name} never answered are asked once more. An answer already stored is not asked again.`
       ],
       confirmLabel: 'Ask them again',
-      irreversible: false
+      irreversible: false,
+      danger: false
     });
     if (!ok) return;
     actionError = '';
@@ -1172,7 +1191,10 @@
                   {#each s4.sites as site (site.site)}
                     <StepTool
                       title={SITE_LABELS[site.site] ?? site.site}
-                      what={siteLine(site).replace(/^[^:]*: /, '')}
+                      what="{site.enabled ? `${siteCounts(site)} · ` : ''}{siteState(
+                        site,
+                        s4.fetcher?.online !== false
+                      )}"
                       testid="audio-site-{site.site}"
                     >
                       {#if site.pausedReason}

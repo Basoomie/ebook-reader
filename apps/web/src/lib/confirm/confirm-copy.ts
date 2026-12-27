@@ -877,7 +877,7 @@ export function turnOnFileMetadataCopy(counts: {
   const what =
     typeof counts.books !== 'number' || counts.books <= 0 ? 'the books' : `${books(counts.books)}`;
   return {
-    title: `Write the files’ metadata into Calibre for ${what}?`,
+    title: `Write the details from the books’ own files into Calibre for ${what}?`,
     message: [
       'From now on this runs on its own, in batches: titles, first authors, covers, Amazon ids, and an empty publisher, language or illustrator are taken from each book’s own file. Titles and authors are written only where Calibre’s are worse (author “Unknown” or the Google-era tag), or tidied where they already agree; the rest waits in Review.',
       typeof counts.folderMoves === 'number' && counts.folderMoves > 0
@@ -903,8 +903,8 @@ export function turnOnContentDuplicatesCopy(counts: {
     message: [
       'From now on this runs on its own, in batches: of two books with the same text, the copy that is worse on every measure (pictures, furigana, contents, cover, text) is kept in the cleanup’s safety folder and moved to Calibre’s trash. Your own tags go to the copy that stays, and reading data moves with the book.',
       typeof counts.review === 'number' && counts.review > 0
-        ? `${counts.review.toLocaleString('en-US')} pairs where each copy is better somewhere, or with extra text inside the chapters, wait in the review list; nothing is removed for them.`
-        : 'Pairs where each copy is better somewhere wait in the review list; nothing is removed for them.',
+        ? `${counts.review.toLocaleString('en-US')} pairs where each copy is better somewhere, or with extra text inside the chapters, wait for your choice; nothing is removed for them.`
+        : 'Pairs where each copy is better somewhere wait for your choice; nothing is removed for them.',
       'Each batch can be undone on this page.'
     ],
     confirmLabel: 'Turn on and remove'
@@ -1109,12 +1109,12 @@ export function cardStartOverCopy(
     message: [
       ...(marks
         ? [
-            `This deletes the ${marks} ${marks === 1 ? 'mark' : 'marks'} of the spot check (${loss.right} Right, ${loss.wrong} Wrong). The check starts empty again.`
+            `This deletes the ${marks} ${marks === 1 ? 'mark' : 'marks'} of your check (${loss.right} Right, ${loss.wrong} Wrong). The check starts empty again.`
           ]
         : []),
       ...(choices
         ? [
-            `It also deletes ${choices} ${choices === 1 ? 'choice' : 'choices'} you made on this card.`
+            `It also deletes ${choices} ${choices === 1 ? 'choice' : 'choices'} you made in this step.`
           ]
         : []),
       ...(open
@@ -1418,7 +1418,7 @@ export function sharedIdsChoicesCopy(chosen: number): ConfirmCopy {
       `Each of the ${chosen.toLocaleString()} ${chosen === 1 ? 'id' : 'ids'} you chose goes to the book you chose for it: it comes off the other books of its set, and goes on the chosen book where that book has no other value of that store. Store links you edited are never touched, and nothing else changes.`,
       'They are written in one batch; the batch can be undone under “Changes made”.'
     ],
-    confirmLabel: 'Write them',
+    confirmLabel: 'Write your choices',
     irreversible: false
   };
 }
@@ -1783,7 +1783,7 @@ export function epubFollowOnCopy(books: number): ConfirmCopy {
   return {
     title: `Write Calibre's values into ${books.toLocaleString()} converted ${books === 1 ? 'EPUB' : 'EPUBs'}?`,
     message: [
-      "Calibre's title, authors, series, language and cover are written into each listed EPUB (calibre's own embed). Its pages and text stay as they are.",
+      "Calibre's title, authors, series, language and cover are written into each listed EPUB. Its pages and text stay as they are.",
       'From then on an EPUB is written again whenever those values change in Calibre.',
       'A device holding a copy fetches the new file and keeps the title it stored.'
     ],

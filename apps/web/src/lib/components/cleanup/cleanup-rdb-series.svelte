@@ -223,6 +223,23 @@
       daily = { ...daily, error: (err as Error).message };
     }
   }
+
+  /**
+   * Opens the daily runs' list on its first part that holds something: its row counts every
+   * part, so a first part with nothing would read "None" under a count.
+   */
+  async function openDaily() {
+    const parts = DAILY_CHIPS[0].map((c) => c.id);
+    for (const part of parts) {
+      dailyPart = [part];
+      daily = emptyPage();
+      await loadDaily(part);
+      if (dailyOld || daily.error || (daily.total ?? 0) > 0) return;
+    }
+    dailyPart = [parts[0]];
+    daily = emptyPage();
+    await loadDaily(parts[0]);
+  }
 </script>
 
 <div data-testid="rdb-card">
@@ -287,7 +304,7 @@
           count={dailyCount}
           step={NAME}
           testid="rdb-list-daily"
-          on:open={() => void loadDaily()}
+          on:open={() => void openDaily()}
         >
           {#if dailyOld}
             <p class="c-notice" data-testid="rdb-list-daily-unknown">{DAILY_OLD_SERVER}</p>

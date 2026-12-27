@@ -117,7 +117,9 @@ describe('the Audiobooks tab wording', () => {
     });
     expect(one).toContain('1 library file is already a hard link to its torrent file.');
     expect(one).toContain('1 archive in the torrents (.zip/.rar), to unpack later.');
-    expect(one).toContain('1 torrent file is an exact copy of another torrent file (1 group).');
+    expect(one).toContain(
+      '1 torrent file is an exact copy of another torrent file (1 group), the ones already in the library included.'
+    );
     expect(identityLines(null)).toEqual([]);
   });
 
@@ -224,6 +226,18 @@ describe('plain words on the Audiobooks tab', () => {
       'Number of bands (19) exceeds limit (15).'
     );
     expect(plainWords('told ABS about 3')).toBe('told Audiobookshelf about 3');
+    expect(plainWords('A052: folder japanese-new/原りょう — a stage-5 gate miss')).toBe(
+      'A052: folder the new library / 原りょう — “Title, authors, narrators, series” decides it differently from its label'
+    );
+    expect(plainWords('Waiting: stage 2 is Off (set stages 1-5 to Preview)')).toBe(
+      'Waiting: “Books and file health” is Off (set it to Preview in its panel)'
+    );
+    expect(plainWords('Names: 162 with {narrator}, 53 with a copy number')).toBe(
+      'Names: 162 with the narrator’s name added, 53 with a copy number'
+    );
+    expect(plainWords('✓ The torrents unchanged; The old library (japanese-old) unchanged')).toBe(
+      '✓ Your downloads unchanged; The old library unchanged'
+    );
     const all = plainWords(
       'Torrents: 3 torrent files; the torrents’ _from-library; hard link; Calibre stage 5 (between batches): audiobook jobs wait'
     );

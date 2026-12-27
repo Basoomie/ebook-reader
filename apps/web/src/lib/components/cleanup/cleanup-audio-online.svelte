@@ -25,6 +25,7 @@
     recordName,
     storeName
   } from '$lib/cleanup/audio-online-text';
+  import { foundBy } from '$lib/cleanup/audio-online-text';
   import type { AudioOnlineGate } from '$lib/cleanup/cleanup-api';
   import { plainWords, wherePlain } from '$lib/cleanup/audio-text';
   import { n } from '$lib/cleanup/cleanup-text';
@@ -196,7 +197,7 @@
           fileLine(it),
           ...it.file.paths.slice(0, 2).map(wherePlain),
           it.record ? `${it.record.title} · ${recordLine(it.record)}` : '',
-          plainWords(it.detail)
+          plainWords(foundBy(it.detail))
         ]}
         audio={unitOf(it) ? { library, unitKey: unitOf(it) } : null}
         testid="audio-online-item"

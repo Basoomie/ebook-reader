@@ -241,7 +241,9 @@ describe('stage 2 wording', () => {
 
   it('asks before turning on and before Undo, in plain words', () => {
     const on = turnOnFileMetadataCopy({ books: 45000, folderMoves: 30000 });
-    expect(on.title).toBe('Write the files’ metadata into Calibre for 45,000 books?');
+    expect(on.title).toBe(
+      'Write the details from the books’ own files into Calibre for 45,000 books?'
+    );
     expect(on.message.join(' ')).toContain('Calibre moves the folders of 30,000 books');
     expect(on.message.join(' ')).toContain('a cover added where Calibre had none stays');
     const undo = undoFileMetadataBatchCopy(12);

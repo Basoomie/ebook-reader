@@ -13,7 +13,9 @@ import {
   foldersFromText,
   onlineFoundLines,
   onlineGateLines,
-  siteLine
+  siteCounts,
+  siteLine,
+  siteState
 } from './audio-online-text';
 import type { AudioSiteLine, AudioStage4Status } from './cleanup-api';
 
@@ -146,5 +148,24 @@ describe('audiobook stage 4 words', () => {
     expect(ONLINE_LISTS.map((l) => l.id)).toContain('review:fraction');
     expect(ONLINE_LISTS.map((l) => l.id)).toContain('review:shared');
     expect(foldersFromText(' a/b \n\n c ')).toEqual(['a/b', 'c']);
+  });
+});
+
+describe('a store row of "The stores, one by one"', () => {
+  it('ends with its state: working, stopped, waiting, switched off, or not asking', () => {
+    expect(siteCounts(site({ done: 10, gone: 2, queued: 3, failed: 1 }))).toBe(
+      '12 answered · 3 to ask · 1 given up · one request every 3.0 s'
+    );
+    expect(siteState(site({}), true)).toBe('working');
+    expect(siteState(site({ pausedReason: '8 refusals in a row' }), true)).toBe(
+      'stopped: 8 refusals in a row'
+    );
+    expect(siteState(site({ enabled: false }), true)).toBe('switched off');
+    expect(siteState(site({}), false)).toBe(
+      'not asking: the program that asks the stores is not running'
+    );
+    expect(siteState(site({ backoffUntil: 120_000, backoffReason: 'busy' }), true, 0)).toBe(
+      'waiting 2 min: busy'
+    );
   });
 });

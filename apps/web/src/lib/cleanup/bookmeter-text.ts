@@ -479,7 +479,7 @@ export const BOOKMETER_FACTS = [
 /** The library book of a match. */
 export function matchBook(m: BookmeterMatch, library: string | null): RowBook {
   return rowBook(m, library, m.calibreId, m.book.calibreTitle ?? m.book.title, [
-    dots([m.book.calibreAuthors.join(', '), `Calibre #${m.calibreId}`]),
+    m.book.calibreAuthors.join(', '),
     m.book.title
       ? `from the stores: ${dots([
           m.book.title,

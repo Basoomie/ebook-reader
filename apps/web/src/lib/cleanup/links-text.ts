@@ -244,7 +244,7 @@ export const LINK_SITE_CHIPS: { id: string; label: string }[] = [
 /** The library book of a link. */
 export function linkBook(m: LinkItem, library: string | null): RowBook {
   return rowBook(m, library, m.calibreId, m.book.title, [
-    dots([m.book.authors.join(', '), seriesText(m), `Calibre #${m.calibreId}`]),
+    dots([m.book.authors.join(', '), seriesText(m)]),
     dots([
       m.book.decidedTitle ? `title from the stores: ${m.book.decidedTitle}` : '',
       m.labeled ? 'a labeled book' : ''

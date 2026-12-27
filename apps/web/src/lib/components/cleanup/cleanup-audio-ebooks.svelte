@@ -97,7 +97,8 @@
             title: `Switch to ${word}?`,
             message: [`${step}: ${M[mode === 'off' ? 0 : 1]}`],
             confirmLabel: `Switch to ${word}`,
-            irreversible: false
+            irreversible: false,
+            danger: false
           });
     if (!ok) return;
     error = '';

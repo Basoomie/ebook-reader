@@ -211,6 +211,17 @@ export function mergeBlocked(p: SeriesPair): string | null {
   return null;
 }
 
+/** A store page's link in words (the server sends the id's key). */
+const STORE_WORDS: Record<string, string> = {
+  amazon: 'Amazon',
+  bookwalker: 'BOOK☆WALKER',
+  ranobedb: 'RanobeDB',
+  bookmeter: '読書メーター',
+  isbn: 'ISBN',
+  google: 'Google Books',
+  kobo: 'Kobo'
+};
+
 /** A book's line in the list: number, title, authors. */
 export function bookLine(b: SeriesPairBook): string {
   const num =
@@ -290,7 +301,7 @@ export function pairCard(
     );
     // Each listed book keeps the links to its store pages, at the end of its own line.
     const links = (b: SeriesPairBook | undefined) =>
-      (b?.links ?? []).map((l) => ({ label: l.site, url: l.url }));
+      (b?.links ?? []).map((l) => ({ label: STORE_WORDS[l.site] ?? l.site, url: l.url }));
     return {
       ...book,
       lines,

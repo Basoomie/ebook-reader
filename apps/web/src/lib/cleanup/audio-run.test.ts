@@ -250,6 +250,9 @@ describe('the daily run block', () => {
     expect(audioRowResult('a1', s)).toBe('0 new · 248 download files not in the library');
     expect(audioRowResult('a_arch', s)).toBe('none new · 111 archives known');
     expect(audioRowResult('a2', s)).toBe('6,348 books · 38 files won’t play at an end');
+    // No new recording in the run: nothing was new for the two lookup steps either.
+    expect(audioRowResult('a4', s)).toBe('nothing new to look up');
+    expect(audioRowResult('a5', s)).toBe('nothing new to decide');
     expect(audioRowResult('a_sort', s)).toBe('267 copies · 2 better copies · 0 new');
     expect(audioRowResult('a_abs', s)).toBe('4,863 items before and after · nothing new');
     expect(audioRowResult('a_chg', s)).toBe('35 changes made · 1 kept as built');

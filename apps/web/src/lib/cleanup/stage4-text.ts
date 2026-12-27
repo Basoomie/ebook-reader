@@ -226,7 +226,14 @@ export const SOURCE_NAMES: Record<string, string> = {
   generated: 'Generated (to check by eye)',
   rules: 'The rules',
   spelling: 'The series’ spelling on most books',
-  'series-order': 'The order of the series'
+  'series-order': 'The order of the series',
+  // The AI models' check (the server's own keys for who decided a value).
+  'ai:both_models': 'Both AI models agree',
+  'ai:secondary_guess': 'One AI model’s answer (a best guess)',
+  'ai:rules_guess': 'The rules’ value, which the AI models did not confirm (a best guess)',
+  'ai:unknown': 'The AI models could not tell',
+  'ai:upgrade_models': 'The stronger pair of AI models',
+  'ai:user': 'Your own value'
 };
 
 /** The AI check's names for the fields a best guess is in. */

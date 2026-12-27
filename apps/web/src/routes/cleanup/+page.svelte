@@ -578,7 +578,11 @@
   .cl-warn {
     color: var(--c-warn);
   }
-  /* E-ink has no colours: the words carry the state. */
+  /* E-ink has no colours: the words carry the state. On the chosen library's black button the
+     state words take the button's white, or "7 questions" would be black on black. */
+  :global(html.eink) .cl-lib[aria-pressed='true'] small span {
+    color: inherit;
+  }
   :global(html.eink) .cl-flag {
     border: var(--c-border-width) solid var(--c-ink);
     background: none;

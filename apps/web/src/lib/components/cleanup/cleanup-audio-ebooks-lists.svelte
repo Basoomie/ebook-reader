@@ -130,16 +130,17 @@
     const c = cands(it.candidates).find((x) => x.id === it.choice);
     return c ? `This ebook: ${c.title}` : 'This ebook';
   }
-  const pairWhy = (it: Row) =>
-    // The reason often already says a candidate's sentence: each is said once.
-    [
-      s(it.reason),
-      ...cands(it.candidates)
-        .map((c) => `${c.title}: ${c.why}.`)
-        .filter((line) => !s(it.reason).includes(line.slice(0, -1)))
-    ]
-      .filter(Boolean)
-      .join(' ');
+  /**
+   * Why the pair waits. The server's reason is "Nearly: " plus the first candidate's own sentence,
+   * so that sentence is said once, with the ebook it is about: "Nearly “title”: why."
+   */
+  function pairWhy(it: Row): string {
+    const reason = s(it.reason);
+    const lines = cands(it.candidates).map((c) => `“${c.title}”: ${c.why}.`);
+    const nearly = cands(it.candidates).some((c) => reason === `Nearly: ${c.why}`);
+    if (nearly && lines.length) return `Nearly ${lines.join(' ')}`;
+    return [reason, ...lines].filter(Boolean).join(' ');
+  }
   const SERIES_CHOICES = [
     { id: 'calibre', label: 'Use Calibre’s series' },
     { id: 'none', label: 'No series' }

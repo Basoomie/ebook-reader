@@ -48,7 +48,8 @@ const PAUSE_TEXT: Record<string, string> = {
   batch_failed: 'Some items of the last batch failed',
   library_changed: 'Calibre changed since this step last looked over the library',
   mass_missing: "The reader's library index refused to mark many books as gone",
-  ingest_mismatch: "The reader's library index doesn't show the last batch"
+  ingest_mismatch: "The reader's library index doesn't show the last batch",
+  ai: 'The AI can’t be asked'
 };
 
 export function pauseTitle(reason: string): string {

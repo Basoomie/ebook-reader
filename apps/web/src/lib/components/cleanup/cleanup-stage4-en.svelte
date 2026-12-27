@@ -58,6 +58,8 @@
   export let status: En4Status | null;
   export let setMode: (stage: CleanupStage, mode: StageMode) => void;
   export let analyseAgain: (stage: number) => void;
+  /** Puts the safety checks' names in a waiting sentence into the page's plain words. */
+  export let plain: (text: string) => string = (text) => text;
 
   const PAGE = 20;
   const stepName = STEP.s4.n;
@@ -140,7 +142,7 @@
       ? ''
       : [
           // A failed run says so in its own notice: not a second time as what the step waits for.
-          progress?.error ? '' : (status.waiting ?? ''),
+          progress?.error ? '' : plain(status.waiting ?? ''),
           aiWorking ? (aiText ?? '') : '',
           ai?.wait ?? '',
           ...refusedSites.map((s) => en4SiteLine(s))

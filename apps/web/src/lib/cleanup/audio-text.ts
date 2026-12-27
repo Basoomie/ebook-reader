@@ -151,7 +151,7 @@ export function identityLines(counts: Record<string, number> | null): string[] {
     `${lib('library.linked', 'is already a hard link', 'are already hard links')} to its torrent file.`,
     `${lib('library.library_only', 'has', 'have')} no torrent file of the same size.`,
     `${count(c(counts, 'torrents.torrent_only'), 'torrent audio file is', 'torrent audio files are')} not in the library (${bytesText(c(counts, 'torrents.torrent_only.bytes'))}).`,
-    `${count(c(counts, 'torrents.copy_extra'), 'torrent file is an exact copy', 'torrent files are exact copies')} of another torrent file (${count(c(counts, 'torrents.copy_groups'), 'group', 'groups')}).`,
+    `${count(c(counts, 'torrents.copy_extra'), 'torrent file is an exact copy', 'torrent files are exact copies')} of another torrent file (${count(c(counts, 'torrents.copy_groups'), 'group', 'groups')}), the ones already in the library included.`,
     `${lib('library.ai_original', 'comes', 'come')} from the AI folder (${bytesText(c(counts, 'library.ai_original.bytes'))}); they move to japanese-generated later.`,
     `${count(c(counts, 'torrents.archive'), 'archive', 'archives')} in the torrents (.zip/.rar), to unpack later.`
   ];
@@ -276,7 +276,54 @@ export const BOOK_LISTS: { id: string; label: string }[] = [
  * still carry them, so every such line goes through here before it is drawn. Words only: numbers
  * and names stay as they are. A real folder path after a colon is left alone.
  */
-const PLAIN: [RegExp, string][] = [
+const STEP_OF_STAGE: Record<string, string> = {
+  1: 'Which files are copies',
+  2: 'Books and file health',
+  3: 'Same recording twice?',
+  4: 'Look it up in the stores',
+  5: 'Title, authors, narrators, series',
+  6: 'building the library',
+  7: 'the daily run',
+  8: 'Genres, tags and series from your ebooks'
+};
+const stepName = (stage: string) => `“${STEP_OF_STAGE[stage] ?? 'this step'}”`;
+
+type Plain = [RegExp, string | ((...m: string[]) => string)];
+const PLAIN: Plain[] = [
+  // The server names a step by its number; the page names it by its name.
+  [/ ?\(start ttsu-[a-z-]+\)/g, ''],
+  [
+    /\ba stage-(\d) gate miss\b/g,
+    (_m, k) => `${stepName(k)} decides it differently from its label`
+  ],
+  [
+    /\bstage (\d)['’]s gate misses\b/g,
+    (_m, k) => `values the check of ${stepName(k)} already lists`
+  ],
+  [/\bthe same bytes as stage (\d) hashed\b/g, (_m, k) => `the same bytes as ${stepName(k)} read`],
+  [
+    /\bStages 2-5 are analysing \(see their cards\)/g,
+    'The steps from “Books and file health” to “Title, authors, narrators, series” are working'
+  ],
+  [/ \(set stages 1-5 to Preview\)/g, ' (set it to Preview in its panel)'],
+  [
+    /\bStage ([\d, ]+)['’]s gate on the labeled books did not pass/g,
+    (_m, ks) =>
+      `The check on the labeled books did not pass for ${ks
+        .split(',')
+        .map((k) => stepName(k.trim()))
+        .join(' and ')}`
+  ],
+  [/\b[Ss]tage (\d)['’]s gate\b/g, (_m, k) => `${stepName(k)}’s check`],
+  [/\bWaiting: stage (\d) is\b/g, (_m, k) => `Waiting: ${stepName(k)} is`],
+  [/\bfolders and metadata as planned\b/g, 'folders and details as planned'],
+  [/\bmetadata (\d+\/\d+)/g, 'detail files $1'],
+  [/\bdecides the metadata and shows it\b/g, 'decides the details and shows them'],
+  [/\bwith \{narrator\}/g, 'with the narrator’s name added'],
+  [/\b([\d,]+) windows? read\b/g, '$1 stretches read'],
+  [/\bnot in the evidence \(dropped\)/g, 'not backed by the files or the store record (not used)'],
+  [/\bThe torrents\b(?! folder)/g, 'Your downloads'],
+  [/\bByte-identical\b/g, 'Identical'],
   // The switch's own sentence, as a record of what it did.
   [
     /The switch makes \S+-new the library:.*?Undo renames everything back\./g,
@@ -284,10 +331,13 @@ const PLAIN: [RegExp, string][] = [
   ],
   [/\bKept in media\/audiobooks\/_inventory\/old-copy-script\/?:/g, 'Kept from the old library:'],
   [/\bmedia\/audiobooks\//g, ''],
-  [/\b[a-z]+-generated-new\/?/g, 'the new library for the AI books'],
+  [/\b[a-z]+-generated-new\//g, 'the new library for the AI books / '],
+  [/\b[a-z]+-generated-new\b/g, 'the new library for the AI books'],
   [/\b[a-z]+-generated\b\/?/g, 'the AI books’ own library'],
-  [/\b[a-z]+-new\b\/?/g, 'the new library'],
+  [/\b[a-z]+-new\//g, 'the new library / '],
+  [/\b[a-z]+-new\b/g, 'the new library'],
   [/\b[a-z]+-old\b/g, 'the old library'],
+  [/\b([Tt]he old library) \(the old library\)/g, '$1'],
   [/\(hard links\)/g, '(links)'],
   [/\bhard links\b/g, 'links'],
   [/\bhard link\b/g, 'link'],
@@ -317,12 +367,12 @@ const PLAIN: [RegExp, string][] = [
   [/\bCalibre stage \d+ \(([^)]*)\)/g, 'The book cleanup is writing to Calibre ($1)'],
   [/\bCalibre stage \d+\b/g, 'The book cleanup is writing to Calibre'],
   [/\bStage \d+ is working\b/g, 'This job is working'],
-  [/\bstage \d+\b/g, 'this step']
+  [/\b[Ss]tage (\d)\b/g, (_m, k) => stepName(k)]
 ];
 
 export function plainWords(text: string | null | undefined): string {
   let s = text ?? '';
-  for (const [re, to] of PLAIN) s = s.replace(re, to);
+  for (const [re, to] of PLAIN) s = s.replace(re, to as string);
   return s;
 }
 

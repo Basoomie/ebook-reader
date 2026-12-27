@@ -32,7 +32,7 @@ describe('starting a card over asks first (the user, 2026-12-25)', () => {
     expect(await confirmStartOver(api(loss), 'move', 'Select again')).toBe(false);
     expect(asked.copies[0]).toMatchObject({ title: 'Select again?', irreversible: true });
     const text = asked.copies[0].message.join(' ');
-    expect(text).toContain('deletes the 50 marks of the spot check (49 Right, 1 Wrong)');
+    expect(text).toContain('deletes the 50 marks of your check (49 Right, 1 Wrong)');
     expect(text).toContain('1 choice you made');
     expect(text).toContain('2 suggestions not written yet go too');
     asked.answer = true;

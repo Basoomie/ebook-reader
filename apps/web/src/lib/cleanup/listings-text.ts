@@ -281,7 +281,7 @@ export function listingsSpotLine(s: ListingsStatus | null): string {
 /** The library book of a row. */
 export function listingBook(m: ListingItem, library: string | null): RowBook {
   return rowBook(m, library, m.calibreId, m.book.title, [
-    dots([m.book.authors.join(', '), `Calibre #${m.calibreId}`]),
+    m.book.authors.join(', '),
     dots([
       m.book.decidedTitle ? `title from the stores: ${m.book.decidedTitle}` : '',
       m.labeled ? 'a labeled book' : ''

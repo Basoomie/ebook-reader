@@ -100,4 +100,12 @@
   .sw-why {
     color: var(--c-ink);
   }
+  /* E-ink: the chosen option is a black box, so its words and ring are the colour on black. */
+  :global(html.eink) .sw-o[aria-checked='true'],
+  :global(html.eink) .sw-o[aria-checked='true'] small {
+    color: #fff;
+  }
+  :global(html.eink) .sw-o[aria-checked='true'] i {
+    border-color: #fff;
+  }
 </style>

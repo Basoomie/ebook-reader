@@ -38,7 +38,14 @@ export const SOURCE_LABELS: Record<string, string> = {
   kikubon: 'kikubon',
   no_record: 'No store record',
   ai: 'AI books',
-  radio: 'Radio clips'
+  radio: 'Radio clips',
+  // The groups of the labeled recordings (the check's lines), by what each group is.
+  drama: 'Drama CDs',
+  split: 'Books split into parts',
+  side: 'Side stories',
+  fill: 'Series not confirmed',
+  audible_series: 'Audible, in a series',
+  audible_standalone: 'Audible, not in a series'
 };
 
 export function stage8PhaseLabel(phase: string): string {

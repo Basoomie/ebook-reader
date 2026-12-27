@@ -94,7 +94,8 @@
             title: `Switch to ${WORD[mode]}?`,
             message: [`The daily run: ${WHAT[mode]}`],
             confirmLabel: `Switch to ${WORD[mode]}`,
-            irreversible: false
+            irreversible: false,
+            danger: false
           });
     if (!ok) return;
     error = '';
@@ -113,7 +114,8 @@
       title: 'Resume the run?',
       message: ['The run goes on from the step it stopped at.'],
       confirmLabel: 'Resume the run',
-      irreversible: false
+      irreversible: false,
+      danger: false
     });
     if (!ok) return;
     error = '';

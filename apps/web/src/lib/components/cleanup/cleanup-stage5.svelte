@@ -68,6 +68,8 @@
   export let status: Stage5Status | null;
   export let setMode: (stage: CleanupStage, mode: StageMode) => void;
   export let analyseAgain: (stage: number) => void;
+  /** Puts the safety checks' names in a waiting sentence into the page's plain words. */
+  export let plain: (text: string) => string = (text) => text;
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   const PAGE = 20;
@@ -89,7 +91,7 @@
     stage.mode === 'off'
       ? ''
       : [
-          status?.waiting && !p?.error ? status.waiting : '',
+          status?.waiting && !p?.error ? plain(status.waiting) : '',
           p && !done && !p.error ? stage5Line(p) : '',
           p?.wait ?? ''
         ]

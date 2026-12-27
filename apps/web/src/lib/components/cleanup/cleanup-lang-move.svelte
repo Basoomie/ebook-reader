@@ -59,6 +59,8 @@
   export let api: CleanupApi;
   /** The question "Books that may be English" alone (opened straight from "Needs you"). */
   export let question = false;
+  /** Puts the safety checks' names in a waiting sentence into the page's plain words. */
+  export let plain: (text: string) => string = (text) => text;
   /** The step's name with the real library's name, and the manga move's (the page gives them). */
   export let name = STEP.lm.n;
   export let moveName = STEP.mv.n;
@@ -126,7 +128,7 @@
   $: waiting = status
     ? [
         !bar && working ? `${LANG_MOVE_PHASES[status.phase]}.` : '',
-        status.mode !== 'off' ? (status.waiting ?? '') : ''
+        status.mode !== 'off' ? plain(status.waiting ?? '') : ''
       ]
         .filter(Boolean)
         .join(' ')

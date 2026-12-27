@@ -58,6 +58,8 @@
   export let api: CleanupApi;
   /** The question "Manga held back" alone (opened straight from "Needs you"). */
   export let question = false;
+  /** Puts the safety checks' names in a waiting sentence into the page's plain words. */
+  export let plain: (text: string) => string = (text) => text;
   /** The step's name with the real library's name (the page gives it). */
   export let name = STEP.mv.n;
 
@@ -104,7 +106,7 @@
   $: library = status?.source?.id ?? api.libraryId;
   // The check has its own block, and what stops the step is said at the top.
   $: tech = status ? techLines(status, stops) : [];
-  $: waiting = status ? waitingText(status, !!bar) : '';
+  $: waiting = status ? waitingText(status, !!bar, plain) : '';
 
   function techLines(s: MoveStatus, top: string[]): string[] {
     const out = moveLines(s).filter((l) => !top.includes(l) && l !== spotLine(s));
@@ -121,14 +123,14 @@
   }
 
   /** What it is doing when there is no bar for it, and what it waits for. */
-  function waitingText(s: MoveStatus, hasBar: boolean): string {
+  function waitingText(s: MoveStatus, hasBar: boolean, words: (t: string) => string): string {
     if (s.mode === 'off') return '';
     const p = s.progress;
     const doing = !hasBar && (p.phase === 'select' || p.phase === 'write');
     const waits =
       p.write.waiting &&
       (s.mode === 'on' ? p.phase !== 'spot' : p.phase === 'select' || p.phase === 'done');
-    return [doing ? `${MOVE_PHASES[p.phase]}.` : '', waits ? (p.write.waiting ?? '') : '']
+    return [doing ? `${MOVE_PHASES[p.phase]}.` : '', waits ? words(p.write.waiting ?? '') : '']
       .filter(Boolean)
       .join(' ');
   }

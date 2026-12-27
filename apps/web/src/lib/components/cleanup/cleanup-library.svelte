@@ -155,8 +155,30 @@
    */
   const standing = (w: string | null | undefined, stage: CleanupStage) =>
     w && stage.mode !== 'off' && !stage.pauseReason && !w.startsWith('Preview')
-      ? plainChecks(w, status?.checks ?? [])
+      ? stepWords(plainChecks(w, status?.checks ?? []))
       : '';
+
+  /** A waiting sentence with the safety checks named as the page names them. */
+  $: plain = (w: string) => stepWords(plainChecks(w, status?.checks ?? []));
+
+  /**
+   * The server's waiting sentences name the steps by number and its helpers by their program
+   * names: here they get the page's own names.
+   */
+  const STAGE_STEP: Record<string, string> = { 1: 's1', 2: 's2', 3: 's3', 4: 's4', 5: 's5' };
+  function stepWords(text: string): string {
+    return text
+      .replace(
+        /The fetch container is not running \(or has no token yet\)/g,
+        'The program that asks the stores is not running'
+      )
+      .replace(/\bthe fetch container\b/gi, 'the program that asks the stores')
+      .replace(
+        /\bstage ([1-5])(?:'s|’s)? (?:own )?(?:analysis(?: of the library)?(?: and AI check)?|gate on the labeled books)/g,
+        (_m, k: string) => `“${STEP[STAGE_STEP[k]].n}”`
+      )
+      .replace(/\bstage ([1-5])\b/g, (_m, k: string) => `“${STEP[STAGE_STEP[k]].n}”`);
+  }
 
   /** The totals of the two steps that remove copies. */
   function removalStats(
@@ -252,11 +274,10 @@
     : [];
   // "Run it again" names how long the last look over every book took, once one is measured.
   $: took3 = p3 ? stage3Took(p3) : null;
-  $: again3 = `${
-    took3
-      ? `Reads the text of every book again. The last time took ${took3}; the library stays usable.`
-      : STEP_AGAIN.s3[1]
-  } ${AGAIN_NEW_BOOKS}`;
+  $: again3Cost = took3
+    ? `Reads the text of every book again. The last time took ${took3}; the library stays usable.`
+    : STEP_AGAIN.s3[1];
+  $: again3 = `${again3Cost} ${AGAIN_NEW_BOOKS}`;
   $: tech2 = stage2 ? [...stage2Lines(stage2), ...stage2CountLines(status?.stage2)] : [];
 
   // Every piece in turn: the pieces this library has, under their names.
@@ -462,7 +483,8 @@
   async function analyseAgain(stage = 1) {
     if (!api) return;
     actionError = '';
-    if (!(await askAgain(`s${stage}`))) return;
+    // The question says what the tool's own line says (stage 3: with the last look's duration).
+    if (!(await askAgain(`s${stage}`, stage === 3 && took3 ? again3Cost : undefined))) return;
     try {
       await api.analyseAgain(stage);
       await refresh();
@@ -731,6 +753,7 @@
       status={status.stage4}
       {setMode}
       {analyseAgain}
+      {plain}
       on:changed={refresh}
     />
   {:else if only === 's4' && stage4}
@@ -740,11 +763,12 @@
       status={stage4Japanese}
       {setMode}
       {analyseAgain}
+      {plain}
       on:changed={refresh}
     />
   {:else if only === 's5' && stage5 && isEn5Status(status.stage5)}
     <!-- An English library's “Genres and tags”. -->
-    <Stage5EnCard {api} stage={stage5} status={status.stage5} {setMode} {analyseAgain} />
+    <Stage5EnCard {api} stage={stage5} status={status.stage5} {setMode} {analyseAgain} {plain} />
   {:else if only === 's5' && stage5}
     <Stage5Card
       {api}
@@ -752,6 +776,7 @@
       status={status.stage5 ?? null}
       {setMode}
       {analyseAgain}
+      {plain}
       on:changed={refresh}
     />
   {:else if stage4 && passes && only === 'bm'}
@@ -772,13 +797,14 @@
     <WrongVolumeCard {api} />
   {:else if only === 'mv' && primary && passes}
     <!-- The move goes from the primary library to the manga library: the primary's piece. -->
-    <MoveCard {api} {question} name={stepNames.mv ?? STEP.mv.n} />
+    <MoveCard {api} {question} {plain} name={stepNames.mv ?? STEP.mv.n} />
   {:else if only === 'lm' && primary && passes}
     <!-- From every library with the Japanese steps to the one English library: one piece, in
          the primary library's view. -->
     <LangMoveCard
       {api}
       {question}
+      {plain}
       name={stepNames.lm ?? STEP.lm.n}
       moveName={stepNames.mv ?? STEP.mv.n}
     />

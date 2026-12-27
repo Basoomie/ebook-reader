@@ -243,7 +243,7 @@
     const ok = await confirmDestructive({
       title: 'Run now?',
       message: [
-        'Starts the daily run now instead of waiting. It does exactly what the scheduled run does.',
+        'Starts the daily run now instead of waiting for its scheduled time. It does exactly what the scheduled run does.',
         ...(mode === 'analyse'
           ? [
               'Adding new audiobooks is in Preview: the run lists what it would add and adds nothing.'
@@ -251,7 +251,8 @@
           : [])
       ],
       confirmLabel: 'Run now',
-      irreversible: false
+      irreversible: false,
+      danger: false
     });
     if (!ok) return;
     await act(() => api.audioAnalyseAgain(7));
@@ -266,7 +267,8 @@
       title: `${stop.resumeLabel}?`,
       message: [`${stop.title}.${stop.detail ? ` ${stop.detail}` : ''}`],
       confirmLabel: stop.resumeLabel,
-      irreversible: false
+      irreversible: false,
+      danger: false
     });
     if (!ok) return;
     await act(() =>
@@ -307,7 +309,11 @@
     if (s === 'todo') return 'not yet';
     if (s === 'cur')
       return [view?.at?.part || 'working', view?.progress ?? ''].filter(Boolean).join(' · ');
-    const line = [audioRowResult(id, status), audioRowTime(id, times)].filter(Boolean).join(' · ');
+    // A step's own time is said on the first step only, as the prototype's rows do; every
+    // stage says its time in its head ("Took 10 s").
+    const line = [audioRowResult(id, status), id === 'a1' ? audioRowTime(id, times) : '']
+      .filter(Boolean)
+      .join(' · ');
     return line || (view?.running ? 'done' : '');
   };
 

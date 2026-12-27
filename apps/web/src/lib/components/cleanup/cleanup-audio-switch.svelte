@@ -32,12 +32,7 @@
   import StepTool from './step/step-tool.svelte';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { libraryCopy, libraryText } from '$lib/cleanup/audio-library-text';
-  import {
-    deleteOldCopy,
-    setCoversCopy,
-    switchCopy,
-    undoSwitchCopy
-  } from '$lib/confirm/confirm-copy';
+  import { deleteOldCopy, switchCopy, undoSwitchCopy } from '$lib/confirm/confirm-copy';
 
   export let api: CleanupApi;
   export let sw: AudioSwitchStatus;
@@ -84,7 +79,17 @@
   }
 
   async function startCovers() {
-    if (!(await confirmDestructive(setCoversCopy()))) return;
+    // The prototype's question, word for word.
+    const ok = await confirmDestructive({
+      title: 'Set the missing covers?',
+      message: [
+        'Books of the original build with no cover in Audiobookshelf get the store’s cover.'
+      ],
+      confirmLabel: 'Set the missing covers',
+      irreversible: false,
+      danger: false
+    });
+    if (!ok) return;
     await run(() => api.audioCovers('start'));
   }
 

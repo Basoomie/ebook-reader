@@ -598,10 +598,15 @@ export function readerBookHref(item: Item): string | null {
   return id ? `/library/book?id=${encodeURIComponent(id)}` : null;
 }
 
+/** A file format as shown: its name in capitals, a note after it as written ("EPUB (converted from pictures)"). */
+export function formatWord(format: string): string {
+  return format.replace(/^[^\s(]+/, (m) => m.toUpperCase());
+}
+
 /** A new file that is in no library: no cover, its name, and where it is. */
 export function fileBook(item: Item, extra = ''): RowBook {
   const { name, folder } = splitPath(text(item.rel_path));
-  const what = [text(item.format).toUpperCase(), sizeOf(item.size), extra].filter(Boolean);
+  const what = [formatWord(text(item.format)), sizeOf(item.size), extra].filter(Boolean);
   return {
     title: text(item.title) || name,
     lines: [
@@ -942,8 +947,10 @@ const stepWord = (k: string) => WRITTEN_STEPS[k] ?? k;
 
 /** One run's report, in the blocks its panel shows; a block is there only when it has something to say. */
 export interface RunReportView {
-  /** No new file: the run added and wrote nothing. */
+  /** No new book file: the run added and wrote nothing. */
   quiet: boolean;
+  /** Files of the download folder that are not books (they are passed over), in a quiet run. */
+  passedOver: number;
   files: { n: string; label: string }[];
   happened: { n: string; label: string }[];
   written: { step: string; count: string }[];
@@ -981,11 +988,12 @@ export function runReportView(r: ArrivalsReport): RunReportView {
       `${r.existingSeriesChanges === 1 ? '1 book already in Calibre would get another number in its series' : `${n(r.existingSeriesChanges)} books already in Calibre would get another number in their series`}: listed under “Best guesses you can check”, written only by the On of “Details from the stores”.`
     );
   return {
-    quiet: !outs.length && !r.added && !r.hand,
+    quiet: !outs.some(([k]) => k !== 'skipped') && !r.added && !r.hand,
+    passedOver: o.skipped ?? 0,
     files: looked
       ? [
           { n: n(looked), label: looked === 1 ? 'file looked at' : 'files looked at' },
-          ...formats.map(([f, k]) => ({ n: n(k), label: f.toUpperCase() }))
+          ...formats.map(([f, k]) => ({ n: n(k), label: formatWord(f) }))
         ]
       : [],
     happened: [

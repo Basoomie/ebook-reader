@@ -120,7 +120,11 @@
     {:else if view.quiet}
       <StepBlock title="New files">
         <StepRun line="None" />
-        <StepHint>The run found no new file, so it added and wrote nothing.</StepHint>
+        <StepHint
+          >The run found no new file, so it added and wrote nothing.{view.passedOver
+            ? ` ${n(view.passedOver)} ${view.passedOver === 1 ? 'file' : 'files'} in the download folder ${view.passedOver === 1 ? 'is not a book and was' : 'are not books and were'} passed over.`
+            : ''}</StepHint
+        >
       </StepBlock>
     {:else}
       {#if view.files.length}

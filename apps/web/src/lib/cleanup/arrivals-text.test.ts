@@ -7,6 +7,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   extrasLine,
+  fileBook,
+  formatWord,
+  pictureRow,
   arrivalsBar,
   arrivalsReportLines,
   arrivalsSummary,
@@ -392,5 +395,36 @@ describe('the redesigned page', () => {
     expect(
       addBatchRow({ kind: 'add', state: 'done', done: 18, failed: 0, undone: 1 }).canUndo
     ).toBe(false);
+  });
+});
+
+describe('the words of a file row', () => {
+  it('writes a format in capitals and leaves a note after it as written', () => {
+    expect(formatWord('epub')).toBe('EPUB');
+    expect(formatWord('epub (converted from pictures)')).toBe('EPUB (converted from pictures)');
+    expect(
+      fileBook({ rel_path: 'a/b.epub', format: 'epub (converted from pictures)' }).lines
+    ).toEqual(['a', 'EPUB (converted from pictures)']);
+  });
+
+  it('says what a picture book is and that it was converted and added', () => {
+    expect(
+      pictureRow({
+        rel_path: 'Discord/x',
+        kind: 'folder',
+        pages: 195,
+        state: 'converted',
+        outcome: 'added'
+      }).lines[1]
+    ).toBe('a folder of pictures \u00b7 195 pages \u00b7 converted and added');
+    expect(
+      pictureRow({
+        rel_path: 'Discord/y',
+        kind: 'archive',
+        pages: 70,
+        state: 'converted',
+        outcome: 'new'
+      }).lines[1]
+    ).toBe('an archive \u00b7 70 pages \u00b7 converted \u00b7 would add');
   });
 });
