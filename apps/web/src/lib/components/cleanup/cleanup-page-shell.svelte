@@ -133,6 +133,8 @@
   /** Under the strip: why this library has fewer stages than the first one; '' for none. */
   export let stagesWhy = '';
   export let needs: ShellNeed[] = [];
+  /** False until the questions were counted: "nothing waits" is only said once that is known. */
+  export let needsKnown = true;
   /** "14,644 best guesses you can check. …": the optional line under the questions; '' for none. */
   export let optional = '';
   export let jobs: ShellRow[] = [];
@@ -398,7 +400,11 @@
       </div>
       {#if !needs.length && !optional}
         <div class="cb-card cb-empty">
-          <b>Nothing waits for you</b>The cleanup needs no decision from you in this library.
+          {#if needsKnown}
+            <b>Nothing waits for you</b>The cleanup needs no decision from you in this library.
+          {:else}
+            Checking what waits for you…
+          {/if}
         </div>
       {:else}
         {#if needs.length}

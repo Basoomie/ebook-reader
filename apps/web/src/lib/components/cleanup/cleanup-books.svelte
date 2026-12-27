@@ -104,6 +104,8 @@
 
   /** The questions as the server's counts give them. */
   let found: Need[] = [];
+  /** Whether the questions were counted yet (until then the page does not say "nothing waits"). */
+  let needsKnown = false;
   let guesses = 0;
   let settleMinutes: number | null = null;
   /** The safety rows' right-hand figures. */
@@ -280,6 +282,7 @@
     if (destroyed) return;
     guesses = review;
     found = waiting;
+    needsKnown = true;
     jobStates = {
       sp: sp ? seriesPairsJob(sp) : '',
       fm: fm ? formatsJob(fm) : '',
@@ -723,6 +726,7 @@
     steps={openRows}
     stagesWhy={fewerStagesWhy(library, libraries)}
     {needs}
+    {needsKnown}
     optional={guesses
       ? `${n(guesses)} best guesses you can check. The cleanup already used its best guess for each. Nothing waits for these.`
       : ''}

@@ -191,10 +191,17 @@ export function changeAsks(it: LibraryChangeItem): ChangeAsk[] {
 
 /** What else the row says that none of its questions covers (the server's own sentences). */
 export function changeNotes(it: LibraryChangeItem): string[] {
-  return (it.reviews ?? [])
-    .filter((r) => r.kind !== 'ebook_series_listening')
-    .map((r) => plainWords(r.text))
-    .filter(Boolean);
+  return (
+    (it.reviews ?? [])
+      // A conflict or a value Audiobookshelf kept is already the card's question: not said twice.
+      .filter(
+        (r) =>
+          !['ebook_series_listening', 'conflict', 'abs_kept'].includes(r.kind) &&
+          !(r.kind === 'rename_progress' && it.renamesHeld)
+      )
+      .map((r) => plainWords(r.text))
+      .filter(Boolean)
+  );
 }
 
 /** A book of the library by its folder: the last part is its name, the rest where it is. */
