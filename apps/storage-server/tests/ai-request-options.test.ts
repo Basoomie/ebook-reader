@@ -5,7 +5,12 @@
  * usage), through the official SDKs.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { AnthropicProvider, OpenAiProvider, type CallInput } from '../src/ai/providers';
+import {
+  AnthropicProvider,
+  flexRefused,
+  OpenAiProvider,
+  type CallInput,
+} from '../src/ai/providers';
 import { startAiStandin } from './helpers/ai-standin';
 
 let standin: Awaited<ReturnType<typeof startAiStandin>> | null = null;
@@ -111,5 +116,16 @@ describe('request options', () => {
     expect((await o.call({ ...BASE, stream: true, model: 'gpt-6.1-sol' }, 3_600_000)).kind).toBe(
       'blocked',
     );
+  });
+});
+
+describe('a Flex call refused for capacity', () => {
+  it('is known by its status or by the sentence inside the answer stream', () => {
+    const said =
+      'Flex processing is temporarily unavailable. Please try again later or use standard processing.';
+    expect(flexRefused(undefined, false, said)).toBe(true);
+    expect(flexRefused(429, true, '429 Resource Unavailable')).toBe(true);
+    expect(flexRefused(undefined, false, 'the answer stream ended without a result')).toBe(false);
+    expect(flexRefused(500, false, '500 server error')).toBe(false);
   });
 });

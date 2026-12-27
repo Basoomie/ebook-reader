@@ -127,6 +127,14 @@ export class RetryableError extends Error {
  * A Flex call OpenAI refused for capacity (429 "Resource Unavailable", not charged): tried again
  * a few times, then sent at the normal price (runner; settings flexRetries).
  */
+/**
+ * Whether a failed Flex call was refused for capacity: a 429, or OpenAI's own sentence for it,
+ * which also comes inside the answer stream without a status (2026-12-27: thirteen such refusals
+ * were counted as failed tries and ended a run after four).
+ */
+export const flexRefused = (status: number | undefined, busy: boolean, message: string): boolean =>
+  (status === 429 && busy) || /flex processing is (temporarily )?unavailable/i.test(message);
+
 export class FlexUnavailableError extends RetryableError {
   readonly flexUnavailable = true;
 }
@@ -719,10 +727,14 @@ export class OpenAiProvider implements ProviderClient {
       // A Flex call refused for capacity is not the provider being busy: only this call waits.
       if (
         input.serviceTier === 'flex' &&
-        err instanceof OpenAI.APIError &&
-        (err as InstanceType<typeof OpenAI.APIError>).status === 429 &&
         w instanceof RetryableError &&
-        w.busy
+        flexRefused(
+          err instanceof OpenAI.APIError
+            ? (err as InstanceType<typeof OpenAI.APIError>).status
+            : undefined,
+          w.busy,
+          w.message,
+        )
       )
         throw new FlexUnavailableError(w.message, w.retryAfterMs, false);
       throw w;
