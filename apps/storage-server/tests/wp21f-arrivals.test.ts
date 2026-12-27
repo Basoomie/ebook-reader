@@ -64,7 +64,11 @@ import {
 import { librarySwitched } from '../src/cleanup/audio/switch-state';
 import { reuseTwinHealth } from '../src/cleanup/audio/stage2-books';
 import { readerLibraryFolder } from '../src/cleanup/audio-stage3-inputs';
-import { getAudioStage, setAudioStageMode } from '../src/cleanup/audio/audio-stages';
+import {
+  getAudioStage,
+  pauseAudioStage,
+  setAudioStageMode,
+} from '../src/cleanup/audio/audio-stages';
 import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { DiskLock, DISK_OWNERS } from '../src/cleanup/disk-lock';
 import { AudioStage3 } from '../src/cleanup/audio/stage3-dups';
@@ -1764,6 +1768,159 @@ describe('a run of stage 7 (Preview, then On)', () => {
     await drive(u);
     expect(u.calls.filter((c) => c.startsWith('POST'))).toEqual(['POST /api/watcher/update']);
     expect(u.stage7.lastRun()!.progress.abs.nudged).toBe(1);
+  });
+
+  // ---- "Stop the run" ------------------------------------------------------------------------
+
+  /** Drives a run and asks it to stop before step `at` (null: never). */
+  async function driveStop(
+    t: ReturnType<typeof setup>,
+    at: number | null,
+    by: 'page' | 'off' = 'page',
+  ) {
+    for (let i = 0; i < 400; i++) {
+      if (i === at) {
+        t.stage7.requestStop(by);
+        // Off is saved right after the request (AudioCleanupService.setMode).
+        if (by === 'off') setAudioStageMode(t.db, 7, 'off');
+      }
+      const b = t.stage7.claim();
+      if (b) t.stage7.report(b.id, (await t.worker.process(b as never)) as never);
+      if ((await t.stage7.step(() => false)) === 'done') return i;
+    }
+    throw new Error(`stage 7 did not finish: ${JSON.stringify(t.stage7.current()?.phase)}`);
+  }
+  const start = (t: ReturnType<typeof setup>) => {
+    // One operation a batch: the stop also falls between two operations of one book.
+    updateSettings(t.db, { audiobooks: { ...getSettings(t.db).audiobooks, buildBatchOps: 1 } });
+    setAudioStageMode(t.db, 7, 'on');
+    t.stage7.requestRun();
+    t.stage7.maybeStart();
+  };
+  /** The library's files by name and content (not times or inodes: each setup makes its own). */
+  const names = (root: string) =>
+    (fs.readdirSync(root, { recursive: true }) as string[])
+      .map((x) => x.replace(/\\/g, '/'))
+      .sort();
+
+  it('asked to stop before any step: a book is added whole or not at all, and the next run adds the rest', async () => {
+    const whole = setup({ absShows: true });
+    start(whole);
+    const steps = await driveStop(whole, null);
+    const full = names(whole.disk.media);
+    expect(full).toContain('japanese/作者A/新しい本/metadata.json');
+    const ends = new Set<string>();
+    for (let at = 0; at <= steps; at++) {
+      // The page's button and switching the run Off are one stop: they take turns.
+      const by = at % 2 ? 'off' : 'page';
+      const t = setup({ absShows: true });
+      const empty = names(t.disk.media);
+      const torrents = names(t.disk.torrents);
+      start(t);
+      await driveStop(t, at, by);
+      const run = t.stage7.lastRun()!;
+      const added = run.report ? 1 : 0;
+      const where = `${by}, step ${at}, ended in ${run.progress.stopped?.phase ?? 'done'}`;
+      ends.add(run.progress.stopped?.phase ?? 'done');
+      // Nothing half made: every file of the new book with its check, or nothing at all.
+      expect(names(t.disk.media), where).toEqual(added ? full : empty);
+      expect(names(t.disk.torrents), where).toEqual(torrents);
+      if (added) {
+        expect(run.progress.check?.passed, where).toBe(true);
+        expect(run.progress.abs, where).toMatchObject({ found: 1, missing: 0 });
+      }
+      if (run.progress.stopped) {
+        expect(run.progress.stopped, where).toMatchObject({ by, added });
+        expect(run.progress.error, where).toBe(
+          by === 'page' ? 'Stopped on the page' : 'Switched Off',
+        );
+      } else expect(run.progress.error, where).toBeNull();
+      expect(t.stage7.status(), where).toMatchObject({ running: false, stopping: false });
+      expect(t.stage7.claim(), where).toBeNull();
+      // The next run picks up the rest.
+      if (added) db_reset_stage1(t.db, t.disk);
+      start(t);
+      await driveStop(t, null);
+      expect(names(t.disk.media), `${where}, the next run`).toEqual(full);
+      expect(t.stage7.lastRun()!.report, where).toMatchObject({ added: added ? 0 : 1 });
+      expect(t.stage7.lastRun()!.progress.stopped, where).toBeUndefined();
+    }
+    // The stop was tried before, in and after the build.
+    expect([...ends]).toEqual(expect.arrayContaining(['stage1', 'walk_before', 'changes', 'done']));
+  }, 3_600_000);
+
+  it('a stage that is checking recordings finishes before the run stops; later stages are held', async () => {
+    const t = setup({ absShows: true });
+    start(t);
+    const put = (stage: number, p: Record<string, unknown>) =>
+      t.db
+        .prepare('UPDATE audio_stages SET progress_json = ? WHERE stage = ?')
+        .run(JSON.stringify({ ...getAudioStage(t.db, stage).progress, ...p }), stage);
+    const p = t.stage7.current()!;
+    t.db
+      .prepare('UPDATE audio_arrival_runs SET phase = ?, progress_json = ? WHERE id = ?')
+      .run(
+        'stages',
+        JSON.stringify({ ...p, phase: 'stages', asked: { s1: 'a', s2: 'old2' } }),
+        p.runId,
+      );
+    // Not reached yet: no later stage starts by itself before the run's own stage 2.
+    put(2, { analysisId: 'new2', phase: 'done' });
+    put(3, { analysisId: 'new3', phase: 'pairs', stage2Id: 'new2' });
+    put(4, { analysisId: 'old4', phase: 'done', stage3Id: 'old3' });
+    t.stage7.requestStop('page');
+    expect(t.stage7.heldFrom()).toBe(4);
+    expect(await t.stage7.step(() => false)).toBe('wait');
+    expect(t.stage7.status()).toMatchObject({ running: true, stopping: true });
+    put(3, { phase: 'done' });
+    expect(await t.stage7.step(() => false)).toBe('done');
+    expect(t.stage7.lastRun()!.progress.stopped).toEqual({
+      by: 'page',
+      phase: 'stages',
+      stage: 3,
+      added: 0,
+    });
+    // Stage 4 keeps its old lists until the next run starts stage 1 again.
+    expect(t.stage7.heldFrom()).toBe(4);
+    t.stage7.liftHold();
+    expect(t.stage7.heldFrom()).toBeNull();
+    // One that waits for its helper does not hold the stop: it finishes by itself later.
+    t.stage7.requestRun();
+    const q = t.stage7.maybeStart()!;
+    t.db
+      .prepare('UPDATE audio_arrival_runs SET phase = ?, progress_json = ? WHERE id = ?')
+      .run(
+        'stages',
+        JSON.stringify({ ...q, phase: 'stages', asked: { s1: 'a', s2: 'old2' } }),
+        q.runId,
+      );
+    put(4, { analysisId: 'new4', phase: 'lookups', stage3Id: 'new3' });
+    (t.stage7 as unknown as { deps: { stuck: (n: number) => boolean } }).deps.stuck = (n) =>
+      n === 4;
+    t.stage7.requestStop('page');
+    expect(await t.stage7.step(() => false)).toBe('done');
+    expect(t.stage7.heldFrom()).toBe(5);
+  });
+
+  it('a stop after the scheduled time counts for the day; nothing to stop, and a paused run, are refused', async () => {
+    const t = setup({ absShows: true });
+    expect(() => t.stage7.requestStop('page')).toThrow('No run is going on');
+    expect(() => t.stage7.requestStop('off')).not.toThrow();
+    const deps = (t.stage7 as unknown as { deps: { now?: () => number } }).deps;
+    deps.now = () => Date.parse('2026-12-27T12:00:00Z');
+    t.db
+      .prepare(`UPDATE link_sidecar_status SET last_seen_at = ?`)
+      .run(Date.parse('2026-12-27T12:00:00Z'));
+    start(t);
+    expect(t.stage7.current()!.trigger).toBe('now');
+    t.stage7.requestStop('page');
+    expect(await t.stage7.step(() => false)).toBe('done');
+    expect(t.stage7.maybeStart()).toBeNull();
+    t.stage7.requestRun();
+    t.stage7.maybeStart();
+    pauseAudioStage(t.db, 7, 'failed', 'x');
+    expect(() => t.stage7.requestStop('page')).toThrow('paused');
+    expect(t.stage7.stopping()).toBe(false);
   });
 
   it('every polled or claimed query of stage 7 uses an index', () => {

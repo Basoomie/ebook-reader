@@ -173,7 +173,18 @@ export interface Stage7Progress {
   };
   waiting: string | null;
   error: string | null;
+  /**
+   * A run that was stopped (the page's "Stop the run", or Off): the phase it stopped in, and how
+   * many new books it had added. Set when the run ends, or when its library changes are left out
+   * and only the look at Audiobookshelf and the report still follow. `stage`: in the phase
+   * `stages`, which of stages 2-5 it had come to. Missing: it was not stopped.
+   */
+  stopped?: { by: StopBy; phase: Stage7Phase; stage?: number; added: number };
 }
+
+/** Who asked a run to stop: the page's button, or switching the daily run Off. */
+export type StopBy = 'page' | 'off';
+const STOP_TEXT: Record<StopBy, string> = { page: 'Stopped on the page', off: 'Switched Off' };
 
 export interface Stage7Check {
   passed: boolean;
@@ -207,6 +218,8 @@ export interface Stage7Deps {
    * one run at a time across the libraries: they share the sidecar and the disk). Null: none.
    */
   otherRun?: () => { running: boolean; off: boolean; lastScheduledDay: string | null } | null;
+  /** Whether a stage (2-5) waits for something that may not come soon (an offline helper). */
+  stuck?: (stage: number) => boolean;
 }
 
 export interface ArrivalBatchOp {
@@ -314,6 +327,16 @@ interface Stage7Row {
   runNow?: boolean;
   currentRun?: number | null;
   lastRun?: number | null;
+  /**
+   * The run asked to stop, and by whom. Kept here and not in the run's own progress: a step that
+   * is working saves that as a whole and would lose the request. It survives a restart.
+   */
+  stopAsked?: { run: number; by: StopBy } | null;
+  /**
+   * After a stopped run: this stage (1-5) and the later ones don't start by themselves, so their
+   * lists stay as they are. The next run, or "Run again" on the page, lifts it.
+   */
+  heldFrom?: number | null;
 }
 
 /** A run stops with a pause reason of its own (a failed gate). */
@@ -404,6 +427,8 @@ export function listProblemState(
 export class AudioStage7 {
   private running: Promise<void> | null = null;
   private handing = false;
+  /** The run asked to stop, for the walks (asked at every folder: no database read there). */
+  private stopFlag: number | null = null;
   private nextCache: { at: number; key: string; value: number } | null = null;
   private reader: SwitchReader | null = null;
   /** WP21f-2: changes to books already in the library (a step of every run, after the arrivals). */
@@ -659,11 +684,227 @@ export class AudioStage7 {
     return p;
   }
 
-  /** Stops the current run (stage switched Off): it ends as stopped. */
-  stopRun(reason: string): void {
+  // stopping ----------------------------------------------------------------------------------
+
+  /** Whether the current run was asked to stop and has not ended yet. */
+  stopping(): boolean {
+    const r = this.row();
+    return !!r.currentRun && r.stopAsked?.run === r.currentRun;
+  }
+
+  /**
+   * Asks the current run to stop. It ends at the next safe point (`atSafePoint`): never in the
+   * middle of a move, a file being written or the look at Audiobookshelf. The run's own loop ends
+   * it, so a step that is working is never overtaken.
+   */
+  requestStop(by: StopBy): void {
     const p = this.current();
-    if (!p) return;
-    this.finish(p, 'stopped', reason);
+    if (!p) {
+      if (by === 'off') return;
+      throw new Error('No run is going on');
+    }
+    const paused = getAudioStage(this.db, this.r(STAGE7)).pauseReason !== null;
+    if (paused && by === 'page') throw new Error('The run is paused: it waits for you to act');
+    if (!this.stopping()) {
+      this.saveRow({
+        ...this.row(),
+        stopAsked: { run: p.runId, by },
+        heldFrom: this.holdAtStop(p),
+      });
+      this.log(`run ${p.runId}: asked to stop (${STOP_TEXT[by]}) in ${p.phase}`);
+    }
+    this.stopFlag = p.runId;
+    // A paused run has no loop that would end it. With nothing half done it ends here; else it
+    // stays paused, and Continue or "Put back" finishes what it had begun and then ends it.
+    if (paused && !this.stepping) {
+      this.expireLeases();
+      if (this.nothingHalfDone(p)) this.endStopped(p);
+    }
+  }
+
+  /**
+   * Which of stages 1-5 must not start by themselves once the run is stopped. A stage that has
+   * begun is not held: it finishes, so its question lists are whole.
+   */
+  private holdAtStop(p: Stage7Progress): number | null {
+    const prog = (n: number) =>
+      getAudioStage(this.db, this.r(n)).progress as {
+        analysisId?: string;
+        phase?: string;
+      };
+    switch (p.phase) {
+      case 'stage1':
+      case 'stage1b':
+        return prog(1).phase === 'done' ? 3 : 1;
+      case 'archives':
+        return 3;
+      case 'stages': {
+        if (p.asked.s2 === undefined) return 3;
+        const w = this.workingStage(p);
+        return w === null ? null : w.begun ? w.stage + 1 : w.stage;
+      }
+      default:
+        return null;
+    }
+  }
+
+  /** The first of stages 2-5 this run still needs, and whether it has begun. Null: all are done. */
+  private workingStage(p: Stage7Progress): { stage: number; begun: boolean } | null {
+    let above = p.asked.s2 ?? null;
+    for (const n of [2, 3, 4, 5]) {
+      const g = getAudioStage(this.db, this.r(n)).progress as {
+        analysisId?: string;
+        phase?: string;
+        stage2Id?: string | null;
+        stage3Id?: string | null;
+        stage4Id?: string | null;
+      };
+      // Stage 2 is this run's once it has a new analysis; a later stage once it works on the
+      // analysis above it (it notes which one in its first step: until then it has just begun).
+      const on = n === 3 ? g.stage2Id : n === 4 ? g.stage3Id : g.stage4Id;
+      const ours = n === 2 ? g.analysisId !== above : on === above || (!on && g.phase !== 'done');
+      if (!ours) return { stage: n, begun: false };
+      if (g.phase !== 'done') return { stage: n, begun: true };
+      above = g.analysisId ?? null;
+    }
+    return null;
+  }
+
+  /** The stage a run in its `stages` phase had come to: the last one that has begun. */
+  private lastStage(p: Stage7Progress): number {
+    const w = p.asked.s2 === undefined ? { stage: 2, begun: true } : this.workingStage(p);
+    return w === null ? 5 : w.begun ? w.stage : Math.max(2, w.stage - 1);
+  }
+
+  /**
+   * The first of stages 1-5 that may not start by itself now: after a stopped run, and while a
+   * run has not yet reached stages 2-5 (stage 3 began on the old stage 2 between a run's stage 1
+   * and its stage 2, for nothing, and emptied its lists).
+   */
+  heldFrom(): number | null {
+    const held = this.row().heldFrom ?? null;
+    if (held === 1) return 1;
+    const p = this.current();
+    const early =
+      p &&
+      (p.phase === 'stage1' ||
+        p.phase === 'archives' ||
+        p.phase === 'stage1b' ||
+        (p.phase === 'stages' && p.asked.s2 === undefined));
+    return early ? Math.min(held ?? 3, 3) : held;
+  }
+
+  /** A stage is asked to run again (by the next run or on the page): nothing is held any more. */
+  liftHold(): void {
+    const r = this.row();
+    if (r.heldFrom != null) this.saveRow({ ...r, heldFrom: null });
+  }
+
+  /** Whether the sidecar was ever given an operation of the build (one may be half made). */
+  private buildBegun(runId: number): boolean {
+    return (
+      this.db
+        .prepare(`SELECT 1 FROM audio_arrival_batches WHERE run_id = ? AND kind = 'build' LIMIT 1`)
+        .get(runId) !== undefined
+    );
+  }
+
+  private builtCount(runId: number): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM audio_arrival_books WHERE run_id = ? AND state = 'built'`,
+        )
+        .get(runId) as { n: number }
+    ).n;
+  }
+
+  /** Whether the run can end here with nothing left half done (leases expired first). */
+  private atSafePoint(p: Stage7Progress): boolean {
+    switch (p.phase) {
+      case 'stage1':
+      case 'stage1b':
+        return true;
+      case 'archives':
+        // The file being unpacked is finished; the archive's other files wait for the next run.
+        return !this.inFlight();
+      case 'stages': {
+        const w = p.asked.s2 === undefined ? null : this.workingStage(p);
+        if (!w?.begun) return true;
+        // One that waits for something the run can't give (an offline helper, a pause, Off) would
+        // hold the stop for as long: the run ends, and the stage finishes when it can.
+        const st = getAudioStage(this.db, this.r(w.stage));
+        return (
+          st.mode === 'off' || st.pauseReason !== null || (this.deps.stuck?.(w.stage) ?? false)
+        );
+      }
+      case 'classify':
+      case 'plan':
+      case 'walk_before':
+        return true;
+      case 'build':
+        return !this.buildBegun(p.runId);
+      default:
+        return false;
+    }
+  }
+
+  /** For a paused run: no folder, file or reader link is half changed. */
+  private nothingHalfDone(p: Stage7Progress): boolean {
+    if (p.phase === 'changes') return !p.changes || this.changes.canLeaveOut(p.runId, p.changes);
+    return this.atSafePoint(p);
+  }
+
+  private endStopped(p: Stage7Progress): void {
+    const by = this.row().stopAsked?.by ?? 'page';
+    if (p.phase === 'changes' && p.changes) this.changes.leaveOut(p.changes);
+    p.stopped ??= {
+      by,
+      phase: p.phase,
+      ...(p.phase === 'stages' ? { stage: this.lastStage(p) } : {}),
+      added: this.builtCount(p.runId),
+    };
+    this.finish(p, 'stopped', STOP_TEXT[by]);
+    // As on Books: a scheduled run that is due by now counts as done for the day, so nothing
+    // starts again by itself right after the stop.
+    if (by === 'page') {
+      const now = this.now();
+      const row = this.row();
+      if (
+        scheduledRunDue(
+          now,
+          getSettings(this.db).audiobooks,
+          row.lastScheduledDay ?? null,
+          this.zone(),
+        )
+      )
+        this.saveRow({ ...row, lastScheduledDay: clockNow(now, this.zone()).day });
+      this.nextCache = null;
+    }
+  }
+
+  /** A run asked to stop: 'done' when it ended here, 'more' when it moved on, null: carry on. */
+  private stopStep(p: Stage7Progress): 'done' | 'more' | null {
+    this.stopFlag = p.runId;
+    this.expireLeases();
+    if (p.phase === 'changes') {
+      // Books were added or the run got this far: the changes to older books are left out, unless
+      // one was already made (then all are finished, and the run ends as it always does).
+      if (this.changesMode() === 'off' || !this.deps.roots.media) return null;
+      if (p.changes && !this.changes.canLeaveOut(p.runId, p.changes)) return null;
+      const added = this.builtCount(p.runId);
+      if (!added) {
+        this.endStopped(p);
+        return 'done';
+      }
+      if (p.changes) this.changes.leaveOut(p.changes);
+      p.stopped = { by: this.row().stopAsked?.by ?? 'page', phase: 'changes', added };
+      this.setPhase(p, 'abs');
+      return 'more';
+    }
+    if (!this.atSafePoint(p)) return null;
+    this.endStopped(p);
+    return 'done';
   }
 
   private finish(
@@ -681,7 +922,14 @@ export class AudioStage7 {
         'UPDATE audio_arrival_runs SET state = ?, phase = ?, progress_json = ?, finished_at = ?, error = ? WHERE id = ?',
       )
       .run(state, p.phase, JSON.stringify(p), now, error, p.runId);
-    this.saveRow({ ...this.row(), currentRun: null, lastRun: p.runId });
+    this.stopFlag = null;
+    this.saveRow({
+      ...this.row(),
+      currentRun: null,
+      lastRun: p.runId,
+      stopAsked: null,
+      ...(state === 'stopped' ? {} : { heldFrom: null }),
+    });
     updateAudioStage(this.db, this.r(STAGE7), { state: state === 'done' ? 'ready' : state });
     this.log(`run ${p.runId} ${state}${error ? `: ${error}` : ''}`);
   }
@@ -719,6 +967,10 @@ export class AudioStage7 {
     const p = this.current();
     if (!p) return 'done';
     try {
+      if (this.stopping()) {
+        const r = this.stopStep(p);
+        if (r) return r;
+      }
       switch (p.phase) {
         case 'stage1':
         case 'stage1b':
@@ -1568,8 +1820,11 @@ export class AudioStage7 {
       };
       this.save(p);
       let last = 0;
+      // Asked to stop: the walk before the build ends at once (nothing is added yet); the walk
+      // after it is the build's check and always finishes.
+      const end = phase === 'before' ? () => stop() || this.stopFlag === p.runId : stop;
       const w = await walkTree(dir, {
-        shouldStop: stop,
+        shouldStop: end,
         shouldPause: () => this.deps.lock.calibreBusy(),
         onEntries: (n) => {
           p.walk!.done = n;
@@ -2107,7 +2362,9 @@ export class AudioStage7 {
       p.runId,
     );
     this.setPhase(p, 'done');
-    this.finish(p, 'done', null);
+    // Asked to stop too late to leave anything out: the run did everything, so it is done.
+    if (p.stopped) this.endStopped(p);
+    else this.finish(p, 'done', null);
   }
 
   // the sidecar -------------------------------------------------------------------------------
@@ -2204,9 +2461,15 @@ export class AudioStage7 {
     this.expireLeases();
     const p = this.current();
     const st = getAudioStage(this.db, this.r(STAGE7));
-    if (!p || st.mode === 'off' || st.pauseReason) return null;
-    if (p.phase === 'changes' && p.changes) return this.changes.claim(p.runId, p.changes);
+    if (!p || (st.mode === 'off' && !this.stopping()) || st.pauseReason) return null;
+    const stopping = this.stopping();
+    if (p.phase === 'changes' && p.changes) {
+      if (stopping && this.changes.canLeaveOut(p.runId, p.changes)) return null;
+      return this.changes.claim(p.runId, p.changes);
+    }
     if (!this.sidecarReady() || this.inFlight()) return null;
+    // Asked to stop: no further archive, and no build that has not begun.
+    if (stopping && (p.phase === 'archives' || !this.buildBegun(p.runId))) return null;
     const s = getSettings(this.db).audiobooks;
     if (p.phase === 'archives') {
       const next = this.settledArchives()[0];
@@ -2535,6 +2798,7 @@ export class AudioStage7 {
       mode: st.mode,
       pause: st.pauseReason ? { reason: st.pauseReason, detail: st.pauseDetail } : null,
       running: this.current() !== null,
+      stopping: this.stopping(),
       nextRunAt: this.current() ? null : this.nextRunAt(),
       timeZone: this.zone() ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
       run: last?.progress ?? null,

@@ -190,6 +190,31 @@ describe('the daily run block', () => {
     expect(audioRunView(s, stages, NOW).blocked).toContain('switched to');
   });
 
+  it('says a run was stopped, where, and what the next run does', () => {
+    const at = (stopped: object) =>
+      audioRunView(status({}, { error: 'Stopped on the page', stopped }), stages, NOW, 'en-US');
+    const early = at({ by: 'page', phase: 'stages', stage: 3, added: 0 });
+    expect(early.head).toBe('Ran today at 6:00 AM and was stopped.');
+    expect(early.bad).toBe(true);
+    expect(early.cut).toMatchObject({ stage: 1, row: 1, here: true });
+    expect(early.cut!.text).toContain('before it added anything');
+    const late = at({ by: 'off', phase: 'build', added: 2 });
+    expect(late.cut).toMatchObject({ stage: 3, here: false });
+    expect(late.cut!.text).toContain('are in the library');
+    expect(audioRunView(status(), stages, NOW, 'en-US').cut).toBeNull();
+  });
+
+  it('says what a run that is stopping finishes first', () => {
+    const at = (phase: string) => {
+      const s = status({}, { phase, finishedAt: null });
+      Object.assign(s.stage7!, { running: true, stopping: true });
+      return audioRunView(s, stages, NOW, 'en-US').stopping;
+    };
+    expect(at('stages')).toContain('the step it is on');
+    for (const p of ['build', 'walk_after', 'check']) expect(at(p)).toContain('it is adding');
+    expect(at('changes')).toContain('the folders it is changing');
+  });
+
   it('shows a running run by stage and step', () => {
     const s = status({}, { phase: 'stages', finishedAt: null });
     s.stage7!.running = true;

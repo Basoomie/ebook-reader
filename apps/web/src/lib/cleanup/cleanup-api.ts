@@ -1498,6 +1498,8 @@ export interface AudioStage7Run {
   waiting: string | null;
   error: string | null;
   changes?: LibraryChangesProgress;
+  /** It was stopped: in which step (`stage`: which of stages 2-5), and how many books it had added. */
+  stopped?: { by: 'page' | 'off'; phase: string; stage?: number; added: number };
 }
 
 export interface AudioStage7Report {
@@ -1537,6 +1539,8 @@ export interface AudioStage7Status {
   mode?: AudioStageMode | 'on';
   pause?: { reason: string; detail: string | null } | null;
   running?: boolean;
+  /** Asked to stop; it ends at its next safe point. */
+  stopping?: boolean;
   nextRunAt?: number | null;
   /** The schedule's time zone (the setting, else the server's). */
   timeZone?: string;
@@ -2785,6 +2789,11 @@ export class CleanupApi {
     return this.request('POST', `/cleanup/audio/arrivals/reviews/${reviewId}`, {
       decision
     }) as Promise<{ ok: boolean }>;
+  }
+
+  /** "Stop the run": it ends at its next safe point (the status says `stopping` until then). */
+  audioArrivalsStop(): Promise<AudioStatus> {
+    return this.request('POST', '/cleanup/audio/arrivals/stop', {}) as Promise<AudioStatus>;
   }
 
   audioArrivalsResume(): Promise<AudioStatus> {

@@ -167,6 +167,14 @@ describe('Daily runs', () => {
     );
     expect(runDid({ state: 'running' })).toBe('running');
     expect(runDid({ state: 'failed', error: 'no disk' })).toBe('stopped: no disk');
+    expect(runDid({ state: 'stopped', error: 'Stopped on the page' })).toBe('was stopped');
+    expect(
+      runDid({
+        state: 'stopped',
+        error: 'Switched Off',
+        report_json: JSON.stringify({ mode: 'on', added: 2 })
+      })
+    ).toBe('2 added · was stopped');
     expect(runDid({ state: 'done', report_json: JSON.stringify({ mode: 'on', added: 0 }) })).toBe(
       'nothing new'
     );

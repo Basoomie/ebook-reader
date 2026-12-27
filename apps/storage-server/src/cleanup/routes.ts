@@ -1211,6 +1211,17 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
     res.json({ ok: true });
   });
 
+  // "Stop the run": the library's own daily run, at its next safe point (AudioStage7.requestStop).
+  router.post('/cleanup/audio/arrivals/stop', (req, res) => {
+    const audio = audioOr503(options, req);
+    try {
+      audio.arrivalsStop();
+    } catch (err) {
+      throw new ApiError(409, 'not_available', (err as Error).message);
+    }
+    res.json(audio.status());
+  });
+
   router.post('/cleanup/audio/arrivals/resume', (req, res) => {
     const audio = audioOr503(options, req);
     try {

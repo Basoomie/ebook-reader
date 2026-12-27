@@ -60,6 +60,7 @@
     type StageOpen
   } from '$lib/cleanup/run-view';
   import { confirmDestructive } from '$lib/confirm/confirm';
+  import { stopAudioRunCopy } from '$lib/confirm/confirm-copy';
   import { LibraryApiError } from '$lib/library/api';
 
   /** The server's requests, bound to this audiobook library. */
@@ -259,7 +260,10 @@
     asked = !actionError;
   }
 
-  // No "Stop the run" on this tab (the user, 2026-12-27): the server cannot stop an audiobook run.
+  async function stopRun() {
+    if (await confirmDestructive(stopAudioRunCopy())) await act(() => api.audioArrivalsStop());
+  }
+
   async function resume(stop: AudioStop) {
     const r = stop.resume;
     if (!r) return;
@@ -284,19 +288,30 @@
   // These are reactive on purpose: the template calls them with only a stage or a row, so as
   // plain functions their lines would not follow the run when its state arrives.
   $: stageState = (i: number): 'done' | 'cur' | 'todo' => {
+    // After a stopped run: what it did not get to is not ticked.
+    if (view?.cut) return i < view.cut.stage ? 'done' : 'todo';
     if (!view?.running || !view.at) return 'done';
     return i < view.at.stage ? 'done' : i === view.at.stage ? 'cur' : 'todo';
   };
   $: rowState = (i: number, j: number): 'done' | 'cur' | 'todo' => {
     const s = stageState(i);
+    if (view?.cut && i === view.cut.stage) return j < view.cut.row ? 'done' : 'todo';
     if (s !== 'cur' || !view?.at) return s;
     return j < view.at.row ? 'done' : j === view.at.row ? 'cur' : 'todo';
   };
 
+  /** "not yet" while a run works; after a stopped run, where it stopped and what it never reached. */
+  $: todoLine = (stage: number, row: number | null): string =>
+    !view?.cut
+      ? 'not yet'
+      : view.cut.here && stage === view.cut.stage && (row === null || row === view.cut.row)
+        ? 'stopped here'
+        : 'not reached';
+
   $: stageLine = (g: RunStage, i: number): string => {
     if (!status) return '';
     const s = stageState(i);
-    if (s === 'todo') return 'not yet';
+    if (s === 'todo') return todoLine(i, null);
     if (s === 'cur' && view?.at)
       return `step ${view.at.row + 1} of ${g.steps.length}${view.progress ? ` · ${view.progress}` : ''}`;
     if (view?.running) return audioStageTime(g, times) || 'done';
@@ -306,7 +321,7 @@
   $: rowLine = (id: string, i: number, j: number): string => {
     if (!status) return '';
     const s = rowState(i, j);
-    if (s === 'todo') return 'not yet';
+    if (s === 'todo') return todoLine(i, j);
     if (s === 'cur')
       return [view?.at?.part || 'working', view?.progress ?? ''].filter(Boolean).join(' · ');
     // A step's own time is said on the first step only, as the prototype's rows do; every
@@ -451,7 +466,13 @@
   // for the same run, so the two can't differ; until that answer is in it is the run's own count.
   $: tiles = (view?.tiles ?? []).map((t) => ({
     ...t,
-    count: tileTotals && tileTotals.run === view?.runId ? (tileTotals.n[t.key] ?? t.count) : t.count
+    count:
+      // A run stopped before it added anything may have listed new recordings: none was added.
+      view?.cut?.here && t.key === 'new'
+        ? 0
+        : tileTotals && tileTotals.run === view?.runId
+          ? (tileTotals.n[t.key] ?? t.count)
+          : t.count
   }));
   $: tileCount = (key: string) => tiles.find((t) => t.key === key)?.count ?? 0;
   $: tileKey = (panel?.kind === 'tile' ? panel.key : 'new') as keyof typeof AUDIO_TILE_PANELS;
@@ -535,21 +556,27 @@
           modeWord: MODE_WORD[mode] ?? mode,
           running: view.running,
           bad: view.bad,
-          canStop: false,
+          canStop: !s7.pause,
+          stopping: s7.pause ? '' : view.stopping,
           canRunNow: mode !== 'off' && !view.blocked,
           head: working && lines ? `${view.head} · ${lines.stage}` : view.head,
           sub: working && lines ? `${lines.step}${view.sub ? ` · ${view.sub}` : ''}` : view.sub,
           fraction: view.fraction,
           before: view.before ?? '',
-          lines: asked
-            ? [
-                {
-                  text: 'You asked for a run now. It starts as soon as the cleanup is free.',
-                  testid: 'audio-run-asked',
-                  status: true
-                }
-              ]
-            : [],
+          lines: [
+            ...(view.cut
+              ? [{ text: view.cut.text, testid: 'audio-run-stopped', status: true }]
+              : []),
+            ...(asked
+              ? [
+                  {
+                    text: 'You asked for a run now. It starts as soon as the cleanup is free.',
+                    testid: 'audio-run-asked',
+                    status: true
+                  }
+                ]
+              : [])
+          ],
           tilesLabel: view.tilesLabel,
           runNowTestid: 'audio-arrivals-run-now'
         }
@@ -613,6 +640,7 @@
     }}
     on:switch={() => (panel = { kind: 'switch', key: 'switch' })}
     on:runNow={runNow}
+    on:stop={stopRun}
     on:held={() => (panel = { kind: 'safety', key: 'built' })}
     on:tile={(e) => (panel = { kind: 'tile', key: e.detail })}
     on:stage={(e) => (stageOpen = pickStage(stageOpen, e.detail))}

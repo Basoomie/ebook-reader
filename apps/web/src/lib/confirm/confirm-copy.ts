@@ -1779,6 +1779,18 @@ export function deleteTierRankCopy(name: string, count: number): ConfirmCopy {
   };
 }
 
+/** The cleanup's Audiobooks tab: stop the daily run (Books says its own, simpler rule). */
+export function stopAudioRunCopy(): ConfirmCopy {
+  return {
+    title: 'Stop the run?',
+    message: [
+      'The run stops as soon as it safely can, usually within seconds. If it is adding audiobooks or changing their folders, it finishes and checks those first, which can take up to an hour. Audiobooks it already added stay added; the next run picks up the rest.'
+    ],
+    confirmLabel: 'Stop the run',
+    irreversible: false
+  };
+}
+
 export function epubFollowOnCopy(books: number): ConfirmCopy {
   return {
     title: `Write Calibre's values into ${books.toLocaleString()} converted ${books === 1 ? 'EPUB' : 'EPUBs'}?`,

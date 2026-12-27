@@ -85,6 +85,8 @@ export class AudioBusyError extends Error {}
 export type DupDecision = 'keep_all' | `keep:${string}` | 'clear';
 
 const TICK_MS = 5000;
+/** A stage the stopped daily run did not get to: its lists stay as they were. */
+const HELD_TEXT = 'Waits for the next daily run';
 const ROOTS_CHECK_MS = 60_000;
 
 export interface AudioCleanupOptions {
@@ -405,6 +407,9 @@ export class AudioCleanupService {
         ? new AudioStage7({
             library,
             otherRun: () => this.opts.otherStage7?.() ?? null,
+            stuck: (n) =>
+              n === 4 &&
+              (this.opts.fetcherStatus?.() as { online?: boolean } | undefined)?.online === false,
             stage8: this.stage8,
             db: opts.db,
             aiSettings: () => opts.aiRunner.settings(),
@@ -574,6 +579,12 @@ export class AudioCleanupService {
     await this.ai.sweepBatchData().catch((err: Error) => this.logError('AI: batch data:', err));
   }
 
+  /** Whether a stage may not start by itself: the daily run was stopped before it, or is not there yet. */
+  private held(stage: number): boolean {
+    const from = this.stage7?.heldFrom() ?? null;
+    return from !== null && stage >= from;
+  }
+
   private round1(): void {
     const st = getAudioStage(this.db, this.r(1));
     if (st.mode === 'off' || !this.stage1) {
@@ -587,6 +598,10 @@ export class AudioCleanupService {
     const p = this.stage1.progress() ?? this.stage1.restart();
     if (p.phase === 'done') {
       this.waiting1 = p.error ? `The analysis failed: ${p.error}` : 'Preview: nothing is changed';
+      return;
+    }
+    if (this.held(1)) {
+      this.waiting1 = HELD_TEXT;
       return;
     }
     this.waiting1 = this.waiting1Text(p);
@@ -615,7 +630,8 @@ export class AudioCleanupService {
 
   private run1(): void {
     const stage = this.stage1!;
-    const stop = () => this.stopped || getAudioStage(this.db, this.r(1)).mode === 'off';
+    const stop = () =>
+      this.stopped || getAudioStage(this.db, this.r(1)).mode === 'off' || this.held(1);
     this.running1 = (async () => {
       try {
         for (;;) {
@@ -712,6 +728,10 @@ export class AudioCleanupService {
     };
     if (s1.phase !== 'done' || s2.phase !== 'done') {
       this.waiting3 = 'Waiting for stages 1 and 2 to finish (stage 3 compares what they found)';
+      return;
+    }
+    if (this.held(3)) {
+      this.waiting3 = HELD_TEXT;
       return;
     }
     let p = this.stage3.progress();
@@ -814,6 +834,10 @@ export class AudioCleanupService {
     const s3 = this.stage3?.progress();
     if (!s3 || s3.phase !== 'done' || s3.error) {
       this.waiting4 = 'Waiting for stage 3 to finish (stage 4 looks up the recordings it found)';
+      return;
+    }
+    if (this.held(4)) {
+      this.waiting4 = HELD_TEXT;
       return;
     }
     let p = this.stage4.progress();
@@ -919,6 +943,10 @@ export class AudioCleanupService {
     };
     if (!s4?.analysisId || s4.phase !== 'done' || s4.error) {
       this.waiting5 = 'Waiting for stage 4 to finish (stage 5 decides from the records it found)';
+      return;
+    }
+    if (this.held(5)) {
+      this.waiting5 = HELD_TEXT;
       return;
     }
     const s4Rules = s4.rulesKey ?? null;
@@ -1142,13 +1170,14 @@ export class AudioCleanupService {
 
   /**
    * Stage 7 (WP21f-1): starts the daily run when it is due (or Run now) and runs its phases while
-   * it isn't paused. Off stops a run (setMode).
+   * it isn't paused. A run asked to stop goes on to its next safe point, also when the stage was
+   * switched Off (setMode asks it to stop).
    */
   private round7(): void {
     const s7 = this.stage7;
     if (!s7 || this.running7) return;
     const st = getAudioStage(this.db, this.r(7));
-    if (st.mode === 'off' || st.pauseReason) {
+    if ((st.mode === 'off' && !s7.stopping()) || st.pauseReason) {
       s7.giveBack();
       return;
     }
@@ -1157,7 +1186,7 @@ export class AudioCleanupService {
     const stop = () => {
       if (this.stopped) return true;
       const x = getAudioStage(this.db, this.r(7));
-      return x.mode === 'off' || x.pauseReason !== null;
+      return (x.mode === 'off' && !s7.stopping()) || x.pauseReason !== null;
     };
     this.running7 = (async () => {
       // Set before the first step (it calls tick() through reanalyse()).
@@ -1387,6 +1416,13 @@ export class AudioCleanupService {
     this.stage7.decide(reviewId, decision);
   }
 
+  /** The page's "Stop the run": the run ends at its next safe point. */
+  arrivalsStop(): void {
+    if (!this.stage7) throw new Error('The audiobook folders are not set up');
+    this.stage7.requestStop('page');
+    void this.tick();
+  }
+
   arrivalsResume(): void {
     if (!this.stage7) throw new Error('The audiobook folders are not set up');
     this.stage7.resume();
@@ -1458,8 +1494,8 @@ export class AudioCleanupService {
         if (refusals.length) throw new Error(refusals.join('; '));
         this.log('Audiobooks stage 7: switched On (new books are added to the library)');
       }
-      // A run going on keeps its mode; Off stops it.
-      if (mode === 'off') this.stage7.stopRun('Switched Off');
+      // A run going on keeps its mode; Off stops it at its next safe point (the user, 2026-12-27).
+      if (mode === 'off') this.stage7.requestStop('off');
       setAudioStageMode(this.db, this.r(stage), mode);
       void this.tick();
       return;
@@ -1477,6 +1513,8 @@ export class AudioCleanupService {
       if (refusals.length) throw new Error(refusals.join('; '));
       this.log('Audiobooks stage 6: switched On (the build starts)');
     }
+    if (stage <= 5 && mode !== 'off' && getAudioStage(this.db, this.r(stage)).mode === 'off')
+      this.stage7?.liftHold();
     setAudioStageMode(this.db, this.r(stage), mode);
     void this.tick();
   }
@@ -1518,6 +1556,9 @@ export class AudioCleanupService {
       void this.tick();
       return;
     }
+    // A stage run again (the next daily run's first step, or "Run again" on the page) lifts what a
+    // stopped run held back.
+    this.stage7?.liftHold();
     if (stage === 5) {
       if (this.running5) throw new Error('Stage 5 is analysing; switch it Off first');
       const s4 = getAudioStage(this.db, this.r(4)).progress as { rulesKey?: string | null };

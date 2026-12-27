@@ -294,6 +294,9 @@ export function runDid(row: Row): string {
   const state = str(row.state);
   if (state === 'running') return 'running';
   const r = runReport(row);
+  // Stopped on the page or by switching it Off, not by a fault: Books' words.
+  const cut = state === 'stopped' ? 'was stopped' : '';
+  if (!r && cut) return cut;
   if (!r) return row.error ? `stopped: ${str(row.error)}` : state === 'done' ? 'no report' : state;
   const o = r.outcomes ?? {};
   const copies = (o.identical ?? 0) + (o.duplicate ?? 0);
@@ -313,6 +316,7 @@ export function runDid(row: Row): string {
       : ''
   ].filter(Boolean);
   const did = parts.join(' · ') || 'nothing new';
+  if (cut) return `${did} · ${cut}`;
   return row.error ? `${did} · stopped: ${str(row.error)}` : did;
 }
 
