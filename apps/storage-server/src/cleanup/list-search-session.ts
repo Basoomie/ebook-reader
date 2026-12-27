@@ -90,17 +90,19 @@ export class ListSearchSession {
       JSON.stringify(sources),
     );
     // Books without an EPUB are not in the reader's index: by the title and authors kept here.
-    db.exec(
+    db.prepare(
       `INSERT OR IGNORE INTO temp.list_found (uuid)
-         SELECT calibre_uuid FROM calibre_format_books WHERE list_has(title, authors_json);
-       -- A moved book has another uuid in each library: rows from before and after the move.
-       INSERT OR IGNORE INTO temp.list_found (uuid)
+         SELECT calibre_uuid FROM calibre_format_books WHERE list_has(title, authors_json)`,
+    ).run();
+    // A moved book has another uuid in each library: rows from before and after the move.
+    db.prepare(
+      `INSERT OR IGNORE INTO temp.list_found (uuid)
          SELECT j.value FROM calibre_moves m, json_each(json_array(m.from_uuid, m.to_uuid, m.back_uuid)) j
          WHERE j.value IS NOT NULL
            AND (m.from_uuid IN (SELECT uuid FROM temp.list_found)
              OR m.to_uuid IN (SELECT uuid FROM temp.list_found)
-             OR m.back_uuid IN (SELECT uuid FROM temp.list_found));`,
-    );
+             OR m.back_uuid IN (SELECT uuid FROM temp.list_found))`,
+    ).run();
     // The libraries that have changes, by jumps through the (library_id, calibre_uuid) index.
     db.exec(
       `DELETE FROM temp.list_libraries;
@@ -122,13 +124,15 @@ export class ListSearchSession {
    */
   private fillChanges(): void {
     if (!this.filled || this.filled.changes) return;
-    this.cleanup.exec(
-      `DELETE FROM temp.list_found_change;
-       INSERT INTO temp.list_found_change (id)
+    this.cleanup.exec('DELETE FROM temp.list_found_change');
+    this.cleanup
+      .prepare(
+        `INSERT INTO temp.list_found_change (id)
          SELECT pc.id FROM temp.list_found lf CROSS JOIN temp.list_libraries ll
            CROSS JOIN proposed_changes pc INDEXED BY proposed_changes_book
-         WHERE pc.library_id = ll.id AND pc.calibre_uuid = lf.uuid;`,
-    );
+         WHERE pc.library_id = ll.id AND pc.calibre_uuid = lf.uuid`,
+      )
+      .run();
     this.filled.changes = true;
   }
 
