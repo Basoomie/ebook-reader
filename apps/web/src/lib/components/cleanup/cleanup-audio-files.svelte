@@ -11,6 +11,7 @@
    * book of the library shows its Audiobookshelf cover, a book in the downloads "No cover yet".
    * Asked for when it is shown, and again when `analysis` changes.
    */
+  import { absLink } from '$lib/cleanup/audio-ask-text';
   import type { AudioBookRow, AudioFileRow, CleanupApi } from '$lib/cleanup/cleanup-api';
   import { durationText, plainWords } from '$lib/cleanup/audio-text';
   import { bytesText, n } from '$lib/cleanup/cleanup-text';
@@ -71,9 +72,6 @@
   }
   const rootLabel = (root: string) => (root === 'torrents' ? 'Downloads' : 'Library');
   const last = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
-  /** A library book's folder as the covers know it: under the library's own name. */
-  const folderOf = (b: AudioBookRow) =>
-    b.unit_rel_path.startsWith(`${library}/`) ? b.unit_rel_path : `${library}/${b.unit_rel_path}`;
 </script>
 
 <StepListView
@@ -114,7 +112,8 @@
             }`
         )
       ]}
-      audio={b.root === 'library' ? { library, folder: folderOf(b) } : null}
+      audio={b.absFolder ? { library, folder: b.absFolder } : null}
+      {...absLink(b)}
     />
   {/each}
 </StepListView>

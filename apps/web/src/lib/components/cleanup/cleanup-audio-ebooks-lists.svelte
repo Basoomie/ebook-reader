@@ -14,7 +14,7 @@
    * and what would change in the library. Each audiobook shows its Audiobookshelf cover.
    */
   import { fieldLabel } from '$lib/cleanup/audio-arrivals-text';
-  import { ASK_CARRIED, ASK_HINT, folderBook } from '$lib/cleanup/audio-ask-text';
+  import { ASK_CARRIED, ASK_HINT, absLink, folderBook } from '$lib/cleanup/audio-ask-text';
   import { SOURCE_LABELS } from '$lib/cleanup/audio-ebooks-text';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import StepBook from './step/step-book.svelte';
@@ -116,7 +116,8 @@
     side: 'The audiobook',
     title: s(it.title),
     lines: [arr(it.authors).join(', ')],
-    audio: coverOf(it)
+    audio: coverOf(it),
+    ...absLink(it)
   });
 
   const pairChoices = (it: Row) => [
@@ -213,6 +214,7 @@
           ebookLine(it.ebook)
         ]}
         audio={coverOf(it)}
+        {...absLink(it)}
       />
     {:else if list === 'terms'}
       <StepBook
@@ -224,6 +226,7 @@
           `Tags: ${arr(it.tags).join(', ') || 'none'}`
         ]}
         audio={coverOf(it)}
+        {...absLink(it)}
       />
     {:else if list.startsWith('series-')}
       <StepBook
@@ -231,6 +234,7 @@
         title={s(it.title)}
         lines={[seriesLine(it), s(it.reason)]}
         audio={coverOf(it)}
+        {...absLink(it)}
       />
     {:else if list === 'preview'}
       <StepBook
@@ -243,6 +247,7 @@
           ...(Array.isArray(it.reviews) ? it.reviews.map((r) => s(r.text)) : [])
         ]}
         audio={{ library, folder: s(it.folderFrom) || null, absItemId: s(it.absItemId) || null }}
+        {...absLink(it)}
       />
     {/if}
   {/each}

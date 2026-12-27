@@ -25,6 +25,7 @@
     recordName,
     storeName
   } from '$lib/cleanup/audio-online-text';
+  import { absLink } from '$lib/cleanup/audio-ask-text';
   import { foundBy } from '$lib/cleanup/audio-online-text';
   import type { AudioOnlineGate } from '$lib/cleanup/cleanup-api';
   import { plainWords, wherePlain } from '$lib/cleanup/audio-text';
@@ -200,6 +201,7 @@
           plainWords(foundBy(it.detail))
         ]}
         audio={unitOf(it) ? { library, unitKey: unitOf(it) } : null}
+        {...absLink(it)}
         testid="audio-online-item"
       >
         <svelte:fragment slot="lines">
