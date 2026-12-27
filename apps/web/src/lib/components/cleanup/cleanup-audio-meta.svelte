@@ -12,6 +12,7 @@
    * waits for you (a field that is not confirmed already has its best guess). A recording that
    * is a book of the library shows its Audiobookshelf cover.
    */
+  import { absLink } from '$lib/cleanup/audio-ask-text';
   import type { AudioMetaField, AudioMetaItem, CleanupApi } from '$lib/cleanup/cleanup-api';
   import { FIELD_LABELS, SOURCE_LABELS, valueText } from '$lib/cleanup/audio-meta-text';
   import { n } from '$lib/cleanup/cleanup-text';
@@ -118,6 +119,7 @@
         )
       ]}
       audio={{ library, unitKey: it.unitKey }}
+      {...absLink(it)}
       testid="audio-meta-item"
     >
       <svelte:fragment slot="lines">

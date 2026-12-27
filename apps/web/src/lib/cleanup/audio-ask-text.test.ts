@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  absLink,
   arrivalCard,
   changeAsks,
   changeNotes,
@@ -13,12 +14,45 @@ import {
   dupChosen,
   dupSide,
   folderBook,
+  recordingLine,
   runDid,
   runReportView
 } from './audio-ask-text';
-import type { AudioDupGroup, LibraryChangeItem } from './cleanup-api';
+import type { AudioDupCopy, AudioDupGroup, LibraryChangeItem } from './cleanup-api';
+
+describe('the library’s book on an audiobook row', () => {
+  it('links to its page in Audiobookshelf only when the server found it there', () => {
+    expect(absLink({ absItemUrl: 'http://abs/item/1' })).toEqual({
+      href: 'http://abs/item/1',
+      linkLabel: 'Open in Audiobookshelf'
+    });
+    expect(absLink({ absItemUrl: null }).href).toBeNull();
+    expect(absLink({}).href).toBeNull();
+  });
+});
 
 describe('New audiobooks to look at', () => {
+  it('a better copy carries both recordings, each with the same kind of line', () => {
+    const copy = (o: object) =>
+      ({ paths: [], chapters: 0, codec: null, ...o }) as unknown as AudioDupCopy;
+    const card = arrivalCard({
+      id: 7,
+      kind: 'better_copy',
+      title: 'x',
+      recordings: {
+        new: [copy({ paths: ['torrents/a/b.m4b'], seconds: 29_520, chapters: 18 })],
+        have: [copy({ paths: ['torrents/a/c.MP3'], seconds: 29_640 })]
+      }
+    });
+    expect(card.recordings.new.map(recordingLine)).toEqual(['m4b · 8 h 12 min · with chapters']);
+    expect(card.recordings.have.map(recordingLine)).toEqual(['mp3 · 8 h 14 min · no chapters']);
+    // A server that does not know them: the new recording alone.
+    expect(arrivalCard({ id: 7, kind: 'better_copy', title: 'x' }).recordings).toEqual({
+      new: [],
+      have: []
+    });
+  });
+
   it('offers a better copy’s two choices, the new copy first, and says the one made', () => {
     const card = arrivalCard({
       id: 7,
