@@ -207,6 +207,7 @@
         ? 'Nothing waits for you here.'
         : 'This list is empty right now.'}
   testid="audio-arrivals-items"
+  searchBy={['archives', 'library_reader', 'library_links'].includes(list) ? 'files' : 'books'}
   search={(q) => {
     finding = q;
     return load(0);

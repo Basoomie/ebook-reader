@@ -242,6 +242,7 @@
     {error}
     emptyText={ask ? 'Nothing waits for you here.' : 'This list is empty right now.'}
     testid="audio-dups"
+    searchBy={list === 'excluded' ? 'files' : 'books'}
     search={list === 'gate'
       ? null
       : (q) => {

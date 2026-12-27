@@ -105,21 +105,25 @@
     STATES.map((s) => [s, { total: null, rows: [], offset: 0, error: '' }])
   );
   let asked: Record<string, number> = {};
+  /** A new object each time: the app compiles `immutable`, so a changed field alone draws nothing. */
+  function change(state: string, part: Partial<ListState>) {
+    lists = { ...lists, [state]: { ...lists[state], ...part } };
+  }
   /** What each list holds in all (its row's number; a search's is the list's own). */
   let counts: Record<string, number> = {};
 
   async function load(state: string, offset = 0) {
     if (!api) return;
     const mine = (asked[state] = (asked[state] ?? 0) + 1);
-    lists[state] = { ...lists[state], offset, error: '' };
+    change(state, { offset, error: '' });
     try {
       const r = await api.finding(finding).stage5Proposals({ state, offset, limit: PAGE });
       if (mine !== asked[state]) return;
-      lists[state] = { ...lists[state], rows: r.rows, total: r.total };
+      change(state, { rows: r.rows, total: r.total });
       if (!finding) counts = { ...counts, [state]: r.total };
     } catch (err) {
       if (mine === asked[state])
-        lists[state] = { ...lists[state], rows: [], total: null, error: (err as Error).message };
+        change(state, { rows: [], total: null, error: (err as Error).message });
     }
   }
 

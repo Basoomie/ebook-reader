@@ -91,8 +91,9 @@
 <div data-testid="cleanup-batches-section">
   <StepHint>
     A batch is one group of changes written to Calibre together. Undo puts every book of the batch
-    back as it was.{#if (all ?? 0) > FIND_OVER}
-      Search for a book to see every batch that changed it.{/if}
+    back as it was.{(all ?? 0) > FIND_OVER
+      ? ' Search for a book to see every batch that changed it.'
+      : ''}
   </StepHint>
   {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
   {#if total === null}

@@ -107,10 +107,12 @@
   pageSize={PAGE}
   {error}
   testid="audio-meta"
-  search={(q) => {
-    finding = q;
-    return load(0);
-  }}
+  search={list === 'labeled'
+    ? null
+    : (q) => {
+        finding = q;
+        return load(0);
+      }}
   on:pick={(e) => {
     total = null;
     void load(0, e.detail.id);
