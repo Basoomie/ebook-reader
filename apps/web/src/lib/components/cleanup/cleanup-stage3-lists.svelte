@@ -16,6 +16,7 @@
    *   called them, the single books, and under "More lists" the ones that only check the
    *   cleanup's work. The slot `more` adds rows to that fold (`moreCount` says how many).
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { createEventDispatcher, onMount } from 'svelte';
   import type { CleanupApi, PairDecision, Stage3Book, Stage3Pair } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
@@ -56,6 +57,9 @@
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const step = STEP.s3.n;
 
   interface Page<T> {
@@ -92,33 +96,53 @@
   const viewOf = (d: PairListDef) => (pictures && d.id === 'duplicate' ? 'pictures' : d.id);
 
   async function loadReview(at = 0) {
+    const fresh = newest('review');
     try {
-      const r = await api.stage3Pairs('review', { offset: at, limit: PAGE });
+      const r = await api.finding(finding).stage3Pairs('review', { offset: at, limit: PAGE });
+      if (!fresh()) return;
       made = new Map();
-      review = { ...blank(), total: r.total, count: r.total, items: r.items, offset: at };
+      review = {
+        ...blank(),
+        total: r.total,
+        count: finding ? review.count : r.total,
+        items: r.items,
+        offset: at
+      };
     } catch (err) {
+      if (!fresh()) return;
       review = { ...review, error: (err as Error).message };
     }
   }
 
   async function loadPairs(d: PairListDef, at = 0) {
+    const fresh = newest(d.id);
     const was = pairs[d.id] ?? blank<Stage3Pair>();
     try {
-      const r = await api.stage3Pairs(viewOf(d), { offset: at, limit: PAGE });
+      const r = await api.finding(finding).stage3Pairs(viewOf(d), { offset: at, limit: PAGE });
+      if (!fresh()) return;
       pairs = {
         ...pairs,
-        [d.id]: { ...blank(), total: r.total, count: r.total, items: r.items, offset: at }
+        [d.id]: {
+          ...blank(),
+          total: r.total,
+          count: finding ? was.count : r.total,
+          items: r.items,
+          offset: at
+        }
       };
     } catch (err) {
+      if (!fresh()) return;
       pairs = { ...pairs, [d.id]: { ...was, error: (err as Error).message } };
     }
   }
 
   /** 30 pairs of the list's kind, drawn by the server. */
   async function loadRandom(d: PairListDef) {
+    const fresh = newest(d.id);
     const was = pairs[d.id] ?? blank<Stage3Pair>();
     try {
       const r = await api.stage3Pairs('examples', { cls: d.random });
+      if (!fresh()) return;
       pairs = {
         ...pairs,
         [d.id]: {
@@ -136,21 +160,24 @@
   }
 
   async function loadBooks(id: string, at = 0) {
+    const fresh = newest(id);
     const was = books[id] ?? blank<Stage3Book>();
     try {
       // The server sends 50 from the place asked for; a page here is the first 20 of them.
-      const r = await api.stage3Books(id, at);
+      const r = await api.finding(finding).stage3Books(id, at);
+      if (!fresh()) return;
       books = {
         ...books,
         [id]: {
           ...blank(),
           total: r.total,
-          count: r.total,
+          count: finding ? was.count : r.total,
           items: r.items.slice(0, PAGE),
           offset: at
         }
       };
     } catch (err) {
+      if (!fresh()) return;
       books = { ...books, [id]: { ...was, error: (err as Error).message } };
     }
   }
@@ -191,6 +218,10 @@
     error={review.error}
     emptyText="No pair waits for you."
     testid="cleanup-stage3-question"
+    search={(q) => {
+      finding = q;
+      return loadReview();
+    }}
     on:page={(e) => void loadReview(e.detail)}
   >
     {#each review.items as pair (pair.id)}
@@ -248,6 +279,10 @@
           offset={pairs[d.id]?.offset ?? 0}
           pageSize={pairs[d.id]?.random ? 30 : PAGE}
           error={pairs[d.id]?.error ?? ''}
+          search={(q) => {
+            finding = q;
+            return loadPairs(d);
+          }}
           on:page={(e) => void loadPairs(d, e.detail)}
         >
           {#each pairs[d.id]?.items ?? [] as pair (pair.id)}
@@ -263,7 +298,7 @@
             />
           {/each}
         </StepListView>
-        {#if d.random && (pairs[d.id]?.count ?? 0) > 30}
+        {#if d.random && !finding && (pairs[d.id]?.count ?? 0) > 30}
           <StepHint>
             {#if pairs[d.id]?.random}
               30 drawn at random.
@@ -292,6 +327,10 @@
           offset={books[b.id]?.offset ?? 0}
           pageSize={PAGE}
           error={books[b.id]?.error ?? ''}
+          search={(q) => {
+            finding = q;
+            return loadBooks(b.id);
+          }}
           on:page={(e) => void loadBooks(b.id, e.detail)}
         >
           {#each books[b.id]?.items ?? [] as book (book.calibre_id)}
@@ -337,6 +376,10 @@
             offset={pairs[d.id]?.offset ?? 0}
             pageSize={pairs[d.id]?.random ? 30 : PAGE}
             error={pairs[d.id]?.error ?? ''}
+            search={(q) => {
+              finding = q;
+              return loadPairs(d);
+            }}
             on:page={(e) => void loadPairs(d, e.detail)}
           >
             {#each pairs[d.id]?.items ?? [] as pair (pair.id)}
@@ -352,7 +395,7 @@
               />
             {/each}
           </StepListView>
-          {#if d.random && (pairs[d.id]?.count ?? 0) > 30}
+          {#if d.random && !finding && (pairs[d.id]?.count ?? 0) > 30}
             <StepHint>
               {#if pairs[d.id]?.random}
                 30 drawn at random.

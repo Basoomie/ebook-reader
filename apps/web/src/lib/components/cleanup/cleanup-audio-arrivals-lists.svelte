@@ -60,6 +60,8 @@
   export let ask: 'arrivals' | 'changes' | null = null;
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
   type Row = Record<string, unknown>;
 
   let picked: string[] = [];
@@ -92,9 +94,9 @@
     try {
       const r = def
         ? await pageAcross(def.lists, at, PAGE, (l, o, lim) =>
-            api.audioArrivals(l, o, lim, { run: runId })
+            api.finding(finding).audioArrivals(l, o, lim, { run: runId })
           )
-        : await api.audioArrivals(which, at, PAGE);
+        : await api.finding(finding).audioArrivals(which, at, PAGE);
       if (mine !== asked) return;
       total = r.total;
       items = r.items;
@@ -205,6 +207,10 @@
         ? 'Nothing waits for you here.'
         : 'This list is empty right now.'}
   testid="audio-arrivals-items"
+  search={(q) => {
+    finding = q;
+    return load(0);
+  }}
   on:pick={(e) => {
     total = null;
     void load(0, e.detail.id);

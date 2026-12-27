@@ -28,6 +28,8 @@
   export let pictures = false;
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
   $: def = TILE_PANELS[tile];
 
   let total: number | null = null;
@@ -43,7 +45,7 @@
     error = '';
     try {
       const r = await pageAcross(def.lists, at, PAGE, (list, o, l) =>
-        api.arrivalsList(list, o, l, { run: runId })
+        api.finding(finding).arrivalsList(list, o, l, { run: runId })
       );
       if (mine !== asked) return;
       if (r.items.some((it) => it.run_id !== undefined && Number(it.run_id) !== runId)) {
@@ -74,6 +76,10 @@
     {error}
     emptyText={def.empty}
     testid="arrivals-tile-{tile}"
+    search={(q) => {
+      finding = q;
+      return load();
+    }}
     on:page={(e) => void load(e.detail)}
   >
     <Rows id={def.lists[0]} {items} {libraryId} {pictures} tile />

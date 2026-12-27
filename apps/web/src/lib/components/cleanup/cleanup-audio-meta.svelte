@@ -12,6 +12,7 @@
    * waits for you (a field that is not confirmed already has its best guess). A recording that
    * is a book of the library shows its Audiobookshelf cover.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import type { AudioMetaField, AudioMetaItem, CleanupApi } from '$lib/cleanup/cleanup-api';
   import { FIELD_LABELS, SOURCE_LABELS, valueText } from '$lib/cleanup/audio-meta-text';
   import { n } from '$lib/cleanup/cleanup-text';
@@ -23,6 +24,9 @@
   export let analysis = '';
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   /** Fields shown in this order (the record's other fields follow). */
   const MAIN = ['title', 'authors', 'narrators', 'series', 'drama', 'multi_narr', 'record'];
 
@@ -48,13 +52,16 @@
   }
 
   async function load(at: number, which = list) {
+    const fresh = newest();
     error = '';
     try {
-      const r = await api.audioMeta(which, at, PAGE);
+      const r = await api.finding(finding).audioMeta(which, at, PAGE);
+      if (!fresh()) return;
       offset = at;
       items = r.items;
       total = r.total;
     } catch (err) {
+      if (!fresh()) return;
       error = (err as Error).message;
     }
   }
@@ -100,6 +107,10 @@
   pageSize={PAGE}
   {error}
   testid="audio-meta"
+  search={(q) => {
+    finding = q;
+    return load(0);
+  }}
   on:pick={(e) => {
     total = null;
     void load(0, e.detail.id);

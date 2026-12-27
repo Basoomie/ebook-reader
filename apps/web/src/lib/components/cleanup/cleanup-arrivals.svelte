@@ -14,6 +14,7 @@
    * - `only={['switch']}`: the daily run's switch, Off / Preview / On (each asks first);
    * - neither: everything at once, for a place that has no page of its own.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
@@ -57,6 +58,9 @@
 
   const POLL_MS = 5000;
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
 
   let status: ArrivalsStatus | null = null;
   let error = '';
@@ -65,8 +69,16 @@
   let destroyed = false;
   let lists: Record<
     string,
-    { total: number; items: Record<string, unknown>[]; offset: number; error?: string }
+    {
+      total: number;
+      items: Record<string, unknown>[];
+      offset: number;
+      all?: number;
+      error?: string;
+    }
   > = {};
+  /** Lists of files, not of books: their box searches by file name. */
+  const FILE_LISTS = ['not_imported', 'waiting', 'archives'];
 
   $: whole = !step && !only;
   $: pictures = status?.pairs.some((p) => p.convert) ?? false;
@@ -138,13 +150,22 @@
   }
 
   async function load(id: string, offset = 0) {
+    const fresh = newest(id);
     try {
-      const r = await api.arrivalsList(id, offset, PAGE);
-      lists = { ...lists, [id]: { ...r, offset } };
+      const r = await api.finding(finding).arrivalsList(id, offset, PAGE);
+      if (!fresh()) return;
+      lists = { ...lists, [id]: { ...r, offset, all: finding ? lists[id]?.all : r.total } };
     } catch (err) {
+      if (!fresh()) return;
       lists = {
         ...lists,
-        [id]: { total: lists[id]?.total ?? 0, items: [], offset, error: (err as Error).message }
+        [id]: {
+          total: lists[id]?.total ?? 0,
+          items: [],
+          offset,
+          all: lists[id]?.all,
+          error: (err as Error).message
+        }
       };
     }
   }
@@ -286,7 +307,7 @@
         {#each defs as l (l.id)}
           <StepList
             name={l.title}
-            count={lists[l.id]?.error ? null : (lists[l.id]?.total ?? null)}
+            count={lists[l.id]?.error ? null : (lists[l.id]?.all ?? null)}
             step={stepName(l.step)}
             testid="arrivals-list-{l.id}"
             on:open={() => void load(l.id)}
@@ -296,6 +317,14 @@
               offset={lists[l.id]?.offset ?? 0}
               pageSize={PAGE}
               error={lists[l.id]?.error ?? ''}
+              searchHint={l.id === 'batches'
+                ? 'Search for a book to see the batch that added it.'
+                : ''}
+              searchBy={FILE_LISTS.includes(l.id) ? 'files' : 'books'}
+              search={(q) => {
+                finding = q;
+                return load(l.id);
+              }}
               on:page={(e) => void load(l.id, e.detail)}
             >
               <Rows

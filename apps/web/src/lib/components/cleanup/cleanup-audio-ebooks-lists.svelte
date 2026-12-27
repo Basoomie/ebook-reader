@@ -13,6 +13,7 @@
    * the step's lists: the pairs, the genres and tags each book gets, the series from Calibre,
    * and what would change in the library. Each audiobook shows its Audiobookshelf cover.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { fieldLabel } from '$lib/cleanup/audio-arrivals-text';
   import { ASK_CARRIED, ASK_HINT, folderBook } from '$lib/cleanup/audio-ask-text';
   import { SOURCE_LABELS } from '$lib/cleanup/audio-ebooks-text';
@@ -33,6 +34,9 @@
   export let library = 'japanese';
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   type Row = Record<string, unknown>;
   const ASK_CHIPS = [
     { id: 'review', label: 'Pairs to review' },
@@ -58,13 +62,16 @@
   }
 
   async function load(at: number, which = list) {
+    const fresh = newest();
     error = '';
     try {
-      const r = await api.audioEbooks(which, at, PAGE);
+      const r = await api.finding(finding).audioEbooks(which, at, PAGE);
+      if (!fresh()) return;
       items = r.items;
       total = r.total;
       offset = at;
     } catch (err) {
+      if (!fresh()) return;
       error = (err as Error).message;
     }
   }
@@ -172,6 +179,10 @@
   {error}
   emptyText={ask ? 'Nothing waits for you here.' : 'This list is empty right now.'}
   testid="audio-ebooks-items"
+  search={(q) => {
+    finding = q;
+    return load(0);
+  }}
   on:pick={(e) => {
     total = null;
     void load(0, e.detail.id);

@@ -12,6 +12,7 @@
    * Right / Wrong), whether it can be trusted, its switch (On only after the check passed; every
    * choice asks first), "Run it again" and every number of the step.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
@@ -66,6 +67,9 @@
 
   const POLL_MS = 5000;
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const library = api.libraryId;
   const NAME = STEP.wv.n;
   const DAILY_CHIPS = [WV_LISTS.map((l) => ({ id: l.id, label: l.chip }))];
@@ -190,10 +194,13 @@
   }
 
   async function load(id: string, offset = 0) {
+    const fresh = newest(id);
     try {
-      const r = await api.wrongVolumeList(isWrong(id), offset, PAGE);
+      const r = await api.finding(finding).wrongVolumeList(isWrong(id), offset, PAGE);
+      if (!fresh()) return;
       pages = { ...pages, [id]: { total: r.total, items: r.items, offset, error: '' } };
     } catch (err) {
+      if (!fresh()) return;
       pages = { ...pages, [id]: { ...(pages[id] ?? emptyPage()), error: (err as Error).message } };
     }
   }
@@ -211,14 +218,17 @@
   }
 
   async function loadDaily(part = dailyPart[0], offset = 0) {
+    const fresh = newest('daily');
     try {
-      const r = await api.wrongVolumeList(isWrong(part), offset, PAGE, true);
+      const r = await api.finding(finding).wrongVolumeList(isWrong(part), offset, PAGE, true);
+      if (!fresh()) return;
       if (r.run !== 'new') {
         dailyOld = true;
         return;
       }
       daily = { total: r.total, items: r.items, offset, error: '' };
     } catch (err) {
+      if (!fresh()) return;
       daily = { ...daily, error: (err as Error).message };
     }
   }
@@ -278,6 +288,10 @@
             offset={pages[l.id]?.offset ?? 0}
             pageSize={PAGE}
             error={pages[l.id]?.error ?? ''}
+            search={(q) => {
+              finding = q;
+              return load(l.id);
+            }}
             on:page={(e) => void load(l.id, e.detail)}
           >
             {#each pages[l.id]?.items ?? [] as b (b.uuid)}
@@ -308,6 +322,10 @@
               offset={daily.offset}
               pageSize={PAGE}
               error={daily.error}
+              search={(q) => {
+                finding = q;
+                return loadDaily();
+              }}
               on:pick={(e) => {
                 daily = emptyPage();
                 void loadDaily(e.detail.id);

@@ -66,6 +66,8 @@
   const asMode = (v: string) => v as MoveMode;
   const POLL_MS = 5000;
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
   const UNTIL = 'Until you decide, they stay in this library.';
   const CHOICES = { move: 'Move it', keep: 'Keep it here' };
 
@@ -218,7 +220,7 @@
     heldError = '';
     try {
       const reason = picked[0] === 'all' ? null : (picked[0] as MoveHold);
-      const r = await api.moveHeld(reason, offset, PAGE);
+      const r = await api.finding(finding).moveHeld(reason, offset, PAGE);
       if (mine !== asked) return;
       made = new Map();
       reopened = new Set();
@@ -295,6 +297,10 @@
       error={heldError}
       emptyText="No book is held back for this reason."
       testid="move-held-list"
+      search={(q) => {
+        finding = q;
+        return loadHeld();
+      }}
       on:pick={() => {
         heldTotal = null;
         void loadHeld();

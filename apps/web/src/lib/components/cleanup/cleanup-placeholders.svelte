@@ -15,6 +15,7 @@
    * epub-follow/follow.ts): Calibre's values written into the converted books' EPUBs, and again
    * when they change. Without `part` both are drawn, one under the other.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
@@ -57,6 +58,11 @@
   const asMode = (v: string) => v as PlaceholderMode;
   const POLL_MS = 5000;
   const PAGE = 50;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  /** What the two lists hold in all, whatever is searched for. */
+  let listed: { values: number; epubs: number } | null = null;
+  const newest = newestOnly();
   /** The EPUBs' list shows 20 a page, as every list; the server sends up to 50 from the offset. */
   const EPUB_PAGE = 20;
   const REPAIR = 'Converted books’ titles and covers';
@@ -108,11 +114,16 @@
 
   async function refresh() {
     clearTimeout(timer);
+    const fresh = newest();
     try {
-      status = await api.placeholders(offset, epubOffset);
-      error = '';
+      const got = await api.finding(finding).placeholders(offset, epubOffset);
+      if (fresh()) {
+        status = got;
+        if (!finding) listed = { values: got.listTotal, epubs: got.epub?.listTotal ?? 0 };
+        error = '';
+      }
     } catch (err) {
-      error = (err as Error).message;
+      if (fresh()) error = (err as Error).message;
     }
     if (!destroyed)
       timer = setTimeout(
@@ -170,12 +181,12 @@
 
   function page(to: number) {
     offset = Math.max(0, to);
-    void refresh();
+    return refresh();
   }
 
   function epubPage(to: number) {
     epubOffset = Math.max(0, to);
-    void refresh();
+    return refresh();
   }
 </script>
 
@@ -202,14 +213,18 @@
           <StepStats items={placeholderStats(status)} />
           <StepList
             name={status.open === 0 ? 'The values it put back' : 'The values'}
-            count={status.listTotal}
+            count={listed?.values ?? status.listTotal}
             testid="placeholders-list"
           >
             <StepListView
               total={status.listTotal}
               {offset}
               pageSize={PAGE}
-              on:page={(e) => page(e.detail)}
+              search={(q) => {
+                finding = q;
+                return page(0);
+              }}
+              on:page={(e) => void page(e.detail)}
             >
               {#each status.list as item, i (`${item.calibreId}:${item.field}:${i}`)}
                 <StepChange
@@ -268,7 +283,7 @@
             <StepBlock title="Its lists">
               <StepList
                 name="The EPUBs"
-                count={epub.listTotal}
+                count={listed?.epubs ?? epub.listTotal}
                 step={STEP.ef?.n ?? ''}
                 testid="epub-follow-list"
               >
@@ -276,7 +291,11 @@
                   total={epub.listTotal}
                   offset={epubOffset}
                   pageSize={EPUB_PAGE}
-                  on:page={(e) => epubPage(e.detail)}
+                  search={(q) => {
+                    finding = q;
+                    return epubPage(0);
+                  }}
+                  on:page={(e) => void epubPage(e.detail)}
                 >
                   {#each epub.list.slice(0, EPUB_PAGE) as item (item.calibreId)}
                     <StepChange

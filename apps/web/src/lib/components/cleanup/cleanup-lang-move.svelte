@@ -16,6 +16,7 @@
    * one card per book with its cover, a sample of its text, the reason, and Move it / Keep it
    * here.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
@@ -68,6 +69,9 @@
   const asMode = (v: string) => v as MoveMode;
   const POLL_MS = 5000;
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const UNTIL = 'Until you decide, they stay in this library.';
   const CHOICES = { move: 'Move it', keep: 'Keep it here' };
 
@@ -217,7 +221,9 @@
     const mine = ++asked;
     reviewError = '';
     try {
-      const r = await api.langMoveReview(picked[0] === 'all' ? null : picked[0], offset, PAGE);
+      const r = await api
+        .finding(finding)
+        .langMoveReview(picked[0] === 'all' ? null : picked[0], offset, PAGE);
       if (mine !== asked) return;
       made = new Map();
       reopened = new Set();
@@ -230,13 +236,16 @@
   }
 
   async function loadOther(offset = 0) {
+    const fresh = newest('other');
     otherError = '';
     try {
-      const r = await api.langMoveOther(offset, PAGE);
+      const r = await api.finding(finding).langMoveOther(offset, PAGE);
+      if (!fresh()) return;
       other = r.books;
       otherTotal = r.total;
       otherOffset = offset;
     } catch (err) {
+      if (!fresh()) return;
       otherError = (err as Error).message;
     }
   }
@@ -311,6 +320,10 @@
       error={reviewError}
       emptyText="No book waits for this reason."
       testid="lang-move-review-list"
+      search={(q) => {
+        finding = q;
+        return loadReview();
+      }}
       on:pick={() => {
         reviewTotal = null;
         void loadReview();
@@ -407,6 +420,10 @@
             offset={otherOffset}
             pageSize={PAGE}
             error={otherError}
+            search={(q) => {
+              finding = q;
+              return loadOther();
+            }}
             on:page={(e) => void loadOther(e.detail)}
           >
             {#each other as book (book.libraryId + book.uuid)}
