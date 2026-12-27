@@ -2994,7 +2994,7 @@ describe('a run through the shared layer', () => {
     // The mix of the comparison of 2026-12-26 names its models; today's setup is unchanged.
     expect(CARD_SETUPS.mix).toMatchObject({
       read: ['claude-opus-5-6'],
-      standing: 'gpt-6.1-terra',
+      standing: 'claude-sonnet-5-6',
       search: 'claude-sonnet-5-6',
       apply: 'claude-opus-5-6',
       terms: { definer: 'gpt-6.1-terra', checker: 'sol' },

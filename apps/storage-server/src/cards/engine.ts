@@ -264,16 +264,18 @@ export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
     terms: { definer: 'opus', checker: 'sol' },
     evidence: { writer: 'opus', checker: 'sol' },
   },
-  // "ideas" with, per job, the cheapest model that met its bar in the comparison of 2026-12-26
+  // "ideas" with, per job, a model that was no worse than Opus 5.6 in the comparison of 2026-12-26
   // (docs/design/anki-cards.md "Result of the comparison"): the whole-book search, the second
   // fact check and the meanings; Opus 5.6 where no cheaper model met the bar. Not yet measured
   // as a whole.
   mix: {
     label:
-      'Opus 5.6 reads, picks the ideas, writes, checks the cards and their worth; GPT-6 Luna checks the facts, GPT-6.1 Terra a second time; Sonnet 5.6 searches the whole book; Terra words the meanings, GPT-6.1 Sol checks them',
+      'Opus 5.6 reads, picks the ideas, writes, checks the cards and their worth; GPT-6 Luna checks the facts, Sonnet 5.6 a second time; Sonnet 5.6 searches the whole book; Terra words the meanings, GPT-6.1 Sol checks them',
     read: ['claude-opus-5-6'],
     factChecker: 'gpt-6-luna',
-    standing: 'gpt-6.1-terra',
+    // Not Terra: it refused 2 of 77 right facts where Sonnet 5.6 refused none (no measure, cost
+    // included, decides alone: the user, 2026-12-27).
+    standing: 'claude-sonnet-5-6',
     windowChars: 1,
     pairer: null,
     writer: 'claude-opus-5-6',
