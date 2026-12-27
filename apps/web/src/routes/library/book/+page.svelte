@@ -241,6 +241,8 @@
   $: state = book ? states.get(book.id) : undefined;
   // The page shows a saved edit at once (design: until the library shows it).
   $: shown = book ? withSaved(book, saved) : null;
+  // A language just saved counts at once; the server's own answer follows with the next read.
+  $: ownLanguage = saved?.languages ? tagLanguage(saved.languages[0]) : book?.language;
   $: canEdit = editableBook(book);
   $: editOffline = offline || serverReachability.knownUnreachable();
   $: waitingForLibrary = !!saved && stillWaiting(editStatus);
@@ -968,6 +970,7 @@
             title={book.title}
             identifiers={shown?.identifiers}
             status={state?.status}
+            language={ownLanguage}
           />
           <!-- Hardcover shelf sync (2026-12-08): the book on your Hardcover shelves. -->
           <BookHardcoverLine

@@ -1052,6 +1052,7 @@ export class BookmeterSync {
          FROM sync_records r
          WHERE r.user_id = ? AND r.kind = 'book-status' AND r.deleted_at IS NULL
            AND json_extract(r.data, '$.status') = 'completed' AND r.book_id IS NOT NULL
+           AND IFNULL((SELECT b.language FROM books b WHERE b.id = r.book_id), 'ja') = 'ja'
            AND NOT EXISTS (SELECT 1 FROM bookmeter_links l JOIN bookmeter_entries e
                              ON e.account_id = l.account_id AND e.listing_id = l.listing_id
                            WHERE l.book_id = r.book_id AND e.list = 'read')`,

@@ -19,6 +19,14 @@ export function bookmeterBookUrl(listingId: string | null, title: string): strin
   return `https://bookmeter.com/search?keyword=${encodeURIComponent(title)}`;
 }
 
+/**
+ * Whether a book can be logged on 読書メーター, a site for Japanese books (the user, 2026-12-27): its
+ * own language is Japanese, or not known. The server's list does the same (`finishedHere`).
+ */
+export function canLogOnBookmeter(language: string | null | undefined): boolean {
+  return !language || language === 'ja';
+}
+
 /** "Reading 読書メーター: 5 of 15 pages, about 1 min left" (the time once two pages are in). */
 export function checkingText(
   c: { kind: 'quick' | 'full'; done: number; total: number; startedAt: number },

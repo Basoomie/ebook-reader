@@ -640,4 +640,23 @@ describe('the routes and the record kinds', () => {
     expect(applied({ ...ok, list: 'wish' })).toBe('rejected');
     expect(applied({ ...ok, extra: 1 })).toBe('rejected');
   });
+
+  it('asks to log only finished books that are Japanese or of no known language', async () => {
+    const { e, rows } = await env();
+    const { s } = service(e.db, fetchQueue().q);
+    s.addAccount({ userId: '777' });
+    const user = listUsers(e.db)[0];
+    e.db.prepare("INSERT INTO devices (id, user_id, created_at) VALUES ('d', ?, 0)").run(user.id);
+    const store = new SyncStore(e.db);
+    const languages = ['ja', 'en', null, 'es'];
+    rows.forEach((r, i) => {
+      e.db.prepare('UPDATE books SET language = ? WHERE id = ?').run(languages[i], r.id);
+      const now = Date.now();
+      const data = { status: 'completed', auto: false };
+      const record = { kind: 'book-status', id: r.id, updatedAt: now, data };
+      expect(store.writeAs(user.id, 'd', record, now).status).toBe('applied');
+    });
+    const listed = s.finishedHere(user.id).map((b) => b.bookId);
+    expect(listed.sort()).toEqual([rows[0].id, rows[2].id].sort());
+  });
 });
