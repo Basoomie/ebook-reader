@@ -77,6 +77,7 @@ import {
   readReaderFacts,
   type HoldReason as MoveHold,
 } from './select';
+import { found, listDb } from '../list-search';
 
 /**
  * The move rows that keep the rule from proposing a book: either rule's proposal (proposed,
@@ -1169,14 +1170,14 @@ export class LangMovePass {
         reason
           ? ` AND (json_extract(evidence_json, '$.hold') = ? OR (json_extract(evidence_json, '$.hold') IS NULL AND json_extract(evidence_json, '$.lang.reason') = ?))`
           : ''
-      }`;
+      }${found.book('calibre_uuid')}`;
     const params: unknown[] = [langMoveAnalysisId(run), ...(reason ? [reason, reason] : [])];
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(`SELECT COUNT(*) AS n FROM proposed_changes WHERE ${where}`)
         .get(...params) as { n: number }
     ).n;
-    const rows = this.db
+    const rows = listDb(this.db)
       .prepare(`SELECT * FROM proposed_changes WHERE ${where} ORDER BY id LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as ProposalRow[];
     return { total, books: rows.map((r) => this.view(r)) };
@@ -1185,17 +1186,17 @@ export class LangMovePass {
   /** Books listed only (another language, unreadable), from the last selection. */
   otherList(offset = 0, limit = 50) {
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(
-          `SELECT COUNT(*) AS n FROM lang_facts INDEXED BY lang_facts_outcome WHERE outcome = 'other'`,
+          `SELECT COUNT(*) AS n FROM lang_facts INDEXED BY lang_facts_outcome WHERE outcome = 'other'${found.book('calibre_uuid')}`,
         )
         .get() as { n: number }
     ).n;
-    const rows = this.db
+    const rows = listDb(this.db)
       .prepare(
         `SELECT library_id, calibre_uuid, calibre_id, reason, kana, kanji, latin, hangul,
            latin_words, common_words, sample_en, sample_ja, error
-         FROM lang_facts INDEXED BY lang_facts_outcome WHERE outcome = 'other'
+         FROM lang_facts INDEXED BY lang_facts_outcome WHERE outcome = 'other'${found.book('calibre_uuid')}
          ORDER BY reason, library_id, calibre_id LIMIT ? OFFSET ?`,
       )
       .all(limit, offset) as {

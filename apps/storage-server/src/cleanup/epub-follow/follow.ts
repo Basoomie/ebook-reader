@@ -54,6 +54,7 @@ import {
   type CalibreValues,
   type FollowField,
 } from './rules';
+import { found, listDb } from '../list-search';
 
 /** The ids handed to the sidecar above this are the follow's rows (part C's are unit ids). */
 export const FOLLOW_BASE = 2_000_000_000;
@@ -988,11 +989,12 @@ export class EpubFollow {
       ).map((r) => [r.kind, r.n]),
     );
     const listed = `state IN ('due', 'claimed', 'failed', 'unreadable', 'held')`;
+    const ofBook = found.bookOrText(['calibre_uuid'], ['file_title']);
     const list = (
-      this.db
+      listDb(this.db)
         .prepare(
           `SELECT calibre_id, kind, state, reason, fields_json, file_title, due_fp, detail, tries
-           FROM calibre_epub_follow WHERE library_id = ? AND ${listed}
+           FROM calibre_epub_follow WHERE library_id = ? AND ${listed}${ofBook}
            ORDER BY CASE state WHEN 'failed' THEN 0 WHEN 'held' THEN 1 WHEN 'unreadable' THEN 2 ELSE 3 END, calibre_id
            LIMIT ? OFFSET ?`,
         )
@@ -1019,8 +1021,10 @@ export class EpubFollow {
       tries: r.tries,
     }));
     const listTotal = (
-      this.db
-        .prepare(`SELECT COUNT(*) AS n FROM calibre_epub_follow WHERE library_id = ? AND ${listed}`)
+      listDb(this.db)
+        .prepare(
+          `SELECT COUNT(*) AS n FROM calibre_epub_follow WHERE library_id = ? AND ${listed}${ofBook}`,
+        )
         .get(this.libraryId) as { n: number }
     ).n;
     return {

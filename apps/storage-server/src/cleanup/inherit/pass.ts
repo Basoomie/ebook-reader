@@ -44,6 +44,7 @@ import { lookupRequest } from '../shared-ids/records';
 import type { FetchQueue } from '../stage4/queue';
 import { absorbOpenbd, openbdRecord, openbdRequest } from '../wrong-volume/openbd';
 import { judgeGoogle, readGooglePage, type GoogleBook } from './google';
+import { found, listDb, searching } from '../list-search';
 
 export const INHERIT_ANALYSIS = 'inherit';
 const SOURCE = 'inherit';
@@ -954,12 +955,13 @@ export class InheritPass {
          GROUP BY 1, 2 ORDER BY 1, 2`,
       )
       .all(this.libraryId) as { field: string; state: string; n: number }[];
-    const rows = this.db
+    const ofBook = found.book('calibre_uuid');
+    const rows = listDb(this.db)
       .prepare(
         `SELECT id, calibre_id, field, old_json, new_json, state, review_reason,
            json_extract(evidence_json, '$.title') AS title
          FROM proposed_changes
-         WHERE source = '${SOURCE}' AND library_id = ? AND analysis_id = '${INHERIT_ANALYSIS}'
+         WHERE source = '${SOURCE}' AND library_id = ? AND analysis_id = '${INHERIT_ANALYSIS}'${ofBook}
          ORDER BY calibre_id, id LIMIT ? OFFSET ?`,
       )
       .all(this.libraryId, limit, offset) as {
@@ -985,7 +987,16 @@ export class InheritPass {
         state: r.state,
         reason: r.review_reason,
       })),
-      total: fields.reduce((s, f) => s + f.n, 0),
+      total: searching()
+        ? (
+            listDb(this.db)
+              .prepare(
+                `SELECT COUNT(*) AS n FROM proposed_changes
+                 WHERE source = '${SOURCE}' AND library_id = ? AND analysis_id = '${INHERIT_ANALYSIS}'${ofBook}`,
+              )
+              .get(this.libraryId) as { n: number }
+          ).n
+        : fields.reduce((s, f) => s + f.n, 0),
     };
   }
 }

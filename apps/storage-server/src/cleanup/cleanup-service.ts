@@ -68,6 +68,7 @@ import { openCheckedLabelChanges } from './stage5/checked-pictures';
 import { Stage5, type Stage5Progress } from './stage5/step';
 import { BY_ID as STAGE5_TERMS } from './stage5/vocab';
 import { STAGE4_WRITTEN_FIELDS, EVERY_FIELD_PAUSED } from './stage2-batches';
+import { found, listDb, ListSearch } from './list-search';
 
 /** Stage 5's planner while stage 4 is still deciding (it holds no disk then). */
 export const WAITING_FOR_STAGE4 = "Waiting for stage 4's analysis and AI check";
@@ -1456,8 +1457,16 @@ export class CleanupService {
     void this.tick();
   }
 
+  /** The search box of the page's lists (list-search.ts): its worker, started by the first search. */
+  get listSearch(): ListSearch {
+    this.listSearching ??= new ListSearch(this.db, this.opts.main, this.logError);
+    return this.listSearching;
+  }
+  private listSearching: ListSearch | null = null;
+
   async stop(): Promise<void> {
     this.stopped = true;
+    await this.listSearching?.close();
     if (this.timer) clearInterval(this.timer);
     await this.ticking;
     await this.trash.stop();
@@ -3989,16 +3998,16 @@ export class CleanupService {
         : f.outside
           ? ` AND source = 'stage5-removals'`
           : ` AND source = 'stage5'`
-    }`;
+    }${found.change('id')}`;
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(
           `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_counts WHERE ${where}`,
         )
         .get(target, f.state, id) as { n: number }
     ).n;
     const rows = (
-      this.db
+      listDb(this.db)
         .prepare(
           `SELECT id, calibre_id, old_json, new_json, source, evidence_json, class, review_reason, state
            FROM proposed_changes INDEXED BY proposed_changes_stage WHERE ${where} ORDER BY id LIMIT ? OFFSET ?`,
@@ -4491,13 +4500,15 @@ export class CleanupService {
       where.push('source = ?');
       args.push(f.source);
     }
-    const sql = where.join(' AND ');
+    const sql = `${where.join(' AND ')}${found.change('id')}`;
     const total = (
-      this.db.prepare(`SELECT COUNT(*) AS n FROM proposed_changes WHERE ${sql}`).get(...args) as {
+      listDb(this.db)
+        .prepare(`SELECT COUNT(*) AS n FROM proposed_changes WHERE ${sql}`)
+        .get(...args) as {
         n: number;
       }
     ).n;
-    const rows = this.db
+    const rows = listDb(this.db)
       .prepare(
         `SELECT id, calibre_id, calibre_uuid, field, old_json, new_json, class, source, review_reason, evidence_json
          FROM proposed_changes WHERE ${sql} ORDER BY calibre_id, field LIMIT ? OFFSET ?`,
@@ -4553,14 +4564,16 @@ export class CleanupService {
   }
 
   stage4Readings(state: string | null, offset: number) {
-    const where = state ? 'WHERE state = ?' : '';
+    const where = `WHERE ${state ? 'state = ?' : '1 = 1'}${found.text('name', 'reading')}`;
     const args = state ? [state] : [];
     const total = (
-      this.db.prepare(`SELECT COUNT(*) AS n FROM author_readings ${where}`).get(...args) as {
+      listDb(this.db)
+        .prepare(`SELECT COUNT(*) AS n FROM author_readings ${where}`)
+        .get(...args) as {
         n: number;
       }
     ).n;
-    const items = this.db
+    const items = listDb(this.db)
       .prepare(
         `SELECT name, state, reading, source, authority, ambiguous FROM author_readings ${where}
          ORDER BY name LIMIT 100 OFFSET ?`,
@@ -5562,15 +5575,14 @@ export class CleanupService {
       where.push('p.class = ?');
       params.push(view);
     } else throw new Error('No such list');
+    const w = `${where.join(' AND ')}${found.book('p.a_uuid', 'p.b_uuid')}`;
     const total = (
-      this.db
-        .prepare(`SELECT COUNT(*) AS n FROM content_pairs p WHERE ${where.join(' AND ')}`)
+      listDb(this.db)
+        .prepare(`SELECT COUNT(*) AS n FROM content_pairs p WHERE ${w}`)
         .get(...params) as { n: number }
     ).n;
-    const rows = this.db
-      .prepare(
-        `SELECT p.* FROM content_pairs p WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`,
-      )
+    const rows = listDb(this.db)
+      .prepare(`SELECT p.* FROM content_pairs p WHERE ${w} ORDER BY ${order} LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as PairRow[];
     const books = P.analysis3.loadBooks(target);
     const fact = this.db.prepare(
@@ -5683,10 +5695,10 @@ export class CleanupService {
     if (!where) throw new Error('No such list');
     const books = P.analysis3.loadBooks(target);
     const rows = (
-      this.db
+      listDb(this.db)
         .prepare(
           `SELECT calibre_id, chars, kind, kind_marker, kind_by, image_entries, error FROM text_facts
-           WHERE library_id = ? AND ${where} ORDER BY calibre_id`,
+           WHERE library_id = ? AND ${where}${found.book('calibre_uuid')} ORDER BY calibre_id`,
         )
         .all(target) as { calibre_id: number }[]
     ).filter((r) => books.has(r.calibre_id));

@@ -292,6 +292,32 @@ export class OcrBulk {
     );
   }
 
+  private failed(lib: string): (BulkBook & { error: string | null })[] {
+    return this.db
+      .prepare(
+        `SELECT b.id, b.title, json_extract(j.params, '$.kind') AS kind, j.error
+         FROM worker_jobs j JOIN books b ON b.id = j.book_id
+         WHERE b.library_id = ? AND j.kind = 'ocr_book' AND j.state = 'failed'
+           AND json_extract(j.params, '$.bulk') = 1 AND json_extract(j.params, '$.pipelineVersion') >= ?
+           AND j.id = (SELECT MAX(id) FROM worker_jobs WHERE book_id = j.book_id AND kind = 'ocr_book')
+           AND NOT EXISTS (SELECT 1 FROM ocr_files f WHERE f.book_id = b.id AND f.current = 1 AND f.pipeline_version >= ?)
+         ORDER BY j.id DESC`,
+      )
+      .all(lib, PIPELINE_VERSION, PIPELINE_VERSION) as (BulkBook & { error: string | null })[];
+  }
+
+  /** One page of the books waiting or failed, all of them or the ones a search found. */
+  list(
+    lib: string,
+    which: 'next' | 'failed',
+    { offset = 0, limit = 20, only = null as Set<string> | null } = {},
+  ): { total: number; items: (BulkBook & { error?: string | null })[] } {
+    const all: (BulkBook & { error?: string | null })[] =
+      which === 'failed' ? this.failed(lib) : this.toRead(lib, null);
+    const books = only ? all.filter((b) => only.has(b.id)) : all;
+    return { total: books.length, items: books.slice(offset, offset + limit) };
+  }
+
   status(lib: string): BulkStatus {
     const r = this.row(lib);
     const all = this.toRead(lib, null);
@@ -304,17 +330,7 @@ export class OcrBulk {
         )
         .get(lib, PIPELINE_VERSION) as { n: number }
     ).n;
-    const failedBooks = this.db
-      .prepare(
-        `SELECT b.id, b.title, json_extract(j.params, '$.kind') AS kind, j.error
-         FROM worker_jobs j JOIN books b ON b.id = j.book_id
-         WHERE b.library_id = ? AND j.kind = 'ocr_book' AND j.state = 'failed'
-           AND json_extract(j.params, '$.bulk') = 1 AND json_extract(j.params, '$.pipelineVersion') >= ?
-           AND j.id = (SELECT MAX(id) FROM worker_jobs WHERE book_id = j.book_id AND kind = 'ocr_book')
-           AND NOT EXISTS (SELECT 1 FROM ocr_files f WHERE f.book_id = b.id AND f.current = 1 AND f.pipeline_version >= ?)
-         ORDER BY j.id DESC`,
-      )
-      .all(lib, PIPELINE_VERSION, PIPELINE_VERSION) as (BulkBook & { error: string | null })[];
+    const failedBooks = this.failed(lib);
     return {
       libraryId: lib,
       mode: r.mode,

@@ -50,6 +50,7 @@ import { EDITED, sameTime, type Stage2Batches } from '../stage2-batches';
 import { convertedKinds } from '../arrivals/converted-books';
 import { EVIDENCE_KIND } from '../stage2';
 import { heldBySnapshot, withdrawOwnOpen } from '../stage4/relook';
+import { found, listDb, searching } from '../list-search';
 
 export const PLACEHOLDER_ANALYSIS = 'placeholders';
 const SOURCE = 'placeholders';
@@ -663,8 +664,12 @@ export class PlaceholderPass {
          WHERE library_id = ? AND reason = '${RELOOK_REASON}'`,
       )
       .get(this.libraryId) as { n: number; done: number | null };
+    const ofBook = found.bookOrText(
+      ['c.calibre_uuid'],
+      ["json_extract(c.evidence_json, '$.title')"],
+    );
     const list = (
-      this.db
+      listDb(this.db)
         .prepare(
           `SELECT c.calibre_id AS id, c.field, c.old_json, c.new_json, c.state, c.review_reason,
              json_extract(c.evidence_json, '$.title') AS title,
@@ -674,7 +679,7 @@ export class PlaceholderPass {
            FROM calibre_placeholder_books AS b
              CROSS JOIN proposed_changes AS c INDEXED BY proposed_changes_book
                ON c.library_id = b.library_id AND c.calibre_uuid = b.calibre_uuid
-           WHERE b.library_id = ? AND c.stage = 2 AND c.analysis_id = '${PLACEHOLDER_ANALYSIS}'
+           WHERE b.library_id = ? AND c.stage = 2 AND c.analysis_id = '${PLACEHOLDER_ANALYSIS}'${ofBook}
            ORDER BY c.calibre_id, c.field, c.id LIMIT ? OFFSET ?`,
         )
         .all(this.libraryId, limit, offset) as {
@@ -697,7 +702,18 @@ export class PlaceholderPass {
       detail: r.review_reason,
       firstPage: !!r.first_page,
     }));
-    const listTotal = Object.values(changes).reduce((a, b) => a + (b as number), 0);
+    const listTotal = searching()
+      ? (
+          listDb(this.db)
+            .prepare(
+              `SELECT COUNT(*) AS n FROM calibre_placeholder_books AS b
+                 CROSS JOIN proposed_changes AS c INDEXED BY proposed_changes_book
+                   ON c.library_id = b.library_id AND c.calibre_uuid = b.calibre_uuid
+               WHERE b.library_id = ? AND c.stage = 2 AND c.analysis_id = '${PLACEHOLDER_ANALYSIS}'${ofBook}`,
+            )
+            .get(this.libraryId) as { n: number }
+        ).n
+      : Object.values(changes).reduce((a, b) => a + (b as number), 0);
     return {
       mode,
       waiting: progress.waiting ?? null,

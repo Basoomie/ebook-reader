@@ -46,6 +46,7 @@ import { formatRenames } from './move/move-batches';
 import { getSettings, SettingsError, updateSettings } from './settings';
 import { START_OVER_CARDS, startOverLoss } from './start-over';
 import { CURRENT_PROPOSALS_SQL, currentAnalysisId, getStage, type StageMode } from './stages';
+import { found, listDb, listRoute } from './list-search';
 
 export interface CleanupOptions {
   service: CleanupService | null;
@@ -879,11 +880,21 @@ function page(req: Request): { offset: number; limit: number } {
   };
 }
 
+/** A list's route: `?q=` searches the whole list (list-search.ts). */
+const listRoutes =
+  (router: Router, options: CleanupOptions) =>
+  (path: string, handler: (req: Request, res: Response) => void) =>
+    router.get(
+      path,
+      listRoute(() => serviceOr503(options).listSearch, handler),
+    );
+
 /**
  * /api/v1/cleanup/audio/*: the audiobook cleanup (WP21a). Analysis only; Audiobookshelf is
  * only read.
  */
 function addAudioRoutes(router: Router, options: CleanupOptions): void {
+  const list = listRoutes(router, options);
   router.get('/cleanup/audio/status', (req, res) => {
     if (!options.audio) {
       res.json({ available: false, error: options.error ?? 'not set up' });
@@ -969,7 +980,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
     res.json(data);
   });
 
-  router.get('/cleanup/audio/files', (req, res) => {
+  list('/cleanup/audio/files', (req, res) => {
     const audio = audioOr503(options, req);
     try {
       res.json(audio.files(String(req.query.list ?? ''), page(req)));
@@ -978,7 +989,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
     }
   });
 
-  router.get('/cleanup/audio/books', (req, res) => {
+  list('/cleanup/audio/books', (req, res) => {
     const audio = audioOr503(options, req);
     try {
       res.json(audio.books(String(req.query.list ?? ''), page(req)));
@@ -988,7 +999,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   // Stage 3 (WP21b): duplicate groups and review items, the user's choices, short clips.
-  router.get('/cleanup/audio/dups', (req, res) => {
+  list('/cleanup/audio/dups', (req, res) => {
     const audio = audioOr503(options, req);
     try {
       res.json(audio.dups(String(req.query.list ?? ''), page(req)));
@@ -1035,7 +1046,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // Stage 4 (WP21c): the online lookups' lists and "Ask again" for a site. A paused site is
   // resumed through the Calibre cleanup's existing route (the queue is shared).
-  router.get('/cleanup/audio/online', (req, res) => {
+  list('/cleanup/audio/online', (req, res) => {
     const audio = audioOr503(options, req);
     try {
       res.json(audio.online(String(req.query.list ?? ''), page(req)));
@@ -1054,7 +1065,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   // Stage 5 (WP21d): the metadata lists (read only: no editing in WP21d).
-  router.get('/cleanup/audio/meta', (req, res) => {
+  list('/cleanup/audio/meta', (req, res) => {
     const audio = audioOr503(options, req);
     try {
       res.json(audio.meta(String(req.query.list ?? ''), page(req)));
@@ -1064,7 +1075,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   // Stage 6 (WP21e-1): the build's lists, the move list and the plan as CSV, "Check again".
-  router.get('/cleanup/audio/build', (req, res) => {
+  list('/cleanup/audio/build', (req, res) => {
     const audio = audioOr503(options, req);
     res.json(audio.build(String(req.query.list ?? ''), page(req)));
   });
@@ -1094,7 +1105,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // Stage 7 (WP21f-1): the new arrivals' lists, review choices, Resume and the plan as CSV.
   // Run now is POST /cleanup/audio/stages/7/analyse.
-  router.get('/cleanup/audio/arrivals', (req, res) => {
+  list('/cleanup/audio/arrivals', (req, res) => {
     const audio = audioOr503(options, req);
     // run=<run id>: that run's rows (default: the current run's, else the last one's).
     const raw = req.query.run;
@@ -1182,7 +1193,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // Stage 8 (WP21g): the pairs with the Calibre ebooks (lists, CSV) and your review choices:
   // field 'pair' (a Calibre id, or null for "no ebook") or 'series' ('calibre' | 'none').
-  router.get('/cleanup/audio/ebooks', (req, res) => {
+  list('/cleanup/audio/ebooks', (req, res) => {
     const audio = audioOr503(options, req);
     try {
       res.json(audio.ebooks(String(req.query.list ?? 'auto'), page(req)));
@@ -1308,6 +1319,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 export function createCleanupRouter(options: CleanupOptions): Router {
   const router = express.Router();
   addAudioRoutes(router, options);
+  const list = listRoutes(router, options);
 
   // Manga part B: the libraries the cleanup works on, one line each (the page's picker or
   // columns); light (each library's stage rows and its cached book count).
@@ -1499,7 +1511,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   // Proposed changes of a stage (what the analysis found), paged.
-  router.get('/cleanup/proposals', (req, res) => {
+  list('/cleanup/proposals', (req, res) => {
     const service = serviceOr503(options);
     const stage = parseStage(String(req.query.stage ?? '1'));
     const state = typeof req.query.state === 'string' ? req.query.state : null;
@@ -1526,42 +1538,44 @@ export function createCleanupRouter(options: CleanupOptions): Router {
         params.push(v);
       }
     }
-    const rows = service.db
+    const ofBook = found.change('id');
+    const rows = listDb(service.db)
       .prepare(
         `SELECT id, calibre_id, calibre_uuid, field, class, review_reason, state, batch_id, source,
                 old_json, new_json, evidence_json, created_at, updated_at
-         FROM proposed_changes WHERE ${where.join(' AND ')} ORDER BY id LIMIT ? OFFSET ?`,
+         FROM proposed_changes WHERE ${where.join(' AND ')}${ofBook} ORDER BY id LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset) as Record<string, unknown>[];
     const total = (
-      service.db
-        .prepare(`SELECT COUNT(*) AS n FROM proposed_changes WHERE ${where.join(' AND ')}`)
+      listDb(service.db)
+        .prepare(`SELECT COUNT(*) AS n FROM proposed_changes WHERE ${where.join(' AND ')}${ofBook}`)
         .get(...params) as { n: number }
     ).n;
     res.json({ total, items: rows.map(proposalView) });
   });
 
   // Review queue: proposals of class review that wait for a decision (stage 1 has none).
-  router.get('/cleanup/review', (req, res) => {
+  list('/cleanup/review', (req, res) => {
     const service = serviceOr503(options);
     const offset = Math.max(0, Number(req.query.offset) || 0);
     const lib = libOf(service, req) ?? '';
-    const rows = service.db
+    const ofBook = found.change('id');
+    const rows = listDb(service.db)
       .prepare(
         `SELECT id, stage, calibre_id, calibre_uuid, field, class, state, review_reason, source, evidence_json,
                 old_json, new_json
          FROM proposed_changes INDEXED BY proposed_changes_review
-         WHERE class = 'review' AND state = 'proposed' AND decided_by IS NULL AND library_id = ?
+         WHERE class = 'review' AND state = 'proposed' AND decided_by IS NULL AND library_id = ?${ofBook}
          ORDER BY stage, review_reason, id LIMIT 50 OFFSET ?`,
       )
       .all(lib, offset) as Record<string, unknown>[];
     const total = (
-      service.db
+      listDb(service.db)
         .prepare(
           // cleanup.db 55's index of exactly these rows (the whole proposed_changes_counts index
           // was read: 2.5-2.9 s on the NAS; the server's stalls, part 7).
           `SELECT COUNT(*) AS n FROM proposed_changes INDEXED BY proposed_changes_review
-           WHERE class = 'review' AND state = 'proposed' AND decided_by IS NULL AND library_id = ?`,
+           WHERE class = 'review' AND state = 'proposed' AND decided_by IS NULL AND library_id = ?${ofBook}`,
         )
         .get(lib) as { n: number }
     ).n;
@@ -1620,7 +1634,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   // Stage 3 (content duplicates): pairs by list, your decision on a pair, books, the gate.
-  router.get('/cleanup/stage3/pairs', (req, res) => {
+  list('/cleanup/stage3/pairs', (req, res) => {
     const service = serviceOr503(options);
     const view = typeof req.query.view === 'string' ? req.query.view : 'review';
     try {
@@ -1659,7 +1673,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ ok: true });
   });
 
-  router.get('/cleanup/stage3/books', (req, res) => {
+  list('/cleanup/stage3/books', (req, res) => {
     const service = serviceOr503(options);
     try {
       res.json(
@@ -1703,7 +1717,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
 
   // ---------------------------------------------------------------- stage 4 (WP20d)
 
-  router.get('/cleanup/stage4/proposals', (req, res) => {
+  list('/cleanup/stage4/proposals', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
@@ -1764,7 +1778,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.bookmeterStatus(lib));
   });
 
-  router.get('/cleanup/bookmeter/matches', (req, res) => {
+  list('/cleanup/bookmeter/matches', (req, res) => {
     const { service, pass } = bookmeterOr503(req);
     const lib = libOf(service, req);
     const q = req.query as Record<string, string | undefined>;
@@ -1780,7 +1794,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   // The daily pass's matches for new books: listed, nothing of them is written.
-  router.get('/cleanup/bookmeter/daily', (req, res) => {
+  list('/cleanup/bookmeter/daily', (req, res) => {
     const { service } = bookmeterOr503(req);
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
@@ -1874,7 +1888,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.sharedIdsStatus(lib));
   });
 
-  router.get('/cleanup/shared-ids/list', (req, res) => {
+  list('/cleanup/shared-ids/list', (req, res) => {
     const { service, pass, lib } = sharedIdsOr503(req);
     const from = dailyRows(req) ? service.lp(lib).sharedIdsNew : pass;
     const q = req.query as Record<string, string | undefined>;
@@ -1899,7 +1913,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   // The list of two editions (shared-ids/choices.ts): the user's choice of each id's book(s).
-  router.get('/cleanup/shared-ids/editions', (req, res) => {
+  list('/cleanup/shared-ids/editions', (req, res) => {
     const { pass } = sharedIdsOr503(req);
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
@@ -2021,7 +2035,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.rdbSeriesStatus(lib));
   });
 
-  router.get('/cleanup/rdb-series/list', (req, res) => {
+  list('/cleanup/rdb-series/list', (req, res) => {
     const { service, pass, lib } = rdbSeriesOr503(req);
     const from = dailyRows(req) ? service.lp(lib).rdbSeriesNew : pass;
     const q = req.query as Record<string, string | undefined>;
@@ -2106,7 +2120,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.seriesLinksStatus(lib));
   });
 
-  router.get('/cleanup/series-links/list', (req, res) => {
+  list('/cleanup/series-links/list', (req, res) => {
     const { service, pass, lib } = seriesLinksOr503(req);
     const from = dailyRows(req) ? service.lp(lib).seriesLinksNew : pass;
     const q = req.query as Record<string, string | undefined>;
@@ -2184,7 +2198,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.wrongVolumeStatus(lib));
   });
 
-  router.get('/cleanup/wrong-volume/list', (req, res) => {
+  list('/cleanup/wrong-volume/list', (req, res) => {
     const { service, pass, lib } = wrongVolumeOr503(req);
     const from = dailyRows(req) ? service.lp(lib).wrongVolumeNew : pass;
     const q = req.query as Record<string, string | undefined>;
@@ -2263,7 +2277,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.linksStatus(libOf(service, req)));
   });
 
-  router.get('/cleanup/links/list', (req, res) => {
+  list('/cleanup/links/list', (req, res) => {
     const { service, pass } = linksOr503(req);
     const lib = libOf(service, req);
     const q = req.query as Record<string, string | undefined>;
@@ -2368,7 +2382,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.listingsStatus(libOf(service, req)));
   });
 
-  router.get('/cleanup/bookmeter-links/list', (req, res) => {
+  list('/cleanup/bookmeter-links/list', (req, res) => {
     const { service, pass } = listingsOr503(req);
     const lib = libOf(service, req);
     const q = req.query as Record<string, string | undefined>;
@@ -2463,7 +2477,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     return { service, pass, lib };
   };
 
-  router.get('/cleanup/inherit', (req, res) => {
+  list('/cleanup/inherit', (req, res) => {
     const { service, lib } = inheritOr503(req);
     const offset = Math.max(0, Number((req.query as { offset?: string }).offset ?? 0) || 0);
     res.json(service.inheritStatus(lib, offset));
@@ -2505,7 +2519,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     epub: service.epubFollowOf(lib)?.view(epubOffset) ?? null,
   });
 
-  router.get('/cleanup/placeholders', (req, res) => {
+  list('/cleanup/placeholders', (req, res) => {
     const { service, pass, lib } = placeholdersOr503(req);
     const q = req.query as { offset?: string; epubOffset?: string };
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
@@ -2557,7 +2571,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.seriesPairsStatus(libOf(service, req)));
   });
 
-  router.get('/cleanup/series-pairs/pairs', (req, res) => {
+  list('/cleanup/series-pairs/pairs', (req, res) => {
     const { service, pass } = seriesPairsOr503(req);
     const lib = libOf(service, req);
     const q = req.query as Record<string, string | undefined>;
@@ -2621,7 +2635,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.moveStatus());
   });
 
-  router.get('/cleanup/move/held', (req, res) => {
+  list('/cleanup/move/held', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, string | undefined>;
     const p = service.move.state().progress;
@@ -2720,7 +2734,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     limit: Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20)),
   });
 
-  router.get('/cleanup/lang-move/review', (req, res) => {
+  list('/cleanup/lang-move/review', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, string | undefined>;
     const { offset, limit } = pageOf(q);
@@ -2730,7 +2744,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     );
   });
 
-  router.get('/cleanup/lang-move/other', (req, res) => {
+  list('/cleanup/lang-move/other', (req, res) => {
     const service = serviceOr503(options);
     const { offset, limit } = pageOf(req.query as Record<string, string | undefined>);
     res.json(service.langMove.otherList(offset, limit));
@@ -2946,7 +2960,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.formatsStatus(lib));
   });
 
-  router.get('/cleanup/formats/books', (req, res) => {
+  list('/cleanup/formats/books', (req, res) => {
     const { pass, lib } = formatsOr404(req);
     const q = req.query as Record<string, string | undefined>;
     const which = (['listed', 'review', 'fold', 'convert', 'all'] as const).find(
@@ -3063,7 +3077,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(arrivalsStatus(service.arrivals, service.db, libOf(service, req)));
   });
 
-  router.get('/cleanup/arrivals/lists/:list', (req, res) => {
+  list('/cleanup/arrivals/lists/:list', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, string | undefined>;
     // run=<run id>: only that run's own rows (the file lists and "reviews").
@@ -3140,7 +3154,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     }
   });
 
-  router.get('/cleanup/stage4/guesses', (req, res) => {
+  list('/cleanup/stage4/guesses', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
@@ -3178,7 +3192,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     }
   });
 
-  router.get('/cleanup/titles/shortened', (req, res) => {
+  list('/cleanup/titles/shortened', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
@@ -3186,7 +3200,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json(service.titleFits(libOf(service, req), offset, limit));
   });
 
-  router.get('/cleanup/stage4/readings', (req, res) => {
+  list('/cleanup/stage4/readings', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
@@ -3206,7 +3220,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
 
   // ---------------------------------------------------------------- stage 5 (WP20f)
 
-  router.get('/cleanup/stage5/proposals', (req, res) => {
+  list('/cleanup/stage5/proposals', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, string | undefined>;
     const offset = Math.max(0, Number(q.offset ?? 0) || 0);
@@ -3231,7 +3245,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   // The batches of the library the page names (every library's when it names none), newest
   // first, a page at a time: ?offset= and ?limit= (100, at most 200), with the total so every
   // batch can be reached and undone.
-  router.get('/cleanup/batches', (req, res) => {
+  list('/cleanup/batches', (req, res) => {
     const service = serviceOr503(options);
     const named = (req.query as Record<string, unknown>).library;
     const libraryId = typeof named === 'string' && named ? libOf(service, req) : null;
@@ -3246,12 +3260,14 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     });
   });
 
-  router.get('/cleanup/batches/:id', (req, res) => {
+  list('/cleanup/batches/:id', (req, res) => {
     const service = serviceOr503(options);
     const offset = Math.max(0, Number(req.query.offset) || 0);
     res.json({
       batch: batchView(service, req.params.id),
       items: service.batches.items(req.params.id, offset, 200).map(proposalView),
+      // With a search (?q=): how many of its entries it found.
+      found: service.batches.itemsFound(req.params.id) ?? undefined,
     });
   });
 

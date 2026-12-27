@@ -69,6 +69,7 @@ import {
 } from './library-changes';
 import type { SwitchReader } from './stage6-switch';
 import { STAGE8, type AudioStage8, type Stage8Progress } from './stage8-ebooks';
+import { found, listDb, recordingText } from '../list-search';
 
 export const STAGE7 = 7;
 /**
@@ -2728,16 +2729,17 @@ export class AudioStage7 {
         offset,
         limit,
       });
+    const rows = listDb(this.db);
     if (which === 'archives') {
       const total = (
-        this.db
-          .prepare('SELECT COUNT(*) AS n FROM audio_archives WHERE library = ?')
+        rows
+          .prepare(`SELECT COUNT(*) AS n FROM audio_archives WHERE library = ?${found.text('rel')}`)
           .get(this.lib.key) as { n: number }
       ).n;
-      const items = this.db
+      const items = rows
         .prepare(
           `SELECT id, rel, size, state, detail, entries, audio_entries, audio_bytes, encoding, listed_at, extracted_at
-           FROM audio_archives WHERE library = ? ORDER BY state, rel LIMIT ? OFFSET ?`,
+           FROM audio_archives WHERE library = ?${found.text('rel')} ORDER BY state, rel LIMIT ? OFFSET ?`,
         )
         .all(this.lib.key, limit, offset);
       return { total, items };
@@ -2751,15 +2753,17 @@ export class AudioStage7 {
       // With a run: the items that run was the first to find.
       const ofRun = asked !== null ? ' AND first_run_id = ?' : '';
       const where =
-        (kind ? `library = ? AND ${open} AND kind = ?` : `library = ? AND ${open}`) + ofRun;
+        (kind ? `library = ? AND ${open} AND kind = ?` : `library = ? AND ${open}`) +
+        ofRun +
+        found.text('title', 'detail_json');
       const args = [this.lib.key, ...(kind ? [kind] : []), ...(asked !== null ? [asked] : [])];
       const total = (
-        this.db
+        rows
           .prepare(`SELECT COUNT(*) AS n FROM audio_arrival_reviews WHERE ${where}`)
           .get(...args) as { n: number }
       ).n;
       const items = (
-        this.db
+        rows
           .prepare(
             `SELECT id, kind, title, detail_json, first_run_id, last_run_id, decision FROM audio_arrival_reviews
            WHERE ${where} ORDER BY kind, id LIMIT ? OFFSET ?`,
@@ -2769,15 +2773,16 @@ export class AudioStage7 {
       return { total, items };
     }
     if (which === 'plan') {
+      const ofBook = found.text('folder', 'author', 'series', 'title');
       const total = (
-        this.db
-          .prepare('SELECT COUNT(*) AS n FROM audio_arrival_books WHERE run_id = ?')
+        rows
+          .prepare(`SELECT COUNT(*) AS n FROM audio_arrival_books WHERE run_id = ?${ofBook}`)
           .get(run) as { n: number }
       ).n;
-      const items = this.db
+      const items = rows
         .prepare(
           `SELECT id, unit_key, area, state, folder, author, series, title, files, pdfs, design, abs_item_id, abs_json
-           FROM audio_arrival_books WHERE run_id = ? ORDER BY folder LIMIT ? OFFSET ?`,
+           FROM audio_arrival_books WHERE run_id = ?${ofBook} ORDER BY folder LIMIT ? OFFSET ?`,
         )
         .all(run, limit, offset);
       return { total, items };
@@ -2797,15 +2802,18 @@ export class AudioStage7 {
       return { total, items };
     }
     // An outcome of the last run (new, identical, duplicate, better, waiting, held, removed).
+    const ofUnit = found.text('name', 'folder', recordingText('audio_arrivals.unit_key'));
     const total = (
-      this.db
-        .prepare('SELECT COUNT(*) AS n FROM audio_arrivals WHERE run_id = ? AND outcome = ?')
+      rows
+        .prepare(
+          `SELECT COUNT(*) AS n FROM audio_arrivals WHERE run_id = ? AND outcome = ?${ofUnit}`,
+        )
         .get(run, which) as { n: number }
     ).n;
-    const items = this.db
+    const items = rows
       .prepare(
         `SELECT unit_key, name, outcome, reason, design, detail_json FROM audio_arrivals
-         WHERE run_id = ? AND outcome = ? ORDER BY name LIMIT ? OFFSET ?`,
+         WHERE run_id = ? AND outcome = ?${ofUnit} ORDER BY name LIMIT ? OFFSET ?`,
       )
       .all(run, which, limit, offset);
     return { total, items };

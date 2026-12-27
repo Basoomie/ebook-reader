@@ -88,6 +88,7 @@ import {
   type BookmeterHit,
   type StoreIds,
 } from './store-links';
+import { found, listDb } from '../list-search';
 
 export const BM_PHASES = [
   'match',
@@ -2399,15 +2400,15 @@ export class BookmeterMore {
           : source
             ? `AND source = ? AND NOT ${SELF_WRITING}`
             : ''
-    }`;
+    }${found.book('calibre_uuid')}`;
     const args: unknown[] =
       source && source !== 'proof' && source !== 'plain' ? [key, source] : [key];
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(`SELECT COUNT(*) AS n FROM bookmeter_more_books WHERE ${where}`)
         .get(...args) as { n: number }
     ).n;
-    const rows = this.db
+    const rows = listDb(this.db)
       .prepare(
         `SELECT calibre_uuid, hit_json, stores_json FROM bookmeter_more_books WHERE ${where}
          ORDER BY calibre_uuid LIMIT ? OFFSET ?`,
@@ -2580,15 +2581,15 @@ export class BookmeterMore {
     offset: number,
     limit: number,
   ): { total: number; items: BmMatch[] } {
-    const where = `library_id = ? AND state = 'ready' ${source ? 'AND source = ?' : ''}`;
+    const where = `library_id = ? AND state = 'ready' ${source ? 'AND source = ?' : ''}${found.book('calibre_uuid')}`;
     const args: unknown[] = source ? [lib, source] : [lib];
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(`SELECT COUNT(*) AS n FROM bookmeter_more_books WHERE ${where}`)
         .get(...args) as { n: number }
     ).n;
     const uuids = (
-      this.db
+      listDb(this.db)
         .prepare(
           `SELECT calibre_uuid FROM bookmeter_more_books WHERE ${where} ORDER BY calibre_uuid LIMIT ? OFFSET ?`,
         )

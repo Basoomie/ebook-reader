@@ -44,6 +44,7 @@ import {
   type LinkHow,
   type LinkSite,
 } from './link-rules';
+import { found as search, listDb } from '../list-search';
 
 export const LD_PHASES = [
   'record',
@@ -1271,13 +1272,15 @@ export class LinkDiscovery {
       where.push('how = ?');
       args.push(filter.how);
     }
-    const w = where.join(' AND ');
+    const w = `${where.join(' AND ')}${search.book('calibre_uuid')}`;
     const total = (
-      this.db.prepare(`SELECT COUNT(*) AS n FROM link_discovery_picks WHERE ${w}`).get(...args) as {
+      listDb(this.db)
+        .prepare(`SELECT COUNT(*) AS n FROM link_discovery_picks WHERE ${w}`)
+        .get(...args) as {
         n: number;
       }
     ).n;
-    const rows = this.db
+    const rows = listDb(this.db)
       .prepare(
         `SELECT * FROM link_discovery_picks WHERE ${w} ORDER BY calibre_uuid, site LIMIT ? OFFSET ?`,
       )

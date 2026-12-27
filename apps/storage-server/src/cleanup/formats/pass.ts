@@ -59,6 +59,7 @@ import {
   type FormatsProgress,
   type FormatsState,
 } from './state';
+import { found, listDb } from '../list-search';
 
 export const FORMATS_SPOT_SIZE = 30;
 /**
@@ -1259,10 +1260,13 @@ export class FormatsPass {
     } else if (which === 'review') where += ` AND c.class = 'review'`;
     else if (which === 'fold') where += ` AND c.class = 'auto' AND c.field = 'fold'`;
     else if (which === 'convert') where += ` AND c.class = 'auto' AND c.field = 'epub'`;
-    const from = `FROM calibre_format_books b LEFT JOIN proposed_changes c ON c.id = b.change_id WHERE ${where}`;
-    const total = (this.db.prepare(`SELECT COUNT(*) AS n ${from}`).get(...params) as { n: number })
-      .n;
-    const rows = this.db
+    const from = `FROM calibre_format_books b LEFT JOIN proposed_changes c ON c.id = b.change_id WHERE ${where}${found.bookOrText(['b.calibre_uuid'], ['b.title', 'b.authors_json'])}`;
+    const total = (
+      listDb(this.db)
+        .prepare(`SELECT COUNT(*) AS n ${from}`)
+        .get(...params) as { n: number }
+    ).n;
+    const rows = listDb(this.db)
       .prepare(`SELECT b.* ${from} ORDER BY b.calibre_id LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as BookRow[];
     return { total, books: rows.map((r) => this.view(r)) };

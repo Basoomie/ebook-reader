@@ -48,6 +48,7 @@ import {
   type RdbList,
   type RdbOutcome,
 } from './rules';
+import { found, listDb } from '../list-search';
 
 export const RDB_PHASES = [
   'lists',
@@ -1353,18 +1354,19 @@ export class RdbSeriesPass {
     offset: number,
     limit: number,
   ): { total: number; items: RdbBookView[] } {
+    const ofBook = found.bookOrText(['calibre_uuid'], ['name']);
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(
           `SELECT COUNT(*) AS n FROM rdb_series_books INDEXED BY rdb_series_books_outcome
-           WHERE library_id = ? AND outcome = ?`,
+           WHERE library_id = ? AND outcome = ?${ofBook}`,
         )
         .get(this.key, outcome) as { n: number }
     ).n;
-    const rows = this.db
+    const rows = listDb(this.db)
       .prepare(
         `SELECT * FROM rdb_series_books INDEXED BY rdb_series_books_outcome
-         WHERE library_id = ? AND outcome = ?
+         WHERE library_id = ? AND outcome = ?${ofBook}
          ORDER BY name, idx, calibre_uuid LIMIT ? OFFSET ?`,
       )
       .all(this.key, outcome, limit, offset) as BookRow[];

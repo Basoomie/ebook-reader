@@ -34,6 +34,7 @@ import type { FetchQueue } from '../stage4/queue';
 import { SidChoices } from './choices';
 import { lookupRequest, recordTitles } from './records';
 import { LOOKUP_SITE, decideGroup, type SidBook, type SidDecision, type SidHow } from './rules';
+import { inFound, listDb, whenSearching } from '../list-search';
 
 export const SID_PHASES = [
   'groups',
@@ -1411,15 +1412,17 @@ export class SharedIdsPass {
       where.push('how = ?');
       args.push(filter.how);
     }
-    const w = where.join(' AND ');
+    const w = `${where.join(' AND ')}${whenSearching(
+      ` AND EXISTS (SELECT 1 FROM json_each(holders_json) h WHERE ${inFound('h.value')})`,
+    )}`;
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(
           `SELECT COUNT(*) AS n FROM shared_ids_groups INDEXED BY shared_ids_groups_outcome WHERE ${w}`,
         )
         .get(...args) as { n: number }
     ).n;
-    const rows = this.db
+    const rows = listDb(this.db)
       .prepare(
         `SELECT * FROM shared_ids_groups INDEXED BY shared_ids_groups_outcome WHERE ${w}
          ORDER BY key, how, value LIMIT ? OFFSET ?`,

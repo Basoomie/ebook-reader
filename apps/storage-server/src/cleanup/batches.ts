@@ -73,6 +73,7 @@ import {
   type Stage2SidecarBook,
 } from './stage2-batches';
 import { currentAnalysisId, getStage, pauseStage, updateStage } from './stages';
+import { found, listDb, searching } from './list-search';
 
 export type BatchKind = 'apply' | 'undo';
 export type BatchState = 'planned' | 'claimed' | 'applied' | 'partial' | 'failed' | 'undone';
@@ -393,14 +394,16 @@ export class BatchService {
   list(limit = 100, opts: { libraryId?: string | null; offset?: number } = {}): BatchRow[] {
     const offset = Math.max(0, Math.floor(opts.offset ?? 0));
     const rows = opts.libraryId
-      ? this.db
+      ? listDb(this.db)
           .prepare(
-            `SELECT * FROM batches WHERE library_id = ? OR target_library_id = ?
+            `SELECT * FROM batches WHERE (library_id = ? OR target_library_id = ?)${found.batch('id')}
              ORDER BY created_at DESC, id LIMIT ? OFFSET ?`,
           )
           .all(opts.libraryId, opts.libraryId, limit, offset)
-      : this.db
-          .prepare('SELECT * FROM batches ORDER BY created_at DESC, id LIMIT ? OFFSET ?')
+      : listDb(this.db)
+          .prepare(
+            `SELECT * FROM batches WHERE 1 = 1${found.batch('id')} ORDER BY created_at DESC, id LIMIT ? OFFSET ?`,
+          )
           .all(limit, offset);
     return (rows as RawBatch[]).map(toBatch);
   }
@@ -408,12 +411,14 @@ export class BatchService {
   /** How many batches list() pages through. */
   count(libraryId?: string | null): number {
     const r = libraryId
-      ? this.db
+      ? listDb(this.db)
           .prepare(
-            'SELECT COUNT(*) AS n FROM batches WHERE library_id = ? OR target_library_id = ?',
+            `SELECT COUNT(*) AS n FROM batches WHERE (library_id = ? OR target_library_id = ?)${found.batch('id')}`,
           )
           .get(libraryId, libraryId)
-      : this.db.prepare('SELECT COUNT(*) AS n FROM batches').get();
+      : listDb(this.db)
+          .prepare(`SELECT COUNT(*) AS n FROM batches WHERE 1 = 1${found.batch('id')}`)
+          .get();
     return (r as { n: number }).n;
   }
 
@@ -1889,7 +1894,7 @@ export class BatchService {
   }
 
   items(batchId: string, offset = 0, limit = 200) {
-    return this.db
+    return listDb(this.db)
       .prepare(
         `SELECT i.id, i.state, i.quarantine_dir, i.method, i.detail, i.updated_at, c.calibre_id,
                 c.calibre_uuid, c.field, c.old_json, c.new_json, c.source, c.evidence_json,
@@ -1897,9 +1902,21 @@ export class BatchService {
          FROM batch_items i JOIN proposed_changes c ON c.id = i.change_id
          LEFT JOIN undo_records u ON u.change_id = i.change_id
            AND u.batch_id = (SELECT COALESCE(undo_of, id) FROM batches WHERE id = i.batch_id)
-         WHERE i.batch_id = ? ORDER BY i.position LIMIT ? OFFSET ?`,
+         WHERE i.batch_id = ?${found.book('c.calibre_uuid')} ORDER BY i.position LIMIT ? OFFSET ?`,
       )
       .all(batchId, limit, offset) as Record<string, unknown>[];
+  }
+
+  /** How many entries of a batch the search found (list-search.ts); null = no search. */
+  itemsFound(batchId: string): number | null {
+    if (!searching()) return null;
+    const r = listDb(this.db)
+      .prepare(
+        `SELECT COUNT(*) AS n FROM batch_items i JOIN proposed_changes c ON c.id = i.change_id
+         WHERE i.batch_id = ?${found.book('c.calibre_uuid')}`,
+      )
+      .get(batchId) as { n: number };
+    return r.n;
   }
 
   itemCounts(batchId: string): Record<string, number> {
