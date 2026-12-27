@@ -438,3 +438,610 @@ export function nextRunText(s: ArrivalsStatus | null, now = Date.now()): string 
   const mins = Math.round((s.nextRunAt - now) / 60_000);
   return `Next run ${fmt.format(t)} (${s.timeZone})${mins >= 0 && mins < 120 ? `, in ${mins} min` : ''}.`;
 }
+
+// ---------------------------------------------------------------------------------------------
+// The redesigned page (2026-12-27): the words of the daily run's own panels. Every figure is the
+// server's; a value it does not send is left out, never guessed.
+// ---------------------------------------------------------------------------------------------
+
+type Item = Record<string, unknown>;
+const text = (v: unknown) => (v === null || v === undefined ? '' : String(v));
+const numberOf = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
+
+/** The switch panel "The daily run’s switch": what each choice does. */
+export const RUN_SWITCH_WHAT: Record<ArrivalsMode, string> = {
+  off: 'New books are not looked at.',
+  analyse:
+    'Once a day the download folder is checked and every new book is compared with the library. Nothing is added.',
+  on: 'Once a day the new books that are not copies are added to Calibre and taken through every stage.'
+};
+
+/** One list of a step's panel. `more`: under "More lists, for checking the cleanup’s work". */
+export interface StepListDef {
+  /** The server's list. */
+  id: string;
+  title: string;
+  more?: boolean;
+}
+
+export interface StepListShape {
+  /** The library's picture books are converted: its copies are told by their pictures. */
+  pictures: boolean;
+  /** Minutes a file must be unchanged before it is taken (the server's setting); null: unknown. */
+  settleMinutes: number | null;
+}
+
+/** "Its lists" of each of the daily run's own steps, in the page's order. */
+export function stepLists(step: string, shape: StepListShape): StepListDef[] {
+  switch (step) {
+    case 'scan':
+      return [
+        { id: 'not_imported', title: 'Files that are not books, or could not be read' },
+        {
+          id: 'waiting',
+          title: shape.settleMinutes
+            ? `Still downloading, or changed in the last ${n(shape.settleMinutes)} minutes`
+            : 'Still downloading, or changed a short while ago'
+        }
+      ];
+    case 'archives':
+      return [{ id: 'archives', title: 'Archives found' }];
+    case 'convert':
+      return shape.pictures
+        ? [{ id: 'pictures', title: 'Picture books, converted when they are added' }]
+        : [];
+    case 'compare':
+      return [
+        { id: 'identical', title: 'Identical to a book you have' },
+        {
+          id: 'duplicate',
+          title: shape.pictures
+            ? 'Same pictures as a book you have'
+            : 'Same text as a book you have'
+        },
+        { id: 'better', title: 'Better copies' },
+        { id: 'chosen', title: 'Your choices, not carried out yet' }
+      ];
+    case 'add':
+      return [
+        { id: 'added', title: 'Added' },
+        { id: 'hand', title: 'Books added in Calibre, not by the daily run' },
+        { id: 'too_long', title: 'Too long for a folder name' },
+        { id: 'removed', title: 'Removed by you or by Undo, never added again' },
+        { id: 'new', title: 'Would be added at the next run' },
+        { id: 'batches', title: 'Batches of added books' }
+      ];
+    default:
+      return [];
+  }
+}
+
+/** The steps of the daily run that are its own (no switch): what the page opens for them. */
+export const RUN_ONLY_STEPS = [
+  'scan',
+  'archives',
+  'convert',
+  'identify',
+  'compare',
+  'add',
+  'language',
+  'check'
+];
+
+/** Whether a run-only step has anything to open (a list, a question, numbers); else its row is flat. */
+export function stepOpens(step: string, shape: StepListShape): boolean {
+  return stepLists(step, shape).length > 0;
+}
+
+/** A converting library's picture books, all folders together, as the step's tiles. */
+export function pictureStats(pairs: ArrivalsPair[]): { n: string; label: string }[] {
+  const sumOf = (pick: (c: PictureCounts) => number) =>
+    pairs.reduce((a, p) => a + (p.convert && p.pictures ? pick(p.pictures) : 0), 0);
+  if (!pairs.some((p) => p.convert && p.pictures)) return [];
+  return [
+    { n: n(sumOf((c) => c.converted)), label: 'picture books converted' },
+    { n: n(sumOf((c) => c.notIdentified)), label: 'not identified' },
+    { n: n(sumOf((c) => c.listed)), label: 'not books' },
+    { n: n(sumOf((c) => c.failed)), label: 'failed' }
+  ];
+}
+
+/** "Every number of this step" of the steps that have folders: one line per folder, then the rest. */
+export function stepTechLines(step: string, s: ArrivalsStatus): string[] {
+  if (step === 'scan') {
+    const lines = s.pairs.map(
+      (p) =>
+        `${p.source}: ${pairLine(p, s.mode).replace('once New arrivals is On', 'once adding new books is On')}`
+    );
+    const notImported = s.pairs.reduce((a, p) => a + (p.notImported ?? 0), 0);
+    if (notImported) lines.push(`Not imported: ${n(notImported)} files.`);
+    if (!s.pairs.length)
+      lines.push('No download folder is set. Books added in Calibre are still checked.');
+    return lines;
+  }
+  if (step === 'convert')
+    return s.pairs
+      .map((p) => (picturesLine(p) ? `${p.source}: ${picturesLine(p)}` : ''))
+      .filter(Boolean);
+  return [];
+}
+
+/** A path's last part and what comes before it. */
+export function splitPath(rel: string): { name: string; folder: string } {
+  const parts = rel.split(/[\\/]/).filter(Boolean);
+  return { name: parts[parts.length - 1] ?? rel, folder: parts.slice(0, -1).join('/') };
+}
+
+/** The download folder a file is in (its pair's source). */
+function sourceOf(item: Item): string {
+  const k = text(item.pair_key);
+  return k ? k.slice(k.indexOf('|') + 1) : '';
+}
+
+function sizeOf(value: unknown): string {
+  const b = numberOf(value);
+  if (!b) return '';
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(1)} GB`;
+  if (b >= 1024 ** 2) return `${(b / 1024 ** 2).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(b / 1024))} KB`;
+}
+
+/** A book as a row shows it (the step pieces' BookRef, kept free of the components). */
+export interface RowBook {
+  title: string;
+  lines: string[];
+  library: string | null;
+  calibreId: number | null;
+  href: string | null;
+}
+
+/** Where "Open in the library" goes, when the server names the reader's book. */
+export function readerBookHref(item: Item): string | null {
+  const id = text(item.reader_book_id ?? item.readerBookId);
+  return id ? `/library/book?id=${encodeURIComponent(id)}` : null;
+}
+
+/** A new file that is in no library: no cover, its name, and where it is. */
+export function fileBook(item: Item, extra = ''): RowBook {
+  const { name, folder } = splitPath(text(item.rel_path));
+  const what = [text(item.format).toUpperCase(), sizeOf(item.size), extra].filter(Boolean);
+  return {
+    title: text(item.title) || name,
+    lines: [
+      text(item.title) ? text(item.rel_path) : folder,
+      [...what, sourceOf(item) ? `in ${sourceOf(item)}` : ''].filter(Boolean).join(' · ')
+    ].filter(Boolean),
+    library: null,
+    calibreId: null,
+    href: null
+  };
+}
+
+/** The library book a file equals or became: its cover, under the file's own title. */
+export function libraryBook(item: Item, libraryId: string | null, extra = ''): RowBook | null {
+  const id = numberOf(item.added_as) || numberOf(item.calibre_id);
+  if (!id) return null;
+  return {
+    title: text(item.library_title) || text(item.title) || splitPath(text(item.rel_path)).name,
+    lines: [extra].filter(Boolean),
+    library: text(item.calibre_library_id) || libraryId,
+    calibreId: id,
+    href: readerBookHref(item)
+  };
+}
+
+/** The other library's name when a file's match is a book of another library; '' in its own. */
+export function otherLibrary(item: Item, libraryId: string | null): string {
+  const lib = text(item.calibre_library_id);
+  return lib && lib !== libraryId ? text(item.calibre_library_name) || lib : '';
+}
+
+/** Why a file is a copy: the server's own reason, else what its list says. */
+export function copyReason(item: Item, pictures: boolean): string {
+  const detail = text(item.detail);
+  if (detail) return /[.!?]$/.test(detail) ? detail : `${detail}.`;
+  if (text(item.outcome) === 'identical') return 'Identical files, byte for byte.';
+  return pictures ? 'The same pictures as a book you have.' : 'The same text as a book you have.';
+}
+
+/** Why a new file was left for the user. */
+export const REVIEW_KINDS: Record<string, string> = {
+  better_copy: 'A better copy of a book you have',
+  cross_copy: 'A copy of a book in another library',
+  convert: 'Pictures held before they are converted',
+  identify: 'Not identified',
+  add_failed: 'Could not be added',
+  too_long: 'Too long for a folder name',
+  archive: 'An archive'
+};
+
+/** A choice made on the books to look at, in words. */
+export const CHOICE_LABELS: Record<string, string> = {
+  add: 'Add it',
+  leave: 'Leave it',
+  convert: 'Convert it',
+  keep_library: 'Keep the library’s',
+  add_new: 'Use the new copy',
+  keep_both: 'Keep both',
+  seen: 'Seen',
+  retry: 'Add it again'
+};
+
+function detailOf(item: Item): Record<string, unknown> {
+  if (item.detail_json && typeof item.detail_json === 'object')
+    return item.detail_json as Record<string, unknown>;
+  try {
+    const v: unknown = JSON.parse(text(item.detail_json) || '{}');
+    return v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const sentence = (s: string) => (s && !/[.!?]$/.test(s) ? `${s}.` : s);
+
+/** One question of "New books to look at": the books, the reason and the choices. */
+export interface ReviewCard {
+  id: number;
+  kind: string;
+  /** The new file (no cover) and, where there is one, the library book beside it. */
+  sides: (RowBook & { side?: string })[];
+  /** The reason's bold first words, and the rest. */
+  lead: string;
+  why: string;
+  choices: { id: string; label: string }[];
+  /** The choice already made (its words); null: to decide. */
+  chosen: string | null;
+}
+
+/** @param libraryId the library the page is of (a library book's cover is asked for there) */
+export function reviewCard(item: Item, libraryId: string | null): ReviewCard {
+  const kind = text(item.kind);
+  const d = detailOf(item);
+  const pair = (d.pair && typeof d.pair === 'object' ? d.pair : {}) as Record<string, unknown>;
+  const file = fileBook(item);
+  const bookTitle = text(d.title);
+  const other = text(d.libraryName) || text(item.calibre_library_name);
+  const book = (side: string, library: string | null): RowBook & { side: string } => ({
+    side,
+    title: bookTitle || file.title,
+    lines: [],
+    library,
+    calibreId: numberOf(item.calibre_id) || null,
+    href: readerBookHref(item)
+  });
+  const decision = text(item.decision);
+  const base = {
+    id: numberOf(item.id),
+    kind,
+    chosen: decision
+      ? kind === 'cross_copy' && decision === 'keep_library'
+        ? 'Keep only the other library’s'
+        : kind === 'identify' && decision === 'add' && bookTitle
+          ? `Add it as “${bookTitle}”`
+          : (CHOICE_LABELS[decision] ?? decision)
+      : null
+  };
+  const seen = { id: 'seen', label: 'Seen' };
+  switch (kind) {
+    case 'better_copy':
+      return {
+        ...base,
+        sides: item.calibre_id
+          ? [{ ...file, side: 'New file' }, book('The book you have', libraryId)]
+          : [file],
+        lead: 'A better copy',
+        why: `of a book you have${text(pair.reason) ? `: ${sentence(text(pair.reason))}` : '.'}`,
+        choices: [
+          { id: 'add_new', label: 'Use the new copy' },
+          { id: 'keep_library', label: 'Keep the library’s' },
+          { id: 'keep_both', label: 'Keep both' }
+        ]
+      };
+    case 'identify':
+      return {
+        ...base,
+        sides: [file],
+        lead: 'Not identified:',
+        why: sentence(text(d.why)) || 'the file names no title the stores know.',
+        choices: [
+          { id: 'add', label: bookTitle ? `Add it as “${bookTitle}”` : 'Add it as named' },
+          { id: 'leave', label: 'Leave it' }
+        ]
+      };
+    case 'cross_copy':
+      return {
+        ...base,
+        sides: item.calibre_id
+          ? [
+              { ...file, side: 'New file' },
+              book(
+                other ? `In ${other}` : 'In another library',
+                text(item.calibre_library_id) || text(d.library) || null
+              )
+            ]
+          : [file],
+        lead: 'A copy of a book in another library:',
+        why: [other ? `${other} has it.` : '', sentence(text(d.reason) || text(pair.reason))]
+          .filter(Boolean)
+          .join(' '),
+        choices: [
+          { id: 'keep_library', label: 'Keep only the other library’s' },
+          { id: 'keep_both', label: 'Keep both' },
+          seen
+        ]
+      };
+    case 'add_failed':
+      return {
+        ...base,
+        sides: [file],
+        lead: 'Could not be added:',
+        why: sentence(text(d.detail)) || 'Calibre did not take it.',
+        choices: [{ id: 'retry', label: 'Add it again' }, seen]
+      };
+    case 'convert':
+      return {
+        ...base,
+        sides: [file],
+        lead: 'Pictures held before they are converted:',
+        why:
+          sentence(text(d.why) || text(d.reason) || text(d.detail)) ||
+          'it was not turned into an EPUB.',
+        choices: [
+          { id: 'convert', label: 'Convert it' },
+          { id: 'leave', label: 'Leave it' }
+        ]
+      };
+    default:
+      return {
+        ...base,
+        sides: [file],
+        lead: `${REVIEW_KINDS[kind] ?? kind.replace(/_/g, ' ')}.`,
+        why: sentence(text(d.why) || text(d.reason) || text(d.detail)),
+        choices: [seen]
+      };
+  }
+}
+
+/** The four tiles' panels (the prototype's TILE): title, the lists it shows, its sentence. */
+export const TILE_PANELS: Record<
+  string,
+  { title: string; lists: string[]; what: string; empty: string }
+> = {
+  added: {
+    title: 'Added to Calibre',
+    lists: ['added'],
+    what: 'Each went through every stage below.',
+    empty: 'This run added nothing.'
+  },
+  copies: {
+    title: 'Copies of books you have',
+    lists: ['identical', 'duplicate'],
+    what: 'A new file that is a book you already have. The new file is left in your download folder; nothing was added or removed.',
+    empty: 'This run added nothing.'
+  },
+  look: {
+    title: 'Left for you to decide',
+    lists: ['reviews'],
+    what: 'The run could not decide these by itself.',
+    empty: 'Nothing was left over.'
+  },
+  failed: {
+    title: 'Failed',
+    lists: ['failed'],
+    what: 'Files the run tried to add and could not.',
+    empty: 'Nothing was left over.'
+  }
+};
+
+/** "18 in the last run" / "1 in this run so far". */
+export function tileSub(count: number, running: boolean): string {
+  return `${n(count)} in ${running ? 'this run so far' : 'the last run'}`;
+}
+
+/**
+ * Reads one page across several lists as if they were one (the copies tile shows the identical
+ * files, then the files with the same text): `ask` reads a page of one list.
+ */
+export async function pageAcross(
+  lists: string[],
+  offset: number,
+  limit: number,
+  ask: (list: string, offset: number, limit: number) => Promise<{ total: number; items: Item[] }>
+): Promise<{ total: number; items: Item[] }> {
+  let total = 0;
+  const items: Item[] = [];
+  let skip = offset;
+  for (const list of lists) {
+    const want = limit - items.length;
+    const r = await ask(list, want > 0 ? skip : 0, Math.max(1, want));
+    total += r.total;
+    if (want > 0) items.push(...r.items.slice(0, want).map((it) => ({ ...it, list })));
+    skip = Math.max(0, skip - r.total);
+  }
+  return { total, items };
+}
+
+/** A batch of added books as its row says it. */
+export function addBatchRow(item: Item): {
+  title: string;
+  state: string;
+  tone: '' | 'ok' | 'warn' | 'bad' | 'run';
+  canUndo: boolean;
+} {
+  const done = numberOf(item.done);
+  const failed = numberOf(item.failed);
+  const add = text(item.kind) === 'add';
+  const st = text(item.state);
+  const working = st !== 'done' && st !== 'failed' && st !== 'stopped';
+  const state = item.undone
+    ? 'Undone'
+    : st === 'failed'
+      ? 'Failed'
+      : working
+        ? done
+          ? 'Being written'
+          : 'Waiting to be written'
+        : failed
+          ? 'Partly done'
+          : 'Done';
+  return {
+    title: add
+      ? `${n(done)} ${done === 1 ? 'book' : 'books'} added${working ? ` of ${n(numberOf(item.item_count))}` : ''}`
+      : `${n(done)} ${done === 1 ? 'book' : 'books'} taken out again by Undo`,
+    state: failed && state !== 'Partly done' ? `${state} · ${n(failed)} failed` : state,
+    tone:
+      state === 'Done'
+        ? 'ok'
+        : state === 'Partly done'
+          ? 'warn'
+          : state === 'Failed'
+            ? 'bad'
+            : state === 'Undone'
+              ? ''
+              : 'run',
+    canUndo: add && st === 'done' && !item.undone && done > 0
+  };
+}
+
+/** Why a run started. */
+export const RUN_TRIGGERS: Record<string, string> = {
+  schedule: 'on schedule',
+  now: 'Run now',
+  hand: 'a book you added in Calibre',
+  'files settled': 'after new files settled'
+};
+
+/** What a run did, for the Daily runs table: "31 added · 36 copies", "nothing new", "running". */
+export function runDidText(item: Item): string {
+  const state = text(item.state);
+  if (state === 'running') return 'running';
+  if (state === 'failed') return `stopped: ${text(item.error) || 'an error'}`;
+  if (state === 'stopped') return 'was stopped';
+  const r = item.report && typeof item.report === 'object' ? (item.report as ArrivalsReport) : null;
+  if (!r) return state === 'done' ? 'finished' : state;
+  const o = r.outcomes ?? {};
+  const copies = sum(o, ['identical', 'duplicate']);
+  const added = r.mode === 'on' ? (r.added ?? 0) : (r.estimate?.books ?? sum(o, ['new', 'better']));
+  const failed = sum(o, ['failed']);
+  const parts = [
+    added ? `${n(added)} ${r.mode === 'on' ? 'added' : 'would be added'}` : 'nothing new',
+    copies ? `${n(copies)} ${copies === 1 ? 'copy' : 'copies'}` : '',
+    r.newReview ? `${n(r.newReview)} left for you` : '',
+    failed ? `${n(failed)} failed` : ''
+  ];
+  return parts.filter(Boolean).join(' · ');
+}
+
+/** The steps a run writes for, by the names the page gives them. */
+const WRITTEN_STEPS: Record<string, string> = {
+  s1: 'Identical files',
+  s3: 'Same text in other files',
+  s2: 'Details from the book’s own file',
+  s4: 'Details from the stores',
+  s5: 'Genres and tags'
+};
+const stepWord = (k: string) => WRITTEN_STEPS[k] ?? k;
+
+/** One run's report, in the blocks its panel shows; a block is there only when it has something to say. */
+export interface RunReportView {
+  /** No new file: the run added and wrote nothing. */
+  quiet: boolean;
+  files: { n: string; label: string }[];
+  happened: { n: string; label: string }[];
+  written: { step: string; count: string }[];
+  /** The read-back from Calibre: whether it agrees, and the sentence. */
+  check: { ok: boolean; text: string } | null;
+  held: { step: string; count: string }[];
+  listed: { step: string; count: string }[];
+  kept: { total: number; books: { calibreId: number; title: string; why: string }[] } | null;
+  guesses: string[];
+  /** Preview: what On would add. */
+  estimate: string;
+  aiCost: string;
+}
+
+export function runReportView(r: ArrivalsReport): RunReportView {
+  const o = r.outcomes ?? {};
+  const formats = Object.entries(r.formats ?? {}).sort((a, b) => b[1] - a[1]);
+  const looked = formats.reduce((a, [, k]) => a + k, 0);
+  const outs = Object.entries(o).filter(([, v]) => v > 0);
+  const changes = (v: number) => `${n(v)} ${v === 1 ? 'change' : 'changes'}`;
+  const rows = (rec: Record<string, number> | undefined) =>
+    Object.entries(rec ?? {})
+      .filter(([, v]) => v > 0)
+      .map(([k, v]) => ({ step: stepWord(k), count: changes(v) }));
+  const guesses: string[] = [];
+  if (r.bestGuesses)
+    guesses.push(
+      `${n(r.bestGuesses)} series numbers are best guesses (the list “Best guesses you can check”).`
+    );
+  if (r.existingSeriesChanges)
+    guesses.push(
+      `${n(r.existingSeriesChanges)} books already in Calibre would get another number in their series: listed under “Best guesses you can check”, written only by the On of “Details from the stores”.`
+    );
+  return {
+    quiet: !outs.length && !r.added && !r.hand,
+    files: looked
+      ? [
+          { n: n(looked), label: looked === 1 ? 'file looked at' : 'files looked at' },
+          ...formats.map(([f, k]) => ({ n: n(k), label: f.toUpperCase() }))
+        ]
+      : [],
+    happened: [
+      ...outs.map(([k, v]) => ({ n: n(v), label: (OUTCOME_LABELS[k] ?? k).toLowerCase() })),
+      ...(r.hand ? [{ n: n(r.hand), label: 'added in Calibre, checked' }] : [])
+    ],
+    written: rows(r.written),
+    check:
+      r.check && r.check.fields > 0
+        ? r.check.differ.length
+          ? {
+              ok: false,
+              text: `Read back from Calibre: ${n(r.check.same)} of ${n(r.check.fields)} written values are as written; ${n(r.check.differ.length)} differ.`
+            }
+          : {
+              ok: true,
+              text: `Read back from Calibre: all ${n(r.check.fields)} written values are as written.`
+            }
+        : null,
+    held: rows(r.held),
+    listed: Object.entries(r.proposed ?? {})
+      .filter(([, v]) => v.auto + v.review > 0)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([k, v]) => ({
+        step: stepWord(k),
+        count: `${changes(v.auto + v.review)} (${n(v.auto)} automatic, ${n(v.review)} to review)`
+      })),
+    kept: r.keptChanged?.total ? r.keptChanged : null,
+    guesses,
+    estimate: r.estimate
+      ? `On would add ${n(r.estimate.books)} books: AI about $${r.estimate.aiUsd.toFixed(2)}, ${seconds(r.estimate.seconds)} (the online lookups decide the time).`
+      : '',
+    aiCost: r.aiCost ? `$${r.aiCost.toFixed(2)}` : ''
+  };
+}
+
+/** A picture book's row: its name and the line saying what it is and where it stands. */
+export function pictureRow(item: Item): { title: string; lines: string[] } {
+  const { name } = splitPath(text(item.rel_path));
+  const extras = item.extras
+    ? (item.extras as { total: number; added: number | null; coloured: number | null })
+    : null;
+  const what = [
+    `${PICTURE_KIND_LABELS[text(item.kind)] ?? text(item.kind)}${item.mokuro ? ' (with its .mokuro)' : ''}`,
+    item.pages ? `${n(numberOf(item.pages))} pages` : '',
+    `${PICTURE_STATE_LABELS[text(item.state)] ?? text(item.state)}${item.split ? ` into ${n(numberOf(item.split))} volumes` : ''}`,
+    item.outcome ? (OUTCOME_LABELS[text(item.outcome)] ?? text(item.outcome)).toLowerCase() : ''
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return {
+    title: text(item.title) || text(item.titleHint) || name,
+    lines: [
+      `${item.parent_id ? '↳ ' : ''}${text(item.rel_path)}${item.entry_prefix ? ` › ${text(item.entry_prefix)}` : ''}`,
+      `${what}${extrasLine(extras)}`,
+      text(item.detail || item.file_detail)
+    ].filter(Boolean)
+  };
+}

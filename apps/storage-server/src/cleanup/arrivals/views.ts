@@ -232,6 +232,79 @@ export function arrivalsStatus(
   };
 }
 
+/** The lists that can be asked for one run's own rows (`run`): the file lists and the questions. */
+export const RUN_LISTS = [...Object.keys(LIST_OUTCOMES), 'reviews'];
+
+/**
+ * One run's own rows of a file list or of the questions (the cleanup pages' redesign, 2026-12-27:
+ * a run's tiles open that run's books). The same rows as run-detail.ts counts: the files this run
+ * was the first to see (`run_id`), still there (`gone_at IS NULL`), so a list's total is the sum of
+ * that run's `outcomes` the list holds (the lists "new" and "added" split the better copies by
+ * whether they are in Calibre yet, as the lists without a run do); "reviews" is every question the
+ * run left, answered or not (run-detail's `newReview`), each with its `decision`.
+ * From calibre_arrival_files_run (run_id, outcome), in the index's own order: no sort, and only
+ * the run's rows are read.
+ */
+function runList(
+  db: Database.Database,
+  list: string,
+  runId: number,
+  off: number,
+  lim: number,
+  libraryId: string | null,
+): { total: number; items: unknown[] } {
+  if (!RUN_LISTS.includes(list)) throw new Error(`This list is not kept per run: ${list}`);
+  const run = db.prepare('SELECT library_id FROM calibre_arrival_runs WHERE id = ?').get(runId) as
+    | { library_id: string | null }
+    | undefined;
+  // A run of another library has no rows here.
+  if (!run || (libraryId && run.library_id && run.library_id !== libraryId))
+    return { total: 0, items: [] };
+  if (list === 'reviews') {
+    const total = (
+      db
+        .prepare('SELECT COUNT(*) AS n FROM calibre_arrival_reviews WHERE run_id = ?')
+        .get(runId) as {
+        n: number;
+      }
+    ).n;
+    const items = db
+      .prepare(
+        `SELECT r.id, r.kind, r.file_id, r.calibre_id, r.calibre_uuid, r.calibre_library_id, r.detail_json,
+           r.run_id, r.created_at, r.unit_id,
+           COALESCE(f.rel_path, u.rel_path) AS rel_path, COALESCE(f.pair_key, u.pair_key) AS pair_key,
+           r.decision, r.decided_at, r.applied_at
+         FROM calibre_arrival_reviews r
+         LEFT JOIN calibre_arrival_files f ON f.id = r.file_id
+         LEFT JOIN calibre_arrival_units u ON u.id = r.unit_id
+         WHERE r.run_id = ? ORDER BY r.id LIMIT ? OFFSET ?`,
+      )
+      .all(runId, lim, off);
+    return { total, items };
+  }
+  const outs = [...LIST_OUTCOMES[list]].sort();
+  const ph = outs.map(() => '?').join(', ');
+  const where = `WHERE run_id = ? AND outcome IN (${ph}) AND gone_at IS NULL${LIST_WHERE[list] ?? ''}`;
+  const total = (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_run ${where}`,
+      )
+      .get(runId, ...outs) as { n: number }
+  ).n;
+  const items = db
+    .prepare(
+      `SELECT id, pair_key, rel_path, size, mtime_ms, format, kind, outcome, detail, calibre_id, calibre_uuid,
+         calibre_library_id,
+         run_id, decided_at, archive_id, json_extract(facts_json, '$.title') AS title,
+         json_extract(facts_json, '$.addedAs.calibreId') AS added_as
+       FROM calibre_arrival_files INDEXED BY calibre_arrival_files_run
+       ${where} ORDER BY outcome, id LIMIT ? OFFSET ?`,
+    )
+    .all(runId, ...outs, lim, off);
+  return { total, items };
+}
+
 /** One folded list, paged (offset/limit at most 200). */
 export function arrivalsList(
   db: Database.Database,
@@ -240,9 +313,12 @@ export function arrivalsList(
   limit = 50,
   /** Manga part B: one library's lists (its folders, runs, batches, books); null = every one. */
   libraryId: string | null = null,
+  /** Only the rows of this run (RUN_LISTS); null = the list as it is now, whichever run. */
+  runId: number | null = null,
 ): { total: number; items: unknown[] } {
   const lim = Math.min(200, Math.max(1, limit));
   const off = Math.max(0, offset);
+  if (runId !== null) return runList(db, list, runId, off, lim, libraryId);
   const L = libraryId ? [libraryId] : [];
   const ofPairs = (col: string) =>
     libraryId

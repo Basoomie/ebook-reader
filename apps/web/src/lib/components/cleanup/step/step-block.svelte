@@ -5,27 +5,34 @@
    * All rights reserved.
    */
 
-  /** One block of a step's panel: a small heading and what it holds. The same blocks, in the same order, for every step. */
-  export let title: string;
+  /**
+   * One block of a panel (the prototype's `.block`): a small heading in the label colour, not
+   * uppercase, and what it holds. The same blocks, in the same order, for every step. Without a
+   * title it is only the spacing.
+   */
+  export let title = '';
   export let testid = '';
 </script>
 
 <section class="sb" data-testid={testid || undefined}>
-  <h4>{title}</h4>
+  {#if title}<h4>{title}</h4>{/if}
   <slot />
 </section>
 
 <style>
   .sb {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
+    margin-bottom: 22px;
   }
   h4 {
-    color: var(--c-muted);
-    font-size: 0.8rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    margin: 0 0 8px;
+    color: var(--c-label);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .sb :global(p) {
+    margin: 0 0 8px;
+  }
+  .sb :global(p:last-child) {
+    margin-bottom: 0;
   }
 </style>

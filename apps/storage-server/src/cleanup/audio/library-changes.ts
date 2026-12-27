@@ -2407,7 +2407,7 @@ export class LibraryChanges {
       db
         .prepare(
           `SELECT id, book_id, state, folder_from, folder_to, fields_json, user_fields_json, conflicts_json, renames_json,
-             renames_held, reviews_json, skipped, abs_kept_json FROM audio_library_changes WHERE run_id = ? ${cond} ORDER BY folder_from LIMIT ? OFFSET ?`,
+             renames_held, reviews_json, skipped, abs_kept_json, abs_item_id FROM audio_library_changes WHERE run_id = ? ${cond} ORDER BY folder_from LIMIT ? OFFSET ?`,
         )
         .all(runId, limit, offset) as Record<string, unknown>[]
     ).map((r) => ({
@@ -2416,6 +2416,8 @@ export class LibraryChanges {
       state: r.state,
       folderFrom: r.folder_from,
       folderTo: r.folder_to,
+      // The book's Audiobookshelf item, when the run recorded it (the page's cover).
+      absItemId: (r.abs_item_id as string | null) ?? null,
       fields: JSON.parse(r.fields_json as string),
       userFields: JSON.parse(r.user_fields_json as string),
       conflicts: JSON.parse(r.conflicts_json as string),

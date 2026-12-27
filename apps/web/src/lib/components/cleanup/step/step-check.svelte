@@ -5,36 +5,28 @@
    * All rights reserved.
    */
 
-  /** "Can it be trusted?": one line saying whether the step's check passes, in words. */
+  /** "Can it be trusted?" (the prototype's `.chk`): a green ✓ or an amber ! and the check in words. */
   export let ok: boolean;
   export let text: string;
 </script>
 
 <p class="sc" class:is-warn={!ok}>
-  <span class="sc-ic" aria-hidden="true">{ok ? '✓' : '!'}</span>
+  <b aria-hidden="true">{ok ? '✓' : '!'}</b>
   <span>{text}</span>
 </p>
 
 <style>
   .sc {
     display: flex;
-    gap: 0.5rem;
-    align-items: flex-start;
+    gap: 8px;
+    margin: 0;
+    font-size: 14px;
   }
-  .sc-ic {
-    display: grid;
-    place-items: center;
+  b {
     flex: none;
-    width: 1.4rem;
-    height: 1.4rem;
-    border-radius: 999px;
-    background: var(--c-sel-bg);
-    color: var(--c-sel-ink);
-    font-size: 0.8rem;
-    font-weight: 700;
+    color: var(--c-ok);
   }
-  .is-warn .sc-ic {
-    background: var(--c-danger);
-    color: var(--c-danger-ink);
+  .is-warn b {
+    color: var(--c-warn);
   }
 </style>

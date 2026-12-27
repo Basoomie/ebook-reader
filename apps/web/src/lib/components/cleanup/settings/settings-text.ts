@@ -116,6 +116,8 @@ const HELP: Record<string, string> = {
     'Tick the reader libraries the cleanup should look after and order them with the arrows; the first is the one the pages open on. Unticking a library only stops work there: everything already done and found is kept.',
   customTags:
     'Tags you added yourself. When two copies of a book are compared, the copy with more of these stays and the removed copy’s tags from this list are carried over; the genre-and-tag step never removes them.',
+  'arrivals.openWorkingStage':
+    'While a daily run works, the stage it is on is opened on the Books and Audiobooks pages, and the open stage follows the run. If you open or close a stage yourself during a run, the page leaves your choice alone until that run ends. Off: a stage opens only when you select it.',
   'arrivals.time':
     'The time of day the run starts, once a day. Books and audiobooks are added by the same run, so this time is for both.',
   'arrivals.timeZone':

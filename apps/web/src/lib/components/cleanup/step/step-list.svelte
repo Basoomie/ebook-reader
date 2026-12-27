@@ -6,22 +6,26 @@
    */
 
   /**
-   * One of a step's lists: its name and how many it holds. It opens the list in its own panel
-   * (the slot), asked for only then (on:open). An empty list is a plain line saying "none".
-   * `need` makes it the "Waiting on you" row: the count first, and what stays until then.
+   * One of a step's lists (the prototype's `.lrow`): its name and how many it holds. It opens
+   * the list in its own panel (the slot), asked for only then (on:open), with ‹ back to the
+   * step. An empty list is a plain line saying "none", not a button. `need` makes it the
+   * "Waiting on you" row (the prototype's `.ibx`): the count first, and what stays until then.
    */
   import { createEventDispatcher } from 'svelte';
-  import Modal from '$lib/components/modal/modal.svelte';
   import { n } from '$lib/cleanup/cleanup-text';
-  import { portal } from './portal';
+  import StepPanel from './step-panel.svelte';
 
   export let name: string;
   /** How many it holds; null for a list without a count (the stores, a check's table). */
   export let count: number | null = null;
-  /** The line under the opened list's title. */
+  /** The line under the opened list's title; without one it is "N entries · from the step “…”". */
   export let sub = '';
+  /** The step's name, for that line. */
+  export let step = '';
   /** "Waiting on you": what stays as it is until the user decides. */
   export let need = '';
+  /** The opened panel's title when it is not the row's name. */
+  export let panelTitle = '';
   export let testid = '';
   export let open = false;
 
@@ -31,39 +35,44 @@
     open = true;
     dispatch('open');
   }
+
+  $: line =
+    sub ||
+    [
+      count === null ? '' : `${n(count)} ${count === 1 ? 'entry' : 'entries'}`,
+      step ? `from the step “${step}”` : ''
+    ]
+      .filter(Boolean)
+      .join(' · ');
 </script>
 
-{#if count === 0}
+{#if count === 0 && !need}
   <div class="sl is-zero" data-testid={testid || undefined}>
     <span>{name}</span><small>none</small>
   </div>
 {:else if need}
-  <button class="sl is-need" on:click={show} data-testid={testid || undefined}>
+  <button type="button" class="sl-need" on:click={show} data-testid={testid || undefined}>
     <b>{n(count ?? 0)}</b>
     <span><span>{name}</span><small>{need}</small></span>
   </button>
 {:else}
-  <button class="sl" on:click={show} data-testid={testid || undefined}>
+  <button type="button" class="sl" on:click={show} data-testid={testid || undefined}>
     <span>{name}</span><small>{count === null ? '' : n(count)} ›</small>
   </button>
 {/if}
 
 {#if open}
-  <div use:portal>
-    <Modal
-      title={name}
-      subtitle={sub}
-      size="xl"
-      placement="side"
-      testid={testid ? `${testid}-panel` : undefined}
-      on:close={() => {
-        open = false;
-        dispatch('close');
-      }}
-    >
-      <div class="sl-body"><slot /></div>
-    </Modal>
-  </div>
+  <StepPanel
+    title={panelTitle || name}
+    subtitle={line}
+    testid={testid ? `${testid}-panel` : undefined}
+    on:close={() => {
+      open = false;
+      dispatch('close');
+    }}
+  >
+    <slot />
+  </StepPanel>
 {/if}
 
 <style>
@@ -71,48 +80,63 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: 10px;
+    margin-bottom: 6px;
     border: var(--c-border-width) solid var(--c-line);
     border-radius: 10px;
-    padding: 0.6rem 0.8rem;
-    min-height: var(--c-btn-h, 3rem);
+    padding: 10px 12px;
+    min-height: 44px;
     width: 100%;
     text-align: left;
     background: var(--c-raised);
   }
-  button.sl:hover {
+  button.sl:hover,
+  .sl-need:hover {
     background: var(--c-tint);
   }
   .sl small {
+    flex: none;
     color: var(--c-muted);
-    font-size: 0.875rem;
+    font-size: 13px;
     white-space: nowrap;
   }
   .sl.is-zero {
     color: var(--c-muted);
     background: none;
   }
-  .sl.is-need {
-    justify-content: flex-start;
-    border-color: var(--c-seal);
+  .sl-need {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border: var(--c-border-width) solid var(--c-line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    min-height: 60px;
+    width: 100%;
+    text-align: left;
+    background: var(--c-raised);
   }
-  .sl.is-need > b {
-    min-width: 3ch;
-    font-size: 1.4rem;
+  .sl-need:hover {
+    border-color: var(--c-line-strong);
+  }
+  .sl-need > b {
+    min-width: 60px;
+    color: var(--c-warn);
+    font-size: 20px;
+    text-align: right;
     font-variant-numeric: tabular-nums;
   }
-  .sl.is-need > span {
-    display: flex;
-    flex-direction: column;
-    font-weight: 700;
+  .sl-need > span > span {
+    display: block;
+    font-weight: 600;
   }
-  .sl.is-need small {
-    font-weight: 400;
-    white-space: normal;
+  .sl-need small {
+    display: block;
+    color: var(--c-muted);
+    font-size: 13px;
   }
-  .sl-body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
+  button:focus-visible {
+    outline: 2px solid var(--c-label);
+    outline-offset: 2px;
   }
 </style>

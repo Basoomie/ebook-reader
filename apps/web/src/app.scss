@@ -65,6 +65,10 @@
   --c-tint: #efe5d0;
   --c-track: #dcd0b6;
   --c-fill: #2b4c9b;
+  /* Something to look at (amber) and something that is fine (green), as text or a mark
+     (the cleanup pages); bad is --c-danger. */
+  --c-warn: #9a6511;
+  --c-ok: #2f7a4c;
   --c-count-bg: #e7dec9;
   --c-count-ink: #3b4354;
   --c-cover-shadow: 0 1px 3px rgba(26, 34, 51, 0.18);
@@ -138,6 +142,8 @@ html.eink {
   --c-tint: #22314f;
   --c-track: #2e3d5c;
   --c-fill: #d9be8c;
+  --c-warn: #e9b65c;
+  --c-ok: #7fc79a;
   --c-count-bg: #1a2740;
   --c-count-ink: #d9be8c;
   --c-cover-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
@@ -260,6 +266,8 @@ html.eink {
   --c-tint: #fff;
   --c-track: #fff;
   --c-fill: #000;
+  --c-warn: #000;
+  --c-ok: #000;
   --c-count-bg: #fff;
   --c-count-ink: #000;
   --c-cover-shadow: none;

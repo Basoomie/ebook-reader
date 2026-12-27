@@ -247,6 +247,54 @@ function thumbnailUrl(key: Buffer, user: CatalogUser, bookId: string, version: s
   return `/api/v1/books/${bookId}/thumbnail?v=${version}&u=${encodeURIComponent(user.id)}&s=${sig}`;
 }
 
+/**
+ * The cleanup pages' covers: each Calibre book of one reader library by its Calibre id, as the
+ * same signed thumbnail URL the library gives (null: not in the reader, no cover, or missing).
+ * Reading only. From the index book_sources_calibre_id (migration 52): a look-up per id, never
+ * the library's rows.
+ */
+export function calibreCoverUrls(
+  db: Database.Database,
+  user: CatalogUser,
+  libraryId: string,
+  calibreIds: number[],
+): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  const ids = [...new Set(calibreIds)];
+  for (const id of ids) out[String(id)] = null;
+  if (ids.length === 0) return out;
+  const key = getOrCreateSecret(db, THUMBNAIL_URL_SECRET);
+  const rows = db
+    .prepare(
+      `SELECT calibre_id, book_id, calibre_last_modified, calibre_path, content_hash
+       FROM book_sources INDEXED BY book_sources_calibre_id
+       WHERE library_id = ? AND kind = 'calibre' AND calibre_id IN (${ids.map(() => '?').join(', ')})
+         AND has_cover = 1 AND missing_at IS NULL`,
+    )
+    .all(libraryId, ...ids) as {
+    calibre_id: number;
+    book_id: string;
+    calibre_last_modified: number | null;
+    calibre_path: string | null;
+    content_hash: string | null;
+  }[];
+  for (const r of rows)
+    out[String(r.calibre_id)] = thumbnailUrl(
+      key,
+      user,
+      r.book_id,
+      thumbnailVersion(
+        sourceKey({
+          lastModified: r.calibre_last_modified,
+          calibrePath: r.calibre_path,
+          contentHash: r.content_hash,
+          hasCover: true,
+        }),
+      ),
+    );
+  return out;
+}
+
 /** Checks the u/v/s parameters of a thumbnail URL made by thumbnailUrl(). */
 export function verifyThumbnailUrl(
   db: Database.Database,

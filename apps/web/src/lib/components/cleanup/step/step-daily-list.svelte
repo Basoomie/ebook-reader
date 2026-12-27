@@ -13,8 +13,9 @@
    * no count: the server counts these only when the list is asked for. A server from before
    * this answers its usual rows without `run: 'new'`; they are never shown as the daily run's.
    */
-  import { n } from '$lib/cleanup/cleanup-text';
+  import StepChips from './step-chips.svelte';
   import StepList from './step-list.svelte';
+  import StepPager from './step-pager.svelte';
 
   /** The step's lists, by the names its other rows have. */
   export let parts: { id: string; label: string }[];
@@ -65,15 +66,11 @@
   on:open={() => void read(part)}
 >
   {#if parts.length > 1}
-    <div class="flex flex-wrap gap-2" role="group" aria-label="Which list">
-      {#each parts as p (p.id)}
-        <button
-          class="c-chip c-chip-sm"
-          aria-pressed={part === p.id}
-          on:click={() => void read(p.id)}>{p.label}</button
-        >
-      {/each}
-    </div>
+    <StepChips
+      rows={[parts.map((p) => ({ id: p.id, label: p.label }))]}
+      value={[part]}
+      on:pick={(e) => void read(e.detail.id)}
+    />
   {/if}
   {#if error}
     <p class="c-notice text-sm" role="alert">{error}</p>
@@ -82,33 +79,19 @@
       The library server is older than this page and can’t list these yet.
     </p>
   {:else if cur}
-    <div class="flex flex-col" data-testid={testid ? `${testid}-rows` : undefined}>
+    <div data-testid={testid ? `${testid}-rows` : undefined}>
       {#each cur.items as item (keyOf(item))}
         <slot {item} />
       {:else}
         <p class="text-sm text-c-muted">Nothing here.</p>
       {/each}
     </div>
-    {#if cur.total > pageSize}
-      <div class="flex items-center gap-2 text-sm">
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={cur.offset === 0}
-          on:click={() => void read(part, Math.max(0, (cur?.offset ?? 0) - pageSize))}
-          >Previous</button
-        >
-        <span
-          >{n(cur.offset + 1)}-{n(Math.min(cur.total, cur.offset + pageSize))} of {n(
-            cur.total
-          )}</span
-        >
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={cur.offset + pageSize >= cur.total}
-          on:click={() => void read(part, (cur?.offset ?? 0) + pageSize)}>Next</button
-        >
-      </div>
-    {/if}
+    <StepPager
+      total={cur.total}
+      offset={cur.offset}
+      {pageSize}
+      on:page={(e) => void read(part, e.detail)}
+    />
   {:else}
     <p class="text-sm text-c-muted">Loading…</p>
   {/if}

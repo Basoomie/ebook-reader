@@ -8,12 +8,19 @@ import { describe, expect, it } from 'vitest';
 import type { ArrivalsReport, ArrivalsStatus } from './arrivals-text';
 import { ID_ROWS, RUN_STEPS, runPosition, stagesOf, STEP, tookText } from './run-steps';
 import {
+  NO_STAGE,
   dayAt,
+  dayTime,
+  followStage,
+  leadNumber,
+  pickStage,
   rowResult,
+  rowSoFar,
   rowTime,
   runningLines,
   runView,
   stageResult,
+  stageSoFar,
   stageTime,
   type RunDetail
 } from './run-view';
@@ -283,11 +290,82 @@ describe('what each step did', () => {
   it('sums a stage up', () => {
     expect(JP.map((g) => stageResult(g, r, d))).toEqual([
       '67 new files',
-      '36 copies set aside',
-      '31 added · 2 old copies removed',
+      '36 are copies',
+      '31 added · 2 old copies replaced',
       '179 changes written',
       'none to move',
-      '57 changes written'
+      '57 links added'
     ]);
+  });
+});
+
+describe('the stage that opens by itself', () => {
+  it('opens the working stage, follows the run and closes when it ends', () => {
+    let s = followStage(NO_STAGE, 0, true);
+    expect(s).toEqual({ open: 0, manual: false, auto: true });
+    s = followStage(s, 2, true);
+    expect(s.open).toBe(2);
+    expect(followStage(s, null, true)).toEqual(NO_STAGE);
+  });
+
+  it('leaves the user’s choice alone until the run ends', () => {
+    let s = followStage(NO_STAGE, 1, true);
+    s = pickStage(s, null);
+    expect(s.open).toBeNull();
+    expect(followStage(s, 2, true).open).toBeNull();
+    s = pickStage(s, 4);
+    expect(followStage(s, 3, true).open).toBe(4);
+    // The run ended: what the user opened stays open, and the next run is followed again.
+    s = followStage(s, null, true);
+    expect(s).toEqual({ open: 4, manual: false, auto: false });
+    expect(followStage(s, 0, true).open).toBe(0);
+  });
+
+  it('opens nothing by itself when the setting is off', () => {
+    expect(followStage(NO_STAGE, 3, false)).toBe(NO_STAGE);
+    const s = pickStage(NO_STAGE, 2);
+    expect(s.open).toBe(2);
+    expect(pickStage(s, 2).open).toBeNull();
+    expect(followStage(s, null, false).open).toBe(2);
+  });
+});
+
+describe('result lines', () => {
+  it('sets a line’s first figure apart', () => {
+    expect(leadNumber('67 new files')).toEqual({ lead: '67', rest: ' new files' });
+    expect(leadNumber('1,204 added · 2 old copies replaced').lead).toBe('1,204');
+    expect(leadNumber('nothing new')).toEqual({ lead: '', rest: 'nothing new' });
+    expect(leadNumber('step 2 of 5').lead).toBe('');
+  });
+
+  it('says a record’s day and time', () => {
+    const now = new Date(2026, 11, 26, 12).getTime();
+    expect(dayTime(new Date(2026, 11, 26, 7, 41).getTime(), now, 'en-US')).toBe('today 7:41 AM');
+    expect(dayTime(new Date(2026, 11, 20, 7, 41).getTime(), now, 'en-US')).toBe('Dec 20, 7:41 AM');
+  });
+
+  it('gives a working run’s finished steps what its record tells', () => {
+    const d: RunDetail = {
+      id: 9,
+      libraryId: null,
+      state: 'running',
+      times: {},
+      counts: { scan: { done: 1, total: 1 }, identify: { done: 12, total: 12 } },
+      removed: { s1: 0, s3: 2 },
+      inherited: { proposed: 0, nothing: 0, gone: 0 },
+      move: null,
+      ids: {},
+      outcomes: { added: 8, identical: 3, duplicate: 1 },
+      newReview: 0
+    };
+    expect(rowSoFar('scan', d)).toBe('12 new files');
+    expect(rowSoFar('identify', d)).toBe('12 read');
+    expect(rowSoFar('compare', d)).toBe('4 copies');
+    expect(rowSoFar('add', d)).toBe('8 added');
+    expect(rowSoFar('s3', d)).toBe('2 old copies removed');
+    expect(rowSoFar('s4', d)).toBe('');
+    expect(rowSoFar('scan', null)).toBe('');
+    expect(stageSoFar(JP[0], d)).toBe('12 new files');
+    expect(stageSoFar(JP[1], d)).toBe('4 are copies');
   });
 });

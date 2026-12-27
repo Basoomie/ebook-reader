@@ -13,6 +13,7 @@ import { DISK_OWNERS } from '../disk-lock';
 import type { SecretStore } from '../secrets';
 import { getSettings } from '../settings';
 import { AbsClient, absKeyRefusal } from './abs-client';
+import { AbsCovers, type AudioCover, type AudioCoverRef } from './abs-covers';
 import {
   getSnapshot,
   listSnapshots,
@@ -314,6 +315,8 @@ export class AudioCleanupService {
     const o = this.opts.otherReading?.() ?? null;
     return o ? `Waiting for the disk: ${o} is reading` : null;
   }
+
+  private absCovers: AbsCovers | null = null;
 
   constructor(private readonly opts: AudioCleanupOptions) {
     this.log = opts.log ?? console.log;
@@ -1331,8 +1334,29 @@ export class AudioCleanupService {
     return r;
   }
 
+  /**
+   * A list row's cover from Audiobookshelf (abs-covers.ts; GET only, nothing written). Null: the
+   * book has none, or the recording is no library book. Throws AbsError when ABS can't be asked.
+   */
+  cover(ref: AudioCoverRef): Promise<AudioCover | null> {
+    this.absCovers ??= new AbsCovers({
+      db: this.db,
+      lib: this.library,
+      abs: () => {
+        const s = getSettings(this.db).audiobooks;
+        const key = this.opts.secrets.read('absApiKey');
+        return s.absUrl && key
+          ? { baseUrl: s.absUrl, apiKey: key, timeoutMs: s.absTimeoutSeconds * 1000 }
+          : null;
+      },
+      mediaFolder: () => getSettings(this.db).audiobooks.absMediaFolder,
+      fetchImpl: this.opts.fetchImpl,
+    });
+    return this.absCovers.cover(ref);
+  }
+
   /** Stage 7's lists, review choices, Resume and the plan's CSV. */
-  arrivals(list: string, opts: { offset?: number; limit?: number } = {}) {
+  arrivals(list: string, opts: { offset?: number; limit?: number; run?: number | null } = {}) {
     return this.stage7?.list(list, opts) ?? { total: 0, items: [] };
   }
 

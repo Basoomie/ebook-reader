@@ -6,8 +6,9 @@
    */
 
   /**
-   * A step's switch: each choice with what it does, the chosen one marked. Picking asks the
-   * card (on:pick), which keeps its own questions and refusals.
+   * A switch (the prototype's `.modes`): each choice with the sentence saying what it does, the
+   * chosen one marked. Picking asks the owner (on:pick), which keeps its own questions and
+   * refusals. A choice that can't be taken yet is disabled and says why.
    */
   import { createEventDispatcher } from 'svelte';
 
@@ -29,6 +30,7 @@
 <div class="sw" role="radiogroup" aria-label={label}>
   {#each options as o (o.value)}
     <button
+      type="button"
       class="sw-o"
       role="radio"
       aria-checked={value === o.value}
@@ -48,49 +50,52 @@
 
 <style>
   .sw {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
+    display: grid;
+    gap: 8px;
   }
   .sw-o {
     display: flex;
-    gap: 0.65rem;
+    gap: 12px;
     align-items: flex-start;
     border: var(--c-border-width) solid var(--c-line);
     border-radius: 10px;
-    padding: 0.6rem 0.75rem;
-    min-height: var(--c-btn-h, 3rem);
+    padding: 12px;
+    width: 100%;
     text-align: left;
     background: var(--c-raised);
   }
   .sw-o[aria-checked='true'] {
-    border-color: var(--c-line-strong);
-    background: var(--c-tint);
+    border-color: var(--c-fill);
+    background: var(--c-on-bg);
   }
-  .sw-o:disabled {
+  .sw-o:disabled:not([aria-checked='true']) {
     opacity: 0.6;
+  }
+  .sw-o:focus-visible {
+    outline: 2px solid var(--c-label);
+    outline-offset: 2px;
   }
   i {
     flex: none;
-    margin-top: 0.2rem;
-    width: 1rem;
-    height: 1rem;
+    margin-top: 2px;
+    width: 18px;
+    height: 18px;
     border: 2px solid var(--c-line-strong);
-    border-radius: 999px;
+    border-radius: 50%;
   }
   .sw-o[aria-checked='true'] i {
-    border-color: var(--c-fill);
-    background: radial-gradient(var(--c-fill) 45%, transparent 50%);
+    border: 5px solid var(--c-fill);
   }
   span {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
     min-width: 0;
   }
+  b {
+    display: block;
+  }
   small {
+    display: block;
     color: var(--c-muted);
-    font-size: 0.825rem;
+    font-size: 13px;
   }
   .sw-why {
     color: var(--c-ink);

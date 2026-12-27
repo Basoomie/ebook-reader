@@ -365,6 +365,12 @@ export interface BookArrivalSettings {
   addBatchSize: number;
   /** Seconds the sidecar may hold an add batch (extended by every report). */
   addLeaseSeconds: number;
+  /**
+   * "Open the working stage by itself" (the cleanup pages' redesign, 2026-12-27): while a daily run
+   * works, the Books and Audiobooks pages open the stage it is on. Only the page reads it; no
+   * run, stage or write does.
+   */
+  openWorkingStage: boolean;
 }
 
 /**
@@ -1044,6 +1050,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     handCheckMinutes: 60,
     addBatchSize: 50,
     addLeaseSeconds: 300,
+    openWorkingStage: true,
   },
   convert: {
     minPages: 40,
@@ -1752,6 +1759,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         ),
         addBatchSize: num('Books added per batch', v.addBatchSize, 1, 500, true),
         addLeaseSeconds: num('Seconds per add batch', v.addLeaseSeconds, 30, 3600, true),
+        openWorkingStage: bool('Open the working stage by itself', v.openWorkingStage),
       } satisfies BookArrivalSettings;
     }
     case 'convert': {

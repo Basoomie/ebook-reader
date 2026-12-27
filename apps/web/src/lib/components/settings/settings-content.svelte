@@ -90,8 +90,7 @@
     libraryThemes$,
     libraryLightTheme$,
     libraryDarkTheme$,
-    collectionGroupsAs$,
-    cleanupLibrariesAs$
+    collectionGroupsAs$
   } from '$lib/library/settings';
   import { tagLabelsMixed$ } from '$lib/library/tag-terms-settings';
   import { ratingSortAcrossLanguages$ } from '$lib/library/rating-sort-settings';
@@ -604,12 +603,6 @@
   const optionsForRatingSort: ToggleOption<string>[] = [
     { id: 'rank', text: 'Within each language' },
     { id: 'stars', text: 'By stars' }
-  ];
-
-  // Manga part B: how /cleanup shows the Calibre libraries (per device).
-  const optionsForCleanupLibrariesAs: ToggleOption<string>[] = [
-    { id: 'picker', text: 'Picker' },
-    { id: 'columns', text: 'Side by side' }
   ];
 
   // Season 2 §6: where the book page shows the book's illustrations.
@@ -2171,14 +2164,6 @@
         <a class="c-btn c-btn-secondary" href="{pagePath}/cleanup" data-testid="cleanup-link">
           Open
         </a>
-      </SettingRow>
-      <SettingRow id="cleanup-libraries-as" let:labelId>
-        <SettingChoice
-          options={optionsForCleanupLibrariesAs}
-          bind:value={$cleanupLibrariesAs$}
-          labelledby={labelId}
-          testid="cleanup-libraries-as"
-        />
       </SettingRow>
     </SettingsGroup>
   {:else if activeSettings === 'Anki'}

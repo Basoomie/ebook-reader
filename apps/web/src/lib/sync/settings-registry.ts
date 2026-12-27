@@ -174,7 +174,8 @@ export const SETTINGS_REGISTRY: Record<string, SettingSpec> = {
   libraryGroupSort: d('String'),
   collectionGroupsAs: d('String'),
   collectionSectionsBy: d('String'),
-  cleanupLibrariesAs: d('String'),
+  // (cleanupLibrariesAs, the side-by-side layout of /cleanup, was removed with the cleanup pages
+  // redesign, 2026-12-27: unlisted now, so an old stored value is local and never leaves the device.)
   notesBookSort: d('String'),
   notesHighlightSort: d('String'),
   libraryCoverSize: d('Number'),

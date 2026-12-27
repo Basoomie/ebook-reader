@@ -15,6 +15,7 @@ import { existsSync } from 'fs';
 import path from 'path';
 import { snapshotFile } from '../calibre/indexer';
 import { getIndexState, getLibrary, listLibraries } from '../calibre/libraries';
+import { calibreCoverUrls, type CatalogUser } from '../catalog/queries';
 import { pageThumbnail } from './stage3-picture-work';
 import { LibraryParts } from './library-parts';
 import { COUNTER_BUNDLE, readCounterInfo } from '../counts/counter-bundle';
@@ -1512,6 +1513,18 @@ export class CleanupService {
   }
 
   /** The reader's name of a library (its folder), for the page's words. */
+  /**
+   * The cleanup pages' covers (reading only): each Calibre book of a reader library by its Calibre
+   * id, as the library's own signed thumbnail URL; null without a cover or a reader book.
+   */
+  bookCovers(
+    user: CatalogUser,
+    libraryId: string,
+    calibreIds: number[],
+  ): Record<string, string | null> {
+    return calibreCoverUrls(this.opts.main, user, libraryId, calibreIds);
+  }
+
   libraryName(libraryId: string): string {
     const lib = getLibrary(this.opts.main, libraryId);
     return lib?.name || lib?.folder || libraryId;

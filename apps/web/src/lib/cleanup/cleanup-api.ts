@@ -888,6 +888,21 @@ export interface BookArrivalSettings {
   handCheckMinutes: number;
   addBatchSize: number;
   addLeaseSeconds: number;
+  /**
+   * "Open the working stage by itself": while a daily run works, the Books and Audiobooks pages
+   * open the stage it is on (starts on; absent from a server older than the redesign).
+   */
+  openWorkingStage?: boolean;
+}
+
+/** What an audiobook list row carries of its book, for its cover (the first that is there is used). */
+export interface AudioCoverRef {
+  /** The row's Audiobookshelf item id (`abs_item_id`, `absItemId`). */
+  absItemId?: string | null;
+  /** The book's folder in the library (`folder`, `folderFrom`/`folderTo`: `japanese/Author/Title`). */
+  folder?: string | null;
+  /** The recording's key (`unit_key`). */
+  unitKey?: string | null;
 }
 
 export interface FetchSettings {
@@ -2736,12 +2751,18 @@ export class CleanupApi {
 
   // ---------------------------------------------------------------- stage 7 (WP21f-1)
 
+  /**
+   * The daily run's lists: the rows of the current run, else of the last one; `run` names another
+   * run of this audiobook library (a run of another library has no rows).
+   */
   audioArrivals(
     list: string,
     offset = 0,
-    limit = 50
+    limit = 50,
+    opts: { run?: number | null } = {}
   ): Promise<{ total: number; items: Record<string, unknown>[] }> {
     const q = new URLSearchParams({ list, offset: String(offset), limit: String(limit) });
+    if (opts.run) q.set('run', String(opts.run));
     return this.request('GET', `/cleanup/audio/arrivals?${q}`) as Promise<{
       total: number;
       items: Record<string, unknown>[];
@@ -2889,12 +2910,19 @@ export class CleanupApi {
     return this.request('POST', '/cleanup/arrivals/resume', {}) as Promise<ArrivalsStatus>;
   }
 
+  /**
+   * A list of the daily run. `run`: only that run's own rows (the files it was the first to see,
+   * as its step-by-step counts; the file lists and "reviews" only, where "reviews" is then every
+   * question the run left, each with its `decision`).
+   */
   arrivalsList(
     list: string,
     offset = 0,
-    limit = 50
+    limit = 50,
+    opts: { run?: number | null } = {}
   ): Promise<{ total: number; items: Record<string, unknown>[] }> {
     const q = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    if (opts.run) q.set('run', String(opts.run));
     return this.request(
       'GET',
       `/cleanup/arrivals/lists/${encodeURIComponent(list)}?${q}`
@@ -2902,6 +2930,60 @@ export class CleanupApi {
       total: number;
       items: Record<string, unknown>[];
     }>;
+  }
+
+  /**
+   * Covers of Calibre books for the cleanup's rows: each id of one reader library → the address of
+   * its picture (the library's own thumbnail, usable in an <img> as it is), or null when the book
+   * has no cover or is not in the reader. At most 200 ids a call.
+   */
+  async bookCovers(
+    libraryId: string,
+    calibreIds: number[],
+    options: RequestOptions = {}
+  ): Promise<Record<number, string | null>> {
+    const q = new URLSearchParams({ library: libraryId, ids: calibreIds.join(',') });
+    const response = await send(
+      this.fetchImpl,
+      `${this.serverUrl}/api/v1/cleanup/covers?${q}`,
+      { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
+      { timeoutSeconds: this.timeoutSeconds, ...options }
+    );
+    if (!response.ok) throw await errorFrom(response);
+    const body = (await response.json()) as { covers?: Record<string, string | null> };
+    const out: Record<number, string | null> = {};
+    for (const [id, url] of Object.entries(body.covers ?? {}))
+      out[Number(id)] = url ? `${this.serverUrl}${url}` : null;
+    return out;
+  }
+
+  /**
+   * An audiobook's cover from Audiobookshelf (the server fetches it; the key stays there), as an
+   * object URL for an <img>; null when the book has none or the recording is no library book.
+   * The caller revokes the URL when it is done with it. `library`: the audiobook library
+   * ('japanese', 'english'); without it, this client's own.
+   */
+  async audioCover(
+    ref: AudioCoverRef,
+    library?: string | null,
+    options: RequestOptions = {}
+  ): Promise<string | null> {
+    const q = new URLSearchParams();
+    if (ref.absItemId) q.set('item', ref.absItemId);
+    else if (ref.folder) q.set('folder', ref.folder);
+    else if (ref.unitKey) q.set('unit', ref.unitKey);
+    else return null;
+    const lib = library === undefined ? this.audioLibrary : library;
+    if (lib && lib !== 'japanese') q.set('library', lib);
+    const response = await send(
+      this.fetchImpl,
+      `${this.serverUrl}/api/v1/cleanup/audio/cover?${q}`,
+      { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
+      { timeoutSeconds: this.timeoutSeconds, ...options }
+    );
+    if (response.status === 404) return null;
+    if (!response.ok) throw await errorFrom(response);
+    return URL.createObjectURL(await response.blob());
   }
 
   arrivalsDecide(reviewId: number, decision: string): Promise<{ ok: boolean }> {

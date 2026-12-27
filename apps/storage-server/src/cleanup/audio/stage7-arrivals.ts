@@ -2698,11 +2698,23 @@ export class AudioStage7 {
     return { run: p.runId, ...out };
   }
 
-  /** The page's lists. */
-  list(which: string, opts: { offset?: number; limit?: number } = {}) {
+  /**
+   * The page's lists. They are one run's rows: the current run's, else the last one's; `run` names
+   * another run of this library (the cleanup pages' redesign, 2026-12-27: an earlier run's tiles
+   * open that run's own rows). A run of another library, or none, has no rows.
+   */
+  list(which: string, opts: { offset?: number; limit?: number; run?: number | null } = {}) {
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
     const offset = Math.max(opts.offset ?? 0, 0);
-    const run = this.row().currentRun ?? this.row().lastRun ?? 0;
+    const asked = opts.run ?? null;
+    if (
+      asked !== null &&
+      !this.db
+        .prepare('SELECT 1 FROM audio_arrival_runs WHERE id = ? AND library = ?')
+        .get(asked, this.lib.key)
+    )
+      return { total: 0, items: [] };
+    const run = asked ?? this.row().currentRun ?? this.row().lastRun ?? 0;
     // WP21f-2: the library changes' lists (of the current run, else the last one).
     const changesList = {
       library_changes: 'changes',
@@ -2736,8 +2748,11 @@ export class AudioStage7 {
       const kind = which.split(':')[1] ?? null;
       const open =
         which === 'reviewed' || which.startsWith('reviewed:') ? SETTLED_REVIEW : OPEN_REVIEW;
-      const where = kind ? `library = ? AND ${open} AND kind = ?` : `library = ? AND ${open}`;
-      const args = kind ? [this.lib.key, kind] : [this.lib.key];
+      // With a run: the items that run was the first to find.
+      const ofRun = asked !== null ? ' AND first_run_id = ?' : '';
+      const where =
+        (kind ? `library = ? AND ${open} AND kind = ?` : `library = ? AND ${open}`) + ofRun;
+      const args = [this.lib.key, ...(kind ? [kind] : []), ...(asked !== null ? [asked] : [])];
       const total = (
         this.db
           .prepare(`SELECT COUNT(*) AS n FROM audio_arrival_reviews WHERE ${where}`)

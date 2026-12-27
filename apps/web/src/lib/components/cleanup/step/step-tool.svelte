@@ -5,18 +5,19 @@
    * All rights reserved.
    */
 
-  /** An action of a step: what it is called, what it does in one or two sentences, its button (slot). */
+  /** An action of a step (the prototype's `.tool`): its name, what it does in a sentence or two, its button (slot). */
   export let title: string;
   export let what = '';
+  export let testid = '';
 </script>
 
-<div class="tl">
+<div class="tl" data-testid={testid || undefined}>
   <div>
     <b>{title}</b>
     {#if what}<p>{what}</p>{/if}
     <slot name="more" />
   </div>
-  <div class="tl-acts"><slot /></div>
+  {#if $$slots.default}<div class="tl-acts"><slot /></div>{/if}
 </div>
 
 <style>
@@ -24,23 +25,26 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem 1rem;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
     border: var(--c-border-width) solid var(--c-line);
     border-radius: 10px;
-    padding: 0.65rem 0.8rem;
+    padding: 12px;
   }
   .tl > div:first-child {
     flex: 1 1 14rem;
     min-width: 0;
   }
-  p {
+  .tl p {
+    margin: 2px 0 0;
     color: var(--c-muted);
-    font-size: 0.875rem;
+    font-size: 13px;
   }
   .tl-acts {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: 8px;
   }
 </style>

@@ -14,6 +14,7 @@ import type { DiskState } from '../disk/zfs-state';
 import express, { type NextFunction, type Request, type Response, Router } from 'express';
 import { createReadStream } from 'fs';
 import { ApiError, asyncHandler, sendError } from '../api/errors';
+import { getAuth } from '../api/auth';
 import { authenticateApplyToken } from './apply-tokens';
 import { BatchError, type ItemReport, type ItemState } from './batches';
 import { MOVE_STAGE } from './field-stages';
@@ -26,6 +27,8 @@ import {
   type DupDecision,
 } from './audio/audio-cleanup-service';
 import { audioLibrary } from './audio/library';
+import { AbsError } from './audio/abs-client';
+import { COVER_MAX_AGE_SECONDS, type AudioCover } from './audio/abs-covers';
 import { isSecretName } from './secrets';
 import { ArrivalBatchError } from './arrivals/add-batches';
 import { ConvertError, type ConvertPart, type ConvertResult } from './arrivals/convert';
@@ -1093,8 +1096,43 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   // Run now is POST /cleanup/audio/stages/7/analyse.
   router.get('/cleanup/audio/arrivals', (req, res) => {
     const audio = audioOr503(options, req);
-    res.json(audio.arrivals(String(req.query.list ?? 'new'), page(req)));
+    // run=<run id>: that run's rows (default: the current run's, else the last one's).
+    const raw = req.query.run;
+    const run = typeof raw === 'string' && raw !== '' ? Number(raw) : null;
+    if (run !== null && (!Number.isSafeInteger(run) || run <= 0))
+      throw new ApiError(400, 'bad_run', 'run must be a run id');
+    res.json(audio.arrivals(String(req.query.list ?? 'new'), { ...page(req), run }));
   });
+
+  // A list row's cover, fetched from Audiobookshelf by the server (GET only; the key stays here).
+  // item=<ABS item id> | folder=<the book's folder in the library> | unit=<the recording's key>:
+  // the first that is given. 404: no cover (or the recording is no library book).
+  router.get(
+    '/cleanup/audio/cover',
+    asyncHandler(async (req, res) => {
+      const audio = audioOr503(options, req);
+      const q = req.query as Record<string, unknown>;
+      const one = (v: unknown) => (typeof v === 'string' && v !== '' ? v.slice(0, 2000) : null);
+      const ref = { itemId: one(q.item), folder: one(q.folder), unitKey: one(q.unit) };
+      if (!ref.itemId && !ref.folder && !ref.unitKey)
+        throw new ApiError(400, 'bad_cover', 'item, folder or unit is needed');
+      let cover: AudioCover | null;
+      try {
+        cover = await audio.cover(ref);
+      } catch (err) {
+        if (err instanceof AbsError)
+          throw err.status === null && /not set/.test(err.message)
+            ? new ApiError(409, 'abs_not_set_up', `${err.message} (the cleanup’s Settings)`)
+            : new ApiError(502, 'abs_failed', err.message);
+        throw err;
+      }
+      if (!cover) throw new ApiError(404, 'no_cover', 'This audiobook has no cover');
+      res.set('Cache-Control', `private, max-age=${COVER_MAX_AGE_SECONDS}`);
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.type(cover.type);
+      res.send(cover.bytes);
+    }),
+  );
 
   router.get('/cleanup/audio/arrivals/plan.csv', (req, res) => {
     const audio = audioOr503(options, req);
@@ -1286,6 +1324,23 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       return;
     }
     res.json({ available: true, ...options.service.status(libOf(options.service, req)) });
+  });
+
+  // The cleanup pages' covers (reading only): up to 200 Calibre books of one reader library, each
+  // as the library's own signed thumbnail URL (null: no cover, missing, or not in the reader).
+  router.get('/cleanup/covers', (req, res) => {
+    const service = serviceOr503(options);
+    const q = req.query as Record<string, unknown>;
+    const library = typeof q.library === 'string' ? q.library : '';
+    if (!library) throw new ApiError(400, 'bad_library', 'library is needed');
+    const ids = (typeof q.ids === 'string' ? q.ids : '')
+      .split(',')
+      .filter((x) => x.trim() !== '')
+      .map((x) => Number(x));
+    if (ids.some((n) => !Number.isSafeInteger(n) || n <= 0))
+      throw new ApiError(400, 'bad_ids', 'ids must be Calibre ids, separated by commas');
+    if (ids.length > 200) throw new ApiError(400, 'too_many', 'At most 200 ids at a time');
+    res.json({ covers: service.bookCovers({ id: getAuth(res).user.id }, library, ids) });
   });
 
   router.get('/cleanup/settings', (req, res) => {
@@ -3006,6 +3061,10 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   router.get('/cleanup/arrivals/lists/:list', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, string | undefined>;
+    // run=<run id>: only that run's own rows (the file lists and "reviews").
+    const run = q.run === undefined || q.run === '' ? null : Number(q.run);
+    if (run !== null && (!Number.isSafeInteger(run) || run <= 0))
+      throw new ApiError(400, 'bad_run', 'run must be a run id');
     try {
       const page = arrivalsList(
         service.db,
@@ -3013,6 +3072,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
         Number(q.offset ?? 0) || 0,
         Number(q.limit ?? 50) || 50,
         libOf(service, req),
+        run,
       );
       // Manga part B: a matched book's library by name (the other library's copies).
       const names = new Map<string, string>();

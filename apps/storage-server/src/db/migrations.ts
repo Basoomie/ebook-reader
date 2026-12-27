@@ -2423,6 +2423,17 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 52,
+    name: 'a Calibre book of a library by its Calibre id',
+    // The cleanup pages' covers (the redesign, 2026-12-27): GET /cleanup/covers looks up to 200
+    // books up by (library, Calibre id). Without this index SQLite read every row of the library
+    // through book_sources_present; with it, one index look-up per id.
+    sql: `
+      CREATE INDEX book_sources_calibre_id ON book_sources (library_id, calibre_id)
+        WHERE kind = 'calibre';
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

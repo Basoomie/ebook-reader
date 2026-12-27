@@ -10,7 +10,16 @@ import {
   arrivalsBar,
   arrivalsReportLines,
   arrivalsSummary,
+  addBatchRow,
+  pageAcross,
   pairLine,
+  reviewCard,
+  runDidText,
+  runReportView,
+  stepLists,
+  stepOpens,
+  tileSub,
+  type ArrivalsReport,
   type ArrivalsStatus
 } from './arrivals-text';
 
@@ -236,5 +245,140 @@ describe('extrasLine (manga part C: a volume’s extras)', () => {
     expect(extrasLine({ total: 8, added: 4, coloured: 4 })).toBe(
       ' · 8 extra pages: 4 added, 4 in colour in place of their black-and-white pages (kept in the original)'
     );
+  });
+});
+
+describe('the redesigned page', () => {
+  it('names each step’s lists as the page does', () => {
+    const text = { pictures: false, settleMinutes: 30 };
+    expect(stepLists('scan', text).map((l) => l.title)).toEqual([
+      'Files that are not books, or could not be read',
+      'Still downloading, or changed in the last 30 minutes'
+    ]);
+    expect(stepLists('compare', text).map((l) => l.title)).toEqual([
+      'Identical to a book you have',
+      'Same text as a book you have',
+      'Better copies',
+      'Your choices, not carried out yet'
+    ]);
+    expect(stepLists('compare', { pictures: true, settleMinutes: null })[1].title).toBe(
+      'Same pictures as a book you have'
+    );
+    expect(stepLists('add', text).map((l) => l.id)).toEqual([
+      'added',
+      'hand',
+      'too_long',
+      'removed',
+      'new',
+      'batches'
+    ]);
+    expect(stepOpens('convert', text)).toBe(false);
+    expect(stepOpens('convert', { pictures: true, settleMinutes: null })).toBe(true);
+    expect(stepOpens('identify', text)).toBe(false);
+  });
+
+  it('gives each kind of new book its own choices', () => {
+    const labels = (kind: string, more: Record<string, unknown> = {}) =>
+      reviewCard(
+        { id: 1, kind, rel_path: 'a/b.epub', detail_json: '{"title":"T"}', ...more },
+        'lib'
+      ).choices.map((c) => c.label);
+    expect(labels('better_copy')).toEqual(['Use the new copy', 'Keep the library’s', 'Keep both']);
+    expect(labels('identify')).toEqual(['Add it as “T”', 'Leave it']);
+    expect(labels('cross_copy')).toEqual(['Keep only the other library’s', 'Keep both', 'Seen']);
+    expect(labels('add_failed')).toEqual(['Add it again', 'Seen']);
+    expect(labels('convert')).toEqual(['Convert it', 'Leave it']);
+    expect(labels('archive')).toEqual(['Seen']);
+  });
+
+  it('shows the new file beside the book you have, and a choice already made', () => {
+    const card = reviewCard(
+      {
+        id: 4,
+        kind: 'better_copy',
+        rel_path: 'x/new.epub',
+        pair_key: 'lib|books/japanese',
+        calibre_id: 77,
+        decision: 'keep_both',
+        detail_json: { title: 'T', pair: { reason: 'the new file has more text' } }
+      },
+      'lib'
+    );
+    expect(card.sides.map((s) => [s.side, s.calibreId, s.library])).toEqual([
+      ['New file', null, null],
+      ['The book you have', 77, 'lib']
+    ]);
+    expect(card.why).toBe('of a book you have: the new file has more text.');
+    expect(card.chosen).toBe('Keep both');
+  });
+
+  it('reads several lists as one, page by page', async () => {
+    const data: Record<string, number[]> = { a: [1, 2, 3], b: [4, 5] };
+    const ask = (list: string, offset: number, limit: number) =>
+      Promise.resolve({
+        total: data[list].length,
+        items: data[list].slice(offset, offset + limit).map((id) => ({ id }))
+      });
+    const ids = async (offset: number, limit: number) => {
+      const r = await pageAcross(['a', 'b'], offset, limit, ask);
+      return [r.total, r.items.map((it) => `${String(it.list)}${String(it.id)}`).join(' ')];
+    };
+    expect(await ids(0, 2)).toEqual([5, 'a1 a2']);
+    expect(await ids(2, 2)).toEqual([5, 'a3 b4']);
+    expect(await ids(4, 2)).toEqual([5, 'b5']);
+  });
+
+  it('says what a run did, and its report in parts', () => {
+    const report: ArrivalsReport = {
+      mode: 'on',
+      outcomes: { added: 31, identical: 36 },
+      formats: { epub: 61, zip: 6 },
+      added: 31,
+      hand: 0,
+      written: { s2: 34, s4: 116, s5: 29 },
+      reviews: 0,
+      newReview: 0,
+      bestGuesses: 0,
+      existingSeriesChanges: 0,
+      aiCost: 0.21,
+      check: { fields: 179, same: 179, differ: [] },
+      estimate: null
+    };
+    expect(runDidText({ state: 'done', report })).toBe('31 added · 36 copies');
+    expect(runDidText({ state: 'running' })).toBe('running');
+    const view = runReportView(report);
+    expect(view.quiet).toBe(false);
+    expect(view.files).toEqual([
+      { n: '67', label: 'files looked at' },
+      { n: '61', label: 'EPUB' },
+      { n: '6', label: 'ZIP' }
+    ]);
+    expect(view.written).toEqual([
+      { step: 'Details from the book’s own file', count: '34 changes' },
+      { step: 'Details from the stores', count: '116 changes' },
+      { step: 'Genres and tags', count: '29 changes' }
+    ]);
+    expect(view.check).toEqual({
+      ok: true,
+      text: 'Read back from Calibre: all 179 written values are as written.'
+    });
+    expect(view.aiCost).toBe('$0.21');
+    expect(runReportView({ ...report, outcomes: {}, formats: {}, added: 0 }).quiet).toBe(true);
+  });
+
+  it('words a tile’s panel and a batch of added books', () => {
+    expect(tileSub(18, false)).toBe('18 in the last run');
+    expect(tileSub(1, true)).toBe('1 in this run so far');
+    expect(
+      addBatchRow({ kind: 'add', state: 'done', done: 18, failed: 0, item_count: 18 })
+    ).toEqual({
+      title: '18 books added',
+      state: 'Done',
+      tone: 'ok',
+      canUndo: true
+    });
+    expect(
+      addBatchRow({ kind: 'add', state: 'done', done: 18, failed: 0, undone: 1 }).canUndo
+    ).toBe(false);
   });
 });

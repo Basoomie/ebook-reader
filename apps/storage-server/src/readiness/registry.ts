@@ -392,6 +392,14 @@ const CLEANUP: SettingEntry[] = [
     href: cleanup('arrivals'),
   },
   {
+    key: 'cleanup.arrivals.openWorkingStage',
+    label: 'Open the working stage by itself',
+    role: 'works',
+    startsAs: 'On',
+    why: 'While a daily run works, the stage it is on is opened on the Books and Audiobooks pages, and the open stage follows the run. If you open or close a stage yourself during a run, the page leaves your choice alone until that run ends. Off: a stage opens only when you select it.',
+    href: cleanup('open-working-stage'),
+  },
+  {
     key: 'cleanup.convert',
     label: 'Picture books converted on import',
     role: 'works',

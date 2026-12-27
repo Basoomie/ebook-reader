@@ -5,7 +5,7 @@
    * All rights reserved.
    */
 
-  /** A step's totals: a figure and what it counts, side by side. */
+  /** A step's totals (the prototype's `.stats`): a figure and what it counts, as tiles side by side. */
   export let items: { n: string; label: string }[];
 </script>
 
@@ -17,25 +17,24 @@
 
 <style>
   .st {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+    margin-bottom: 8px;
   }
   .st > div {
-    display: flex;
-    flex: 1 1 8rem;
-    flex-direction: column;
     border: var(--c-border-width) solid var(--c-line);
     border-radius: 10px;
-    padding: 0.5rem 0.75rem;
-    background: var(--c-raised);
+    padding: 8px 12px;
   }
   b {
-    font-size: 1.25rem;
+    display: block;
+    font-size: 20px;
+    line-height: 1.2;
     font-variant-numeric: tabular-nums;
   }
   span {
     color: var(--c-muted);
-    font-size: 0.825rem;
+    font-size: 13px;
   }
 </style>

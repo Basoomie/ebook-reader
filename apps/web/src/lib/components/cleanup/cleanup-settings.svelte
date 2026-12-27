@@ -8,6 +8,10 @@
   /**
    * The Settings tab of /cleanup (WP20a): nine groups, one shown at a time, chosen from a list
    * (beside the settings on a computer, above them on a phone), and a search over all of them.
+   * The look follows the approved prototype (docs/design/prototype, 2026-12-27): each setting is
+   * its words on the left and its control on the right, a fixed choice is a segmented control
+   * (settings/seg.svelte), and a bar "Unsaved changes · Discard · Save" floats at the bottom
+   * only while something differs from what is saved.
    * The groups, their order and the words are in settings/settings-text.ts; a group's less
    * used settings are folded under "Fine-tuning". Settings with no control here (the fetch
    * leases, the audiobook switch's batch sizes, models of steps not listed) keep their saved
@@ -24,7 +28,7 @@
    * The app compiles with `immutable: true`, so values the template shows are always
    * replaced, never changed in place.
    */
-  import { createEventDispatcher, onMount, setContext, tick } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount, setContext, tick } from 'svelte';
   import { writable } from 'svelte/store';
   import { revealHash } from '$lib/setup/reveal-hash';
   import type {
@@ -44,6 +48,7 @@
   import SettingGroup from './settings/setting-group.svelte';
   import Row from './settings/setting-row.svelte';
   import FineTuning from './settings/fine-tuning.svelte';
+  import Seg from './settings/seg.svelte';
   import {
     ENGLISH_SITES,
     GROUPS,
@@ -92,7 +97,6 @@
   function setTaskModel(task: string, model: string) {
     if (!settings) return;
     settings = { ...settings, models: { ...settings.models, [task]: model } };
-    saved = false;
   }
 
   /** A chosen model's price and whether its provider offers it. */
@@ -183,7 +187,6 @@
         ? libraryList
         : [...libraryList, id]
       : libraryList.filter((x) => x !== id);
-    saved = false;
   }
 
   function moveInList(id: string, by: -1 | 1) {
@@ -193,7 +196,6 @@
     const next = [...libraryList];
     [next[at], next[to]] = [next[to], next[at]];
     libraryList = next;
-    saved = false;
   }
   /** Stage 3's limits for extra text inside the chapters, in % ('' = not set yet). */
   let spreadKeepBoth: number | '' = '';
@@ -208,20 +210,26 @@
     !!calibre && calibre.libraries.length > 1 && (calibre.id === null || !calibre.auto);
 
   onMount(load);
+  onDestroy(() => clearTimeout(savedTimer));
+
+  /** Shows what the server has saved: every box and choice starts from it. */
+  function show(answer: { settings: CleanupSettings; secrets: Record<SecretName, SecretInfo> }) {
+    settings = answer.settings;
+    secrets = answer.secrets;
+    customTagsText = settings.customTags.join('\n');
+    noRecordText = (settings.audiobooks?.noStoreRecordFolders ?? []).join('\n');
+    titleBar = settings.gate.fieldPercent.title ?? '';
+    serverLibrary = settings.calibreLibraryId;
+    libraryList =
+      settings.libraries ?? (settings.targetLibraryId ? [settings.targetLibraryId] : []);
+    spreadKeepBoth = percentOf(settings.duplicates?.spreadKeepBoth);
+    spreadIgnore = percentOf(settings.duplicates?.spreadIgnore);
+    markSaved();
+  }
 
   async function load() {
     try {
-      const answer = await api.settings();
-      settings = answer.settings;
-      secrets = answer.secrets;
-      customTagsText = settings.customTags.join('\n');
-      noRecordText = (settings.audiobooks?.noStoreRecordFolders ?? []).join('\n');
-      titleBar = settings.gate.fieldPercent.title ?? '';
-      serverLibrary = settings.calibreLibraryId;
-      libraryList =
-        settings.libraries ?? (settings.targetLibraryId ? [settings.targetLibraryId] : []);
-      spreadKeepBoth = percentOf(settings.duplicates?.spreadKeepBoth);
-      spreadIgnore = percentOf(settings.duplicates?.spreadIgnore);
+      show(await api.settings());
       void loadAi();
       loadError = '';
       // A link from Settings › Setup names the part to show (#cleanup-set-<part>).
@@ -232,11 +240,147 @@
     }
   }
 
+  /* ---- "Unsaved changes": shown only while something differs from what is saved ---- */
+
+  const NO_SECRETS: Record<SecretName, string> = { calibrePassword: '', absApiKey: '' };
+  /** Everything Save sends, as text: the saved state and the state on screen are compared. */
+  function stateText(typed: Record<SecretName, string>): string {
+    return JSON.stringify([
+      settings,
+      serverLibrary,
+      libraryList,
+      customTagsText,
+      noRecordText,
+      titleBar,
+      spreadKeepBoth,
+      spreadIgnore,
+      typed
+    ]);
+  }
+  /** The state as saved on the server ('' = nothing loaded yet). */
+  let savedState = '';
+  let dirty = false;
+  function markSaved() {
+    savedState = stateText(NO_SECRETS);
+    dirty = false;
+  }
+  /**
+   * Looks again whether anything differs. Typing into a box changes the settings in place
+   * (the app compiles `immutable`), so the form calls this on every input and change.
+   */
+  function touch() {
+    if (!savedState) return;
+    dirty = stateText(secretValues) !== savedState;
+    if (dirty) saved = false;
+  }
+  // The choices that replace a value (a segmented control, the libraries' list, a model).
+  $: {
+    void settings;
+    void libraryList;
+    void serverLibrary;
+    void secretValues;
+    touch();
+  }
+
+  /** "Saved." stays for a few seconds. */
+  let savedTimer: ReturnType<typeof setTimeout> | undefined;
+  function showSaved() {
+    saved = true;
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => (saved = false), 4000);
+  }
+
+  /** Discard: back to what the server has saved. */
+  async function discard() {
+    saveError = '';
+    absKeyError = '';
+    try {
+      const answer = await api.settings();
+      secretValues = { ...NO_SECRETS };
+      show(answer);
+    } catch (err) {
+      saveError = (err as Error).message;
+    }
+  }
+
   function setSecretValue(name: SecretName, value: string) {
     secretValues = { ...secretValues, [name]: value };
     if (name === 'absApiKey') absKeyError = '';
-    saved = false;
   }
+
+  /** A fixed choice (a segmented control) of one part of the settings. */
+  function setIn(
+    part: 'audiobooks' | 'fetch' | 'ai' | 'arrivals',
+    key: string,
+    value: string | boolean
+  ) {
+    const now = settings?.[part];
+    if (!settings || !now) return;
+    settings = { ...settings, [part]: { ...now, [key]: value } } as CleanupSettings;
+  }
+
+  /** Whether a store or site is asked at all. */
+  function setSiteOn(site: string, on: boolean) {
+    if (!settings?.fetch) return;
+    settings = {
+      ...settings,
+      fetch: {
+        ...settings.fetch,
+        sites: { ...settings.fetch.sites, [site]: { ...settings.fetch.sites[site], enabled: on } }
+      }
+    };
+  }
+
+  /** Whether a download folder's picture books become EPUBs. */
+  function setPairConvert(index: number, on: boolean) {
+    if (!settings?.arrivals) return;
+    settings = {
+      ...settings,
+      arrivals: {
+        ...settings.arrivals,
+        pairs: settings.arrivals.pairs.map((x, j) => (j === index ? { ...x, convert: on } : x))
+      }
+    };
+  }
+
+  /** Takes a download folder off the list (on Save), after asking. */
+  async function removePair(index: number) {
+    const pair = settings?.arrivals?.pairs[index];
+    if (!pair) return;
+    const name = pair.source.trim();
+    if (
+      name &&
+      !(await confirmDestructive({
+        title: 'Remove this folder',
+        message: [
+          `${name}: the daily run stops looking in this folder. Books it already added stay.`
+        ],
+        confirmLabel: 'Remove this folder',
+        danger: false
+      }))
+    )
+      return;
+    if (!settings?.arrivals) return;
+    settings = {
+      ...settings,
+      arrivals: {
+        ...settings.arrivals,
+        pairs: settings.arrivals.pairs.filter((x) => x.id !== pair.id)
+      }
+    };
+  }
+
+  const OFF_PREVIEW_ON = [
+    { value: 'off', label: 'Off' },
+    { value: 'analyse', label: 'Preview' },
+    { value: 'on', label: 'On' }
+  ];
+  const AMAZON_PACE = [
+    { value: 'trial', label: 'Measure both' },
+    { value: 'shared', label: 'One queue for both' },
+    { value: 'separate', label: 'Each its own' }
+  ];
+  const AI_SETUPS = ['E', 'F', 'J'].map((value) => ({ value, label: value }));
 
   /** The per-field bars: the shown title bar (empty = the shared bar), the others kept. */
   function fieldBars(): Record<string, number> {
@@ -425,7 +569,11 @@
                 settleMinutes: Number(settings.arrivals.settleMinutes),
                 handCheckMinutes: Number(settings.arrivals.handCheckMinutes),
                 addBatchSize: Number(settings.arrivals.addBatchSize),
-                addLeaseSeconds: Number(settings.arrivals.addLeaseSeconds)
+                addLeaseSeconds: Number(settings.arrivals.addLeaseSeconds),
+                // Only when the server knows it (the cleanup pages redesign, 2026-12-27).
+                ...(settings.arrivals.openWorkingStage !== undefined
+                  ? { openWorkingStage: settings.arrivals.openWorkingStage !== false }
+                  : {})
               }
             }
           : {}),
@@ -465,13 +613,7 @@
             }
           : {})
       });
-      settings = answer.settings;
-      titleBar = settings.gate.fieldPercent.title ?? '';
-      spreadKeepBoth = percentOf(settings.duplicates?.spreadKeepBoth);
-      spreadIgnore = percentOf(settings.duplicates?.spreadIgnore);
-      secrets = answer.secrets;
-      customTagsText = settings.customTags.join('\n');
-      noRecordText = (settings.audiobooks?.noStoreRecordFolders ?? []).join('\n');
+      show(answer);
       void loadAi();
       for (const name of Object.keys(secretValues) as SecretName[]) {
         const value = secretValues[name];
@@ -484,12 +626,13 @@
         }
         secretValues = { ...secretValues, [name]: '' };
       }
-      saved = true;
+      showSaved();
       dispatch('saved');
     } catch (err) {
       saveError = (err as Error).message;
     } finally {
       saving = false;
+      touch();
     }
   }
 
@@ -659,8 +802,8 @@
       {#each GROUPS.filter((g) => present[g.key]) as g (g.key)}
         <button
           type="button"
-          class="c-btn c-btn-ghost c-btn-sm cs-navbtn"
-          aria-pressed={!$query && group === g.key}
+          class="cs-navbtn"
+          aria-current={!$query && group === g.key}
           on:click={() => pickGroup(g.key)}
           data-testid="cleanup-settings-nav-{g.key}">{g.name}</button
         >
@@ -672,127 +815,133 @@
       novalidate
       bind:this={formEl}
       on:submit|preventDefault={trySave}
+      on:input={touch}
+      on:change={touch}
       data-testid="cleanup-settings"
     >
+      {#if saveError}
+        <p class="c-notice" role="alert" data-testid="cleanup-save-error">{saveError}</p>
+      {/if}
       <!-- ================= Connections ================= -->
       <SettingGroup {...G.connections} shown={!!$query || group === 'connections'}>
-        <div class="cs-sub" id="cleanup-set-content-server">
+        <div class="cs-sub">
           <div class="cs-card">
-            <Row label="Calibre: Address" help={help('contentServerUrl')}>
-              <input
-                class="c-input"
-                type="url"
-                placeholder="http://192.168.1.5:8083"
-                bind:value={settings.contentServerUrl}
-                data-testid="cleanup-content-server"
-              />
-            </Row>
-            <Row label="Calibre: User" help={help('calibreUsername')}>
-              <input
-                class="c-input"
-                autocomplete="off"
-                bind:value={settings.calibreUsername}
-                data-testid="cleanup-username"
-              />
-            </Row>
-            <Row label="Calibre: Password" help={help('secret:calibrePassword')} several>
-              <input
-                class="c-input"
-                type="password"
-                autocomplete="new-password"
-                aria-label="Calibre: Password"
-                placeholder={secrets.calibrePassword.set
-                  ? 'Saved; type a new one to change it'
-                  : ''}
-                value={secretValues.calibrePassword}
-                on:input={(e) => setSecretValue('calibrePassword', e.currentTarget.value)}
-                data-testid="cleanup-secret-calibrePassword"
-              />
-              <span class="cs-state" data-testid="cleanup-secret-state-calibrePassword">
-                {secretState(secrets.calibrePassword)}
-                {#if secrets.calibrePassword.set}
-                  <button
-                    type="button"
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    on:click={() => removeSecret('calibrePassword', 'Calibre password')}
-                    >Remove</button
-                  >
-                {/if}
-              </span>
-            </Row>
-            <Row
-              label="Calibre: the library’s name on the content server"
-              help={help('calibreLibraryId')}
-              several
-              testid="cleanup-server-library"
-            >
-              {#if needsServerLibrary && calibre}
-                <select
-                  class="c-input"
-                  aria-label="Calibre: the library’s name on the content server"
-                  bind:value={serverLibrary}
-                  data-testid="cleanup-library-id"
-                >
-                  <option value="">Choose…</option>
-                  {#each calibre.libraries as id (id)}
-                    <option value={id}>{id}</option>
-                  {/each}
-                </select>
-              {:else if calibre?.id}
-                <span class="cs-value">
-                  {calibre.id}{calibre.auto ? ' (found automatically)' : ''}
-                </span>
-              {:else}
-                <span class="cs-value text-c-muted">
-                  Found automatically once the helper that writes to Calibre has reached the content
-                  server.
-                </span>
-              {/if}
-            </Row>
-          </div>
-        </div>
-
-        {#if settings.audiobooks}
-          <div class="cs-sub" id="cleanup-set-audiobooks" data-testid="cleanup-audiobooks-settings">
-            <div class="cs-card">
-              <Row label="Audiobookshelf address" help={help('audiobooks.absUrl')}>
+            <div class="cs-part" id="cleanup-set-content-server">
+              <Row label="Calibre: Address" help={help('contentServerUrl')}>
                 <input
                   class="c-input"
                   type="url"
-                  placeholder="http://192.168.1.5:13378"
-                  bind:value={settings.audiobooks.absUrl}
-                  data-testid="cleanup-abs-url"
+                  placeholder="http://192.168.1.5:8083"
+                  bind:value={settings.contentServerUrl}
+                  data-testid="cleanup-content-server"
                 />
               </Row>
-              <Row label="Audiobookshelf API key" help={help('secret:absApiKey')} several>
+              <Row label="Calibre: User" help={help('calibreUsername')}>
+                <input
+                  class="c-input"
+                  autocomplete="off"
+                  bind:value={settings.calibreUsername}
+                  data-testid="cleanup-username"
+                />
+              </Row>
+              <Row label="Calibre: Password" help={help('secret:calibrePassword')} several>
                 <input
                   class="c-input"
                   type="password"
-                  autocomplete="off"
-                  aria-label="Audiobookshelf API key"
-                  placeholder={secrets.absApiKey?.set ? 'Saved; type a new one to change it' : ''}
-                  value={secretValues.absApiKey}
-                  on:input={(e) => setSecretValue('absApiKey', e.currentTarget.value)}
-                  data-testid="cleanup-secret-absApiKey"
+                  autocomplete="new-password"
+                  aria-label="Calibre: Password"
+                  placeholder={secrets.calibrePassword.set
+                    ? 'Saved; type a new one to change it'
+                    : ''}
+                  value={secretValues.calibrePassword}
+                  on:input={(e) => setSecretValue('calibrePassword', e.currentTarget.value)}
+                  data-testid="cleanup-secret-calibrePassword"
                 />
-                <span class="cs-state" data-testid="cleanup-secret-state-absApiKey">
-                  {secretState(secrets.absApiKey)}
-                  {#if secrets.absApiKey?.set}
-                    <button
+                <small class="cs-state" data-testid="cleanup-secret-state-calibrePassword"
+                  >{secretState(
+                    secrets.calibrePassword
+                  )}{#if secrets.calibrePassword.set}{' · '}<button
                       type="button"
-                      class="c-btn c-btn-ghost c-btn-sm"
-                      on:click={() => removeSecret('absApiKey', 'Audiobookshelf API key')}
+                      class="cs-linkbtn"
+                      on:click={() => removeSecret('calibrePassword', 'Calibre password')}
                       >Remove</button
-                    >
-                  {/if}
-                </span>
-                {#if absKeyError}
-                  <span class="font-bold" role="alert" data-testid="cleanup-abs-key-error"
-                    >{absKeyError}</span
+                    >{/if}</small
+                >
+              </Row>
+              <Row
+                label="Calibre: the library’s name on the content server"
+                help={help('calibreLibraryId')}
+                several
+                testid="cleanup-server-library"
+              >
+                {#if needsServerLibrary && calibre}
+                  <select
+                    class="c-input"
+                    aria-label="Calibre: the library’s name on the content server"
+                    bind:value={serverLibrary}
+                    data-testid="cleanup-library-id"
                   >
+                    <option value="">Choose…</option>
+                    {#each calibre.libraries as id (id)}
+                      <option value={id}>{id}</option>
+                    {/each}
+                  </select>
+                {:else if calibre?.id}
+                  <span class="cs-value">
+                    {calibre.id}{calibre.auto ? ' (found automatically)' : ''}
+                  </span>
+                {:else}
+                  <span class="cs-value text-c-muted">
+                    Found automatically once the helper that writes to Calibre has reached the
+                    content server.
+                  </span>
                 {/if}
               </Row>
             </div>
+            {#if settings.audiobooks}
+              <div
+                class="cs-part"
+                id="cleanup-set-audiobooks"
+                data-testid="cleanup-audiobooks-settings"
+              >
+                <Row label="Audiobookshelf address" help={help('audiobooks.absUrl')}>
+                  <input
+                    class="c-input"
+                    type="url"
+                    placeholder="http://192.168.1.5:13378"
+                    bind:value={settings.audiobooks.absUrl}
+                    data-testid="cleanup-abs-url"
+                  />
+                </Row>
+                <Row label="Audiobookshelf API key" help={help('secret:absApiKey')} several>
+                  <input
+                    class="c-input"
+                    type="password"
+                    autocomplete="off"
+                    aria-label="Audiobookshelf API key"
+                    placeholder={secrets.absApiKey?.set ? 'Saved; type a new one to change it' : ''}
+                    value={secretValues.absApiKey}
+                    on:input={(e) => setSecretValue('absApiKey', e.currentTarget.value)}
+                    data-testid="cleanup-secret-absApiKey"
+                  />
+                  <small class="cs-state" data-testid="cleanup-secret-state-absApiKey"
+                    >{secretState(secrets.absApiKey)}{#if secrets.absApiKey?.set}{' · '}<button
+                        type="button"
+                        class="cs-linkbtn"
+                        on:click={() => removeSecret('absApiKey', 'Audiobookshelf API key')}
+                        >Remove</button
+                      >{/if}</small
+                  >
+                  {#if absKeyError}
+                    <span class="font-bold" role="alert" data-testid="cleanup-abs-key-error"
+                      >{absKeyError}</span
+                    >
+                  {/if}
+                </Row>
+              </div>
+            {/if}
+          </div>
+          {#if settings.audiobooks}
             <FineTuning>
               <Row
                 label="Audiobookshelf time limit (s)"
@@ -807,8 +956,8 @@
                 />
               </Row>
             </FineTuning>
-          </div>
-        {/if}
+          {/if}
+        </div>
       </SettingGroup>
 
       <!-- ================= Libraries and your tags ================= -->
@@ -890,11 +1039,10 @@
               <Row
                 label="Your own Calibre tags (one per line, * at the end matches any ending)"
                 help={help('customTags')}
-                wide
               >
                 <textarea
                   class="c-input cs-area"
-                  rows="6"
+                  rows="4"
                   bind:value={customTagsText}
                   data-testid="cleanup-tags"
                 ></textarea>
@@ -911,15 +1059,9 @@
             <div class="cs-sub cs-keep" hidden={!hit(FOLDER_WORDS)}>
               <h4>The folders it looks in</h4>
               <p class="cs-hint">
-                One row per download folder, written as it is under the server’s download folders
-                (for example books/japanese). A folder’s first run is always a Preview; changing a
-                folder makes it a new one, so its next run is a Preview again.
-                {#if settings.convert}
-                  With “Turn picture books into EPUBs” on, picture folders, picture archives, mokuro
-                  volumes and Kindle files become EPUBs before they are compared and added.
-                {/if}
+                One row per download folder. A folder’s first run is always a Preview.
               </p>
-              <div class="cs-card">
+              <div class="cs-card cs-table">
                 {#if settings.arrivals.pairs.length}
                   <div
                     class="cs-folder cs-head"
@@ -929,7 +1071,7 @@
                     <span>Download folder</span>
                     <span>Its books go into</span>
                     {#if settings.convert}<span>Turn picture books into EPUBs</span>{/if}
-                    <span></span>
+                    <span aria-hidden="true"></span>
                   </div>
                 {/if}
                 {#each settings.arrivals.pairs as pair, i (pair.id)}
@@ -960,50 +1102,28 @@
                       </select>
                     </label>
                     {#if settings.convert}
-                      <label class="cs-cell">
+                      <div class="cs-cell">
                         <span class="cs-cap">Turn picture books into EPUBs</span>
-                        <span class="cs-onoff">
-                          <input
-                            type="checkbox"
-                            class="cs-check"
-                            checked={pair.convert === true}
-                            data-testid="cleanup-arrivals-convert"
-                            on:change={(e) => {
-                              if (!settings?.arrivals) return;
-                              const on = e.currentTarget.checked;
-                              settings = {
-                                ...settings,
-                                arrivals: {
-                                  ...settings.arrivals,
-                                  pairs: settings.arrivals.pairs.map((x, j) =>
-                                    j === i ? { ...x, convert: on } : x
-                                  )
-                                }
-                              };
-                            }}
-                          />
-                          On
-                        </span>
-                      </label>
+                        <Seg
+                          value={pair.convert === true}
+                          label="Turn picture books into EPUBs: {pair.source}"
+                          testid="cleanup-arrivals-convert"
+                          on:change={(e) => setPairConvert(i, e.detail === true)}
+                        />
+                      </div>
                     {/if}
-                    <button
-                      type="button"
-                      class="c-btn c-btn-ghost c-btn-sm cs-remove"
-                      on:click={() => {
-                        if (settings?.arrivals)
-                          settings = {
-                            ...settings,
-                            arrivals: {
-                              ...settings.arrivals,
-                              pairs: settings.arrivals.pairs.filter((_, j) => j !== i)
-                            }
-                          };
-                      }}>Remove</button
-                    >
+                    <div class="cs-cell">
+                      <button
+                        type="button"
+                        class="c-btn c-btn-ghost c-btn-sm cs-remove"
+                        data-testid="cleanup-arrivals-remove-pair"
+                        on:click={() => removePair(i)}>Remove</button
+                      >
+                    </div>
                   </div>
                 {/each}
               </div>
-              <div class="mt-2">
+              <div class="cs-add">
                 <button
                   type="button"
                   class="c-btn c-btn-secondary c-btn-sm"
@@ -1036,6 +1156,21 @@
             <div class="cs-sub">
               <h4>When it runs, and what it waits for</h4>
               <div class="cs-card">
+                {#if settings.arrivals.openWorkingStage !== undefined}
+                  <Row
+                    id="cleanup-set-open-working-stage"
+                    label="Open the working stage by itself"
+                    help={help('arrivals.openWorkingStage')}
+                    several
+                  >
+                    <Seg
+                      value={settings.arrivals.openWorkingStage !== false}
+                      label="Open the working stage by itself"
+                      testid="cleanup-arrivals-openWorkingStage"
+                      on:change={(e) => setIn('arrivals', 'openWorkingStage', e.detail === true)}
+                    />
+                  </Row>
+                {/if}
                 <Row label="Time of the daily run" help={help('arrivals.time')}>
                   <input
                     class="c-input"
@@ -1183,14 +1318,15 @@
       <SettingGroup {...G['daily-audio']} shown={!!$query || group === 'daily-audio'}>
         {#if settings.audiobooks && hasAudioArrivals}
           <div class="cs-sub">
+            <h4>When it runs, and what it waits for</h4>
             <p class="cs-hint" data-testid="cleanup-audio-arrivals-settings">
-              Audiobooks are added by the same daily run as the books. Its time, time zone and
-              no-run window are set once for both, under
-              <a
-                class="underline"
-                href="#cleanup-set-arrivals"
-                on:click|preventDefault={() => reveal('cleanup-set-arrivals')}>Daily run: books</a
-              >.
+              The audiobook run starts at the book run’s time. The time of day, the hours with no
+              run and the time zone are set once, under
+              {#if present['daily-books']}<a
+                  href="#cleanup-set-arrivals"
+                  data-testid="cleanup-audio-to-daily-books"
+                  on:click|preventDefault={() => pickGroup('daily-books')}>Daily run: books</a
+                >{:else}Daily run: books{/if}.
             </p>
             <div class="cs-card">
               <Row
@@ -1211,44 +1347,40 @@
                 id="cleanup-set-audio-nudge"
                 label="Tell Audiobookshelf about a new book it doesn’t show yet"
                 help={help('audiobooks.arrivalsAbsNudge')}
+                several
               >
-                <span class="cs-onoff">
-                  <input
-                    type="checkbox"
-                    class="cs-check"
-                    bind:checked={settings.audiobooks.arrivalsAbsNudge}
-                    data-testid="cleanup-audio-arrivalsAbsNudge"
-                  />
-                  On
-                </span>
+                <Seg
+                  value={settings.audiobooks.arrivalsAbsNudge}
+                  label="Tell Audiobookshelf about a new book it doesn’t show yet"
+                  testid="cleanup-audio-arrivalsAbsNudge"
+                  on:change={(e) => setIn('audiobooks', 'arrivalsAbsNudge', e.detail === true)}
+                />
               </Row>
               <Row
                 label="Changes to books already in the library"
                 help={help('audiobooks.libraryChanges')}
+                several
               >
-                <select
-                  class="c-input"
-                  bind:value={settings.audiobooks.libraryChanges}
-                  data-testid="cleanup-audio-libraryChanges"
-                >
-                  <option value="off">Off</option>
-                  <option value="analyse">Preview</option>
-                  <option value="on">On</option>
-                </select>
+                <Seg
+                  value={settings.audiobooks.libraryChanges}
+                  options={OFF_PREVIEW_ON}
+                  label="Changes to books already in the library"
+                  testid="cleanup-audio-libraryChanges"
+                  on:change={(e) => setIn('audiobooks', 'libraryChanges', e.detail)}
+                />
               </Row>
               <Row
                 label="Changes to books already in the English library"
                 help={help('audiobooks.libraryChangesEn')}
+                several
               >
-                <select
-                  class="c-input"
-                  bind:value={settings.audiobooks.libraryChangesEn}
-                  data-testid="cleanup-audio-libraryChangesEn"
-                >
-                  <option value="off">Off</option>
-                  <option value="analyse">Preview</option>
-                  <option value="on">On</option>
-                </select>
+                <Seg
+                  value={settings.audiobooks.libraryChangesEn}
+                  options={OFF_PREVIEW_ON}
+                  label="Changes to books already in the English library"
+                  testid="cleanup-audio-libraryChangesEn"
+                  on:change={(e) => setIn('audiobooks', 'libraryChangesEn', e.detail)}
+                />
               </Row>
             </div>
             <FineTuning>
@@ -1314,7 +1446,7 @@
                       once.
                     </p>
                   {/if}
-                  <div class="cs-card">
+                  <div class="cs-card cs-table">
                     <div class="cs-site cs-head" aria-hidden="true">
                       <span>Store or site</span>
                       <span>Ask it</span>
@@ -1337,24 +1469,22 @@
                               >{help(`fetch.sites.${site}`)}</small
                             >{/if}
                         </span>
-                        <label class="cs-cell">
+                        <div class="cs-cell">
                           <span class="cs-cap">Ask it</span>
-                          <span class="cs-onoff">
-                            <input
-                              type="checkbox"
-                              class="cs-check"
-                              aria-label="{siteName(site)} on"
-                              bind:checked={settings.fetch.sites[site].enabled}
-                            />
-                          </span>
-                        </label>
+                          <Seg
+                            value={settings.fetch.sites[site].enabled}
+                            label={siteName(site)}
+                            testid="cleanup-fetch-enabled-{site}"
+                            on:change={(e) => setSiteOn(site, e.detail === true)}
+                          />
+                        </div>
                         <div class="cs-cell">
                           <span class="cs-cap">Seconds between requests</span>
                           {#if site === 'sudachi'}
-                            <span class="cs-value text-c-muted">runs on your server</span>
+                            <span class="cs-value cs-muted">runs on your server</span>
                           {:else}
                             <input
-                              class="c-input"
+                              class="c-input cs-num"
                               type="number"
                               min="0.25"
                               step="any"
@@ -1367,7 +1497,7 @@
                         <label class="cs-cell">
                           <span class="cs-cap">At once</span>
                           <input
-                            class="c-input"
+                            class="c-input cs-num"
                             type="number"
                             min="1"
                             max="4"
@@ -1403,24 +1533,30 @@
                 <Row
                   label="Hold the links the first look again finds"
                   help={help('fetch.bookmeterReaskHold')}
+                  several
                 >
-                  <span class="cs-onoff">
-                    <input
-                      type="checkbox"
-                      class="cs-check"
-                      bind:checked={settings.fetch.bookmeterReaskHold}
-                    />
-                    On
-                  </span>
+                  <Seg
+                    value={settings.fetch.bookmeterReaskHold}
+                    label="Hold the links the first look again finds"
+                    testid="cleanup-fetch-bookmeterReaskHold"
+                    on:change={(e) => setIn('fetch', 'bookmeterReaskHold', e.detail === true)}
+                  />
                 </Row>
               </div>
               <FineTuning>
-                <Row label="Amazon product pages and searches" help={help('fetch.amazonPace')}>
-                  <select class="c-input" bind:value={settings.fetch.amazonPace}>
-                    <option value="trial">Measure both</option>
-                    <option value="shared">One queue for both</option>
-                    <option value="separate">Each its own</option>
-                  </select>
+                <Row
+                  label="Amazon product pages and searches"
+                  help={help('fetch.amazonPace')}
+                  several
+                  wide
+                >
+                  <Seg
+                    value={settings.fetch.amazonPace}
+                    options={AMAZON_PACE}
+                    label="Amazon product pages and searches"
+                    testid="cleanup-fetch-amazonPace"
+                    on:change={(e) => setIn('fetch', 'amazonPace', e.detail)}
+                  />
                 </Row>
                 <Row
                   label="First wait after Amazon refuses (s)"
@@ -1587,18 +1723,12 @@
         {/if}
 
         {#if settings.audiobooks && hasOnline}
-          <div class="cs-sub">
+          <div class="cs-sub" data-testid="cleanup-audio-online-settings">
             <h4>Audiobooks</h4>
-            <p class="cs-hint" data-testid="cleanup-audio-online-settings">
-              A store record matches a recording only when the title, the author (when the names or
-              tags give one), the printed volume and the length all agree. A change here decides
-              again from the answers already fetched: nothing is asked twice.
-            </p>
             <div class="cs-card">
               <Row
                 label="Folders with no store record (radio clips; one per line, under the torrents)"
                 help={help('audiobooks.noStoreRecordFolders')}
-                wide
               >
                 <textarea
                   class="c-input cs-area"
@@ -1628,54 +1758,53 @@
       </SettingGroup>
 
       <!-- ================= AI ================= -->
-      <SettingGroup {...G.ai} shown={!!$query || group === 'ai'}>
+      <SettingGroup
+        {...G.ai}
+        shown={!!$query || group === 'ai'}
+        link={{
+          text: 'Settings › AI',
+          href: '/settings?tab=ai',
+          testid: 'cleanup-ai-settings-link'
+        }}
+      >
         {#if settings.ai}
           <div class="cs-sub" id="cleanup-set-ai" data-testid="cleanup-ai">
-            <p class="cs-hint">
-              The AI keys, the models’ prices, batches or one call each, Test batch and the one
-              monthly spending limit for every AI feature are in
-              <a class="underline" href="/settings?tab=ai" data-testid="cleanup-ai-settings-link"
-                >Settings › AI</a
-              >. When the limit is reached, a step pauses and says so; it goes on by itself with a
-              higher limit or in the next month.
-            </p>
-            <p class="cs-hint cs-ink" data-testid="cleanup-ai-spent">{monthLine(ai)}</p>
+            {#if monthLine(ai)}
+              <p class="cs-hint" data-testid="cleanup-ai-spent">{monthLine(ai)}</p>
+            {/if}
             <div class="cs-card">
-              <Row label="Ask only about the labeled books" help={help('ai.labeledOnly')}>
-                <span class="cs-onoff">
-                  <input
-                    type="checkbox"
-                    class="cs-check"
-                    bind:checked={settings.ai.labeledOnly}
-                    data-testid="cleanup-ai-labeled-only"
-                  />
-                  On
-                </span>
+              <Row label="Ask only about the labeled books" help={help('ai.labeledOnly')} several>
+                <Seg
+                  value={settings.ai.labeledOnly}
+                  label="Ask only about the labeled books"
+                  testid="cleanup-ai-labeled-only"
+                  on:change={(e) => setIn('ai', 'labeledOnly', e.detail === true)}
+                />
               </Row>
               {#if settings.ai.booksArrivalsDesign !== undefined}
-                <Row label="New books (Calibre): AI setup" help={help('ai.booksArrivalsDesign')}>
-                  <select
-                    class="c-input"
-                    bind:value={settings.ai.booksArrivalsDesign}
-                    data-testid="cleanup-ai-books-arrivals-design"
-                  >
-                    <option value="E">E</option>
-                    <option value="F">F</option>
-                    <option value="J">J</option>
-                  </select>
+                <Row
+                  label="New books (Calibre): AI setup"
+                  help={help('ai.booksArrivalsDesign')}
+                  several
+                >
+                  <Seg
+                    value={settings.ai.booksArrivalsDesign}
+                    options={AI_SETUPS}
+                    label="New books (Calibre): AI setup"
+                    testid="cleanup-ai-books-arrivals-design"
+                    on:change={(e) => setIn('ai', 'booksArrivalsDesign', e.detail)}
+                  />
                 </Row>
               {/if}
               {#if settings.ai.arrivalsDesign !== undefined}
-                <Row label="New audiobooks: AI setup" help={help('ai.arrivalsDesign')}>
-                  <select
-                    class="c-input"
-                    bind:value={settings.ai.arrivalsDesign}
-                    data-testid="cleanup-ai-arrivals-design"
-                  >
-                    <option value="E">E</option>
-                    <option value="F">F</option>
-                    <option value="J">J</option>
-                  </select>
+                <Row label="New audiobooks: AI setup" help={help('ai.arrivalsDesign')} several>
+                  <Seg
+                    value={settings.ai.arrivalsDesign}
+                    options={AI_SETUPS}
+                    label="New audiobooks: AI setup"
+                    testid="cleanup-ai-arrivals-design"
+                    on:change={(e) => setIn('ai', 'arrivalsDesign', e.detail)}
+                  />
                 </Row>
               {/if}
             </div>
@@ -1684,16 +1813,14 @@
                 <Row
                   label="A later upgrade also looks again at values already decided by that setup"
                   help={help('ai.upgradeIncludeDecided')}
+                  several
                 >
-                  <span class="cs-onoff">
-                    <input
-                      type="checkbox"
-                      class="cs-check"
-                      bind:checked={settings.ai.upgradeIncludeDecided}
-                      data-testid="cleanup-ai-upgrade-include"
-                    />
-                    On
-                  </span>
+                  <Seg
+                    value={settings.ai.upgradeIncludeDecided}
+                    label="A later upgrade also looks again at values already decided by that setup"
+                    testid="cleanup-ai-upgrade-include"
+                    on:change={(e) => setIn('ai', 'upgradeIncludeDecided', e.detail === true)}
+                  />
                 </Row>
               {/if}
               <div class="cs-part" id="cleanup-set-models" data-testid="cleanup-ai-models">
@@ -1717,8 +1844,8 @@
                             <option value={choice}>{choice}</option>
                           {/each}
                         </select>
-                        <span class="cs-state" data-testid="cleanup-ai-model-state-{m.task}"
-                          >{modelLine(ai, m.model)}</span
+                        <small class="cs-state" data-testid="cleanup-ai-model-state-{m.task}"
+                          >{modelLine(ai, m.model)}</small
                         >
                       </Row>
                     {/each}
@@ -1866,7 +1993,6 @@
             <Row
               label="Labeled books file (empty = the one in the reader’s database folder)"
               help={help('gate.labeledBooksFile')}
-              wide
             >
               <input
                 class="c-input"
@@ -2044,7 +2170,6 @@
               <Row
                 label="Measured duplicate pairs file (empty = stage3-pairs.json beside the labeled books)"
                 help={help('gate.duplicatePairsFile')}
-                wide
               >
                 <input
                   class="c-input"
@@ -2057,24 +2182,10 @@
         </div>
 
         {#if settings.audiobooks}
-          <div class="cs-sub">
+          <div class="cs-sub" data-testid={hasDup ? 'cleanup-audio-dup-settings' : undefined}>
             <h4>Audiobooks</h4>
-            {#if hasDup}
-              <p class="cs-hint">
-                <span data-testid="cleanup-audio-dup-settings"
-                  >The lines for “the same recording” were set from the labeled pairs; a change
-                  compares again from what was already heard (nothing is read twice).</span
-                >
-                {#if hasMeta}
-                  <span data-testid="cleanup-audio-meta-settings"
-                    >A change to the narrator count or the metadata bar decides again from the
-                    answers already given (the models are not asked again).</span
-                  >
-                {/if}
-              </p>
-            {/if}
             {#if hasMeta && settings.gate.audiobookMetaPercent !== undefined}
-              <div class="cs-card">
+              <div class="cs-card" data-testid="cleanup-audio-meta-settings">
                 <Row
                   label="Metadata: bar per field on the labeled books (%)"
                   help={help('gate.audiobookMetaPercent')}
@@ -2116,6 +2227,21 @@
                   bind:value={settings.audiobooks.copyHintMinMinutes}
                 />
               </Row>
+              {#if hasDup}
+                {#each dupFullBook as d (d.key)}
+                  <Row label={d.label} help={help(`audiobooks.${d.key}`)}>
+                    <input
+                      class="c-input"
+                      type="number"
+                      min={d.min}
+                      max={d.max}
+                      step={d.step}
+                      bind:value={settings.audiobooks[d.key]}
+                      data-testid="cleanup-audio-{d.key}"
+                    />
+                  </Row>
+                {/each}
+              {/if}
               <Row
                 label="Copies in one folder: lengths within (%)"
                 help={help('audiobooks.copyHintPercent')}
@@ -2129,7 +2255,7 @@
                 />
               </Row>
               {#if hasDup}
-                {#each [...dupFullBook, ...dupQuality] as d (d.key)}
+                {#each dupQuality as d (d.key)}
                   <Row label={d.label} help={help(`audiobooks.${d.key}`)}>
                     <input
                       class="c-input"
@@ -2163,7 +2289,6 @@
                 <Row
                   label="Labeled audiobook pairs file (empty = reference-sample/audio/labels.json)"
                   help={help('gate.audiobookPairsFile')}
-                  wide
                 >
                   <input
                     class="c-input"
@@ -2460,21 +2585,23 @@
         </p>
       {/if}
 
-      <div class="cs-save">
-        <button
-          class="c-btn c-btn-primary"
-          type="submit"
-          disabled={saving}
-          data-testid="cleanup-save"
-        >
-          Save settings
-        </button>
-        {#if saved}<span class="text-sm" role="status">Saved.</span>{/if}
-        {#if saveError}<span class="text-sm font-bold" role="alert">{saveError}</span>{/if}
-        <span class="text-sm text-c-muted"
-          >Save keeps the changes in every group, not only this one.</span
-        >
-      </div>
+      {#if dirty || saving}
+        <div class="cs-savebar" role="status" data-testid="cleanup-savebar">
+          <span>Unsaved changes</span>
+          <button
+            type="button"
+            class="c-btn c-btn-ghost c-btn-sm"
+            disabled={saving}
+            on:click={discard}
+            data-testid="cleanup-discard">Discard</button
+          >
+          <button class="c-btn c-btn-sm" type="submit" disabled={saving} data-testid="cleanup-save"
+            >Save</button
+          >
+        </div>
+      {:else if saved}
+        <div class="cs-savebar cs-saved" role="status" data-testid="cleanup-saved">Saved.</div>
+      {/if}
     </form>
   </div>
 {:else}
@@ -2482,41 +2609,55 @@
 {/if}
 
 <style>
+  /* The look is the prototype's (docs/design/prototype/src/v4-style.css "settings", extra.css),
+     in the app's theme tokens. */
   .cs {
     display: grid;
-    grid-template-columns: 14rem minmax(0, 1fr);
-    gap: 1.5rem;
+    grid-template-columns: 230px minmax(0, 1fr);
+    gap: 24px;
     align-items: start;
+    margin-top: 20px;
   }
   .cs-nav {
     position: sticky;
     top: 5rem;
     display: grid;
-    gap: 0.15rem;
+    gap: 2px;
   }
   .cs-nav input {
     width: 100%;
     min-width: 0;
-    margin-bottom: 0.5rem;
+    margin-bottom: 8px;
   }
   .cs-navbtn {
-    justify-content: flex-start;
+    min-height: var(--c-btn-h);
+    padding: 9px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--c-muted);
+    font-size: 15px;
+    font-weight: 600;
     text-align: left;
   }
-  .cs-body {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    gap: 1.5rem;
+  .cs-navbtn[aria-current='true'] {
+    background: var(--c-soft-bg);
+    color: var(--c-ink);
   }
-  .cs-save {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 1rem;
+  .cs-navbtn:focus-visible,
+  .cs :global(.cs-linkbtn:focus-visible),
+  .cs :global(.cs-adv > summary:focus-visible) {
+    outline: 2px solid var(--c-label);
+    outline-offset: 2px;
+  }
+  .cs-body {
+    min-width: 0;
   }
 
   /* The groups and their settings are drawn by the components in settings/. */
+  .cs :global(.cs-group) {
+    margin-bottom: 22px;
+  }
   .cs :global(.cs-group[hidden]),
   .cs :global(.cs-row[hidden]),
   .cs :global(.cs-sub[hidden]) {
@@ -2529,45 +2670,53 @@
   .cs :global(.cs-adv:not(:has(.cs-row:not([hidden])))) {
     display: none;
   }
+  .cs :global(.cs-title) {
+    margin: 0 0 4px;
+    font-family: 'Shippori Mincho', serif;
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.15;
+  }
   .cs :global(.cs-intro) {
-    margin: 0.15rem 0 0;
+    margin: 0 0 10px;
     color: var(--c-muted);
-    font-size: 0.875rem;
+    font-size: 14px;
+  }
+  .cs :global(.cs-intro a),
+  .cs :global(.cs-hint a) {
+    color: var(--c-link);
+    text-decoration: underline;
   }
   .cs :global(.cs-sub) {
-    margin-top: 1rem;
     min-width: 0;
   }
   .cs :global(.cs-sub > h4) {
-    margin-bottom: 0.4rem;
-    font-size: 0.95rem;
+    margin: 16px 0 6px;
+    font-size: 15px;
     font-weight: 700;
   }
   .cs :global(.cs-hint) {
-    margin: 0 0 0.5rem;
+    margin: 8px 0;
     color: var(--c-muted);
-    font-size: 0.8125rem;
-  }
-  .cs :global(.cs-hint.cs-ink) {
-    color: var(--c-ink);
-    font-size: 0.875rem;
+    font-size: 13px;
   }
   .cs :global(.cs-card) {
     min-width: 0;
     border: var(--c-border-width) solid var(--c-line);
-    border-radius: 0.625rem;
+    border-radius: 10px;
     background: var(--c-raised);
   }
   .cs :global(.cs-part) {
     min-width: 0;
   }
+  /* One setting: its words on the left, its control on the right. */
   .cs :global(.cs-row) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 15rem;
-    gap: 0.4rem 1.1rem;
+    grid-template-columns: minmax(0, 1fr) 240px;
+    gap: 6px 18px;
     align-items: center;
     min-width: 0;
-    padding: 0.75rem 1rem;
+    padding: 12px 16px;
     border-top: var(--c-border-width) solid var(--c-line);
   }
   .cs :global(.cs-card > .cs-row:first-child),
@@ -2583,55 +2732,58 @@
   }
   .cs :global(.cs-label) {
     display: block;
-    font-size: 0.875rem;
+    font-size: 14px;
     font-weight: 600;
     overflow-wrap: anywhere;
   }
   .cs :global(.cs-text small) {
     display: block;
-    margin-top: 0.15rem;
+    margin-top: 2px;
     color: var(--c-muted);
-    font-size: 0.8125rem;
+    font-size: 13px;
     font-weight: 400;
   }
   .cs :global(.cs-ctl) {
-    display: flex;
+    display: grid;
     min-width: 0;
-    flex-direction: column;
-    gap: 0.3rem;
-    font-size: 0.875rem;
+    justify-items: stretch;
+    font-size: 14px;
   }
   .cs :global(.cs-ctl .c-input),
   .cs :global(.cs-cell .c-input) {
     width: 100%;
     min-width: 0;
+    font-size: 16px;
   }
   .cs :global(.cs-area) {
-    padding-top: 0.5rem;
-    padding-bottom: 0.5rem;
+    padding-top: 8px;
+    padding-bottom: 8px;
   }
+  /* Under a control: "Saved · Remove", a model's price. */
   .cs :global(.cs-state) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.25rem 0.5rem;
+    display: block;
+    margin-top: 4px;
     color: var(--c-muted);
-    font-size: 0.8125rem;
+    font-size: 13px;
     overflow-wrap: anywhere;
+  }
+  .cs :global(.cs-linkbtn) {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--c-link);
+    font: inherit;
+    text-decoration: underline;
   }
   .cs :global(.cs-value) {
     display: flex;
-    min-height: var(--c-btn-h);
+    min-height: var(--c-btn-h-sm);
     align-items: center;
-    font-size: 0.875rem;
+    font-size: 14px;
     overflow-wrap: anywhere;
   }
-  .cs :global(.cs-onoff) {
-    display: inline-flex;
-    min-height: var(--c-btn-h);
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.875rem;
+  .cs :global(.cs-muted) {
+    color: var(--c-muted);
   }
   .cs :global(.cs-check) {
     width: 1.25rem;
@@ -2642,42 +2794,78 @@
     min-height: var(--c-btn-h);
   }
   .cs :global(.cs-adv) {
-    margin-top: 0.5rem;
+    margin-top: 8px;
   }
   .cs :global(.cs-adv > summary) {
     cursor: pointer;
-    padding: 0.6rem 0;
+    padding: 10px 0;
     color: var(--c-link);
-    font-size: 0.875rem;
+    font-size: 14px;
     font-weight: 600;
   }
 
-  /* The sites: a table on a wide screen, one block per site on a phone. */
-  .cs :global(.cs-row.cs-site),
-  .cs-site.cs-head {
-    grid-template-columns: minmax(0, 1fr) 4rem 7rem 5rem;
-  }
-  /* The download folders: the same, each folder's boxes one under the other on a phone. */
-  .cs :global(.cs-row.cs-folder),
-  .cs-folder.cs-head {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 9rem 6rem;
-  }
-  .cs :global(.cs-row.cs-folder.cs-noconvert),
-  .cs-folder.cs-head.cs-noconvert {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 6rem;
+  /* The stores and the download folders: a table on a wide screen, its heading row centred on
+     the line (a heading that wraps doesn't leave the others at the top); one block per row on
+     a phone, each box under its own caption. */
+  .cs-table {
+    overflow-x: auto;
+    font-size: 14px;
   }
   .cs-head {
     display: grid;
-    gap: 0.4rem 1.1rem;
-    padding: 0.5rem 1rem;
+  }
+  .cs-head,
+  .cs :global(.cs-row.cs-site),
+  .cs :global(.cs-row.cs-folder) {
+    gap: 0;
+    align-items: center;
+    padding: 0;
+    border-top: 0;
+    border-bottom: var(--c-border-width) solid var(--c-line);
+  }
+  .cs-table > :global(:last-child) {
+    border-bottom: 0;
+  }
+  .cs-head.cs-site,
+  .cs :global(.cs-row.cs-site) {
+    grid-template-columns: minmax(0, 1fr) 7.5rem 11rem 5.5rem;
+  }
+  .cs-head.cs-folder,
+  .cs :global(.cs-row.cs-folder) {
+    grid-template-columns: minmax(150px, 1.2fr) minmax(150px, 1fr) minmax(9rem, 13rem) 6rem;
+  }
+  .cs-head.cs-folder.cs-noconvert,
+  .cs :global(.cs-row.cs-folder.cs-noconvert) {
+    grid-template-columns: minmax(150px, 1.2fr) minmax(150px, 1fr) 6rem;
+  }
+  .cs-head {
     color: var(--c-muted);
-    font-size: 0.75rem;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .cs-head > span,
+  .cs-site > :global(.cs-text),
+  .cs-cell {
+    min-width: 0;
+    padding: 8px 6px;
+  }
+  .cs-site :global(.cs-label) {
+    font-weight: 700;
+  }
+  .cs-site :global(.cs-text small) {
+    max-width: 52ch;
+    margin-top: 0;
+    font-size: 12px;
   }
   .cs-cell {
     display: flex;
-    min-width: 0;
     flex-direction: column;
-    gap: 0.15rem;
+    align-items: flex-start;
+  }
+  .cs .cs-cell :global(.c-input.cs-num) {
+    width: 72px;
+    padding-left: 8px;
+    padding-right: 8px;
   }
   /* A box's name: read out always, seen only where the table's heading row is gone. */
   .cs-cap {
@@ -2688,56 +2876,105 @@
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
-  .cs-remove {
-    justify-self: start;
+  .cs-add {
+    margin-top: 8px;
+  }
+
+  /* "Unsaved changes · Discard · Save": floats at the bottom while something changed. */
+  .cs-savebar {
+    position: fixed;
+    left: 50%;
+    bottom: 16px;
+    z-index: 30;
+    display: flex;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    align-items: center;
+    gap: 12px;
+    padding: 8px 8px 8px 16px;
+    transform: translateX(-50%);
+    border-radius: 12px;
+    background: var(--c-btn-bg);
+    box-shadow: var(--c-pop-shadow);
+    color: var(--c-btn-ink);
+  }
+  .cs-savebar .c-btn {
+    border-color: transparent;
+    background: var(--c-bg);
+    color: var(--c-ink);
+  }
+  .cs-savebar .c-btn.c-btn-ghost {
+    background: none;
+    color: var(--c-btn-ink);
+  }
+  .cs-savebar.cs-saved {
+    padding: 10px 16px;
+    font-size: 14px;
+    font-weight: 600;
   }
 
   @media (max-width: 760px) {
     .cs {
       grid-template-columns: minmax(0, 1fr);
-      gap: 1rem;
     }
     .cs-nav {
       position: static;
       display: flex;
       flex-wrap: wrap;
-      gap: 0.3rem;
+      gap: 4px;
     }
     .cs-nav input {
       flex: 1 0 100%;
-      margin-bottom: 0.25rem;
+      margin-bottom: 6px;
     }
     .cs-navbtn {
+      min-height: var(--c-btn-h-sm);
+      padding: 4px 12px;
       border: var(--c-border-width) solid var(--c-line);
     }
   }
   @media (max-width: 640px) {
-    .cs :global(.cs-row) {
-      grid-template-columns: minmax(0, 1fr);
-    }
     .cs-head {
       display: none;
     }
     .cs-cap {
       position: static;
+      display: block;
       width: auto;
       height: auto;
+      margin-bottom: 2px;
       overflow: visible;
       clip: auto;
       white-space: normal;
       color: var(--c-muted);
-      font-size: 0.75rem;
+      font-size: 12px;
     }
     .cs :global(.cs-row.cs-site) {
-      grid-template-columns: auto minmax(0, 7rem) minmax(0, 5rem);
-      justify-content: start;
+      grid-template-columns: repeat(3, auto) minmax(0, 1fr);
+      gap: 8px 12px;
       align-items: end;
+      padding: 12px;
     }
     .cs :global(.cs-row.cs-site > .cs-text) {
       grid-column: 1 / -1;
     }
     .cs :global(.cs-row.cs-folder),
     .cs :global(.cs-row.cs-folder.cs-noconvert) {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px 12px;
+      padding: 12px;
+    }
+    .cs-site > :global(.cs-text),
+    .cs-cell {
+      padding: 0;
+    }
+    /* Above the app's bar at the bottom of a phone. */
+    .cs-savebar {
+      bottom: calc(4rem + 16px);
+    }
+  }
+  @media (max-width: 560px) {
+    .cs :global(.cs-row) {
       grid-template-columns: minmax(0, 1fr);
     }
   }

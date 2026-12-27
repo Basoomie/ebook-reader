@@ -11,10 +11,12 @@
    * and the settings of both.
    *
    * Manga part B (2026-11-25): the cleanup works on each of its Calibre libraries (japanese-library
-   * and manga-library), each with its own stages, Preview/On and Undo. The Cleanup tab shows them
-   * by the device's choice (Settings > Data, cleanupLibrariesAs): a picker (a button per library,
-   * the cleanup of the one picked, kept in the address as ?library=) or side by side (a column
-   * per library; one after the other on phones). Each library's cleanup is cleanup-library.svelte.
+   * and manga-library), each with its own stages, Preview/On and Undo. The Books tab has a button
+   * per library and shows the cleanup of the one picked (kept in the address as ?library=).
+   *
+   * The frame follows the approved prototype (docs/design/prototype, 2026-12-27): underlined
+   * tabs Books / Audiobooks / Settings, a red flag on Books while a book library has something
+   * stopped, and under a tab the library buttons with each library's state in one small line.
    */
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -25,10 +27,9 @@
   import CleanupAudioPage from '$lib/components/cleanup/cleanup-audio-page.svelte';
   import { audioLibraryLine } from '$lib/cleanup/audio-run';
   import CleanupBooks from '$lib/components/cleanup/cleanup-books.svelte';
-  import { libraryLine, needsOf } from '$lib/cleanup/needs';
+  import { needsOf } from '$lib/cleanup/needs';
   import { stopsOf } from '$lib/cleanup/page-notes';
   import CleanupSettings from '$lib/components/cleanup/cleanup-settings.svelte';
-  import SettingsSection from '$lib/components/settings/settings-section.svelte';
   import {
     CleanupApi,
     type CleanupLibrarySummary,
@@ -40,7 +41,7 @@
   import { formatPageTitle } from '$lib/functions/format-page-title';
   import { LibraryApiError } from '$lib/library/api';
   import { getLibraryStore, type LibraryConnection } from '$lib/library/library-db';
-  import { cleanupLibrariesAs$, libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
+  import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
   import { settingsTabHref } from '$lib/settings/settings-tab';
 
   /** How often the libraries' lines are asked for (the cards ask for their own status). */
@@ -48,7 +49,7 @@
 
   type Tab = 'cleanup' | 'audiobooks' | 'settings';
   const TABS: { id: Tab; label: string }[] = [
-    { id: 'cleanup', label: 'Cleanup' },
+    { id: 'cleanup', label: 'Books' },
     { id: 'audiobooks', label: 'Audiobooks' },
     { id: 'settings', label: 'Settings' }
   ];
@@ -61,7 +62,7 @@
   let connection: LibraryConnection | null | undefined;
   let api: CleanupApi | null = null;
   let libraries: CleanupLibrarySummary[] | null = null;
-  /** The library picked (picker layout); null = the primary one. */
+  /** The library picked; null = the primary one. */
   let chosen: string | null = null;
   let loadError = '';
   let unavailable = '';
@@ -89,10 +90,10 @@
     }
   }
 
-  /** Each audiobook library's line under its name on the picker. */
+  /** Each audiobook library's line under its name on its button. */
   let audioLines: Record<string, string> = {};
   let audioLinesFor = '';
-  $: if (api && tab === 'audiobooks' && audioLibraries.length > 1) {
+  $: if (api && tab === 'audiobooks' && audioLibraries.length) {
     const key = audioLibraries.join(',');
     if (key !== audioLinesFor) {
       audioLinesFor = key;
@@ -123,7 +124,7 @@
     });
   }
 
-  /** Each library's client, made once (a column or the picked library keeps its own). */
+  /** Each library's client, made once (the picked library keeps its own). */
   const clients = new Map<string, CleanupApi>();
   function apiOf(libraryId: string): CleanupApi {
     let c = clients.get(libraryId);
@@ -141,7 +142,6 @@
         libraries.find((l) => l.primary) ??
         libraries[0] ??
         null);
-  $: columns = $cleanupLibrariesAs$ === 'columns' && (libraries?.length ?? 0) > 1;
   $: primaryId = (libraries?.find((l) => l.primary) ?? libraries?.[0])?.id ?? '';
 
   function href(next: Tab, library: string | null): string {
@@ -233,7 +233,7 @@
   async function loadLines() {
     clearTimeout(linesTimer);
     const list = libraries ?? [];
-    if (api && list.length > 1 && tab === 'cleanup') {
+    if (api && list.length) {
       const first = apiOf(primaryId);
       const next: typeof lines = {};
       for (const l of list) {
@@ -263,9 +263,45 @@
   }
   // Asked once the libraries are known, then once a minute.
   let linesStarted = false;
-  $: if (libraries && libraries.length > 1 && api && !linesStarted) {
+  $: if (libraries && libraries.length && api && !linesStarted) {
     linesStarted = true;
     void loadLines();
+  }
+
+  /** The red flag on the Books tab: a book library has something stopped. */
+  $: anyStopped = Object.values(lines).some((l) => l.stopped > 0);
+
+  type LinePart = { text: string; tone: '' | 'run' | 'bad' | 'warn' };
+
+  /** A book library's line under its name: its books, then what is going on, each in its colour. */
+  function bookParts(books: number, state: (typeof lines)[string] | undefined): LinePart[] {
+    const parts: LinePart[] = [{ text: `${n(books)} ${books === 1 ? 'book' : 'books'}`, tone: '' }];
+    if (state?.running) parts.push({ text: 'running now', tone: 'run' });
+    if (state?.stopped) parts.push({ text: `${n(state.stopped)} stopped`, tone: 'bad' });
+    if (state?.questions)
+      parts.push({
+        text: `${n(state.questions)} ${state.questions === 1 ? 'question' : 'questions'}`,
+        tone: 'warn'
+      });
+    return parts;
+  }
+
+  /** The same for an audiobook library, from its line as audioLibraryLine words it. */
+  function audioParts(line: string | undefined): LinePart[] {
+    return (line ?? '')
+      .split(' · ')
+      .filter(Boolean)
+      .map((text) => ({
+        text,
+        tone:
+          text === 'running now'
+            ? 'run'
+            : / stopped$/.test(text)
+              ? 'bad'
+              : / questions?$/.test(text)
+                ? 'warn'
+                : ''
+      }));
   }
 </script>
 
@@ -297,16 +333,19 @@
   {:else}
     {#if loadError}<p class="c-notice" role="alert">{loadError}</p>{/if}
 
-    <div class="mt-2 flex flex-wrap gap-2" role="tablist" aria-label="Library cleanup">
+    <div class="cl-tabs" role="tablist" aria-label="Library cleanup">
       {#each TABS as t (t.id)}
         <button
-          class="c-btn {tab === t.id ? 'c-btn-primary' : 'c-btn-secondary'}"
+          type="button"
           role="tab"
           aria-selected={tab === t.id}
           on:click={() => go(t.id, chosen)}
           data-testid="cleanup-tab-{t.id}"
         >
-          {t.label}
+          {t.label}{#if t.id === 'cleanup' && anyStopped}<span
+              class="cl-flag"
+              data-testid="cleanup-tab-stopped"><span class="cl-wide">something </span>stopped</span
+            >{/if}
         </button>
       {/each}
     </div>
@@ -314,47 +353,25 @@
     {#if tab === 'cleanup'}
       {#if libraries.length === 0}
         <p class="mt-6 max-w-prose text-sm">No library chosen yet (the Settings tab).</p>
-      {:else if columns}
-        <div class="grid grid-cols-1 gap-x-8 xl:grid-cols-2" data-testid="cleanup-columns">
+      {:else}
+        <div class="cl-libs" role="group" aria-label="Library" data-testid="cleanup-library-picker">
           {#each libraries as l (l.id)}
-            <div class="min-w-0" data-testid="cleanup-column-{l.folder}">
-              <h2 class="mt-6 font-mincho text-xl font-bold">{l.name}</h2>
-              <p class="text-sm text-c-muted">{libraryLine(l.present, lines[l.id])}</p>
-              <CleanupBooks
-                api={apiOf(l.id)}
-                library={l}
-                primaryApi={apiOf(primaryId)}
-                {libraries}
-              />
-            </div>
+            <button
+              type="button"
+              class="cl-lib"
+              aria-pressed={shown?.id === l.id}
+              on:click={() => pick(l)}
+              data-testid="cleanup-pick-{l.folder}"
+            >
+              <span>{l.name}</span>
+              <small>
+                {#each bookParts(l.present, lines[l.id]) as part, i (part.text)}{#if i}{' · '}{/if}<span
+                    class={part.tone ? `cl-${part.tone}` : undefined}>{part.text}</span
+                  >{/each}
+              </small>
+            </button>
           {/each}
         </div>
-      {:else}
-        {#if libraries.length > 1}
-          <div
-            class="mt-4 flex flex-wrap items-center gap-2"
-            role="group"
-            aria-label="Library"
-            data-testid="cleanup-library-picker"
-          >
-            <span class="text-sm text-c-muted">Library</span>
-            {#each libraries as l (l.id)}
-              <button
-                class="c-btn c-btn-secondary flex-col items-start !py-1 text-left"
-                aria-pressed={shown?.id === l.id}
-                on:click={() => pick(l)}
-                data-testid="cleanup-pick-{l.folder}"
-              >
-                <span class="font-bold">{l.name}</span>
-                <span class="text-xs text-c-muted">{libraryLine(l.present, lines[l.id])}</span>
-              </button>
-            {/each}
-          </div>
-        {:else if shown}
-          <p class="mt-6 max-w-prose text-sm">
-            Library: <b>{shown.name}</b> ({n(shown.present)} books in the reader’s index).
-          </p>
-        {/if}
         {#if shown}
           {#key shown.id}
             <CleanupBooks
@@ -367,30 +384,26 @@
         {/if}
       {/if}
     {:else if tab === 'audiobooks'}
-      {#if audioLibraries.length > 1}
-        <div
-          class="mt-6 flex flex-wrap items-center gap-2"
-          role="group"
-          aria-label="Audiobook library"
-          data-testid="audio-library-picker"
-        >
-          <span class="text-sm text-c-muted">Library</span>
-          {#each audioLibraries as key (key)}
-            <button
-              type="button"
-              class="c-btn c-btn-secondary flex-col items-start !py-1 text-left"
-              aria-pressed={audioLib === key}
-              data-testid="audio-library-{key}"
-              on:click={() => pickAudio(key)}
-            >
-              <span class="font-bold">{AUDIO_LIBRARY_LABELS[key] ?? key}</span>
-              {#if audioLines[key]}
-                <span class="text-xs text-c-muted">{audioLines[key]}</span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-      {/if}
+      <div class="cl-libs" role="group" aria-label="Library" data-testid="audio-library-picker">
+        {#each audioLibraries as key (key)}
+          <button
+            type="button"
+            class="cl-lib"
+            aria-pressed={audioLib === key}
+            data-testid="audio-library-{key}"
+            on:click={() => pickAudio(key)}
+          >
+            <span>{AUDIO_LIBRARY_LABELS[key] ?? key}</span>
+            {#if audioLines[key]}
+              <small>
+                {#each audioParts(audioLines[key]) as part, i (part.text)}{#if i}{' · '}{/if}<span
+                    class={part.tone ? `cl-${part.tone}` : undefined}>{part.text}</span
+                  >{/each}
+              </small>
+            {/if}
+          </button>
+        {/each}
+      </div>
       {#if audioApi}
         {#key audioLib}
           <CleanupAudioPage
@@ -401,8 +414,7 @@
         {/key}
       {/if}
     {:else}
-      <section class="mt-6 flex flex-col gap-3" data-testid="cleanup-settings-tab">
-        <SettingsSection jp="設定" title="Settings" />
+      <section data-testid="cleanup-settings-tab">
         {#if settingsStatus}
           <CleanupSettings
             {api}
@@ -414,7 +426,7 @@
             }}
           />
         {:else}
-          <p class="c-rule-text text-sm text-c-muted">Loading…</p>
+          <p class="c-rule-text mt-5 text-sm text-c-muted">Loading…</p>
         {/if}
       </section>
     {/if}
@@ -422,3 +434,99 @@
 </div>
 
 <AppBottomBar />
+
+<style>
+  /* The tabs: underlined words, the chosen one with a 3 px line (prototype .tabs). */
+  .cl-tabs {
+    display: flex;
+    gap: 4px;
+    margin: 18px 0 0;
+    overflow-x: auto;
+    border-bottom: var(--c-border-width) solid var(--c-line);
+  }
+  .cl-tabs button {
+    flex: none;
+    min-height: 44px;
+    padding: 12px 16px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: none;
+    color: var(--c-muted);
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .cl-tabs button[aria-selected='true'] {
+    border-bottom-color: var(--c-fill);
+    color: var(--c-ink);
+  }
+  .cl-tabs button:focus-visible,
+  .cl-lib:focus-visible {
+    outline: 2px solid var(--c-label);
+    outline-offset: 2px;
+  }
+  .cl-flag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 8px;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--c-danger) 20%, var(--c-raised));
+    color: var(--c-danger);
+    font-size: 12px;
+  }
+  /* Phones: all three tabs fit without scrolling the row. */
+  @media (max-width: 760px) {
+    .cl-tabs button {
+      padding: 12px 10px;
+    }
+    .cl-wide {
+      display: none;
+    }
+  }
+
+  /* The library buttons: the name, then its state in one small line (prototype .lib). */
+  .cl-libs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 16px 0 6px;
+  }
+  .cl-lib {
+    min-height: 44px;
+    padding: 8px 14px;
+    border: var(--c-border-width) solid var(--c-line);
+    border-radius: 10px;
+    background: var(--c-raised);
+    font-size: 15px;
+    text-align: left;
+  }
+  .cl-lib[aria-pressed='true'] {
+    border-color: var(--c-fill);
+    background: var(--c-on-bg);
+    color: var(--c-on-ink);
+  }
+  .cl-lib small {
+    display: block;
+    color: var(--c-muted);
+    font-size: 12px;
+  }
+  .cl-lib[aria-pressed='true'] small {
+    color: inherit;
+    opacity: 0.8;
+  }
+  .cl-run {
+    color: var(--c-link);
+  }
+  .cl-bad {
+    color: var(--c-danger);
+  }
+  .cl-warn {
+    color: var(--c-warn);
+  }
+  /* E-ink has no colours: the words carry the state. */
+  :global(html.eink) .cl-flag {
+    border: var(--c-border-width) solid var(--c-ink);
+    background: none;
+    color: var(--c-ink);
+  }
+</style>
