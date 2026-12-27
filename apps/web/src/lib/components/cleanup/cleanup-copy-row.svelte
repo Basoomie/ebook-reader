@@ -67,6 +67,27 @@
       ]
     : [];
 
+  /** A reason the server sends as a clause ("the older record stays"), as a sentence. */
+  const sentence = (text: string) =>
+    text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?。]$/.test(text) ? '' : '.');
+
+  /**
+   * Why a copy was skipped. Calibre's own program answers a failure with its whole error text
+   * (file names and lines of its code): the row says it in plain words and keeps the last line,
+   * which names the cause.
+   */
+  function skipText(reason: string): string {
+    const failed = /^calibredb (\w+) failed/.exec(reason);
+    if (!failed) return `Skipped: ${reason}.`;
+    const last =
+      reason
+        .split(/\r?\n| {2,}/)
+        .pop()
+        ?.trim() ?? '';
+    const cause = last.length > 160 ? `…${last.slice(-160)}` : last;
+    return `Skipped: Calibre could not ${failed[1] === 'remove' ? 'remove this copy' : 'do this'}. Calibre’s answer: ${cause}`;
+  }
+
   function whyOf(p: Proposal): string {
     const e = copyEvidence(p);
     if (!e) return '';
@@ -82,7 +103,7 @@
         : s.decidedBy === 'claude'
           ? `Decided in the review: ${s.decisionNote ?? ''}`
           : (s.best?.reason ?? '');
-      if (who.trim()) out.push(who.trim());
+      if (who.trim()) out.push(sentence(who.trim()));
       if (many) out.push(many.trim());
     } else {
       out.push(
@@ -111,7 +132,7 @@
   $: note = item.detail
     ? item.detail
     : item.state === 'skipped' && item.review_reason
-      ? `Skipped: ${item.review_reason}.`
+      ? skipText(item.review_reason)
       : '';
   /** A state the list's name does not already say (a batch's items, Review). */
   $: lead = shown && !['proposed', 'applied'].includes(shown) ? `${itemStateText(shown)}.` : '';

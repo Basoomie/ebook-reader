@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { CleanupBatch, CleanupCheck } from './cleanup-api';
+import { CHECK_FAILING, CHECK_NAMES, checkFailing, failedChecksText } from './check-names';
 import type { QuarantineStatus } from './quarantine-text';
 import {
   asideLine,
@@ -181,6 +182,16 @@ describe('the safety checks', () => {
     expect(rows[4].name).toBe('The safety folder can be written, with free space');
     // The name never carries "(optional)".
     expect(rows.some((r) => /optional/.test(r.name))).toBe(false);
+  });
+
+  it('says when the helper was last seen without the year: the time today, else its day too', () => {
+    const now = Date.now();
+    const today = checkRows(all, { ...sidecar, lastSeenAt: now })[0].detail;
+    expect(today).toMatch(/^last seen \d{1,2}:\d{2}/);
+    expect(today).not.toMatch(/today|\d{4}/);
+    const old = checkRows(all, { ...sidecar, lastSeenAt: now - 40 * 86400000 })[0].detail;
+    expect(old).toMatch(/^last seen \D+ \d{1,2}, \d{1,2}:\d{2}/);
+    expect(old).not.toMatch(/\d{4}/);
   });
 
   it('marks a failing check red, an optional failing one amber, and names the helper’s trouble', () => {
@@ -430,5 +441,23 @@ describe('a shortened title', () => {
       'by details from the stores · not written yet'
     );
     expect(titleFitBy({ stage: 5, state: 'undone' })).toBe('by genres and tags · undone');
+  });
+});
+
+describe('the alert of a failing safety check', () => {
+  it('says what is wrong, not the check’s name', () => {
+    const one = check({ name: 'sidecar_online' });
+    expect(failedChecksText([one])).toBe(
+      'A safety check failed: the helper that writes to Calibre is not running.'
+    );
+    expect(failedChecksText([check({ name: 'content_server' }), one])).toBe(
+      '2 safety checks failed, the first: Calibre cannot be reached.'
+    );
+    // Every named check has its sentence; one not listed is named by its own label.
+    expect(Object.keys(CHECK_FAILING).sort()).toEqual(Object.keys(CHECK_NAMES).sort());
+    expect(checkFailing(check({ name: 'new_check', label: 'Something new' }))).toBe(
+      'the check “Something new” did not pass'
+    );
+    expect(failedChecksText([])).toBe('');
   });
 });

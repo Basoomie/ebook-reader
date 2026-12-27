@@ -45,15 +45,16 @@
   } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
   import type { FormatsStatus } from '$lib/cleanup/formats-text';
-  import { formatsJob, ocrState, seriesPairsJob } from '$lib/cleanup/job-states';
+  import { OCR_OFF, formatsJob, isOcrOff, ocrState, seriesPairsJob } from '$lib/cleanup/job-states';
   import { needsOf, type Need } from '$lib/cleanup/needs';
   import { epubFollowState } from '$lib/cleanup/placeholders-text';
   import type { QuarantineStatus } from '$lib/cleanup/quarantine-text';
   import { fewerRowsWhy, keptRow } from '$lib/cleanup/safety-text';
   import type { SeriesPairsStatus } from '$lib/cleanup/series-pairs-text';
+  import { pairQuestion, pictureLibrary } from '$lib/cleanup/stage3-text';
   import type { TrashStatus } from '$lib/cleanup/trash-text';
   import { heldOf, stopsOf, type StopNote } from '$lib/cleanup/page-notes';
-  import { STEP, stagesOf, type RunStage } from '$lib/cleanup/run-steps';
+  import { STEP, fewerStagesWhy, stagesOf, type RunStage } from '$lib/cleanup/run-steps';
   import {
     NO_STAGE,
     dayTime,
@@ -72,7 +73,7 @@
     type RunDetail,
     type StageOpen
   } from '$lib/cleanup/run-view';
-  import { checkName } from '$lib/cleanup/check-names';
+  import { failedChecksText } from '$lib/cleanup/check-names';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { pagePath } from '$lib/data/env';
   import { LibraryApiError } from '$lib/library/api';
@@ -101,10 +102,10 @@
   let slowTimer: ReturnType<typeof setTimeout> | undefined;
   let now = Date.now();
 
-  let needs: Need[] = [];
+  /** The questions as the server's counts give them. */
+  let found: Need[] = [];
   let guesses = 0;
   let settleMinutes: number | null = null;
-  let scheduleTime = '';
   /** The safety rows' right-hand figures. */
   let safety: Record<string, string> = {};
   /** The row "Removed books, kept for a while": its sentence and figure. */
@@ -125,6 +126,11 @@
   } | null = null;
 
   $: rules = library.rules;
+  // In a library of picture books the copies are told by their pages (the step's own rule).
+  $: pictures3 = pictureLibrary(status?.stage3?.progress, status?.target?.present);
+  $: needs = found.map((x) =>
+    x.step === 's3' ? { ...x, title: pairQuestion(pictures3).title } : x
+  );
   $: converts = arrivals?.pairs.some((p) => p.convert) ?? false;
   $: stages = stagesOf({
     stages: rules.stages,
@@ -252,14 +258,15 @@
     const passes = rules.passes;
     const none = Promise.resolve(null);
     // The jobs outside the daily run, each from its own status. "Text from the pages" answers
-    // only where the server has it switched in: no answer, no state.
+    // only where the server has it switched in: there it says it is off ("Off"); no answer at
+    // all, no state.
     const [sp, fm, ph, ocr] = await Promise.all([
       passes ? ask<SeriesPairsStatus>(() => api.seriesPairs()) : none,
       passes ? ask<FormatsStatus>(() => api.formats()) : none,
       passes ? ask(() => api.placeholders(0, 0)) : none,
-      ask(() => api.ocrBulk())
+      api.ocrBulk().catch((err) => (isOcrOff(err) ? OCR_OFF : null))
     ]);
-    const [found, review, fits] = await Promise.all([
+    const [waiting, review, fits] = await Promise.all([
       needsOf(api, library, primaryApi, arrivals?.reviews ?? 0, { sp, fm }),
       total(
         () => api.review(),
@@ -272,12 +279,12 @@
     ]);
     if (destroyed) return;
     guesses = review;
-    needs = found;
+    found = waiting;
     jobStates = {
       sp: sp ? seriesPairsJob(sp) : '',
       fm: fm ? formatsJob(fm) : '',
       ef: ph ? epubFollowState(ph.epub) : '',
-      ocr: ocr ? ocrState(ocr) : ''
+      ocr: typeof ocr === 'string' ? ocr : ocr ? ocrState(ocr) : ''
     };
 
     const next: Record<string, string> = {};
@@ -299,10 +306,9 @@
   async function loadSettings() {
     try {
       const s = (await api.settings()).settings as unknown as {
-        arrivals?: { settleMinutes?: number; time?: string; openWorkingStage?: boolean };
+        arrivals?: { settleMinutes?: number; openWorkingStage?: boolean };
       };
       settleMinutes = s.arrivals?.settleMinutes ?? null;
-      scheduleTime = s.arrivals?.time ?? '';
       // An older server has no such setting: it starts on.
       autoOpen = s.arrivals?.openWorkingStage ?? true;
     } catch {
@@ -342,13 +348,11 @@
     const ok = await confirmDestructive({
       title: 'Run now?',
       message: [
-        `Starts the daily run now instead of waiting${scheduleTime ? ` for ${scheduleTime}` : ''}. It does exactly what the scheduled run does.`,
-        ...(arrivals.mode === 'analyse'
-          ? ['Adding new books is in Preview: the run lists what it would add and adds nothing.']
-          : [])
+        'Starts the daily run now instead of waiting for its scheduled time. It does exactly what the scheduled run does.'
       ],
       confirmLabel: 'Run now',
-      irreversible: false
+      irreversible: false,
+      danger: false
     });
     if (!ok) return;
     await act(() => api.arrivalsRunNow());
@@ -374,7 +378,8 @@
       title: `${stop.resumeLabel}?`,
       message: [`${stop.title}.${stop.detail ? ` ${stop.detail}` : ''}`],
       confirmLabel: stop.resumeLabel,
-      irreversible: false
+      irreversible: false,
+      danger: false
     });
     if (!ok) return;
     await act(() =>
@@ -486,12 +491,16 @@
           };
         });
 
+  /** “Best guesses you can check”: its panel's own subtitle ("14,676 in all · optional: …"). */
+  let reviewSub = '';
+
   /** A tile of "Needs you" opens its question alone, in one click. */
   function openNeed(need: Need) {
     panel = { kind: 'question', key: need.step, need };
   }
   function closePanel() {
     panel = null;
+    reviewSub = '';
     void refresh();
     void loadSlow();
   }
@@ -568,8 +577,7 @@
       key: id,
       title: stepName(id),
       what: stepWhat(id),
-      figure: jobStates[id] ?? '',
-      ...(needOf(id) ? { extra: `${n(needOf(id)?.count ?? 0)} wait for you` } : {})
+      figure: jobStates[id] ?? ''
     })
   );
 
@@ -607,7 +615,7 @@
             ? tileSub(tileCount(panel.key), !!view?.running)
             : panel.key === 'runs'
               ? `Every run of ${library.name}, newest first`
-              : 'The cleanup already used its best guess for each. Nothing waits for these.';
+              : reviewSub;
   /** The open step's place in the run (null: a job outside it). */
   $: panelAt = ((): { i: number; j: number } | null => {
     if (panel?.kind !== 'step') return null;
@@ -627,9 +635,7 @@
           title: 'Nothing is being written to Calibre.',
           text: `${
             failing.length
-              ? failing.length === 1
-                ? `A safety check failed: “${checkName(failing[0])}”.`
-                : `${n(failing.length)} safety checks failed, the first: “${checkName(failing[0])}”.`
+              ? failedChecksText(failing)
               : 'A safety check failed: the helper that writes to Calibre is not running.'
           } Reading books is not affected. Writing starts again by itself when the check passes.`,
           button: 'See the checks',
@@ -715,6 +721,7 @@
     {openStage}
     {stageText}
     steps={openRows}
+    stagesWhy={fewerStagesWhy(library, libraries)}
     {needs}
     optional={guesses
       ? `${n(guesses)} best guesses you can check. The cleanup already used its best guess for each. Nothing waits for these.`
@@ -818,7 +825,12 @@
       {:else if panel.key === 'runs'}
         <Runs {api} {settleMinutes} libraryId={library.id} />
       {:else}
-        <CleanupLibrary {api} primary={library.primary} only={panel.key} />
+        <CleanupLibrary
+          {api}
+          primary={library.primary}
+          only={panel.key}
+          bind:subtitle={reviewSub}
+        />
       {/if}
     </StepPanel>
   {/if}

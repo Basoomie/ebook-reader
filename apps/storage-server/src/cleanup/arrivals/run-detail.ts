@@ -38,6 +38,7 @@ export const RUN_ID_CARDS: Record<string, string> = {
   links: 'link-discovery:new:',
   sl: 'series-links:new:',
   rdb: 'rdb-series:new:',
+  bl: 'bookmeter-listing:new:',
   bm: 'bookmeter-more:new:',
 };
 

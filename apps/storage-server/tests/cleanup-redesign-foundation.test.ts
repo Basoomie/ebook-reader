@@ -127,6 +127,21 @@ describe('covers of Calibre books for the cleanup’s rows', () => {
     expect(covers[gone]).toBeNull();
     expect(covers[99999]).toBeNull();
 
+    // The reader's book of each: also of the book without a cover, never of a missing one.
+    const books = res.body.books as Record<string, string | null>;
+    const bookOf = (calibreId: number) =>
+      (
+        env.db.prepare('SELECT book_id FROM book_sources WHERE calibre_id = ?').get(calibreId) as {
+          book_id: string;
+        }
+      ).book_id;
+    expect(books).toEqual({
+      [withCover]: bookOf(withCover),
+      [noCover]: bookOf(noCover),
+      [gone]: null,
+      99999: null,
+    });
+
     // The same address the library's own list gives for the book.
     const url = covers[withCover]!;
     const bookId = (
@@ -148,6 +163,7 @@ describe('covers of Calibre books for the cleanup’s rows', () => {
       .set(auth)
       .expect(200);
     expect(other.body.covers).toEqual({ [withCover]: null });
+    expect(other.body.books).toEqual({ [withCover]: null });
     await request(env.app).get(`/api/v1/cleanup/covers?ids=1`).set(auth).expect(400);
     await request(env.app)
       .get(`/api/v1/cleanup/covers?library=${lib}&ids=1,x`)

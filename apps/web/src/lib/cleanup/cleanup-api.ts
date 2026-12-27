@@ -1432,6 +1432,8 @@ export interface LibraryChangeItem {
   renamesHeld: boolean;
   reviews: { kind: string; text: string }[];
   skipped: string | null;
+  /** The choices already stored for this book, by field (`mine` | `ours` | `now`). */
+  choices?: Record<string, string>;
 }
 
 export interface AudioStage7Run {
@@ -1965,6 +1967,8 @@ export interface AudioOnlineCheck {
 
 export interface AudioOnlineItem {
   id: number;
+  /** The recording's key (its library book's cover is asked for with it). */
+  unitKey?: string;
   name: string;
   seconds: number | null;
   labeled: boolean;
@@ -2942,6 +2946,19 @@ export class CleanupApi {
     calibreIds: number[],
     options: RequestOptions = {}
   ): Promise<Record<number, string | null>> {
+    return (await this.bookLookup(libraryId, calibreIds, options)).covers;
+  }
+
+  /**
+   * `bookCovers` and, from the same answer, the reader's book of each Calibre book (`books`:
+   * null when it is not in the reader or is missing; a book without a cover has its book here),
+   * for a row's "Open in the library". At most 200 ids a call.
+   */
+  async bookLookup(
+    libraryId: string,
+    calibreIds: number[],
+    options: RequestOptions = {}
+  ): Promise<{ covers: Record<number, string | null>; books: Record<number, string | null> }> {
     const q = new URLSearchParams({ library: libraryId, ids: calibreIds.join(',') });
     const response = await send(
       this.fetchImpl,
@@ -2950,11 +2967,16 @@ export class CleanupApi {
       { timeoutSeconds: this.timeoutSeconds, ...options }
     );
     if (!response.ok) throw await errorFrom(response);
-    const body = (await response.json()) as { covers?: Record<string, string | null> };
-    const out: Record<number, string | null> = {};
+    const body = (await response.json()) as {
+      covers?: Record<string, string | null>;
+      books?: Record<string, string | null>;
+    };
+    const covers: Record<number, string | null> = {};
     for (const [id, url] of Object.entries(body.covers ?? {}))
-      out[Number(id)] = url ? `${this.serverUrl}${url}` : null;
-    return out;
+      covers[Number(id)] = url ? `${this.serverUrl}${url}` : null;
+    const books: Record<number, string | null> = {};
+    for (const [id, book] of Object.entries(body.books ?? {})) books[Number(id)] = book || null;
+    return { covers, books };
   }
 
   /**

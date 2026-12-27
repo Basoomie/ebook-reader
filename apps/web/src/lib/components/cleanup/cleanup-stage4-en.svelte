@@ -15,7 +15,7 @@
    */
   import { createEventDispatcher } from 'svelte';
   import type { CleanupApi, CleanupStage, StageMode } from '$lib/cleanup/cleanup-api';
-  import { n, pauseTitle } from '$lib/cleanup/cleanup-text';
+  import { n } from '$lib/cleanup/cleanup-text';
   import {
     AGAIN_NEW_BOOKS,
     NEW_BOOKS_EITHER_WAY,
@@ -28,10 +28,10 @@
     en4Bar,
     en4ChangeRows,
     en4GateRows,
+    en4PauseLine,
     en4SiteLine,
     en4TrustLine,
     en4WriteLines,
-    EN4_FIELD_NAMES,
     EN4_SITE_NAMES,
     EN4_SPOT_KIND_NAMES,
     type En4Ai,
@@ -123,7 +123,6 @@
 
   // What the panel's blocks show, all made from the same status.
   const asMode = (v: string) => v as StageMode;
-  const fieldName = (f: string) => (EN4_FIELD_NAMES as Record<string, string>)[f] ?? f;
   const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
 
   $: off = stage.mode === 'off';
@@ -211,11 +210,7 @@
       </StepNote>
     {/each}
     {#each status.pauses as p (p.field)}
-      <StepNote
-        kind="held"
-        text="{fieldName(p.field)}: {pauseTitle(p.reason)}{p.detail ? ` (${p.detail})` : ''}"
-        testid="cleanup-stage-4-pause-{p.field}"
-      />
+      <StepNote kind="held" text={en4PauseLine(p)} testid="cleanup-stage-4-pause-{p.field}" />
     {/each}
     {#if progress?.error}
       <p class="c-notice" role="alert">This step failed: {progress.error}</p>

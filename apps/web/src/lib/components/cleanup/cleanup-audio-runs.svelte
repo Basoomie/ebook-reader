@@ -10,6 +10,7 @@
    * as the same table the Books page draws, and one run's report in a panel of its own. A part of
    * the report is there only when the run has something to say in it.
    */
+  import { plainWords } from '$lib/cleanup/audio-text';
   import { runDid, runReport, runReportView, runWhy } from '$lib/cleanup/audio-ask-text';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import { tookText } from '$lib/cleanup/run-steps';
@@ -123,7 +124,7 @@
       {/if}
     {/if}
     {#if open.error}
-      <StepBlock title="Why it stopped"><p>{str(open.error)}</p></StepBlock>
+      <StepBlock title="Why it stopped"><p>{plainWords(str(open.error))}</p></StepBlock>
     {/if}
   </StepPanel>
 {/if}

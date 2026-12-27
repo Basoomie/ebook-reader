@@ -35,10 +35,11 @@
 <StepPair {sides} {why} {lead} {testid}>
   {#if chosen !== null}
     <span class="q-chose" data-testid={testid ? `${testid}-chosen` : undefined}
-      >Your choice: {chosen}{#if changeable}
-        ·
-        <button type="button" class="c-link" disabled={busy} on:click={() => dispatch('change')}
-          >{changeLabel}</button
+      >Your choice: {chosen}{#if changeable}{' · '}<button
+          type="button"
+          class="c-link"
+          disabled={busy}
+          on:click={() => dispatch('change')}>{changeLabel}</button
         >{/if}</span
     >
   {:else}

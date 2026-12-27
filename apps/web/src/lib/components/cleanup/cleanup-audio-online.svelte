@@ -26,6 +26,7 @@
     storeName
   } from '$lib/cleanup/audio-online-text';
   import type { AudioOnlineGate } from '$lib/cleanup/cleanup-api';
+  import { plainWords, wherePlain } from '$lib/cleanup/audio-text';
   import { n } from '$lib/cleanup/cleanup-text';
   import GateTable from './cleanup-gate-table.svelte';
   import StepBook from './step/step-book.svelte';
@@ -65,11 +66,19 @@
 
   async function load(at: number, which = list) {
     error = '';
+    if (which === 'gate') {
+      // The check's panel is its table (the prototype); a book is listed only when it came out wrong.
+      items = [];
+      gateRows = (gate?.misses ?? []).filter((g) => !g.ok);
+      total = gateRows.length;
+      offset = 0;
+      return;
+    }
     try {
       const r = await api.audioOnline(which, at, PAGE);
       offset = at;
-      items = which === 'gate' ? [] : (r.items as AudioOnlineItem[]);
-      gateRows = which === 'gate' ? (r.items as AudioOnlineGateBook[]) : [];
+      items = r.items as AudioOnlineItem[];
+      gateRows = [];
       total = r.total;
     } catch (err) {
       error = (err as Error).message;
@@ -157,66 +166,68 @@
     testid="audio-online-gate-table"
   />
 {/if}
-<StepListView
-  {chips}
-  bind:picked
-  {total}
-  {offset}
-  pageSize={PAGE}
-  {error}
-  testid="audio-online"
-  on:pick={(e) => {
-    total = null;
-    void load(0, e.detail.id);
-  }}
-  on:page={(e) => void load(e.detail)}
->
-  {#each gateRows as g (g.id)}
-    <StepFile
-      name="{g.ok ? '✓' : '✗'} {g.id} {g.title ?? ''}"
-      lines={[`Labeled ${g.expected} · found ${g.got}`, g.note ?? '']}
-    />
-  {/each}
-  {#each items as it (it.id)}
-    <StepBook
-      card
-      title="{it.name}{it.labeled ? ' · labeled' : ''}"
-      lines={[
-        headline(it),
-        fileLine(it),
-        ...it.file.paths.slice(0, 2),
-        it.record ? `${it.record.title} · ${recordLine(it.record)}` : '',
-        it.detail ?? ''
-      ]}
-      audio={unitOf(it) ? { library, unitKey: unitOf(it) } : null}
-      testid="audio-online-item"
-    >
-      <svelte:fragment slot="lines">
-        {#if it.candidates.length}
-          <details class="ao">
-            <summary
-              >{n(it.candidates.length)}
-              {it.candidates.length === 1 ? 'store record' : 'store records'} looked at</summary
-            >
-            {#each it.candidates as c (`${c.source}:${c.storeId}`)}
-              <p data-testid="audio-online-candidate">
-                <b
-                  >{storeName(c.source)}
-                  {c.storeId} · {c.verdict === 'pass' ? 'every check agrees' : 'not a match'} · from
-                  {viaText(c.via)}{c.sampleScore !== null
-                    ? ` · sample audio ${c.sampleScore}`
-                    : ''}</b
-                >
-                {#if c.record}<span>{c.record.title}</span>{/if}
-                {#each checkLines(c) as line}<span>{line}</span>{/each}
-              </p>
-            {/each}
-          </details>
-        {/if}
-      </svelte:fragment>
-    </StepBook>
-  {/each}
-</StepListView>
+{#if list !== 'gate' || gateRows.length}
+  <StepListView
+    {chips}
+    bind:picked
+    {total}
+    {offset}
+    pageSize={PAGE}
+    {error}
+    testid="audio-online"
+    on:pick={(e) => {
+      total = null;
+      void load(0, e.detail.id);
+    }}
+    on:page={(e) => void load(e.detail)}
+  >
+    {#each gateRows as g (g.id)}
+      <StepFile
+        name="✗ {g.title ?? g.id}"
+        lines={[`Labeled ${g.expected} · found ${g.got}`, plainWords(g.note)]}
+      />
+    {/each}
+    {#each items as it (it.id)}
+      <StepBook
+        card
+        title="{it.name}{it.labeled ? ' · labeled' : ''}"
+        lines={[
+          headline(it),
+          fileLine(it),
+          ...it.file.paths.slice(0, 2).map(wherePlain),
+          it.record ? `${it.record.title} · ${recordLine(it.record)}` : '',
+          plainWords(it.detail)
+        ]}
+        audio={unitOf(it) ? { library, unitKey: unitOf(it) } : null}
+        testid="audio-online-item"
+      >
+        <svelte:fragment slot="lines">
+          {#if it.candidates.length}
+            <details class="ao">
+              <summary
+                >{n(it.candidates.length)}
+                {it.candidates.length === 1 ? 'store record' : 'store records'} looked at</summary
+              >
+              {#each it.candidates as c (`${c.source}:${c.storeId}`)}
+                <p data-testid="audio-online-candidate">
+                  <b
+                    >{storeName(c.source)}
+                    {c.storeId} · {c.verdict === 'pass' ? 'every check agrees' : 'not a match'} · from
+                    {viaText(c.via)}{c.sampleScore !== null
+                      ? ` · sample audio ${c.sampleScore}`
+                      : ''}</b
+                  >
+                  {#if c.record}<span>{c.record.title}</span>{/if}
+                  {#each checkLines(c) as line}<span>{line}</span>{/each}
+                </p>
+              {/each}
+            </details>
+          {/if}
+        </svelte:fragment>
+      </StepBook>
+    {/each}
+  </StepListView>
+{/if}
 
 <style>
   .ao {

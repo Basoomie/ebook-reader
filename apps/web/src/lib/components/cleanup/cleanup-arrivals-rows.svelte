@@ -149,10 +149,10 @@
         >Your choice: {CHOICE_LABELS[str(item.decision)] ??
           str(
             item.decision
-          )}{#if !(str(item.kind) === 'add_failed' && str(item.decision) === 'retry')}
-          ·
-          <button class="c-link" disabled={busy} on:click={() => decide(num(item.id), 'clear')}
-            >Change my choice</button
+          )}{#if !(str(item.kind) === 'add_failed' && str(item.decision) === 'retry')}{' · '}<button
+            class="c-link"
+            disabled={busy}
+            on:click={() => decide(num(item.id), 'clear')}>Change my choice</button
           >{/if}</span
       >
     </StepBook>

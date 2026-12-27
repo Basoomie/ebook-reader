@@ -2403,6 +2403,9 @@ export class LibraryChanges {
         .prepare(`SELECT COUNT(*) AS n FROM audio_library_changes WHERE run_id = ? ${cond}`)
         .get(runId) as { n: number }
     ).n;
+    const choiceRows = db.prepare(
+      'SELECT field, choice FROM audio_library_choices WHERE book_id = ?',
+    );
     const items = (
       db
         .prepare(
@@ -2426,6 +2429,13 @@ export class LibraryChanges {
       renamesHeld: r.renames_held === 1,
       reviews: JSON.parse(r.reviews_json as string),
       skipped: r.skipped,
+      // The choices already stored for this book, by field (the page shows them as made).
+      choices: Object.fromEntries(
+        (choiceRows.all(r.book_id) as { field: string; choice: string }[]).map((c) => [
+          c.field,
+          c.choice,
+        ]),
+      ),
     }));
     return { total, items };
   }

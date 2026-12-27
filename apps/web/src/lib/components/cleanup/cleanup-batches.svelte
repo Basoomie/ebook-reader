@@ -39,7 +39,7 @@
   } from '$lib/cleanup/safety-text';
   import { fieldLabel, proposalTitle, sourceText, valueText } from '$lib/cleanup/stage2-text';
   import { classText, pct } from '$lib/cleanup/stage3-text';
-  import { sourceName } from '$lib/cleanup/stage4-text';
+  import { FIELD_NAMES, sourceName } from '$lib/cleanup/stage4-text';
   import { dayTime } from '$lib/cleanup/run-view';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import {
@@ -130,7 +130,20 @@
               : batch.stage === 2
                 ? undoFileMetadataBatchCopy(count)
                 : undoCleanupBatchCopy(count);
-    if (!(await confirmDestructive({ ...copy, testid: 'cleanup-undo-confirm' }))) {
+    // The question as agreed ("Undo this batch?", a red button, one sentence), then what this
+    // kind of batch's Undo does and leaves, which the one sentence can't say.
+    if (
+      !(await confirmDestructive({
+        ...copy,
+        title: 'Undo this batch?',
+        message: [
+          `${batchName(batch, names)}, ${when(batch)}: every book of this batch is put back as it was before.`,
+          ...copy.message
+        ],
+        danger: true,
+        testid: 'cleanup-undo-confirm'
+      }))
+    ) {
       return;
     }
     try {
@@ -142,6 +155,12 @@
   }
 
   const when = (b: CleanupBatch) => dayTime(b.createdAt);
+  /**
+   * A change's field in words. Only "Details from the book's own file" (stage 2) writes the
+   * Amazon id alone; every later step writes store links of any store there.
+   */
+  const changeField = (field: string, stage: number | undefined) =>
+    field === 'identifiers' && stage !== 2 ? FIELD_NAMES.identifiers : fieldLabel(field);
   const line = (b: CleanupBatch) =>
     [when(b), batchDid(b), b.error ?? ''].filter(Boolean).join(' · ');
   /** A finished batch of changes that changed nothing: there is nothing to undo. */
@@ -310,7 +329,7 @@
               library: open.libraryId,
               calibreId: item.calibre_id
             }}
-            field={fieldLabel(item.field)}
+            field={changeField(item.field, open.stage)}
             old={valueText(item.field, item.old)}
             now={valueText(item.field, item.new)}
             source={changeSource(item)}
@@ -358,7 +377,7 @@
         {/if}
       {/each}
     {/if}
-    {#if !itemsError && (itemsOffset > 0 || open.itemCount > ITEMS_PAGE)}
+    {#if !itemsError && (items.length > 0 || itemsOffset > 0)}
       <StepPager
         total={open.itemCount}
         offset={itemsOffset}

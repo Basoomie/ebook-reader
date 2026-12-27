@@ -13,6 +13,7 @@ import type {
   StageMode
 } from './cleanup-api';
 import { eta, n, paceEta, type ProgressBar } from './cleanup-text';
+import { keyLabel } from './shared-ids-text';
 
 /** Plain wording for stage 2 on the /cleanup page (WP20b): metadata and covers from the files. */
 
@@ -67,6 +68,7 @@ const SOURCE_TEXT: Record<string, string> = {
   normalize: 'Calibre’s own value, tidied',
   inherit: 'From the book this copy replaced',
   user: 'Your own change',
+  'data-repair': 'A repair of a value that was wrong in Calibre',
   stage5: 'Genres and tags',
   'stage5-removals': 'Genres and tags (tags taken off)'
 };
@@ -84,7 +86,8 @@ export function valueText(field: string | undefined, value: unknown): string {
   }
   if (field === 'identifiers') {
     const entries = Object.entries(value as Record<string, string>);
-    return entries.length ? entries.map(([k, v]) => `${k}:${v}`).join(', ') : '(none)';
+    // Store links in words, as the id steps name the stores: "Amazon B0…, 読書メーター 123…".
+    return entries.length ? entries.map(([k, v]) => `${keyLabel(k)} ${v}`).join(', ') : '(none)';
   }
   if (Array.isArray(value))
     return value.length ? value.join(field === 'authors' ? ' & ' : ', ') : '(none)';

@@ -1327,7 +1327,9 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   // The cleanup pages' covers (reading only): up to 200 Calibre books of one reader library, each
-  // as the library's own signed thumbnail URL (null: no cover, missing, or not in the reader).
+  // as the library's own signed thumbnail URL (null: no cover, missing, or not in the reader),
+  // and in `books` the reader's book of each (null: missing or not in the reader; a book without
+  // a cover has its book here), for the rows' "Open in the library".
   router.get('/cleanup/covers', (req, res) => {
     const service = serviceOr503(options);
     const q = req.query as Record<string, unknown>;
@@ -1340,7 +1342,10 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     if (ids.some((n) => !Number.isSafeInteger(n) || n <= 0))
       throw new ApiError(400, 'bad_ids', 'ids must be Calibre ids, separated by commas');
     if (ids.length > 200) throw new ApiError(400, 'too_many', 'At most 200 ids at a time');
-    res.json({ covers: service.bookCovers({ id: getAuth(res).user.id }, library, ids) });
+    res.json({
+      covers: service.bookCovers({ id: getAuth(res).user.id }, library, ids),
+      books: service.readerBookIds(library, ids),
+    });
   });
 
   router.get('/cleanup/settings', (req, res) => {

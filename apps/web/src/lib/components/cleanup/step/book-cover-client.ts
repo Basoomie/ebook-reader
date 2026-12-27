@@ -38,15 +38,32 @@ function client(): Promise<CleanupApi | null> {
 
 let batcher: CoverBatcher | null = null;
 let audio: AudioCoverLoader | null = null;
+/** The reader's book of each Calibre book the covers were asked for (the same answer). */
+const readerBooks = new Map<string, string | null>();
 
 /** A Calibre book's cover address, or null. Never rejects. */
 export function calibreCover(library: string, calibreId: number): Promise<string | null> {
   batcher ??= createCoverBatcher(async (lib, ids) => {
     const c = await client();
     if (!c) throw new Error('not connected');
-    return c.bookCovers(lib, ids);
+    const found = await c.bookLookup(lib, ids);
+    for (const id of ids) readerBooks.set(`${lib}\u0000${id}`, found.books[id] ?? null);
+    return found.covers;
   });
   return batcher.load(library, calibreId);
+}
+
+/**
+ * The reader's book of a Calibre book (for "Open in the library"), or null: not in the reader,
+ * missing, or the look-up failed. It rides on the cover's look-up: no request of its own.
+ * Never rejects.
+ */
+export async function calibreReaderBook(
+  library: string,
+  calibreId: number
+): Promise<string | null> {
+  await calibreCover(library, calibreId);
+  return readerBooks.get(`${library}\u0000${calibreId}`) ?? null;
 }
 
 function audioLoader(): AudioCoverLoader {

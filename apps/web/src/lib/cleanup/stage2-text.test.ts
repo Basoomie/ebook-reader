@@ -62,9 +62,10 @@ const status = (over: Partial<Stage2Status> = {}): Stage2Status => ({
 describe('stage 2 wording', () => {
   it('values in plain words', () => {
     expect(valueText('authors', ['山田太郎', '佐藤'])).toBe('山田太郎 & 佐藤');
-    expect(valueText('identifiers', { isbn: '978', amazon_jp: 'B0A' })).toBe(
-      'isbn:978, amazon_jp:B0A'
+    expect(valueText('identifiers', { isbn: '978', amazon_jp: 'B0A', bookmeter: '12' })).toBe(
+      'ISBN 978, Amazon B0A, 読書メーター 12'
     );
+    expect(valueText('identifiers', {})).toBe('(none)');
     expect(valueText('cover', { width: 800, height: 1200 })).toBe('a picture of 800 × 1200');
     expect(valueText('cover', null)).toBe('(none)');
     expect(valueText('publisher', '')).toBe('(none)');

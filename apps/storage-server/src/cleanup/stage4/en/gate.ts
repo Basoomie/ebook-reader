@@ -254,7 +254,7 @@ export function verdictsEn4(
         ok: false,
         percent: s?.percent ?? null,
         bar,
-        why: `fewer than ${settings.gate.minBooks} labeled books with a value`,
+        why: `fewer than ${settings.gate.minBooks} labeled books have a value`,
       };
       continue;
     }

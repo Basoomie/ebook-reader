@@ -268,6 +268,8 @@ export function onlineList(
       const inputs = JSON.parse(r.inputs_json) as UnitInputs;
       return {
         id: r.id,
+        // The recording's key: the page asks for its library book's cover with it.
+        unitKey: r.unit_key,
         name: r.name,
         seconds: r.seconds,
         labeled: r.labeled === 1,

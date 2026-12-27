@@ -21,7 +21,7 @@
   import { quarantineOnCopy } from '$lib/confirm/confirm-copy';
   import { plainWait } from '$lib/cleanup/check-names';
   import { pagePath } from '$lib/data/env';
-  import { formatWhen } from '$lib/notes/notes-format';
+  import { dayTime } from '$lib/cleanup/run-view';
   import StepBlock from './step/step-block.svelte';
   import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
@@ -177,7 +177,7 @@
         A batch’s folder is deleted {status.keepDays} days after the batch finished.
         <a class="c-link" href="{pagePath}/cleanup?tab=settings#cleanup-set-disk"
           >Change the days in Settings</a
-        >.{#if status.listedAt}{' '}Listed {formatWhen(status.listedAt)}.{/if}
+        >.{#if status.listedAt}{' '}Listed {dayTime(status.listedAt)}.{/if}
       </StepHint>
     </StepBlock>
 

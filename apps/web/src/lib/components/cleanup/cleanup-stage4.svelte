@@ -40,6 +40,7 @@
     readingRowLine,
     timeLeftLine,
     aiBooksLine,
+    aiFieldName,
     aiGateRows,
     aiMangaGateRows,
     aiBar,
@@ -387,7 +388,7 @@
 
   /** What the step does that its switch does not say. */
   const FACTS = [
-    'The stores are asked through the VPN.',
+    'The stores are asked over a private connection.',
     'A book’s format and edition are not written by this step: “Genres and tags” writes them.',
     'A best guess is not written: it waits for you in “Best guesses you can check”. The one exception is a title change that only drops a series tag or an edition word, which is written.'
   ];
@@ -423,7 +424,8 @@
         `The program that asks the stores: ${f.online ? 'running' : 'not running'}`,
         f.lastSeenAt ? `last seen ${formatWhen(f.lastSeenAt)}` : '',
         f.version ?? '',
-        f.sudachi ?? '',
+        // The fetcher names its reading generator's program; the page says what it is.
+        f.sudachi ? `reading generator ${f.sudachi.replace(/^sudachipy\s*/i, '')}`.trim() : '',
         f.problem ?? '',
         `Amazon pace: ${s.amazonPace}`
       ]
@@ -680,7 +682,7 @@
               .flaggedAgainstRules
               ? ` · both models against the rules: ${
                   Object.entries(status.ai.flaggedAgainstRules)
-                    .map(([k, v]) => `${k} ${n(v)}`)
+                    .map(([k, v]) => `${aiFieldName(k)} ${n(v)}`)
                     .join(', ') || 'none'
                 }`
               : ''}

@@ -259,11 +259,20 @@
   /** The state as saved on the server ('' = nothing loaded yet). */
   let savedState = '';
   let dirty = false;
-  // The page asks before it leaves this tab with changes that are not saved.
-  $: dispatch('dirty', dirty);
+  /**
+   * The page asks before it leaves this tab with changes that are not saved. Told from here and
+   * not from a reactive line: touch() also runs inside the reactive block below, and a value
+   * changed there doesn't run an earlier reactive line again (a choice changed with a
+   * segmented control or a list showed the save bar but never reached the page).
+   */
+  function setDirty(next: boolean) {
+    if (next === dirty) return;
+    dirty = next;
+    dispatch('dirty', next);
+  }
   function markSaved() {
     savedState = stateText(NO_SECRETS);
-    dirty = false;
+    setDirty(false);
   }
   /**
    * Looks again whether anything differs. Typing into a box changes the settings in place
@@ -271,7 +280,7 @@
    */
   function touch() {
     if (!savedState) return;
-    dirty = stateText(secretValues) !== savedState;
+    setDirty(stateText(secretValues) !== savedState);
     if (dirty) saved = false;
   }
   // The choices that replace a value (a segmented control, the libraries' list, a model).
@@ -352,7 +361,7 @@
     if (
       name &&
       !(await confirmDestructive({
-        title: 'Remove this folder',
+        title: 'Remove this folder?',
         message: [
           `${name}: the daily run stops looking in this folder. Books it already added stay.`
         ],
@@ -640,7 +649,7 @@
   async function removeSecret(name: SecretName, label: string) {
     if (
       !(await confirmDestructive({
-        title: 'Remove',
+        title: 'Remove?',
         message: [
           `${label}: the saved value is removed. The cleanup can’t use it until you save a new one.`
         ],
@@ -720,7 +729,11 @@
     {
       id: 'books',
       name: 'Stores and sites for Japanese books',
-      sites: siteIds.filter((s) => !ENGLISH_SITES.has(s) && !isAudioSite(s))
+      // AniList last, as in the agreed order of the table.
+      sites: [
+        ...siteIds.filter((s) => !ENGLISH_SITES.has(s) && !isAudioSite(s) && s !== 'anilist'),
+        ...siteIds.filter((s) => s === 'anilist')
+      ]
     },
     {
       id: 'english',
@@ -873,7 +886,7 @@
                   )}{#if secrets.calibrePassword.set}{' · '}<button
                       type="button"
                       class="cs-linkbtn"
-                      on:click={() => removeSecret('calibrePassword', 'Calibre password')}
+                      on:click={() => removeSecret('calibrePassword', 'Calibre: Password')}
                       >Remove</button
                     >{/if}</small
                 >
@@ -2838,7 +2851,7 @@
   }
   .cs-head.cs-site,
   .cs :global(.cs-row.cs-site) {
-    grid-template-columns: minmax(0, 1fr) 7.5rem 11rem 5.5rem;
+    grid-template-columns: minmax(0, 1fr) 6.75rem 10rem 5.25rem;
   }
   .cs-head.cs-folder,
   .cs :global(.cs-row.cs-folder) {
@@ -2889,6 +2902,10 @@
   .cs-add {
     margin-top: 8px;
   }
+  /* "Remove" at the end of a folder's row is a link-coloured word (prototype .btn.g). */
+  .cs .cs-remove {
+    color: var(--c-link);
+  }
 
   /* "Unsaved changes · Discard · Save": floats at the bottom while something changed. */
   .cs-savebar {
@@ -2907,6 +2924,7 @@
     background: var(--c-btn-bg);
     box-shadow: var(--c-pop-shadow);
     color: var(--c-btn-ink);
+    font-size: 15px;
   }
   .cs-savebar .c-btn {
     border-color: transparent;

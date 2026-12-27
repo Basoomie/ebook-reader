@@ -128,7 +128,14 @@ describe('the rows of the lists', () => {
     } as unknown as WvRemoval;
     const row = wvChange(b, 'lib');
     expect(row.book).toMatchObject({ title: '本 2', library: 'lib', calibreId: 7, href: null });
-    expect(row.book.lines).toEqual(['本 2 · Calibre #7']);
+    // The title names the book: no Calibre id under it; the authors where the server sends them.
+    expect(row.book.lines).toEqual(['本 2']);
+    expect(wvChange({ ...b, authors: ['著者'] } as unknown as WvRemoval, 'lib').book.lines).toEqual(
+      ['著者 · 本 2']
+    );
+    expect(wvChange({ ...b, title: '' } as unknown as WvRemoval, 'lib').book.title).toBe(
+      'Calibre #7'
+    );
     expect(row).toMatchObject({ field: 'ISBN', old: '9784000000017', now: NONE });
     expect(row.source).toMatch(/to write$/);
   });

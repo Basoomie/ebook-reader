@@ -44,7 +44,6 @@
   import StepBlock from './step/step-block.svelte';
   import StepChange from './step/step-change.svelte';
   import StepCheck from './step/step-check.svelte';
-  import StepEmpty from './step/step-empty.svelte';
   import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
   import StepListView from './step/step-list-view.svelte';
@@ -382,14 +381,12 @@
             testid="move-spot"
             on:open={() => void loadSpot()}
           >
-            {#if spotError}
-              <p class="c-notice" role="alert">{spotError}</p>
-            {:else if !spot}
-              <StepHint>Loading…</StepHint>
-            {:else if !spot.length}
-              <StepEmpty />
-            {:else}
-              {#each spot as book (book.uuid)}
+            <StepListView
+              total={spot ? spot.length : null}
+              pageSize={Math.max(20, spot?.length ?? 0)}
+              error={spotError}
+            >
+              {#each spot ?? [] as book (book.uuid)}
                 <StepChange
                   book={sideOf(book)}
                   field="What the step decided"
@@ -413,7 +410,7 @@
                   >
                 </StepChange>
               {/each}
-            {/if}
+            </StepListView>
           </StepList>
         </StepBlock>
 

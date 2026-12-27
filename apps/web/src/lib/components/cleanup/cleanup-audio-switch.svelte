@@ -24,6 +24,7 @@
     switchPauseLine,
     switchStateLine
   } from '$lib/cleanup/audio-switch-text';
+  import { plainWords } from '$lib/cleanup/audio-text';
   import { bytesText } from '$lib/cleanup/cleanup-text';
   import StepWork from './cleanup-step-work.svelte';
   import StepNote from './step/step-note.svelte';
@@ -55,7 +56,8 @@
   $: bar = switchBar(sw);
   $: covers = coversLines(sw);
   $: lines = switchLines(p);
-  $: details = [L(SWITCH_HINT), ...lines.map(L), ...covers.lines];
+  // The record's lines in the page's own words (no folder names or internal words).
+  $: details = [L(SWITCH_HINT), ...lines.map(L), ...covers.lines].map(plainWords);
   $: coversOn = state === 'switched' || state === 'deleted';
 
   async function run(fn: () => Promise<AudioStatus>) {
@@ -107,7 +109,7 @@
 <div class="as" data-testid="audio-switch">
   {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
   {#if state === 'none' || state === 'running' || sw.pause}
-    <p class="as-line" data-testid="audio-switch-state">{L(switchStateLine(sw))}</p>
+    <p class="as-line" data-testid="audio-switch-state">{plainWords(L(switchStateLine(sw)))}</p>
   {/if}
   {#if bar}
     <StepWork
@@ -118,7 +120,7 @@
     />
   {/if}
   {#if sw.pause}
-    <StepNote text={L(switchPauseLine(sw))} testid="audio-switch-pause">
+    <StepNote text={plainWords(L(switchPauseLine(sw)))} testid="audio-switch-pause">
       <button
         class="c-btn c-btn-secondary c-btn-sm"
         disabled={busy}
@@ -139,7 +141,7 @@
       <StepTool
         title="Switch to the new library"
         what={sw.refusals?.switch.length
-          ? `Can’t switch yet: ${L(sw.refusals.switch.join('; '))}`
+          ? `Can’t switch yet: ${plainWords(L(sw.refusals.switch.join('; ')))}`
           : 'The new library takes the place of the one in use; the old one is kept beside it until you delete it.'}
         testid="audio-switch-refusals"
       >
@@ -190,8 +192,8 @@
       <StepTool
         title="Undo the switch"
         what={sw.refusals?.undo.length
-          ? `Can’t be undone now: ${L(sw.refusals.undo.join('; '))}`
-          : `Puts ${library}-old back as the library in use. Possible until ${library}-old is deleted.`}
+          ? `Can’t be undone now: ${plainWords(L(sw.refusals.undo.join('; ')))}`
+          : 'Puts the old library back as the one in use. Possible until the old library is deleted.'}
       >
         <button
           class="c-btn c-btn-secondary c-btn-sm"
@@ -201,16 +203,16 @@
         >
       </StepTool>
       <StepTool
-        title="Delete {library}-old"
+        title="Delete the old library"
         what={sw.refusals?.delete.length
-          ? `Can’t delete ${library}-old yet: ${L(sw.refusals.delete.join('; '))}`
+          ? `Can’t delete the old library yet: ${plainWords(L(sw.refusals.delete.join('; ')))}`
           : 'Deletes the old library’s folder for good. After that the switch can’t be undone. Your downloads stay.'}
       >
         <button
           class="c-btn c-btn-danger c-btn-sm"
           disabled={busy || !!sw.refusals?.delete.length}
           on:click={() => start('delete')}
-          data-testid="audio-switch-delete">Delete {library}-old</button
+          data-testid="audio-switch-delete">Delete the old library</button
         >
       </StepTool>
     {/if}

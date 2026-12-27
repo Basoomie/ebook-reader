@@ -192,12 +192,15 @@ export const STEP_SWITCH: Record<string, [string, string | null, string | null]>
 
 /** "Run it again": the tool's title (also its button) and what it costs (`STEP[id].again`). */
 export const STEP_AGAIN: Record<string, [string, string]> = {
-  s1: ['Run again over every book', 'Reads the size of every file and compares again.'],
+  s1: [
+    'Run again over every book',
+    'Reads the size of every file and compares again. About an hour.'
+  ],
   s3: [
     'Run again over every book',
     'Reads the text of every book again. The library stays usable.'
   ],
-  s2: ['Run again over every book', 'Reads every book’s file again.'],
+  s2: ['Run again over every book', 'Reads every book’s file again. About an hour.'],
   s4: [
     'Run again over every book',
     'Decides every book again from the answers already stored. Nothing is asked twice and nothing is paid twice.'
@@ -280,7 +283,10 @@ export function stagesOf(s: LibraryShape): RunStage[] {
       d:
         s.passes && s.primary
           ? 'Manga and English books go to their own library.'
-          : 'English books go to their own library.',
+          : s.passes
+            ? // The other library with every step is the one manga moves to.
+              'English books go to their own library. (Manga is already home here, so there is no “move manga” step.)'
+            : 'English books go to their own library.',
       steps: [...(s.passes && s.primary ? ['mv'] : []), ...(s.passes && s.langMove ? ['lm'] : [])]
     },
     {
@@ -290,6 +296,74 @@ export function stagesOf(s: LibraryShape): RunStage[] {
     }
   ];
   return all.filter((g) => g.steps.length > 0);
+}
+
+const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
+const countWord = (k: number) => COUNT_WORDS[k] ?? String(k);
+
+/** A language code as a word ("ja" → "Japanese"); '' when it can't be named. */
+function languageName(code: string | null | undefined): string {
+  const tag = (code ?? '').trim();
+  if (!tag) return '';
+  try {
+    const name = new Intl.DisplayNames(['en'], { type: 'language' }).of(tag) ?? '';
+    return name && name.toLowerCase() !== tag.toLowerCase() ? name : '';
+  } catch {
+    return '';
+  }
+}
+
+/** A library as the stage note needs it: its name, language and what its rules cover. */
+export interface StagesWhyLibrary {
+  name: string;
+  language: string | null;
+  primary: boolean;
+  rules: { stages: number[]; passes: boolean };
+}
+
+const stageCount = (l: StagesWhyLibrary) =>
+  stagesOf({
+    stages: l.rules.stages,
+    passes: l.rules.passes,
+    primary: l.primary,
+    // Picture books add a step, never a stage.
+    converts: false,
+    langMove: l.rules.passes
+  });
+
+/**
+ * The paragraph under the stage strip of a library that has fewer stages than the first one (the
+ * prototype's `why`): how many here and there, and why each missing stage is not needed. '' when
+ * it has as many. Every name and number is the libraries' own.
+ */
+export function fewerStagesWhy(here: StagesWhyLibrary, libraries: StagesWhyLibrary[]): string {
+  const first = libraries.find((l) => l.primary);
+  if (!first || here.primary) return '';
+  const mine = stageCount(here);
+  const full = stageCount(first);
+  if (mine.length >= full.length) return '';
+  const more = libraries.filter((l) => stageCount(l).length === full.length);
+  const languages = new Set(more.map((l) => languageName(l.language)));
+  const shared = languages.size === 1 ? [...languages][0] : '';
+  const where =
+    more.length > 1 && shared
+      ? `the ${shared} libraries`
+      : more.length > 1
+        ? `${more
+            .slice(0, -1)
+            .map((l) => l.name)
+            .join(', ')} and ${more[more.length - 1].name}`
+        : first.name;
+  const missing = full.filter((g) => !mine.some((x) => x.n === g.n)).map((g) => g.n);
+  const reasons: string[] = [];
+  // Only the English rule set is known to look its books up elsewhere.
+  if (missing.includes('Check store links') && /^en/i.test(here.language ?? ''))
+    reasons.push(
+      'English books are looked up in other stores (Amazon US, Goodreads, Open Library, Google Books), which need no “Check store links” stage'
+    );
+  if (missing.includes('Move to its library')) reasons.push('nothing moves out of this library');
+  const count = countWord(mine.length);
+  return `${count.charAt(0).toUpperCase()}${count.slice(1)} ${mine.length === 1 ? 'stage' : 'stages'} here, ${countWord(full.length)} in ${where}${reasons.length ? `: ${reasons.join(', and ')}` : ''}.`;
 }
 
 /**

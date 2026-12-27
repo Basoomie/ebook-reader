@@ -8,10 +8,13 @@
   /**
    * A book as every list and question draws it (the prototype's `.bk`): the cover (the real
    * picture, or "No cover yet" for a file that is not in the library), the title, small grey
-   * lines, and "Open in the library" at the end of the last line when there is somewhere to go.
+   * lines, and "Open in the library" at the end of the last line when there is somewhere to go:
+   * the row's own `href`, else the reader's book of the Calibre book when it is in the reader's
+   * library (looked up with the cover).
    * With `card` it is a list row of its own (`.lrow2`), with what the slot holds under it.
    */
   import BookCover from './book-cover.svelte';
+  import { calibreReaderBook } from './book-cover-client';
   import type { AudioCoverRef } from './step-types';
 
   export let title: string;
@@ -30,6 +33,22 @@
   $: shown = lines
     .map((text, i) => ({ text, links: lineLinks[i] ?? [] }))
     .filter((l) => l.text || l.links.length);
+
+  /** The reader's book of this row's Calibre book, and which book that answer is of. */
+  let found: { key: string; id: string | null } = { key: '', id: null };
+  $: wanted = !href && !audio && library && calibreId ? `${library}\u0000${calibreId}` : '';
+  $: void lookUp(wanted, library, calibreId);
+  $: link =
+    href ??
+    (wanted && found.key === wanted && found.id
+      ? `/library/book?id=${encodeURIComponent(found.id)}`
+      : null);
+
+  async function lookUp(key: string, lib: string | null, id: number | null) {
+    if (!key || !lib || !id || found.key === key) return;
+    const book = await calibreReaderBook(lib, id).catch(() => null);
+    found = { key, id: book };
+  }
 </script>
 
 <div class:bk-card={card} data-testid={testid || undefined}>
@@ -50,12 +69,16 @@
               href={l.url}
               target="_blank"
               rel="noreferrer">{l.label}</a
-            >{/each}{#if href && i === shown.length - 1}
-            · <a class="c-link" {href} target="_blank" rel="noopener">{linkLabel}</a>{/if}</small
+            >{/each}{#if link && i === shown.length - 1}{' · '}<a
+              class="c-link"
+              href={link}
+              target="_blank"
+              rel="noopener">{linkLabel}</a
+            >{/if}</small
         >
       {/each}
-      {#if href && !shown.length}
-        <small><a class="c-link" {href} target="_blank" rel="noopener">{linkLabel}</a></small>
+      {#if link && !shown.length}
+        <small><a class="c-link" href={link} target="_blank" rel="noopener">{linkLabel}</a></small>
       {/if}
       <slot name="lines" />
     </div>

@@ -4,6 +4,11 @@
  * with the original, the title written and the step, so you can correct them by hand in Calibre.
  * A later stage never overwrites your correction (a title changed in Calibre after the cleanup
  * wrote it goes to review; title-fit is never applied to it). Cleaned-only titles are not listed.
+ *
+ * One row per book (the cleanup pages' redesign, 2026-12-27): the table holds one entry per title
+ * change, and a book's title is proposed by several steps and runs, so the list showed the same
+ * book several times. The list gives each book's newest entry and counts books; an entry with
+ * no book yet (a new file not added) is a row of its own. Reading only: the table is unchanged.
  */
 import type Database from 'better-sqlite3';
 
@@ -29,10 +34,13 @@ export function listTitleFits(
   offset: number,
   limit: number,
 ): { total: number; items: TitleFitRow[] } {
+  // Each book's newest entry (the table is small: one entry per shortened title change).
+  const newest = `SELECT MAX(f.id) AS id FROM calibre_title_fits f
+       LEFT JOIN calibre_arrival_files a ON a.id = f.arrival_file_id
+       WHERE f.library_id = ?
+       GROUP BY COALESCE(f.calibre_uuid, a.calibre_uuid, 'fit:' || f.id)`;
   const total = (
-    db
-      .prepare('SELECT COUNT(*) AS n FROM calibre_title_fits WHERE library_id = ?')
-      .get(libraryId) as { n: number }
+    db.prepare(`SELECT COUNT(*) AS n FROM (${newest})`).get(libraryId) as { n: number }
   ).n;
   const rows = db
     .prepare(
@@ -43,7 +51,7 @@ export function listTitleFits(
        FROM calibre_title_fits f
        LEFT JOIN proposed_changes p ON p.id = f.change_id
        LEFT JOIN calibre_arrival_files a ON a.id = f.arrival_file_id
-       WHERE f.library_id = ? ORDER BY f.id DESC LIMIT ? OFFSET ?`,
+       WHERE f.id IN (${newest}) ORDER BY f.id DESC LIMIT ? OFFSET ?`,
     )
     .all(libraryId, limit, offset) as {
     id: number;

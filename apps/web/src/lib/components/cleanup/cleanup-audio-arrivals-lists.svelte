@@ -38,6 +38,7 @@
   import { AUDIO_NEEDS, AUDIO_TILE_PANELS, type AudioTile } from '$lib/cleanup/audio-run';
   import { pageAcross } from '$lib/cleanup/arrivals-text';
   import type { CleanupApi, LibraryChangeItem } from '$lib/cleanup/cleanup-api';
+  import { plainWords } from '$lib/cleanup/audio-text';
   import { bytesText, n } from '$lib/cleanup/cleanup-text';
   import StepBook from './step/step-book.svelte';
   import StepFile from './step/step-file.svelte';
@@ -121,7 +122,7 @@
   /** One book's change as plain lines (the old and the new value of a field are drawn apart). */
   function changeNotesOf(it: LibraryChangeItem): string[] {
     const out: string[] = [];
-    if (it.skipped) out.push(it.skipped);
+    if (it.skipped) out.push(plainWords(it.skipped));
     if (it.folderTo) out.push(`Moves to ${it.folderTo}`);
     if (it.userFields.length)
       out.push(`Yours in Audiobookshelf, kept: ${it.userFields.map(fieldLabel).join(', ')}`);
@@ -132,7 +133,7 @@
           .map((r) => `${r.from} → ${r.to}`)
           .join('; ')}${it.renames.length > 3 ? `; and ${n(it.renames.length - 3)} more` : ''}`
       );
-    for (const r of it.reviews ?? []) out.push(r.text);
+    for (const r of it.reviews ?? []) out.push(plainWords(r.text));
     return out;
   }
 
@@ -221,10 +222,9 @@
         {#each changeAsks(change(it)) as a (a.key)}
           <p class="aq-why"><b>{a.lead}</b> {a.why}</p>
           <div class="aq-acts">
-            {#if chose[a.key] && !reopened[a.key]}
+            {#if (chose[a.key] ?? a.chosen) && !reopened[a.key]}
               <span class="aq-chose" data-testid="library-choice-made"
-                >Your choice: {chose[a.key]}{#if a.changeable}
-                  ·
+                >Your choice: {chose[a.key] ?? a.chosen}{#if a.changeable}{' · '}
                   <button
                     type="button"
                     class="c-link"
@@ -311,7 +311,7 @@
                 ? ` · ${n(it.entries)} entries, ${n(it.audio_entries)} audio (${bytesText(it.audio_bytes)})`
                 : ''
             }${it.encoding === 'cp932' ? ' · names read as Japanese (CP932)' : ''}`,
-            s(it.detail)
+            plainWords(s(it.detail))
           ]}
         />
       {:else if listOf(it) === 'library_changes' || listOf(it) === 'library_kept' || listOf(it) === 'library_review'}
@@ -387,7 +387,7 @@
         <StepBook
           card
           title={s(it.name)}
-          lines={[s(it.reason)]}
+          lines={[plainWords(s(it.reason))]}
           audio={listOf(it) === 'new' && it.unit_key ? { library, unitKey: s(it.unit_key) } : null}
           testid="audio-arrival-row"
         />

@@ -9,6 +9,7 @@
  * the right of its row (the prototype's `v.work ? "working · N %" : v.state`). Pure: each job's
  * own status in, text out; the same words its panel shows under "Where it stands".
  */
+import { LibraryApiError } from '$lib/library/api';
 import type { OcrBulkStatus } from '$lib/ocr/ocr-text';
 import { n } from './cleanup-text';
 import { barFraction, formatsState, type FormatsStatus } from './formats-text';
@@ -46,6 +47,20 @@ export function formatsWaiting(s: FormatsStatus): number {
     .filter(([k]) => k.startsWith('fold:review:proposed'))
     .reduce((a, [, v]) => a + v, 0);
 }
+
+/**
+ * The server answered that reading the text of pages is off there (503 `ocr_off`: work on the PC
+ * is not set up on it): the job's row reads "Off" and its panel says so.
+ */
+export function isOcrOff(err: unknown): boolean {
+  return err instanceof LibraryApiError && err.code === 'ocr_off';
+}
+export const OCR_OFF = 'Off';
+/** What the panel says then (the words of Settings › Setup for the same thing). */
+export const OCR_OFF_WHY =
+  'Reading the text of pages is off on this server: work on the PC is off (no audiobooks folder).';
+/** Where that is set: Settings › Audiobooks, the audiobooks folder. */
+export const OCR_OFF_HREF = '/settings?tab=audiobooks#s-audio-folder';
 
 /** "Text from the pages": the switch's word and its main figure, "Off · 65 books to read". */
 export function ocrState(s: OcrBulkStatus): string {

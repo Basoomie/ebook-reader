@@ -309,6 +309,15 @@ export function rowBook(
   };
 }
 
+/**
+ * A row's author line, where the server sends the book's authors (`authors: string[]`); '' where
+ * it does not. A book that has a title is never named by its Calibre id under it.
+ */
+export function authorsLine(item: unknown): string {
+  const a = (item as { authors?: unknown } | null)?.authors;
+  return Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x).join(', ') : '';
+}
+
 /** "a · b · c" of the parts that say something. */
 export function dots(parts: (string | null | undefined | false)[]): string {
   return parts.filter((p): p is string => !!p).join(' · ');

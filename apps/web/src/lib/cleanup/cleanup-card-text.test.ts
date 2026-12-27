@@ -36,13 +36,33 @@ describe('the Cleanup tab’s short lines', () => {
     });
     expect(stage2GateSummary([])).toBeNull();
     expect(stage2GateSummary([row('Authors (699 books)', true), row('Illustrators', null)])).toBe(
-      'Labeled books: ✓ every check passes.'
+      'On the labeled books every check passes: authors 97 % right.'
     );
+    expect(
+      stage2GateSummary([
+        { ...row('Titles · tagged metadata-processed (258 books)', true), right: '100.0 %' },
+        { ...row('Titles · Calibre and the file agree (435 books)', true), right: '96.6 %' },
+        { ...row('Authors (750 books)', true), right: '99.6 %' }
+      ])
+    ).toBe('On the labeled books every check passes: titles 96.6 to 100 % right, authors 99.6 %.');
     expect(stage2GateSummary([row('Authors (699 books)', false)])).toBe(
-      'Labeled books: ✗ 1 check fails (Authors).'
+      'On the labeled books 1 check fails: Authors.'
     );
     expect(stage3GateSummary({ passed: true, problems: [] } as never)).toBe(
-      'Measured pairs and labeled books: ✓ passes.'
+      'The measured pairs and the labeled books come out right.'
+    );
+    expect(
+      stage3GateSummary({
+        passed: true,
+        problems: [],
+        pairs: { asMeasured: 84, checked: 84 },
+        kinds: { recognized: 10, guards: 10, imageOnlyRecognized: 5, imageOnly: 5 }
+      } as never)
+    ).toBe(
+      '84 of 84 measured pairs, 10 of 10 labeled books and 5 of 5 labeled picture books come out right.'
+    );
+    expect(stage3GateSummary({ passed: false, problems: ['2 pairs differ'] } as never)).toBe(
+      'The measured pairs and the labeled books do not all come out right: 2 pairs differ. Nothing is removed until they do.'
     );
     const gate = (below: boolean): Stage4Gate => ({
       books: 790,

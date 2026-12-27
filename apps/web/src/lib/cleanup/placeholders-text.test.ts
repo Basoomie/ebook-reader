@@ -81,8 +81,8 @@ describe('the finished repair of converted books', () => {
     expect(placeholderStats(st)).toEqual([
       { n: '146 of 146', label: 'converted books looked at' },
       { n: '122', label: 'titles put back' },
-      { n: '21', label: 'languages put back' },
-      { n: '92', label: 'covers put back' }
+      { n: '92', label: 'covers put back' },
+      { n: '21', label: 'languages put back' }
     ]);
   });
 });

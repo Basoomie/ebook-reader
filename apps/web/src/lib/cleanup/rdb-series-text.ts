@@ -13,6 +13,7 @@ import type { DailyIds, IdRules } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import { waitingLookLine } from './empty-look-text';
 import {
+  authorsLine,
   dots,
   proposalWord,
   rowBook,
@@ -240,8 +241,9 @@ export function rdbPages(b: RdbBook): RowLink[] {
 
 /** The book of a row; a book left as it is says its series and why under its title. */
 export function rdbBook(b: RdbBook, library: string | null, left = false): RowBook {
+  // Its authors where the server sends them; the Calibre id stands in only for a missing title.
   return rowBook(b, library, b.calibreId, b.title, [
-    `Calibre #${b.calibreId}`,
+    authorsLine(b),
     left ? dots([rdbSeriesText(b.series, b.index), b.why]) : ''
   ]);
 }

@@ -272,7 +272,7 @@ export function holdReason(i: HoldInput): string | null {
       (f) => holdsValue(i.calibre, f) && !i.yours.has(f) && !i.confirmed.has(f),
     );
     if (unsure.length)
-      return `Calibre's ${unsure.join(' and ')} ${unsure.join() === 'title' ? 'is' : 'are'} still the converted file's, not confirmed by stage 4 or by you`;
+      return `Calibre's ${unsure.join(' and ')} ${unsure.join() === 'title' ? 'is' : 'are'} still the converted file's, not confirmed by “Details from the stores” or by you`;
   }
   return null;
 }

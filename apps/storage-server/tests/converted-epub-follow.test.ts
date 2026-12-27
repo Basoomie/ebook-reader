@@ -191,13 +191,13 @@ describe('converted EPUBs follow Calibre: the rules', () => {
     // A placeholder conversion's title as the placeholders pass put it back: held. Calibre's
     // "Unknown" is no value to confirm.
     expect(holdReason(base)).toBe(
-      "Calibre's title is still the converted file's, not confirmed by stage 4 or by you",
+      "Calibre's title is still the converted file's, not confirmed by “Details from the stores” or by you",
     );
     expect(holdReason({ ...base, confirmed: new Set(['title']) })).toBeNull();
     expect(holdReason({ ...base, yours: new Set(['title']) })).toBeNull();
     const named = { ...cal, title: '漫画 1', authors: ['作者'] };
     expect(holdReason({ ...base, calibre: named, confirmed: new Set(['title']) })).toBe(
-      "Calibre's authors are still the converted file's, not confirmed by stage 4 or by you",
+      "Calibre's authors are still the converted file's, not confirmed by “Details from the stores” or by you",
     );
     // An import's values are part C's: only open changes and dropped people hold it.
     expect(holdReason({ ...base, kind: 'import', calibre: named })).toBeNull();
@@ -709,7 +709,7 @@ describe('converted EPUBs follow Calibre: the pass', () => {
     expect(row('COMIC')).toMatchObject({
       state: 'held',
       detail:
-        "Calibre's title and authors are still the converted file's, not confirmed by stage 4 or by you",
+        "Calibre's title and authors are still the converted file's, not confirmed by “Details from the stores” or by you",
     });
     const write = db.prepare(
       `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,

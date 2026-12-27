@@ -9,7 +9,7 @@
  * checks' rows, a batch of written changes (its name, state and what it did), what the safety
  * folder and Calibre's trash hold, and how a title was shortened.
  */
-import { formatWhen } from '$lib/notes/notes-format';
+import { dayTime } from '$lib/cleanup/run-view';
 import { confirmDestructive } from '$lib/confirm/confirm';
 import type { CleanupBatch, CleanupCheck, CleanupStatus, TitleFit } from './cleanup-api';
 import { checkName, checkNote } from './check-names';
@@ -46,7 +46,8 @@ export function checksSubtitle(checks: CleanupCheck[]): string {
 /** What is known of the helper that writes to Calibre, for its check's small line. */
 function helperLine(ok: boolean, sidecar: CleanupStatus['sidecar'] | null | undefined): string {
   if (!sidecar) return '';
-  const seen = sidecar.lastSeenAt ? formatWhen(sidecar.lastSeenAt) : '';
+  // "4:34 PM" today, else with its day ("yesterday 4:34 PM", "Dec 20, 4:34 PM"): never the year.
+  const seen = sidecar.lastSeenAt ? dayTime(sidecar.lastSeenAt).replace(/^today /, '') : '';
   const program = sidecar.calibredb
     ? /^calibredb/i.test(sidecar.calibredb)
       ? sidecar.calibredb

@@ -16,7 +16,7 @@
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
-  import { ocrState } from '$lib/cleanup/job-states';
+  import { OCR_OFF, OCR_OFF_HREF, OCR_OFF_WHY, isOcrOff, ocrState } from '$lib/cleanup/job-states';
   import { pagePath } from '$lib/data/env';
   import { bookDetailsHref } from '$lib/library/format';
   import {
@@ -54,6 +54,8 @@
   let from = '';
   let to = '';
   let error = '';
+  /** The server has no page reading (work on the PC is not set up there). */
+  let off = false;
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
@@ -104,8 +106,10 @@
         to = settings.windowTo;
       }
       error = '';
+      off = false;
     } catch (err) {
-      error = (err as Error).message;
+      off = isOcrOff(err);
+      error = off ? '' : (err as Error).message;
     }
     if (!destroyed)
       timer = setTimeout(
@@ -148,7 +152,15 @@
 
 <div data-testid="ocr-card">
   {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
-  {#if status}
+  {#if off}
+    <StepBlock title="Where it stands">
+      <StepRun line={OCR_OFF} testid="ocr-state" />
+      <StepHint testid="ocr-off">
+        {OCR_OFF_WHY}
+        <a class="c-link" href="{pagePath}{OCR_OFF_HREF}">Open its setting</a>
+      </StepHint>
+    </StepBlock>
+  {:else if status}
     <StepBlock title="Where it stands">
       <StepRun line={state} testid="ocr-state" />
       {#if share !== null && status.mode === 'on'}

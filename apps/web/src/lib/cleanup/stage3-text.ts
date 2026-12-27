@@ -239,9 +239,16 @@ export function stage3Lines(stage: CleanupStage, status: Stage3Status | undefine
     );
   if (extras.length) lines.push(`${extras.join('; ')}.`);
   const spb = secondsPerBook(p);
-  const total = Object.values(p.times ?? {}).reduce((a, t) => a + (t?.ms ?? 0), 0);
-  if (spb) lines.push(`Reading every book took ${durationText(total)} (${spb} read).`);
+  const took = stage3Took(p);
+  if (spb && took) lines.push(`Reading every book took ${took} (${spb} read).`);
   return lines;
+}
+
+/** How long the last finished look over every book took ("17 h 24 min"); null: not measured. */
+export function stage3Took(p: Stage3Progress): string | null {
+  if (p.phase !== 'done' || !secondsPerBook(p)) return null;
+  const total = Object.values(p.times ?? {}).reduce((a, t) => a + (t?.ms ?? 0), 0);
+  return total > 0 ? durationText(total) : null;
 }
 
 /** "2 h 10 min", "25 min", "40 s". */
@@ -438,6 +445,20 @@ export const PAIR_CHOICES: { id: string; label: string }[] = [
   { id: 'remove_a', label: 'Remove the left copy' },
   { id: 'remove_b', label: 'Remove the right copy' }
 ];
+
+/**
+ * Whether most of a library's books are picture books: its copies are then told by their pages,
+ * and "Same text" reads "Same pictures". After a daily run took new books in, the count of books
+ * read is of those only: the library's own size is then the measure.
+ */
+export function pictureLibrary(
+  progress: Pick<Stage3Progress, 'imageOnly' | 'textDone' | 'newBooksTaken'> | null | undefined,
+  present: number | null | undefined
+): boolean {
+  if (!progress) return false;
+  const read = (progress.newBooksTaken && present) || progress.textDone;
+  return read > 0 && progress.imageOnly * 2 > read;
+}
 
 /** The question “Same text: which copy stays?” (pictures: “Same pictures: …”). */
 export function pairQuestion(pictures: boolean): { title: string; until: string; hint: string } {

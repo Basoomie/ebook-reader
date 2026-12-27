@@ -293,7 +293,7 @@ export function arrivalsReportLines(s: ArrivalsStatus | null): string[] {
   if (outs.length) lines.push(outs.join(' · '));
   if (r.estimate)
     lines.push(
-      `On would add ${n(r.estimate.books)} books: AI about $${r.estimate.aiUsd.toFixed(2)}, ${seconds(r.estimate.seconds)} (the online lookups decide the time).`
+      `On would add ${n(r.estimate.books)} ${r.estimate.books === 1 ? 'book' : 'books'}: AI about $${r.estimate.aiUsd.toFixed(2)}, ${seconds(r.estimate.seconds)} (the online lookups decide the time).`
     );
   const w = Object.entries(r.written).filter(([, v]) => v > 0);
   if (w.length)
@@ -337,7 +337,7 @@ export function arrivalsReportLines(s: ArrivalsStatus | null): string[] {
     );
   if (r.existingSeriesChanges)
     lines.push(
-      `${n(r.existingSeriesChanges)} books already in Calibre would get another number in their series: listed under “Best guesses you can check”, written only by the On of “Details from the stores”.`
+      `${r.existingSeriesChanges === 1 ? '1 book already in Calibre would get another number in its series' : `${n(r.existingSeriesChanges)} books already in Calibre would get another number in their series`}: listed under “Best guesses you can check”, written only by the On of “Details from the stores”.`
     );
   if (r.aiCost) lines.push(`AI this run: $${r.aiCost.toFixed(2)}.`);
   return lines;
@@ -978,7 +978,7 @@ export function runReportView(r: ArrivalsReport): RunReportView {
     );
   if (r.existingSeriesChanges)
     guesses.push(
-      `${n(r.existingSeriesChanges)} books already in Calibre would get another number in their series: listed under “Best guesses you can check”, written only by the On of “Details from the stores”.`
+      `${r.existingSeriesChanges === 1 ? '1 book already in Calibre would get another number in its series' : `${n(r.existingSeriesChanges)} books already in Calibre would get another number in their series`}: listed under “Best guesses you can check”, written only by the On of “Details from the stores”.`
     );
   return {
     quiet: !outs.length && !r.added && !r.hand,
@@ -1016,7 +1016,7 @@ export function runReportView(r: ArrivalsReport): RunReportView {
     kept: r.keptChanged?.total ? r.keptChanged : null,
     guesses,
     estimate: r.estimate
-      ? `On would add ${n(r.estimate.books)} books: AI about $${r.estimate.aiUsd.toFixed(2)}, ${seconds(r.estimate.seconds)} (the online lookups decide the time).`
+      ? `On would add ${n(r.estimate.books)} ${r.estimate.books === 1 ? 'book' : 'books'}: AI about $${r.estimate.aiUsd.toFixed(2)}, ${seconds(r.estimate.seconds)} (the online lookups decide the time).`
       : '',
     aiCost: r.aiCost ? `$${r.aiCost.toFixed(2)}` : ''
   };
@@ -1028,11 +1028,17 @@ export function pictureRow(item: Item): { title: string; lines: string[] } {
   const extras = item.extras
     ? (item.extras as { total: number; added: number | null; coloured: number | null })
     : null;
+  const kind = PICTURE_KIND_LABELS[text(item.kind)] ?? text(item.kind);
+  const state = `${PICTURE_STATE_LABELS[text(item.state)] ?? text(item.state)}${item.split ? ` into ${n(numberOf(item.split))} volumes` : ''}`;
+  // "converted and added" is one fact of the row, as the agreed page words it.
+  const addedToo = text(item.state) === 'converted' && text(item.outcome) === 'added';
   const what = [
-    `${PICTURE_KIND_LABELS[text(item.kind)] ?? text(item.kind)}${item.mokuro ? ' (with its .mokuro)' : ''}`,
+    `${kind ? `${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}` : ''}${item.mokuro ? ' (with its .mokuro)' : ''}`,
     item.pages ? `${n(numberOf(item.pages))} pages` : '',
-    `${PICTURE_STATE_LABELS[text(item.state)] ?? text(item.state)}${item.split ? ` into ${n(numberOf(item.split))} volumes` : ''}`,
-    item.outcome ? (OUTCOME_LABELS[text(item.outcome)] ?? text(item.outcome)).toLowerCase() : ''
+    addedToo ? `${state} and added` : state,
+    item.outcome && !addedToo
+      ? (OUTCOME_LABELS[text(item.outcome)] ?? text(item.outcome)).toLowerCase()
+      : ''
   ]
     .filter(Boolean)
     .join(' · ');

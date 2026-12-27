@@ -6,6 +6,9 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  diskWaitLine,
+  plainWords,
+  wherePlain,
   audioStage1Bar,
   audioStage1Lines,
   audioStage2Bar,
@@ -192,5 +195,57 @@ describe('the Audiobooks tab wording', () => {
     expect(durationText(46_620)).toBe('12 h 57 min');
     expect(durationText(65)).toBe('1 min 5 s');
     expect(durationText(null)).toBe('–');
+  });
+});
+
+describe('plain words on the Audiobooks tab', () => {
+  it('says downloads, links and details, never the internal words', () => {
+    expect(plainWords('5,065 library files are already hard links to its torrent file.')).toBe(
+      '5,065 library files are already links to its download file.'
+    );
+    expect(plainWords('Found 6,550 audio files in the torrents (2641.3 GB).')).toBe(
+      'Found 6,550 audio files in your downloads (2641.3 GB).'
+    );
+    expect(
+      plainWords('Would change 2,320 books in the library: 2,320 metadata.json, 54 moved.')
+    ).toBe('Would change 2,320 books in the library: 2,320 detail files, 54 moved.');
+    expect(
+      plainWords(
+        "Audiobookshelf kept an older value of asin when it scanned the cleanup's metadata.json"
+      )
+    ).toBe('Audiobookshelf kept an older value of asin when it scanned the cleanup’s details');
+    expect(plainWords('The torrents folder is missing: C:\\audio\\torrents')).toBe(
+      'The download folder is missing: C:\\audio\\torrents'
+    );
+    expect(plainWords('4,773 books in japanese-new, 122 AI books in japanese-generated-new')).toBe(
+      '4,773 books in the new library, 122 AI books in the new library for the AI books'
+    );
+    expect(plainWords('[aac @ 0x1524365368c0] Number of bands (19) exceeds limit (15).')).toBe(
+      'Number of bands (19) exceeds limit (15).'
+    );
+    expect(plainWords('told ABS about 3')).toBe('told Audiobookshelf about 3');
+    const all = plainWords(
+      'Torrents: 3 torrent files; the torrents’ _from-library; hard link; Calibre stage 5 (between batches): audiobook jobs wait'
+    );
+    expect(all).not.toMatch(/torrent|hard link|stage 5/i);
+  });
+
+  it('names a place as the lists do', () => {
+    expect(wherePlain('torrents/Discord/a.m4b')).toBe('Downloads / Discord/a.m4b');
+    expect(wherePlain('torrents:_extracted/a.zip/a.m4b')).toBe(
+      'Downloads / _extracted/a.zip/a.m4b'
+    );
+    expect(wherePlain('library/Author/Title/a.m4b')).toBe('Library / Author/Title/a.m4b');
+    expect(wherePlain('Author/Title')).toBe('Author/Title');
+  });
+
+  it('says why audiobook work waits for the disk', () => {
+    expect(
+      diskWaitLine({
+        holder: null,
+        waiting: [],
+        calibreApplying: 'Calibre stage 5 (between batches)'
+      } as never)
+    ).toBe('The book cleanup is writing to Calibre. Audiobook work waits and continues after it.');
   });
 });

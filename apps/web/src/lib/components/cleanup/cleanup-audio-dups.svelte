@@ -33,6 +33,7 @@
     ordinal
   } from '$lib/cleanup/audio-ask-text';
   import { TEST_LABELS, decisionText, pairCopies, scoresLine } from '$lib/cleanup/audio-dup-text';
+  import { plainWords, wherePlain } from '$lib/cleanup/audio-text';
   import { n } from '$lib/cleanup/cleanup-text';
   import GateTable from './cleanup-gate-table.svelte';
   import StepFile from './step/step-file.svelte';
@@ -88,6 +89,13 @@
 
   async function load(at: number) {
     error = '';
+    if (list === 'gate') {
+      // The check's panel is its table (the prototype); a pair is listed only when it came out wrong.
+      gateRows = (gate?.misses ?? []).filter((m) => !m.ok);
+      total = gateRows.length;
+      offset = 0;
+      return;
+    }
     try {
       const r = await api.audioDups(list, at, PAGE);
       offset = at;
@@ -97,7 +105,6 @@
       gateRows = [];
       if (list === 'different') different = r.items as unknown as AudioDupDifferent[];
       else if (list === 'excluded') excluded = r.items as unknown as AudioDupCopy[];
-      else if (list === 'gate') gateRows = r.items as unknown as AudioGateResult['misses'];
       else groups = r.items as unknown as AudioDupGroup[];
       total = r.total;
     } catch (err) {
@@ -160,6 +167,7 @@
       withDecision ? (decisionText(g) ?? '') : ''
     ]
       .filter(Boolean)
+      .map(plainWords)
       .join(' ');
   const differentWhy = (d: AudioDupDifferent) =>
     scoresLine({
@@ -219,83 +227,89 @@
   </div>
 {/if}
 
-<StepListView
-  {total}
-  {offset}
-  pageSize={PAGE}
-  {error}
-  emptyText={ask ? 'Nothing waits for you here.' : 'This list is empty right now.'}
-  testid="audio-dups"
-  on:page={(e) => void load(e.detail)}
->
-  {#each groups as g (g.id)}
-    {#if g.outcome === 'review'}
-      <StepQuestion
-        sides={sidesOf(g)}
-        why={whyOf(g, false)}
-        choices={dupChoices(g)}
-        chosen={dupChosen(g)}
-        {busy}
-        testid="audio-dup-group"
-        on:choose={(e) => decide(g, e.detail)}
-        on:change={() => decide(g, 'clear')}
-      >
-        {#each g.copies as c, i (c.id)}
-          <button
-            class="c-btn c-btn-ghost c-btn-sm"
-            on:click={() => play(c, 'start')}
-            data-testid="audio-dup-play-start"
-            >Play the start{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
-          >
-          <button
-            class="c-btn c-btn-ghost c-btn-sm"
-            on:click={() => play(c, 'end')}
-            data-testid="audio-dup-play-end"
-            >Play the end{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
-          >
-        {/each}
-      </StepQuestion>
-    {:else}
-      <StepPair sides={sidesOf(g)} why={whyOf(g, true)} testid="audio-dup-group">
-        {#each g.copies as c, i (c.id)}
-          <button
-            class="c-btn c-btn-ghost c-btn-sm"
-            on:click={() => play(c, 'start')}
-            data-testid="audio-dup-play-start"
-            >Play the start{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
-          >
-          <button
-            class="c-btn c-btn-ghost c-btn-sm"
-            on:click={() => play(c, 'end')}
-            data-testid="audio-dup-play-end"
-            >Play the end{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
-          >
-        {/each}
-      </StepPair>
-    {/if}
-  {/each}
-  {#each different as d (d.id)}
-    <StepPair
-      sides={d.copies.map((c, i) => ({
-        side: i === 0 ? 'One recording' : 'Another recording',
-        title: copyTitle(c),
-        lines: copyLines(c)
-      }))}
-      lead="Different recordings"
-      why="({TEST_LABELS[d.test] ?? d.test}). {differentWhy(d)}"
-      testid="audio-dup-different"
-    />
-  {/each}
-  {#each excluded as c (c.id)}
-    <StepFile path name={c.paths[0] ?? c.name} lines={[...c.paths.slice(1), c.excluded ?? '']} />
-  {/each}
-  {#each gateRows as r (r.n)}
-    <StepFile
-      name="{r.ok ? '✓' : '✗'} Pair {r.n} ({r.kind})"
-      lines={[`Labeled ${r.expected}, came out ${r.got}`, r.note ?? '']}
-    />
-  {/each}
-</StepListView>
+{#if list !== 'gate' || gateRows.length}
+  <StepListView
+    {total}
+    {offset}
+    pageSize={PAGE}
+    {error}
+    emptyText={ask ? 'Nothing waits for you here.' : 'This list is empty right now.'}
+    testid="audio-dups"
+    on:page={(e) => void load(e.detail)}
+  >
+    {#each groups as g (g.id)}
+      {#if g.outcome === 'review'}
+        <StepQuestion
+          sides={sidesOf(g)}
+          why={whyOf(g, false)}
+          choices={dupChoices(g)}
+          chosen={dupChosen(g)}
+          {busy}
+          testid="audio-dup-group"
+          on:choose={(e) => decide(g, e.detail)}
+          on:change={() => decide(g, 'clear')}
+        >
+          {#each g.copies as c, i (c.id)}
+            <button
+              class="c-btn c-btn-ghost c-btn-sm"
+              on:click={() => play(c, 'start')}
+              data-testid="audio-dup-play-start"
+              >Play the start{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
+            >
+            <button
+              class="c-btn c-btn-ghost c-btn-sm"
+              on:click={() => play(c, 'end')}
+              data-testid="audio-dup-play-end"
+              >Play the end{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
+            >
+          {/each}
+        </StepQuestion>
+      {:else}
+        <StepPair sides={sidesOf(g)} why={whyOf(g, true)} testid="audio-dup-group">
+          {#each g.copies as c, i (c.id)}
+            <button
+              class="c-btn c-btn-ghost c-btn-sm"
+              on:click={() => play(c, 'start')}
+              data-testid="audio-dup-play-start"
+              >Play the start{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
+            >
+            <button
+              class="c-btn c-btn-ghost c-btn-sm"
+              on:click={() => play(c, 'end')}
+              data-testid="audio-dup-play-end"
+              >Play the end{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
+            >
+          {/each}
+        </StepPair>
+      {/if}
+    {/each}
+    {#each different as d (d.id)}
+      <StepPair
+        sides={d.copies.map((c, i) => ({
+          side: i === 0 ? 'One recording' : 'Another recording',
+          title: copyTitle(c),
+          lines: copyLines(c)
+        }))}
+        lead="Different recordings"
+        why="({TEST_LABELS[d.test] ?? d.test}). {differentWhy(d)}"
+        testid="audio-dup-different"
+      />
+    {/each}
+    {#each excluded as c (c.id)}
+      <StepFile
+        path
+        name={c.paths[0] ? wherePlain(c.paths[0]) : c.name}
+        lines={[...c.paths.slice(1).map(wherePlain), plainWords(c.excluded)]}
+      />
+    {/each}
+    {#each gateRows as r (r.n)}
+      <StepFile
+        name="✗ Labeled pair {r.n}"
+        lines={[`Labeled “${r.expected}”, came out “${r.got}”`, plainWords(r.note)]}
+      />
+    {/each}
+  </StepListView>
+{/if}
 
 <style>
   .ad-clip {

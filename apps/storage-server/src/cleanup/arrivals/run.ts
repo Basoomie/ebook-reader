@@ -1085,7 +1085,8 @@ export class BookArrivals {
   /** Why the import can't run (the run still checks the books added by hand). */
   importProblem(): string | null {
     if (!this.deps.sourcesDir)
-      return 'The source folders are not mounted (CLEANUP_BOOK_SOURCES_DIR)';
+      // The page shows this as it is: plain words (the server's setting: CLEANUP_BOOK_SOURCES_DIR).
+      return 'The download folders are not connected to the server';
     if (!fs.existsSync(this.deps.sourcesDir))
       return `The source folders are missing: ${this.deps.sourcesDir}`;
     return null;

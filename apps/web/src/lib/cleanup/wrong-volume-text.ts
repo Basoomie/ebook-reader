@@ -13,6 +13,7 @@ import type { DailyIds, IdRules } from './daily-ids-text';
 import { waitingLookLine } from './empty-look-text';
 import {
   NONE,
+  authorsLine,
   dots,
   rowBook,
   seriesLine,
@@ -326,11 +327,14 @@ const pageOf = (k: string, id: string): RowLink[] => {
   return url ? [{ label: `${label(k)} ${id}`, url }] : [];
 };
 
-/** The book of a row: its title, its series and number, its Calibre id. */
+/**
+ * The book of a row: its title, then its authors (where the server sends them) and its series and
+ * number. Its Calibre id stands in only for a missing title (`rowBook`).
+ */
 export function wvBook(b: WvRemoval, library: string | null): RowBook {
   // A book judged by its kind of edition only has no series or number (stored as '' and 0).
   return rowBook(b, library, b.calibreId, b.title, [
-    dots([seriesLine(b.series, b.bookNumber || null), `Calibre #${b.calibreId}`])
+    dots([authorsLine(b), seriesLine(b.series, b.bookNumber || null)])
   ]);
 }
 

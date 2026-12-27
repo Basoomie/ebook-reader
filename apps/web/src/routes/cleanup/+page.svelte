@@ -23,7 +23,6 @@
   import { page } from '$app/stores';
   import AppBottomBar from '$lib/components/app-nav/app-bottom-bar.svelte';
   import AppHeader from '$lib/components/app-nav/app-header.svelte';
-  import CataloguePageHeader from '$lib/components/catalogue-page-header.svelte';
   import CleanupAudioPage from '$lib/components/cleanup/cleanup-audio-page.svelte';
   import { audioLibraryLine } from '$lib/cleanup/audio-run';
   import CleanupBooks from '$lib/components/cleanup/cleanup-books.svelte';
@@ -38,7 +37,6 @@
   import { n } from '$lib/cleanup/cleanup-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { LEAVE_UNSAVED_COPY } from '$lib/confirm/confirm-copy';
-  import { pxScreen } from '$lib/css-classes';
   import { pagePath } from '$lib/data/env';
   import { formatPageTitle } from '$lib/functions/format-page-title';
   import { LibraryApiError } from '$lib/library/api';
@@ -344,16 +342,10 @@
 
 <AppHeader title="Library cleanup" />
 
-<div class="{pxScreen} pb-24 pt-16 xl:pt-14" data-testid="cleanup-page">
-  <CataloguePageHeader jp="蔵書整理" title="Library cleanup">
-    <a
-      slot="back"
-      class="c-link inline-flex min-h-[3rem] items-center gap-2 text-sm"
-      href={settingsTabHref(pagePath, 'Data')}
-    >
-      ← Settings
-    </a>
-  </CataloguePageHeader>
+<div class="cl-page" data-testid="cleanup-page">
+  <a class="cl-back" href={settingsTabHref(pagePath, 'Data')}>← Settings</a>
+  <div class="cl-jp" aria-hidden="true">蔵書整理</div>
+  <h1 class="cl-title">Library cleanup</h1>
 
   {#if connection === null}
     <p class="c-notice">Connect this device to the library server first (Settings &gt; Data).</p>
@@ -470,6 +462,35 @@
 <AppBottomBar />
 
 <style>
+  /* The frame (prototype main, .back, .jp, h1): the back link, the small Japanese label and the
+     heading each on a line of their own, in a column at most 1180 px wide. The top padding
+     clears the app's fixed bar, which the prototype doesn't have. */
+  .cl-page {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: calc(3.5rem + 22px) max(4vw, 16px) 6rem;
+  }
+  .cl-back {
+    color: var(--c-link);
+    font-size: 14px;
+    text-decoration: none;
+  }
+  .cl-back:hover {
+    text-decoration: underline;
+  }
+  .cl-jp {
+    color: var(--c-label);
+    font-family: 'Shippori Mincho', serif;
+    font-size: 14px;
+    letter-spacing: 0.1em;
+  }
+  .cl-title {
+    margin: 0;
+    font-family: 'Shippori Mincho', serif;
+    font-size: clamp(30px, 4vw, 40px);
+    font-weight: 700;
+    line-height: 1.15;
+  }
   /* The tabs: underlined words, the chosen one with a 3 px line (prototype .tabs). */
   .cl-tabs {
     display: flex;

@@ -131,7 +131,13 @@
     return c ? `This ebook: ${c.title}` : 'This ebook';
   }
   const pairWhy = (it: Row) =>
-    [s(it.reason), ...cands(it.candidates).map((c) => `${c.title}: ${c.why}.`)]
+    // The reason often already says a candidate's sentence: each is said once.
+    [
+      s(it.reason),
+      ...cands(it.candidates)
+        .map((c) => `${c.title}: ${c.why}.`)
+        .filter((line) => !s(it.reason).includes(line.slice(0, -1)))
+    ]
       .filter(Boolean)
       .join(' ');
   const SERIES_CHOICES = [

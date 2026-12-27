@@ -20,4 +20,8 @@
   .sh :global(b) {
     color: var(--c-ink);
   }
+  .sh :global(a),
+  .sh :global(button.c-link) {
+    text-decoration: underline;
+  }
 </style>

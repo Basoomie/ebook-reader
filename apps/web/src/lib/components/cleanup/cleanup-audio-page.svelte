@@ -47,6 +47,7 @@
     type AudioStop
   } from '$lib/cleanup/audio-run';
   import type { AudioStatus, CleanupApi } from '$lib/cleanup/cleanup-api';
+  import { plainWords } from '$lib/cleanup/audio-text';
   import { n } from '$lib/cleanup/cleanup-text';
   import type { Need } from '$lib/cleanup/needs';
   import type { RunStage } from '$lib/cleanup/run-steps';
@@ -257,25 +258,7 @@
     asked = !actionError;
   }
 
-  /**
-   * "Stop the run" needs the server's own request for it, which the audiobook cleanup does not
-   * have yet (a run ends early only when adding new audiobooks is switched Off, which also ends
-   * the daily runs). The button is drawn as soon as the client has the request.
-   */
-  $: stopRequest = (api as unknown as { audioArrivalsStop?: () => Promise<unknown> })
-    .audioArrivalsStop;
-  async function stopRun() {
-    const ok = await confirmDestructive({
-      title: 'Stop the run?',
-      message: [
-        'The run stops after the step it is on. Books it already added stay added; the next run picks up the rest.'
-      ],
-      confirmLabel: 'Stop the run',
-      irreversible: false
-    });
-    if (ok && stopRequest) await act(() => stopRequest.call(api));
-  }
-
+  // No "Stop the run" on this tab (the user, 2026-12-27): the server cannot stop an audiobook run.
   async function resume(stop: AudioStop) {
     const r = stop.resume;
     if (!r) return;
@@ -493,7 +476,13 @@
               ? 'What protects the audiobook library'
               : panel.key === 'snapshot'
                 ? snapshotAt
-                  ? `Taken ${dayWord(snapshotAt, now)} · read only`
+                  ? `Taken ${new Date(snapshotAt).toLocaleString(undefined, {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit'
+                    })} · read only`
                   : 'None taken yet · read only'
                 : panel.key === 'aruns'
                   ? `Every run of ${name || library}, newest first`
@@ -519,7 +508,7 @@
     status && rootsBad
       ? {
           title: 'An audiobook folder can’t be read.',
-          text: `${status.roots.problem} Nothing runs until it is fixed. Listening is not affected.`,
+          text: `${plainWords(status.roots.problem)} Nothing runs until it is fixed. Listening is not affected.`,
           button: 'See more',
           testid: 'audio-not-reading'
         }
@@ -540,7 +529,7 @@
           modeWord: MODE_WORD[mode] ?? mode,
           running: view.running,
           bad: view.bad,
-          canStop: !!stopRequest,
+          canStop: false,
           canRunNow: mode !== 'off' && !view.blocked,
           head: working && lines ? `${view.head} · ${lines.stage}` : view.head,
           sub: working && lines ? `${lines.step}${view.sub ? ` · ${view.sub}` : ''}` : view.sub,
@@ -617,7 +606,6 @@
       if (stop) panel = { kind: stop.panel === 'safety' ? 'safety' : 'step', key: stop.step };
     }}
     on:switch={() => (panel = { kind: 'switch', key: 'switch' })}
-    on:stop={stopRun}
     on:runNow={runNow}
     on:held={() => (panel = { kind: 'safety', key: 'built' })}
     on:tile={(e) => (panel = { kind: 'tile', key: e.detail })}

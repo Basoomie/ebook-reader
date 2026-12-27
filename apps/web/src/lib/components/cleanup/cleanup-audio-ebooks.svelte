@@ -29,6 +29,7 @@
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { ebooksOnCopy } from '$lib/confirm/confirm-copy';
   import { AUDIO_NEEDS, AUDIO_STEP } from '$lib/cleanup/audio-run';
+  import { plainWords } from '$lib/cleanup/audio-text';
   import { n } from '$lib/cleanup/cleanup-text';
   import CleanupAudioEbooksLists from './cleanup-audio-ebooks-lists.svelte';
   import StepWork from './cleanup-step-work.svelte';
@@ -87,37 +88,23 @@
 
   async function setMode(mode: AudioStageMode | 'on') {
     if (stage.mode === mode) return;
-    if (
-      mode === 'on' &&
-      !(await confirmDestructive(ebooksOnCopy(previewLines(p)[0] ?? stage8Summary(p))))
-    )
-      return;
+    const word = mode === 'on' ? 'On' : mode === 'off' ? 'Off' : 'Preview';
+    // Every switch asks first: On with what it would write, the others with what they then do.
+    const ok =
+      mode === 'on'
+        ? await confirmDestructive(ebooksOnCopy(previewLines(p)[0] ?? stage8Summary(p)))
+        : await confirmDestructive({
+            title: `Switch to ${word}?`,
+            message: [`${step}: ${M[mode === 'off' ? 0 : 1]}`],
+            confirmLabel: `Switch to ${word}`,
+            irreversible: false
+          });
+    if (!ok) return;
     error = '';
     try {
       onStatus(await api.setAudioStageMode(8, mode));
     } catch (err) {
       error = (err as Error).message;
-    }
-  }
-
-  async function runNow() {
-    const ok = await confirmDestructive({
-      title: 'Run now?',
-      message: [
-        'Starts the daily run now: this step is one of its steps, so every step before it runs too.'
-      ],
-      confirmLabel: 'Run now',
-      irreversible: false
-    });
-    if (!ok) return;
-    error = '';
-    busy = true;
-    try {
-      onStatus(await api.audioAnalyseAgain(8));
-    } catch (err) {
-      error = (err as Error).message;
-    } finally {
-      busy = false;
     }
   }
 
@@ -148,9 +135,12 @@
     </p>
   {/if}
   {#if stage.pauseReason}
-    <StepNote text={stage.pauseDetail ?? stage.pauseReason} testid="audio-ebooks-paused" />
+    <StepNote
+      text={plainWords(stage.pauseDetail ?? stage.pauseReason)}
+      testid="audio-ebooks-paused"
+    />
   {/if}
-  {#if p?.error}<StepNote text="Stopped: {p.error}" />{/if}
+  {#if p?.error}<StepNote text="Stopped: {plainWords(p.error)}" />{/if}
   {#if heldWhy}<StepNote kind="held" text={heldWhy} />{/if}
 
   {#if stage.mode !== 'off' && bar}
@@ -174,30 +164,23 @@
 
     {#if p.counts.review > 0 || p.values.seriesReview > 0}
       <StepBlock title="Waiting on you">
-        {#if p.counts.review > 0}
-          <StepList
-            name={AUDIO_NEEDS.a8.title}
-            count={p.counts.review}
-            need={AUDIO_NEEDS.a8.until}
-            sub="{n(p.counts.review)} to decide · {AUDIO_NEEDS.a8.until} · from the step “{step}”"
-            testid="audio-ebooks-review"
-          >
-            <CleanupAudioEbooksLists {api} {pass} {library} ask only="review" />
-          </StepList>
-        {/if}
-        {#if p.values.seriesReview > 0}
-          <StepList
-            name="Calibre’s series, or none?"
-            count={p.values.seriesReview}
-            need="Until you choose, it does not get Calibre’s series."
-            sub="{n(
-              p.values.seriesReview
-            )} to decide · Until you choose, it does not get Calibre’s series. · from the step “{step}”"
-            testid="audio-ebooks-series-review"
-          >
-            <CleanupAudioEbooksLists {api} {pass} {library} ask only="series-review" />
-          </StepList>
-        {/if}
+        <!-- One question, as on the page: its panel sorts pairs and series with its own chips. -->
+        <StepList
+          name={AUDIO_NEEDS.a8.title}
+          count={p.counts.review + p.values.seriesReview}
+          need={AUDIO_NEEDS.a8.until}
+          sub="{n(p.counts.review + p.values.seriesReview)} to decide · {AUDIO_NEEDS.a8
+            .until} · from the step “{step}”"
+          testid="audio-ebooks-review"
+        >
+          <CleanupAudioEbooksLists
+            {api}
+            {pass}
+            {library}
+            ask
+            only={p.counts.review > 0 ? 'review' : 'series-review'}
+          />
+        </StepList>
       </StepBlock>
     {/if}
 
@@ -289,22 +272,6 @@
     />
   </StepBlock>
 
-  {#if stage.mode !== 'off'}
-    <StepBlock title="Run it again">
-      <StepTool
-        title="Run now"
-        what="Starts the daily run now: this step is one of its steps, so every step before it runs too."
-      >
-        <button
-          class="c-btn c-btn-secondary c-btn-sm"
-          disabled={busy || running7}
-          on:click={runNow}
-          data-testid="audio-ebooks-run-now">{running7 ? 'Working…' : 'Run now'}</button
-        >
-      </StepTool>
-    </StepBlock>
-  {/if}
-
   {#if p}
     <StepBlock title="Downloads">
       <StepTool
@@ -320,5 +287,5 @@
     </StepBlock>
   {/if}
 
-  <StepTech lines={numbers} testid="audio-details-8" />
+  <StepTech lines={numbers.map(plainWords)} testid="audio-details-8" />
 </div>

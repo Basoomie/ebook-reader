@@ -218,8 +218,8 @@ export function placeholderStats(st: PlaceholderStatus): { n: string; label: str
     ['authors', 'authors put back'],
     ['publisher', 'publishers put back'],
     ['identifiers', 'store ids put back'],
-    ['languages', 'languages put back'],
-    ['cover', 'covers put back']
+    ['cover', 'covers put back'],
+    ['languages', 'languages put back']
   ];
   return [
     { n: `${n(st.looked)} of ${n(st.books)}`, label: 'converted books looked at' },

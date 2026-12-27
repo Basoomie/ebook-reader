@@ -32,7 +32,6 @@
   import { n } from '$lib/cleanup/cleanup-text';
   import { STEP } from '$lib/cleanup/run-steps';
   import { confirmDestructive } from '$lib/confirm/confirm';
-  import { booksArrivalsOnCopy, booksArrivalsUndoCopy } from '$lib/confirm/confirm-copy';
   import { pagePath } from '$lib/data/env';
   import Question from './cleanup-arrivals-question.svelte';
   import Rows, { plainLine } from './cleanup-arrivals-rows.svelte';
@@ -127,15 +126,13 @@
 
   async function setMode(mode: ArrivalsMode) {
     if (!status || status.mode === mode) return;
-    const ok =
-      mode === 'on'
-        ? await confirmDestructive(booksArrivalsOnCopy(arrivalsSummary(status)))
-        : await confirmDestructive({
-            title: `Switch to ${ARRIVALS_MODE_LABELS[mode]}?`,
-            message: [`The daily run: ${RUN_SWITCH_WHAT[mode]}`],
-            confirmLabel: `Switch to ${ARRIVALS_MODE_LABELS[mode]}`,
-            irreversible: false
-          });
+    const ok = await confirmDestructive({
+      title: `Switch to ${ARRIVALS_MODE_LABELS[mode]}?`,
+      message: [`The daily run: ${RUN_SWITCH_WHAT[mode]}`],
+      confirmLabel: `Switch to ${ARRIVALS_MODE_LABELS[mode]}`,
+      irreversible: false,
+      danger: false
+    });
     if (!ok) return;
     await act(() => api.setArrivalsMode(mode));
   }
@@ -157,8 +154,16 @@
     if (lists.chosen) await load('chosen', lists.chosen.offset ?? 0);
   }
 
-  async function undo(batchId: number, books: number) {
-    if (!(await confirmDestructive(booksArrivalsUndoCopy(books)))) return;
+  async function undo(batchId: number) {
+    const ok = await confirmDestructive({
+      title: 'Undo this batch?',
+      message: [
+        'The books this batch added are taken out of Calibre again. Their files stay in your download folder.'
+      ],
+      confirmLabel: 'Undo this batch',
+      irreversible: false
+    });
+    if (!ok) return;
     await act(() => api.arrivalsUndo(batchId));
     await load('batches', lists.batches?.offset ?? 0);
   }

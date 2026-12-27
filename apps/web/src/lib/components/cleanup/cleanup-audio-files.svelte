@@ -12,7 +12,7 @@
    * Asked for when it is shown, and again when `analysis` changes.
    */
   import type { AudioBookRow, AudioFileRow, CleanupApi } from '$lib/cleanup/cleanup-api';
-  import { durationText } from '$lib/cleanup/audio-text';
+  import { durationText, plainWords } from '$lib/cleanup/audio-text';
   import { bytesText, n } from '$lib/cleanup/cleanup-text';
   import StepBook from './step/step-book.svelte';
   import StepFile from './step/step-file.svelte';
@@ -83,7 +83,7 @@
           f.duration ? ` · ${durationText(f.duration)}` : ''
         }${f.raw_name ? ' · the name is not UTF-8' : ''}`,
         ...(f.originals ?? []).map((o) => `Original: ${rootLabel(o.root)} / ${o.rel_path}`),
-        f.error ?? f.decode_error ?? f.detail ?? ''
+        plainWords(f.error ?? f.decode_error ?? f.detail)
       ]}
     />
   {/each}

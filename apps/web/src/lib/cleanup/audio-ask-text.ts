@@ -12,6 +12,7 @@
  */
 import { fieldLabel, fieldValue } from './audio-arrivals-text';
 import { copyFacts, damageLine } from './audio-dup-text';
+import { plainWords, wherePlain } from './audio-text';
 import type { AudioDupCopy, AudioDupGroup, LibraryChangeItem } from './cleanup-api';
 import { n } from './cleanup-text';
 
@@ -104,7 +105,7 @@ export function arrivalCard(item: Row): ArrivalCard {
           ? ''
           : 'In the library',
     lead,
-    why: [why, reason].filter(Boolean).join(' '),
+    why: [why, plainWords(reason)].filter(Boolean).join(' '),
     choices,
     chosen: decision ? (choices.find((c) => c.id === decision)?.label ?? decision) : null
   };
@@ -123,6 +124,8 @@ export interface ChangeAsk {
   choices: AskChoice[];
   /** Whether another choice can replace one made (a rename or a move "now" has no other). */
   changeable: boolean;
+  /** The stored choice's words, when one was made before. */
+  chosen?: string | null;
 }
 
 const quote = (v: unknown) => {
@@ -179,6 +182,10 @@ export function changeAsks(it: LibraryChangeItem): ChangeAsk[] {
       choices: [{ id: 'now', label: 'Move now (into its series folder)' }],
       changeable: false
     });
+  for (const a of out) {
+    const made = it.choices?.[a.field];
+    a.chosen = made ? (a.choices.find((c) => c.id === made)?.label ?? made) : null;
+  }
   return out;
 }
 
@@ -186,7 +193,7 @@ export function changeAsks(it: LibraryChangeItem): ChangeAsk[] {
 export function changeNotes(it: LibraryChangeItem): string[] {
   return (it.reviews ?? [])
     .filter((r) => r.kind !== 'ebook_series_listening')
-    .map((r) => r.text)
+    .map((r) => plainWords(r.text))
     .filter(Boolean);
 }
 
@@ -207,11 +214,11 @@ export function copyTitle(c: AudioDupCopy): string {
 
 /** A copy's small lines: where it is, then its facts, then what is wrong with it. */
 export function copyLines(c: AudioDupCopy): string[] {
-  const where = c.paths[0] ?? '';
+  const where = wherePlain(c.paths[0] ?? '');
   return [
     c.paths.length > 1 ? `${where} and ${n(c.paths.length - 1)} more` : where,
     copyFacts(c),
-    damageLine(c) ?? ''
+    plainWords(damageLine(c) ?? '')
   ].filter(Boolean);
 }
 

@@ -26,6 +26,7 @@
     stage7Bar,
     stage7Summary
   } from '$lib/cleanup/audio-arrivals-text';
+  import { plainWords } from '$lib/cleanup/audio-text';
   import type { ProgressBar } from '$lib/cleanup/cleanup-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { arrivalsOnCopy } from '$lib/confirm/confirm-copy';
@@ -144,7 +145,10 @@
 <div class="aa" data-testid="audio-stage-7">
   {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
   {#if has('pause') && stage.pauseReason}
-    <StepNote text={L(stage.pauseDetail ?? stage.pauseReason ?? '')} testid="audio-arrivals-paused">
+    <StepNote
+      text={plainWords(L(stage.pauseDetail ?? stage.pauseReason ?? ''))}
+      testid="audio-arrivals-paused"
+    >
       <button
         class="c-btn c-btn-secondary c-btn-sm"
         on:click={resume}
@@ -156,7 +160,7 @@
   {#if has('stands') && stage.mode !== 'off' && s7?.running}
     <StepWork
       {bars}
-      text={run?.waiting && !stage.pauseReason ? L(run.waiting) : ''}
+      text={run?.waiting && !stage.pauseReason ? plainWords(L(run.waiting)) : ''}
       testid="audio-progress-7"
     />
   {/if}
@@ -198,7 +202,11 @@
   {/if}
 
   {#if has('report')}
-    <StepTech lines={numbers} label="Every number of the last run" testid="audio-details-7" />
+    <StepTech
+      lines={numbers.map(plainWords)}
+      label="Every number of the last run"
+      testid="audio-details-7"
+    />
   {/if}
 </div>
 

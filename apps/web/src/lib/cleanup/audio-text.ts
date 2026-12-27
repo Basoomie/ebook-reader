@@ -267,3 +267,80 @@ export const BOOK_LISTS: { id: string; label: string }[] = [
   { id: 'parts', label: 'Books in parts' },
   { id: 'decoded', label: 'Books with garbled names' }
 ];
+
+// ------------------------------------------------------------ plain words (the redesign, 2026-12-27)
+
+/**
+ * The Audiobooks tab shows no internal words (the cleanup pages' redesign; the prototype says
+ * "your downloads", "links", "details"). The older cards' sentences and the server's own reasons
+ * still carry them, so every such line goes through here before it is drawn. Words only: numbers
+ * and names stay as they are. A real folder path after a colon is left alone.
+ */
+const PLAIN: [RegExp, string][] = [
+  // The switch's own sentence, as a record of what it did.
+  [
+    /The switch makes \S+-new the library:.*?Undo renames everything back\./g,
+    'The switch made the new library the one in use: the old library was renamed and kept beside it until it was deleted, the few files that were only in the library got a name in your downloads, and the reader’s links followed their files. While it ran, the reader held its audiobooks.'
+  ],
+  [/\bKept in media\/audiobooks\/_inventory\/old-copy-script\/?:/g, 'Kept from the old library:'],
+  [/\bmedia\/audiobooks\//g, ''],
+  [/\b[a-z]+-generated-new\/?/g, 'the new library for the AI books'],
+  [/\b[a-z]+-generated\b\/?/g, 'the AI books’ own library'],
+  [/\b[a-z]+-new\b\/?/g, 'the new library'],
+  [/\b[a-z]+-old\b/g, 'the old library'],
+  [/\(hard links\)/g, '(links)'],
+  [/\bhard links\b/g, 'links'],
+  [/\bhard link\b/g, 'link'],
+  [/([\d,]+) metadata\.json\b/g, '$1 detail files'],
+  [/\(metadata\.json, Audiobookshelf\)/g, '(their details, Audiobookshelf)'],
+  [/the cleanup['’]s metadata\.json/g, 'the cleanup’s details'],
+  [/\bmetadata\.json\b/g, 'the detail file'],
+  [/\btorrent twins\b/g, 'download files'],
+  [/\btorrent twin\b/g, 'download file'],
+  [/\bThe torrents folder\b/g, 'The download folder'],
+  [/\bthe torrents folder\b/g, 'the download folder'],
+  [/\bTorrents:/g, 'Downloads:'],
+  [/\bunder the torrents’ /g, 'in your downloads’ '],
+  [/\binto the torrents’ /g, 'into your downloads’ '],
+  [/\bthe torrents’ /g, 'your downloads’ '],
+  [/\b(in|under) the torrents\b/g, 'in your downloads'],
+  [/\bthe torrents\b/g, 'your downloads'],
+  [/\btorrent audio files\b/g, 'download audio files'],
+  [/\btorrent audio file\b/g, 'download audio file'],
+  [/\btorrent files\b/g, 'download files'],
+  [/\btorrent file\b/g, 'download file'],
+  [/\btorrent book\b/g, 'book in your downloads'],
+  [/\bABS\b/g, 'Audiobookshelf'],
+  [/ \(path and SHA-256\)/g, ''],
+  [/\bthis ffmpeg can’t decode\b/g, 'the cleanup’s player can’t play'],
+  [/\[[a-z0-9_]+ @ 0x[0-9a-f]+\] ?/g, ''],
+  [/\bCalibre stage \d+ \(([^)]*)\)/g, 'The book cleanup is writing to Calibre ($1)'],
+  [/\bCalibre stage \d+\b/g, 'The book cleanup is writing to Calibre'],
+  [/\bStage \d+ is working\b/g, 'This job is working'],
+  [/\bstage \d+\b/g, 'this step']
+];
+
+export function plainWords(text: string | null | undefined): string {
+  let s = text ?? '';
+  for (const [re, to] of PLAIN) s = s.replace(re, to);
+  return s;
+}
+
+/** A file's or folder's place as the lists say it: "Downloads / …" or "Library / …". */
+export function wherePlain(path: string | null | undefined): string {
+  const p = path ?? '';
+  const m = /^(torrents|library)[:/](.*)$/s.exec(p);
+  if (!m) return p;
+  return `${m[1] === 'torrents' ? 'Downloads' : 'Library'} / ${m[2]}`;
+}
+
+/** Why audiobook work waits for the disk, for the note "The disk is busy with the book cleanup". */
+export function diskWaitLine(lock: DiskLockState | null | undefined, now = Date.now()): string {
+  if (!lock) return '';
+  const parts: string[] = [];
+  if (lock.holder)
+    parts.push(`A cleanup job has been reading the disk for ${minutes(now - lock.holder.since)}.`);
+  if (lock.calibreApplying) parts.push('The book cleanup is writing to Calibre.');
+  parts.push('Audiobook work waits and continues after it.');
+  return parts.join(' ');
+}

@@ -221,7 +221,7 @@ export function evaluateEn4AiGate(
     why: ilOk
       ? null
       : !ilScore || ilScore.applied < settings.gate.minBooks
-        ? `fewer than ${settings.gate.minBooks} labeled books with a value`
+        ? `fewer than ${settings.gate.minBooks} labeled books have a value`
         : `${ilScore.percent} % right, below ${ilBar} %`,
   };
   const result: En4AiGateResult = {

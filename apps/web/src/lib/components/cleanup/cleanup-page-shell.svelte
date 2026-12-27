@@ -130,6 +130,8 @@
   /** The open stage's sentence (with "Took …" when it is done). */
   export let stageText = '';
   export let steps: ShellStep[] = [];
+  /** Under the strip: why this library has fewer stages than the first one; '' for none. */
+  export let stagesWhy = '';
   export let needs: ShellNeed[] = [];
   /** "14,644 best guesses you can check. …": the optional line under the questions; '' for none. */
   export let optional = '';
@@ -211,7 +213,7 @@
             <h2>Daily run</h2>
             <span class="cb-grow"></span>
             <button
-              class="c-btn c-btn-ghost c-btn-sm"
+              class="c-btn c-btn-ghost c-btn-sm cb-mode"
               on:click={() => dispatch('switch')}
               data-testid="{t}-run-switch">Adds new {run.noun}: {run.modeWord}</button
             >
@@ -372,6 +374,7 @@
               {/each}
             </div>
           {/if}
+          {#if stagesWhy}<p class="cb-why" data-testid="{t}-stages-why">{stagesWhy}</p>{/if}
         </div>
       </section>
     {:else if noRun}
@@ -494,6 +497,8 @@
 <style>
   .cb {
     margin-top: 4px;
+    font-size: 15px;
+    line-height: 1.5;
   }
   .cb-wait {
     margin-top: 24px;
@@ -506,8 +511,25 @@
   .cb h2 {
     margin: 0;
     font-family: 'Shippori Mincho', serif;
-    font-size: 20px;
+    font-size: 22px;
     font-weight: 700;
+    line-height: 1.15;
+  }
+  /* The run's switch: a plain link-coloured button (the prototype's `.btn.g`). */
+  .cb-mode {
+    color: var(--c-link);
+    font-weight: 600;
+  }
+  /* "Run now" and "Stop the run": the page's own text size (the prototype's `.btn`). */
+  .cb-hhead .c-btn-primary,
+  .cb-hhead .c-btn-secondary {
+    font-size: 15px;
+  }
+  .cb-why {
+    margin: 12px 0 0;
+    max-width: 86ch;
+    color: var(--c-muted);
+    font-size: 13px;
   }
   .cb-sub {
     color: var(--c-muted);
@@ -772,10 +794,11 @@
     display: grid;
     place-items: center;
     flex: none;
-    border: var(--c-border-width, 1px) solid var(--c-line-strong);
+    border: 2px solid var(--c-line-strong);
     border-radius: 50%;
     width: 22px;
     height: 22px;
+    background: var(--c-bg);
     color: var(--c-muted);
     font-size: 11px;
     font-weight: 700;
@@ -786,8 +809,8 @@
     color: var(--c-bg);
   }
   .cb-stg.is-cur .cb-dot {
-    border: 2px solid var(--c-fill);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-fill) 25%, transparent);
+    border-color: var(--c-fill);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--c-fill) 30%, transparent);
     color: var(--c-fill);
   }
   .cb-tx {
@@ -832,8 +855,10 @@
   }
   .cb-ph h3 {
     margin: 0;
-    font-size: 16px;
+    font-family: 'Shippori Mincho', serif;
+    font-size: 17px;
     font-weight: 700;
+    line-height: 1.15;
   }
   .cb-ph p {
     margin: 2px 0 0;
@@ -1098,9 +1123,6 @@
     }
     .cb-status b {
       font-size: 16px;
-    }
-    .cb-hero {
-      padding: 14px;
     }
   }
 </style>

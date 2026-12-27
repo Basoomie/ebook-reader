@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import type { OcrBulkStatus } from '$lib/ocr/ocr-text';
 import type { FormatsStatus } from './formats-text';
-import { formatsJob, formatsWaiting, ocrState, seriesPairsJob } from './job-states';
+import { LibraryApiError } from '$lib/library/api';
+import { formatsJob, formatsWaiting, isOcrOff, ocrState, seriesPairsJob } from './job-states';
 import type { SeriesPairsStatus } from './series-pairs-text';
 
 const pairs = (over: object) =>
@@ -83,5 +84,13 @@ describe('the jobs outside the daily run, as their rows say them', () => {
     expect(ocrState(s({ mode: 'on', paused: true, counts: { done: 0, toRead: 0 } }))).toBe(
       'Paused · nothing to read'
     );
+  });
+});
+
+describe('“Text from the pages” on a server that reads no pages', () => {
+  it('knows the server’s refusal from any other error', () => {
+    expect(isOcrOff(new LibraryApiError('server', 'off', 503, 'ocr_off'))).toBe(true);
+    expect(isOcrOff(new LibraryApiError('server', 'down', 503, 'cleanup_off'))).toBe(false);
+    expect(isOcrOff(new Error('ocr_off'))).toBe(false);
   });
 });

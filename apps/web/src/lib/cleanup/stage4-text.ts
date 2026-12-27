@@ -13,19 +13,20 @@ import type {
   StageMode
 } from './cleanup-api';
 import { etaText, n, type ProgressBar } from './cleanup-text';
+import { keyLabel } from './shared-ids-text';
 
 /** Plain wording for stage 4 on the /cleanup page (WP20d): the online sources, Preview only. */
 
 export const STAGE4_MODE_HINTS: Record<StageMode, string> = {
   off: 'Nothing runs.',
   analyse:
-    'Looks every book up online through the VPN and lists what it would change, with where each value came from; nothing in Calibre is changed.',
+    'Looks every book up online and lists what it would change, with where each value came from; nothing in Calibre is changed.',
   on: 'Writes the confirmed values into Calibre in batches, after the AI check; best guesses wait in “Best guesses you can check”; format and edition are written by “Genres and tags”.'
 };
 
 /** The two sets of labeled books the step is graded on (the server's `the600` and `checkD`). */
-const FIRST_SET = 'first labeled set';
-const SECOND_SET = 'second labeled set';
+const FIRST_SET = 'first group of labeled books';
+const SECOND_SET = 'second group of labeled books';
 
 const AI_PHASES: Record<string, string> = {
   evidence: 'gathering what the models read',
@@ -163,6 +164,16 @@ const FIELD_KEY: Record<string, string> = {
   fmt: 'format'
 };
 
+/**
+ * A field as the AI check's numbers name it (`t`, `au`, … or the gate's own `authors`,
+ * `authors (manga)`), in the page's words: "Authors", "Authors (manga)".
+ */
+export function aiFieldName(key: string): string {
+  const [, base, manga] = /^(.*?)( \(manga\))?$/.exec(key) ?? [];
+  const field = FIELD_KEY[base] ?? base;
+  return `${GATE_LABELS[field] ?? field}${manga ?? ''}`;
+}
+
 /** "Books with every field right" for the 600 and check D. */
 export function aiBooksLine(ai: Stage4AiStatus): string | null {
   const g = ai.gate;
@@ -179,7 +190,7 @@ export const SITE_NAMES: Record<string, string> = {
   bookmeter: 'Bookmeter',
   natively: 'Natively',
   ndl: 'Web NDL Authorities (author readings)',
-  sudachi: 'Generated readings (Sudachi)',
+  sudachi: 'Generated readings',
   ndlsearch: 'NDL Search (ISBN records, manga credits)',
   googlebooks: 'Google Books (book pages)',
   openbd: 'openBD (ISBN records)',
@@ -310,7 +321,7 @@ export function trustLine(
     parts.push(
       ai.passed
         ? 'The AI models’ check passes on the labeled books.'
-        : `After the AI models’ check, held back: ${ai.below.join(', ') || 'no labeled books'}.`
+        : `After the AI models’ check, held back: ${ai.below.map(aiFieldName).join(', ') || 'no labeled books'}.`
     );
   if (!parts.length) return null;
   return { ok: !(heldBack?.length ?? 0) && (ai?.passed ?? true), text: parts.join(' ') };
@@ -516,7 +527,7 @@ const GATE_LABELS: Record<string, string> = {
   authors: 'Authors',
   illustrators: 'Illustrators',
   series: 'Series',
-  number: 'Number',
+  number: 'Series number',
   format: 'Format'
 };
 
@@ -575,8 +586,9 @@ export function valueText(v: unknown): string {
         ? `${String(o.name)}${o.index !== null ? ` · ${String(o.index)}` : ''}`
         : '(no series)';
     if ('url' in o && 'side' in o) return `the store’s picture, ${String(o.side)} px`;
+    // Store links in words, as the id steps name the stores.
     return Object.entries(o)
-      .map(([k, x]) => `${k}: ${String(x)}`)
+      .map(([k, x]) => `${keyLabel(k)} ${String(x)}`)
       .join(', ');
   }
   if (typeof v === 'boolean') return v ? 'has a cover' : 'no cover';

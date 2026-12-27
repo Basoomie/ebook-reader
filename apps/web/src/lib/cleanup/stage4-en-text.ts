@@ -9,7 +9,7 @@
  * lookups' bar and time left, each site's line, the changes per field and the check on the
  * labeled books. Pure (tested).
  */
-import { etaText, n, type ProgressBar } from './cleanup-text';
+import { etaText, n, pauseTitle, type ProgressBar } from './cleanup-text';
 
 export const EN4_FIELDS = [
   'title',
@@ -41,6 +41,13 @@ export const EN4_SITE_NAMES: Record<string, string> = {
   jnovel: 'J-Novel Club',
   ranobedb: 'RanobeDB'
 };
+
+/** A field a check holds, in words: "Illustrators: held by a check (fewer than 20 …)". */
+export function en4PauseLine(p: { field: string; reason: string; detail: string | null }): string {
+  const name = (EN4_FIELD_NAMES as Record<string, string>)[p.field] ?? p.field;
+  const why = p.reason === 'gate' ? 'held by a check' : pauseTitle(p.reason);
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${why}${p.detail ? ` (${p.detail})` : ''}`;
+}
 
 export interface En4Progress {
   phase: 'read' | 'lookups' | 'done';

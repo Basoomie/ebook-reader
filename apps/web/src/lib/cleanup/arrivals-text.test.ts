@@ -207,6 +207,16 @@ describe('the new arrivals card', () => {
     expect(lines[0]).toBe('Files looked at by format: EPUB 16, AZW3 5.');
     expect(lines.join('\n')).toContain('On would add 3 books: AI about $0.02, about 2 h');
     expect(lines.join('\n')).toContain('2 books already in Calibre would get another number');
+    // One book is "1 book".
+    const one = arrivalsReportLines({
+      ...s,
+      last: {
+        ...s.last,
+        report: { ...report, existingSeriesChanges: 1, estimate: { ...report.estimate, books: 1 } }
+      }
+    }).join('\n');
+    expect(one).toContain('On would add 1 book: ');
+    expect(one).toContain('1 book already in Calibre would get another number');
   });
 
   it('a source folder adds only after its first run, once On (no “Add these”)', () => {

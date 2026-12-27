@@ -17,24 +17,70 @@ import { gateRows as stage4GateRows, mangaGateRows as stage4MangaRows } from './
 
 const plural = (k: number, one: string, many: string) => `${n(k)} ${k === 1 ? one : many}`;
 
-/** Stage 2's check on the labeled books in one line (null before it ran). */
+/** "96.6 %" as the sentence says it: "96.6", and "100" for "100.0 %". */
+const bare = (right: string) => right.replace(/\s*%$/, '').replace(/\.0$/, '');
+
+/** "96.6 to 100 %" over the rows given ('' when none has a share). */
+function rightRange(rows: GateRow[]): string {
+  const shares = rows
+    .map((r) => ({ text: bare(r.right), value: Number.parseFloat(r.right) }))
+    .filter((x) => Number.isFinite(x.value))
+    .sort((x, y) => x.value - y.value);
+  if (!shares.length) return '';
+  const low = shares[0].text;
+  const high = shares[shares.length - 1].text;
+  return low === high ? `${low} %` : `${low} to ${high} %`;
+}
+
+/**
+ * Stage 2's check on the labeled books in one sentence (null before it ran), as the approved
+ * prototype words it: "On the labeled books every check passes: titles 96.6 to 100 % right,
+ * authors 99.6 %."
+ */
 export function stage2GateSummary(rows: GateRow[]): string | null {
   const judged = rows.filter((r) => r.ok !== null);
   if (!judged.length) return null;
   const failed = judged.filter((r) => r.ok === false);
-  return failed.length
-    ? `Labeled books: ✗ ${plural(failed.length, 'check fails', 'checks fail')} (${failed
-        .map((r) => r.label.replace(/ \(.*\)$/, ''))
-        .join('; ')}).`
-    : `Labeled books: ✓ every check passes.`;
+  if (failed.length)
+    return `On the labeled books ${plural(failed.length, 'check fails', 'checks fail')}: ${failed
+      .map((r) => r.label.replace(/ \(.*\)$/, ''))
+      .join('; ')}.`;
+  const titles = rightRange(judged.filter((r) => r.label.startsWith('Titles')));
+  const authors = rightRange(judged.filter((r) => r.label.startsWith('Authors')));
+  const shares = [
+    titles ? `titles ${titles} right` : '',
+    authors ? `authors ${authors}${titles ? '' : ' right'}` : ''
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return `On the labeled books every check passes${shares ? `: ${shares}` : ''}.`;
 }
 
-/** Stage 3's check on the measured pairs and the labeled books in one line. */
+/**
+ * Stage 3's check on the measured pairs and the labeled books in one sentence (the prototype's
+ * "84 of 84 measured pairs and 10 of 10 labeled books come out right.").
+ */
 export function stage3GateSummary(gate: Stage3Gate | null | undefined): string | null {
   if (!gate) return null;
-  return gate.passed
-    ? 'Measured pairs and labeled books: ✓ passes.'
-    : `Measured pairs and labeled books: ✗ not passed${gate.problems.length ? ` (${gate.problems[0]})` : ''}.`;
+  if (!gate.passed)
+    return `The measured pairs and the labeled books do not all come out right${gate.problems.length ? `: ${gate.problems[0]}` : ''}. Nothing is removed until they do.`;
+  const parts = [
+    gate.pairs?.checked
+      ? `${n(gate.pairs.asMeasured)} of ${n(gate.pairs.checked)} measured pairs`
+      : '',
+    gate.kinds?.guards
+      ? `${n(gate.kinds.recognized)} of ${n(gate.kinds.guards)} labeled books`
+      : '',
+    gate.kinds?.imageOnly
+      ? `${n(gate.kinds.imageOnlyRecognized)} of ${n(gate.kinds.imageOnly)} labeled picture books`
+      : ''
+  ].filter(Boolean);
+  if (!parts.length) return 'The measured pairs and the labeled books come out right.';
+  const list =
+    parts.length === 1
+      ? parts[0]
+      : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  return `${list} come out right.`;
 }
 
 /** Stage 4's check on the labeled books in one line: every field at its bar, or which aren't. */

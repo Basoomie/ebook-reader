@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   en4AiLine,
+  en4PauseLine,
   en4SiteLine,
   en4SpotLine,
   en4TrustLine,
@@ -106,5 +107,17 @@ describe('English stage 4: the step panel', () => {
     expect(en4SiteLine(s, 0)).toBe(
       'Goodreads: 753 answered · 2 waiting · paused (refused 8 times)'
     );
+  });
+});
+
+describe('a field a check holds', () => {
+  it('names the field and the reason in words', () => {
+    expect(
+      en4PauseLine({
+        field: 'illustrators',
+        reason: 'gate',
+        detail: 'fewer than 20 labeled books have a value'
+      })
+    ).toBe('Illustrators: held by a check (fewer than 20 labeled books have a value)');
   });
 });

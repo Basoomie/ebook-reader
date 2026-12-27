@@ -76,10 +76,15 @@ describe('a run step by step', () => {
     change(4, 4, 'identifiers', 'applied', 'link-discovery:new:6');
     change(4, 5, 'identifiers', 'applied', 'link-discovery:3');
     change(4, 6, 'series', 'queued', 'rdb-series:new:7');
+    change(4, 7, 'identifiers', 'applied', 'bookmeter-listing:new:7');
+    change(4, 8, 'identifiers', 'applied', 'bookmeter-listing:7');
     const d = runDetail(db, 7)!;
     expect(d.ids.links).toEqual({ listed: 1, written: 2 });
     expect(d.ids.rdb).toEqual({ listed: 1, written: 0 });
     expect(d.ids.wv).toEqual({ listed: 0, written: 0 });
+    // “Bookmeter links”: the daily pass's own changes, not the whole-library run's.
+    expect(d.ids.bl).toEqual({ listed: 0, written: 1 });
+    expect(d.ids.bm).toEqual({ listed: 0, written: 0 });
   });
 
   it('counts the replaced books of this run by what they were given', () => {

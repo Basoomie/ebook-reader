@@ -91,8 +91,10 @@
     copyLists,
     gateLines,
     pairQuestion,
+    pictureLibrary,
     stage3ApplyProgress,
     stage3Lines,
+    stage3Took,
     stage3Progress
   } from '$lib/cleanup/stage3-text';
   import { heldOf, stopsOf, type StopNote } from '$lib/cleanup/page-notes';
@@ -239,13 +241,22 @@
   $: toRemove = Number((stage1?.progress as { toRemove?: number } | undefined)?.toRemove ?? 0);
   // Most of the library's books are picture books: its copies are told by their pages.
   $: p3 = status?.stage3?.progress ?? null;
-  $: pictures = !!p3 && p3.textDone > 0 && p3.imageOnly * 2 > p3.textDone;
+  $: pictures = pictureLibrary(p3, status?.target?.present);
   $: tech3 = stage3
     ? [
         precisionLine(stage3)?.replace('pairs still identical', 'pairs’ files unchanged') ?? '',
-        ...stage3Lines(stage3, status?.stage3)
+        ...stage3Lines(stage3, status?.stage3),
+        ...gateLines(gate3),
+        ...(gate3?.problems ?? [])
       ].filter(Boolean)
     : [];
+  // "Run it again" names how long the last look over every book took, once one is measured.
+  $: took3 = p3 ? stage3Took(p3) : null;
+  $: again3 = `${
+    took3
+      ? `Reads the text of every book again. The last time took ${took3}; the library stays usable.`
+      : STEP_AGAIN.s3[1]
+  } ${AGAIN_NEW_BOOKS}`;
   $: tech2 = stage2 ? [...stage2Lines(stage2), ...stage2CountLines(status?.stage2)] : [];
 
   // Every piece in turn: the pieces this library has, under their names.
@@ -525,7 +536,7 @@
       <StepStats items={removalStats(status.stage1.counts, stage1.mode === 'analyse')} />
     </StepBlock>
     <StepBlock title="Its lists" testid="cleanup-found">
-      {#each [copyLists(stage1.mode === 'analyse')[0], copyLists(stage1.mode === 'analyse')[1], copyLists(stage1.mode === 'analyse')[3], copyLists(stage1.mode === 'analyse')[2]] as c (c.state)}
+      {#each copyLists(stage1.mode === 'analyse') as c (c.state)}
         <ProposalList
           {api}
           stage={1}
@@ -682,26 +693,8 @@
       {keepDays}
       preview={stage3.mode === 'analyse'}
       on={stage3.mode === 'on'}
-      moreCount={gate3 ? 1 : 0}
       on:changed={refresh}
-    >
-      <svelte:fragment slot="more">
-        {#if gate3}
-          <StepList
-            name="Checked on the measured pairs and the labeled books"
-            step={STEP.s3.n}
-            testid="cleanup-gate-3"
-          >
-            <StepCheck
-              ok={gate3.passed}
-              text={gate3.passed ? 'Passes.' : 'Not passed: nothing is removed until it does.'}
-            />
-            {#each gateLines(gate3) as line}<p class="cl-line">{line}</p>{/each}
-            {#each gate3.problems as problem}<p class="cl-line"><b>{problem}</b></p>{/each}
-          </StepList>
-        {/if}
-      </svelte:fragment>
-    </Stage3Lists>
+    />
     {#if stage3GateSummary(gate3)}
       <StepBlock title="Can it be trusted?">
         <StepCheck ok={gate3?.passed !== false} text={stage3GateSummary(gate3) ?? ''} />
@@ -718,7 +711,7 @@
       <StepHint>{NEW_BOOKS_EITHER_WAY}</StepHint>
     </StepBlock>
     <StepBlock title="Run it again">
-      <StepTool title={STEP_AGAIN.s3[0]} what={againWhat('s3')}>
+      <StepTool title={STEP_AGAIN.s3[0]} what={again3}>
         <button
           class="c-btn c-btn-secondary c-btn-sm"
           data-testid="cleanup-analyse-again-3"
@@ -832,12 +825,8 @@
     font-size: 17px;
     font-weight: 700;
   }
-  .cl-sub,
-  .cl-line {
+  .cl-sub {
     color: var(--c-muted);
     font-size: 14px;
-  }
-  .cl-line {
-    color: inherit;
   }
 </style>

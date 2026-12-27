@@ -31,8 +31,9 @@
     audioStage2Bar,
     audioStage2Lines,
     booksLines,
-    diskLine,
-    identityLines
+    diskWaitLine,
+    identityLines,
+    plainWords
   } from '$lib/cleanup/audio-text';
   import { FIELD_LABELS } from '$lib/cleanup/audio-meta-text';
   import {
@@ -350,7 +351,9 @@
       dupsOpen = await undecidedDups(api);
   }
 
-  const rowOf = (key: string): AudioStageRow | null => rows[key] ?? null;
+  // Reactive on purpose: as a plain const the panel kept showing a step's old switch and state
+  // after a change (seen on the built page: Off stayed marked after Preview was saved).
+  $: rowOf = (key: string): AudioStageRow | null => rows[key] ?? null;
   $: rows = Object.fromEntries(
     Object.entries(STAGE_STEP)
       .filter(([k]) => Number(k) <= 5)
@@ -378,9 +381,16 @@
           ? [
               {
                 n: n(w.audio.torrents),
-                label: `audio files in your downloads (${bytesText(w.bytes.torrents)})`
+                label: `files in your downloads (${bytesText(w.bytes.torrents)})`
               },
-              { n: n(w.audio.library), label: 'audio files in the library' }
+              {
+                n: n(w.audio.library),
+                label:
+                  w.audio.library > 0 &&
+                  cnt(status.stage1.counts, 'library.linked') === w.audio.library
+                    ? 'files in the library, all links to a download'
+                    : 'files in the library'
+              }
             ]
           : [];
       }
@@ -515,7 +525,22 @@
     const gate = key === 'a3' ? p3?.gate : key === 'a4' ? p4?.gate : key === 'a5' ? p5?.gate : null;
     const text = views[rows[key]?.stage ?? 0]?.gate;
     if (!gate || !text) return null;
-    return { ok: !gate.error && gate.passed, text: text.replace(/ [✓✗] /, ' ') };
+    const ok = !gate.error && gate.passed;
+    if (ok && key === 'a3' && p3?.gate)
+      return {
+        ok,
+        text: `${n(p3.gate.correct)} of ${n(p3.gate.checked)} labeled pairs came out as labeled.`
+      };
+    if (ok && key === 'a4' && p4?.gate)
+      return { ok, text: `On the labeled books: passes (${n(p4.gate.checked)} checked).` };
+    if (ok && key === 'a5' && p5?.gate)
+      return {
+        ok,
+        text: `On the labeled books every field passes (${n(
+          Object.values(p5.gate.fields).reduce((a, f) => a + f.auto, 0)
+        )} values checked).`
+      };
+    return { ok, text: text.replace(/ [✓✗] /, ' ') };
   };
 
   /** Every line the step's card showed, for "Every number of this step". */
@@ -576,6 +601,9 @@
         return [];
     }
   };
+
+  /** The same lines in the page's own words (no internal word reaches the page). */
+  $: plainNumbers = (key: string): string[] => numbersOf(key).map(plainWords);
 
   /** The rows of "Title, authors, narrators, series"'s check: one per field, against its bar. */
   $: metaGateRows = Object.entries(p5?.gate?.fields ?? {}).map(([f, g]) => ({
@@ -834,12 +862,30 @@
 
   async function setMode(stage: AudioStageRow, mode: AudioStageMode | 'on') {
     if (stage.mode === mode) return;
-    // On builds japanese-new on the NAS: it asks first.
-    if (
-      mode === 'on' &&
-      !(await confirmDestructive(libraryCopy(buildOnCopy(L(stage6Summary(s6))), library)))
-    )
-      return;
+    const step = AUDIO_STEP[STAGE_STEP[stage.stage] ?? ''];
+    if (stage.stage === 6 && mode === 'on') {
+      // On builds the new library on the NAS: it asks first, with what would be built.
+      if (!(await confirmDestructive(libraryCopy(buildOnCopy(L(stage6Summary(s6))), library))))
+        return;
+    } else {
+      // Every switch asks first (the prototype's "Switch to Preview": the step and what it then does).
+      const word = MODE_WORD[mode] ?? mode;
+      const what =
+        stage.stage === 6
+          ? mode === 'off'
+            ? 'Builds nothing.'
+            : 'Plans the library’s folders and checks every download file it would link. Writes nothing.'
+          : (step?.m?.[mode === 'off' ? 0 : 1] ?? '');
+      const ok = await confirmDestructive({
+        title: `Switch to ${word}?`,
+        message: [
+          `${stage.stage === 6 ? 'Building the library' : (step?.n ?? stage.name)}: ${what}`
+        ],
+        confirmLabel: `Switch to ${word}`,
+        irreversible: false
+      });
+      if (!ok) return;
+    }
     actionError = '';
     try {
       status = await api.setAudioStageMode(stage.stage, mode);
@@ -856,11 +902,19 @@
    * page started stage 5 over again on 2026-11-20) and can't be pressed while it is sent.
    */
   async function analyseAgain(stage: AudioStageRow) {
-    const detail =
-      stage.stage === 5
-        ? 'Every recording is decided again from the answers already given; only questions without an answer are asked (a few cents at most).'
-        : 'The stage starts over and can take as long as its first run.';
-    if (!(await confirmDestructive(analyseAgainCopy(stage.name, detail)))) return;
+    const again = AUDIO_STEP[STAGE_STEP[stage.stage] ?? '']?.again;
+    const ok = await confirmDestructive(
+      again
+        ? {
+            // The prototype's question: the button's own words, then what it does.
+            title: `${again[0]}?`,
+            message: [again[1]],
+            confirmLabel: again[0],
+            irreversible: false
+          }
+        : analyseAgainCopy('Plan again', 'The library is planned again from the steps before it.')
+    );
+    if (!ok) return;
     actionError = '';
     analysing = { ...analysing, [stage.stage]: true };
     try {
@@ -1000,7 +1054,7 @@
         <!-- A step with a switch of its own (the server's stages 1-5). -->
         <div data-testid="audio-stage-{rowOf(key)?.stage}">
           {#if rowOf(key)?.pauseReason}
-            <StepNote text={rowOf(key)?.pauseDetail ?? rowOf(key)?.pauseReason ?? ''} />
+            <StepNote text={plainWords(rowOf(key)?.pauseDetail ?? rowOf(key)?.pauseReason ?? '')} />
           {/if}
           {#if key === 'a4' && s4 && rowOf(key)?.mode !== 'off'}
             {#if s4.fetcher && !s4.fetcher.online}
@@ -1011,7 +1065,7 @@
               />
             {/if}
             {#each s4.sites.filter((x) => x.pausedReason) as site (site.site)}
-              <StepNote text={siteLine(site)} testid="audio-site-problem-{site.site}">
+              <StepNote text={plainWords(siteLine(site))} testid="audio-site-problem-{site.site}">
                 <button
                   class="c-btn c-btn-secondary c-btn-sm"
                   on:click={() => resumeSite(site.site)}>Resume</button
@@ -1024,7 +1078,7 @@
           {#if rowOf(key)?.mode !== 'off' && !viewOf(key).done}
             <StepWork
               bars={viewOf(key).bars}
-              text={!rowOf(key)?.pauseReason ? (viewOf(key).waiting ?? '') : ''}
+              text={!rowOf(key)?.pauseReason ? plainWords(viewOf(key).waiting ?? '') : ''}
               testid="audio-progress-{rowOf(key)?.stage}"
             />
           {/if}
@@ -1059,7 +1113,8 @@
             {#each mainLists(key) as l (l.kind + l.id)}
               <StepList
                 name={l.name}
-                count={totals[`${l.kind}:${l.id}`] ?? null}
+                count={l.id === 'gate' ? null : (totals[`${l.kind}:${l.id}`] ?? null)}
+                sub={l.id === 'gate' ? `from the step “${AUDIO_STEP[key].n}”` : ''}
                 step={AUDIO_STEP[key].n}
                 testid="audio-list-{l.kind}-{l.id}"
               >
@@ -1105,7 +1160,9 @@
                 <StepList
                   name="The stores, one by one"
                   count={null}
-                  sub="{n(s4.sites.length)} stores · from the step “{AUDIO_STEP.a4.n}”"
+                  sub="{n(s4.sites.length)} {s4.sites.length === 1
+                    ? 'entry'
+                    : 'entries'} · from the step “{AUDIO_STEP.a4.n}”"
                   testid="audio-sites"
                 >
                   <StepHint>
@@ -1215,7 +1272,7 @@
             </StepTool>
           </StepBlock>
 
-          <StepTech lines={numbersOf(key)} testid="audio-details-{rowOf(key)?.stage}" />
+          <StepTech lines={plainNumbers(key)} testid="audio-details-{rowOf(key)?.stage}" />
         </div>
       {:else if key === 'a8'}
         {#if stage8 && status.stage8?.available}
@@ -1307,14 +1364,16 @@
           {/if}
 
           {#if key === 'a_chg' && status.stage7?.available && status.stage7.libraryChanges}
-            <p class="ab-set" data-testid="audio-library-changes-mode">
-              <b>{MODE_WORD[status.stage7.libraryChanges]}</b> · “Changes to books already in the{english
-                ? ' English'
-                : ''} library” is a setting, in Settings › Daily run: audiobooks.
-              <a class="c-link" href="{pagePath}/cleanup?tab=settings#cleanup-set-audiobooks"
-                >Open Settings</a
-              >
-            </p>
+            <StepBlock title="Its switch">
+              <p class="ab-set" data-testid="audio-library-changes-mode">
+                <b>{MODE_WORD[status.stage7.libraryChanges]}</b> · “Changes to books already in the{english
+                  ? ' English'
+                  : ''} library” is a setting, in Settings › Daily run: audiobooks.
+                <a class="c-link" href="{pagePath}/cleanup?tab=settings#cleanup-set-audiobooks"
+                  >Open Settings</a
+                >
+              </p>
+            </StepBlock>
           {/if}
 
           {#if key === 'a_add' && stage7 && status.stage7?.available}
@@ -1328,7 +1387,7 @@
             />
           {/if}
 
-          <StepTech lines={numbersOf(key)} />
+          <StepTech lines={plainNumbers(key)} />
           {#if !numbersOf(key).length && !(STEP_LISTS[key] ?? []).length}
             <StepHint>
               This step has no list and no switch of its own: it is part of the daily run.
@@ -1392,7 +1451,7 @@
             {#if status.available && !status.roots.ok}
               <StepNote
                 title="The audiobook folders are not as expected"
-                text={status.roots.problem ?? ''}
+                text={plainWords(status.roots.problem)}
                 testid="audio-roots"
               />
             {/if}
@@ -1400,7 +1459,7 @@
               <StepNote
                 title="The helper that makes the links is offline"
                 text="Nothing is added or changed until it is back{status.stage6?.sidecar?.problem
-                  ? `: ${status.stage6.sidecar.problem}`
+                  ? `: ${plainWords(status.stage6.sidecar.problem)}`
                   : '.'}"
                 testid="audio-sidecar-offline"
               />
@@ -1409,7 +1468,7 @@
               <StepNote
                 kind="held"
                 title="The disk is busy with the book cleanup"
-                text={diskLine(status.lock)}
+                text={diskWaitLine(status.lock)}
                 testid="audio-disk"
               />
             {/if}
@@ -1525,13 +1584,13 @@
       {:else if key === 'built' && stage6}
         <div data-testid="audio-stage-6">
           {#if stage6.pauseReason}
-            <StepNote text={L(stage6.pauseDetail ?? stage6.pauseReason)} />
+            <StepNote text={plainWords(L(stage6.pauseDetail ?? stage6.pauseReason))} />
           {/if}
           {#if !finished && stage6.mode === 'analyse' && p6?.phase === 'planned' && s6?.onRefusals?.length}
             <StepNote
               kind="held"
               title="Can’t build yet"
-              text={L(s6.onRefusals.join('; '))}
+              text={plainWords(L(s6.onRefusals.join('; ')))}
               testid="audio-build-refusals"
             />
           {/if}
@@ -1768,7 +1827,7 @@
           {/if}
 
           <StepTech
-            lines={numbersOf('built')}
+            lines={plainNumbers('built')}
             label="Every number of this record"
             testid="audio-details-6"
           />
@@ -1790,7 +1849,6 @@
     margin-top: 10px;
   }
   .ab-set {
-    margin-bottom: 22px;
     border: var(--c-border-width) solid var(--c-line);
     border-radius: 10px;
     padding: 12px;

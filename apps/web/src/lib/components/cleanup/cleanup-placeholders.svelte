@@ -50,11 +50,15 @@
   /** The library the page is of (its books' covers are asked for there). */
   export let libraryId: string | null = api.libraryId;
   /** The line under the panel's title (read by the panel of the finished repair). */
-  export let subtitle = 'A record of a repair whose cause is fixed.';
+  export let subtitle = '';
+  // Set here and not as the default: the panel binds its own (empty) line, which would win.
+  $: subtitle = 'A record of a repair whose cause is fixed.';
 
   const asMode = (v: string) => v as PlaceholderMode;
   const POLL_MS = 5000;
   const PAGE = 50;
+  /** The EPUBs' list shows 20 a page, as every list; the server sends up to 50 from the offset. */
+  const EPUB_PAGE = 20;
   const REPAIR = 'Converted books’ titles and covers';
   const REPAIR_OPTIONS = [
     { value: 'off', label: 'Off', what: 'The converted books are not looked at.' },
@@ -271,10 +275,10 @@
                 <StepListView
                   total={epub.listTotal}
                   offset={epubOffset}
-                  pageSize={PAGE}
+                  pageSize={EPUB_PAGE}
                   on:page={(e) => epubPage(e.detail)}
                 >
-                  {#each epub.list as item (item.calibreId)}
+                  {#each epub.list.slice(0, EPUB_PAGE) as item (item.calibreId)}
                     <StepChange
                       book={{
                         title: item.title ?? item.fileTitle ?? `Calibre #${item.calibreId}`,
