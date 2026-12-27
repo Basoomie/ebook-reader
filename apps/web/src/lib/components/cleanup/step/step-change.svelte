@@ -21,6 +21,8 @@
   export let old: string | null = null;
   /** The value after. */
   export let now: string | null = null;
+  /** A word before the new value when there is no old one ("Was: "). */
+  export let lead = '';
   /** One sentence in place of old → new. */
   export let text = '';
   /** Where the value came from. */
@@ -42,7 +44,7 @@
     <span class="cg-f">{field}</span>
     <span class="cg-ba">
       {#if text}{text}{:else}{#if old !== null}<s>{old}</s> →
-        {/if}<b>{now ?? ''}</b>{/if}
+        {/if}{lead}<b>{now ?? ''}</b>{/if}
     </span>
     {#if source}<small>{source}</small>{/if}
     {#if $$slots.default}<span class="cg-acts"><slot /></span>{/if}

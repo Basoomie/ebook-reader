@@ -90,13 +90,6 @@ export const MOVE_MODE_LABELS: Record<MoveMode, string> = {
   on: 'On'
 };
 
-export const MOVE_HINTS: Record<MoveMode, string> = {
-  off: 'Nothing runs.',
-  analyse:
-    'Preview: finds the books tagged マンガ or 画像のみ, holds the ones that look like text, and draws 30 for the spot check. Nothing is changed in Calibre.',
-  on: 'Moves the books to the manga library in batches: each is added there with every field and checked, then removed here the usual way. Your reading data stays with each book. Undo per batch in the batches list.'
-};
-
 export const MOVE_PHASES: Record<MovePhase, string> = {
   select: 'Finding the books',
   spot: 'Your check',

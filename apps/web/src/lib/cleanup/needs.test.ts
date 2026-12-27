@@ -25,7 +25,10 @@ function fakeApi(counts: Record<string, number>): CleanupApi {
     langMoveReview: list('lm'),
     sharedIdsEditions: list('sid'),
     seriesPairs: () => Promise.resolve({ progress: { counts: { review: counts.sp ?? 0 } } }),
-    formatsBooks: list('fm')
+    formats: () =>
+      'fm' in counts
+        ? Promise.resolve({ counts: { proposals: { 'fold:review:proposed': counts.fm } } })
+        : Promise.reject(new Error('down'))
   } as unknown as CleanupApi;
 }
 
@@ -40,6 +43,21 @@ describe('what waits for the user', () => {
     ]);
     expect(needs[0].until).toBe('Until you decide, they are not added.');
     expect(needs[2].until).toBe('Until you decide, they stay in this library.');
+  });
+
+  it('counts the near copies as their own panel does, and takes the jobs’ status when given', async () => {
+    const api = fakeApi({ s3: 0, mv: 0, lm: 0, sid: 0, fm: 7 });
+    expect((await needsOf(api, library, api, 0)).map((x) => [x.step, x.count])).toEqual([
+      ['fm', 7]
+    ]);
+    const given = {
+      sp: { progress: { counts: { review: 2 } } },
+      fm: { counts: { proposals: { 'fold:review:proposed': 3, 'fold:auto:proposed': 9 } } }
+    } as never;
+    expect((await needsOf(api, library, api, 0, given)).map((x) => [x.step, x.count])).toEqual([
+      ['sp', 2],
+      ['fm', 3]
+    ]);
   });
 
   it('counts a list that can’t be read as none', async () => {

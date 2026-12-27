@@ -59,7 +59,7 @@ export function stage4GateSummary(gate: Stage4Gate | null | undefined): string |
  */
 export function checksSummary(checks: CleanupCheck[], sidecarOnline: boolean): string | null {
   if (!checks.filter((c) => c.required).every((c) => c.ok)) return null;
-  const sidecar = `sidecar ${sidecarOnline ? 'running' : 'not running'}`;
+  const sidecar = `the helper that writes to Calibre is ${sidecarOnline ? 'running' : 'not running'}`;
   const failing = checks.filter((c) => !c.ok).length;
   if (failing === 0) return `✓ All ${n(checks.length)} checks pass · ${sidecar}.`;
   return `✓ ${n(checks.length - failing)} of ${n(checks.length)} checks pass · ${n(failing)} ${failing === 1 ? 'does' : 'do'} not, and nothing waits for ${failing === 1 ? 'it' : 'them'} · ${sidecar}.`;

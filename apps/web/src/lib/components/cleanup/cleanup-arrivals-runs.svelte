@@ -13,6 +13,7 @@
   import { onMount } from 'svelte';
   import {
     RUN_TRIGGERS,
+    readerBookHref,
     runDidText,
     runReportView,
     type ArrivalsReport
@@ -27,6 +28,8 @@
   import StepHint from './step/step-hint.svelte';
   import StepListView from './step/step-list-view.svelte';
   import StepPanel from './step/step-panel.svelte';
+  import StepRun from './step/step-run.svelte';
+  import StepRuns from './step/step-runs.svelte';
   import StepStats from './step/step-stats.svelte';
 
   export let api: CleanupApi;
@@ -78,28 +81,18 @@
   testid="arrivals-runs"
   on:page={(e) => void load(e.detail)}
 >
-  <div class="rn-tw">
-    <table class="rn-hist">
-      <tr><th>Run</th><th>Started</th><th>Why it ran</th><th>What it did</th><th>Took</th><th /></tr
-      >
-      {#each runs as r (r.id)}
-        <tr data-testid="arrivals-run">
-          <td>{str(r.id)}</td>
-          <td>{dayTime(num(r.started_at))}</td>
-          <td>{why(r)}</td>
-          <td>{runDidText(r)}</td>
-          <td>{took(r)}</td>
-          <td>
-            {#if str(r.state) !== 'running'}
-              <button class="c-btn c-btn-ghost c-btn-sm" on:click={() => (open = r)}
-                >Report ›</button
-              >
-            {/if}
-          </td>
-        </tr>
-      {/each}
-    </table>
-  </div>
+  <StepRuns
+    rows={runs.map((r) => ({
+      id: str(r.id),
+      started: dayTime(num(r.started_at)),
+      why: why(r),
+      did: runDidText(r),
+      took: took(r),
+      running: str(r.state) === 'running'
+    }))}
+    rowTestid="arrivals-run"
+    on:report={(e) => (open = runs.find((r) => str(r.id) === e.detail) ?? null)}
+  />
 </StepListView>
 {#if settled}
   <StepHint>
@@ -121,12 +114,12 @@
   >
     {#if !view}
       <StepBlock title="What it did">
-        <p class="rn-big">{runDidText(open)}</p>
+        <StepRun line={runDidText(open)} />
         <StepHint>This run left no report.</StepHint>
       </StepBlock>
     {:else if view.quiet}
       <StepBlock title="New files">
-        <p class="rn-big">None</p>
+        <StepRun line="None" />
         <StepHint>The run found no new file, so it added and wrote nothing.</StepHint>
       </StepBlock>
     {:else}
@@ -182,6 +175,7 @@
               lines={[b.why]}
               library={libraryId}
               calibreId={b.calibreId}
+              href={readerBookHref(b)}
             />
           {/each}
         </StepBlock>
@@ -192,7 +186,7 @@
         </StepBlock>
       {/if}
       {#if view.aiCost}
-        <StepBlock title="AI cost of this run"><p class="rn-big">{view.aiCost}</p></StepBlock>
+        <StepBlock title="AI cost of this run"><StepRun line={view.aiCost} /></StepBlock>
       {/if}
     {/if}
   </StepPanel>
@@ -207,23 +201,10 @@
     width: 100%;
     font-size: 14px;
   }
-  .rn-hist td,
-  .rn-hist th {
+  .rn-hist td {
     border-bottom: var(--c-border-width, 1px) solid var(--c-line);
     padding: 8px 6px;
     text-align: left;
     vertical-align: top;
-  }
-  .rn-hist th {
-    color: var(--c-muted);
-    font-size: 13px;
-    font-weight: 500;
-  }
-  .rn-hist :global(.c-btn) {
-    white-space: nowrap;
-  }
-  .rn-big {
-    font-size: 22px;
-    font-weight: 700;
   }
 </style>

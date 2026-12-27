@@ -19,7 +19,7 @@
    * stopped, and under a tab the library buttons with each library's state in one small line.
    */
   import { onDestroy, onMount } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { beforeNavigate, goto } from '$app/navigation';
   import { page } from '$app/stores';
   import AppBottomBar from '$lib/components/app-nav/app-bottom-bar.svelte';
   import AppHeader from '$lib/components/app-nav/app-header.svelte';
@@ -36,6 +36,8 @@
     type CleanupStatus
   } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { confirmDestructive } from '$lib/confirm/confirm';
+  import { LEAVE_UNSAVED_COPY } from '$lib/confirm/confirm-copy';
   import { pxScreen } from '$lib/css-classes';
   import { pagePath } from '$lib/data/env';
   import { formatPageTitle } from '$lib/functions/format-page-title';
@@ -152,7 +154,38 @@
     return `${pagePath}/cleanup${s ? `?${s}` : ''}`;
   }
 
-  function go(next: Tab, library: string | null) {
+  /** The Settings tab holds changes that are not saved. */
+  let settingsDirty = false;
+
+  /** With unsaved settings: asks first. True when the page may leave them. */
+  async function mayLeave(): Promise<boolean> {
+    if (tab !== 'settings' || !settingsDirty) return true;
+    if (!(await confirmDestructive(LEAVE_UNSAVED_COPY))) return false;
+    settingsDirty = false;
+    return true;
+  }
+
+  // A link out of the page (← Settings, the menu, Back) with unsaved settings asks the same.
+  beforeNavigate((nav) => {
+    if (tab !== 'settings' || !settingsDirty) return;
+    // A place on this same tab (a link to one of its settings) leaves nothing.
+    if (
+      nav.to &&
+      nav.to.url.pathname === $page.url.pathname &&
+      nav.to.url.search === $page.url.search
+    )
+      return;
+    nav.cancel();
+    // Closing or reloading the tab: the browser's own question is all there can be.
+    if (nav.willUnload || !nav.to) return;
+    const to = nav.to.url;
+    void mayLeave().then((ok) => {
+      if (ok) void goto(to);
+    });
+  });
+
+  async function go(next: Tab, library: string | null) {
+    if (next !== tab && !(await mayLeave())) return;
     tab = next;
     chosen = library;
     const to = href(next, library);
@@ -163,7 +196,7 @@
   }
 
   function pick(library: CleanupLibrarySummary) {
-    go(tab, library.primary ? null : library.id);
+    void go(tab, library.primary ? null : library.id);
   }
 
   onMount(async () => {
@@ -420,6 +453,7 @@
             {api}
             libraries={settingsStatus.libraries}
             calibre={settingsStatus.calibre}
+            on:dirty={(e) => (settingsDirty = e.detail)}
             on:saved={() => {
               void loadSettingsStatus();
               void loadLibraries();

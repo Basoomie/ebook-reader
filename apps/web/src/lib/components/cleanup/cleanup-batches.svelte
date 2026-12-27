@@ -216,7 +216,7 @@
     const handoff = handoffText(item);
     if (handoff) parts.push(handoff);
     const restore = restoreText(item.restore_method);
-    if (restore) parts.push(restore.replace('the quarantine', 'the safety folder'));
+    if (restore) parts.push(restore);
     const state = batchEntryState(item.state);
     if (item.detail) parts.push(item.detail);
     else if (item.state === 'skipped' && item.review_reason)

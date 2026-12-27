@@ -184,11 +184,7 @@ export function yourCheck(
   none: string,
   maxWrong = 'none'
 ): { ok: boolean; text: string } | null {
-  // The sentence may come from a text that still names the button as it was before the redesign.
-  if (spot.size === 0)
-    return none
-      ? { ok: passed, text: none.replace('Look again from the start', `“${AGAIN_TITLE}”`) }
-      : null;
+  if (spot.size === 0) return none ? { ok: passed, text: none } : null;
   if (maxWrong === 'none' && spot.wrong > 0)
     return {
       ok: false,

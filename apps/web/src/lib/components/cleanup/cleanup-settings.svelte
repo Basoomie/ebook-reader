@@ -39,7 +39,6 @@
     SecretName
   } from '$lib/cleanup/cleanup-api';
   import { confirmDestructive } from '$lib/confirm/confirm';
-  import { removeCleanupSecretCopy } from '$lib/confirm/confirm-copy';
   import { formatWhen } from '$lib/notes/notes-format';
   import { SITE_NAMES } from '$lib/cleanup/stage4-text';
   import { DUP_FIELDS } from '$lib/cleanup/audio-dup-text';
@@ -68,7 +67,7 @@
   /** The content server's libraries and the one in use (from the status). */
   export let calibre: CleanupStatus['calibre'] | null = null;
 
-  const dispatch = createEventDispatcher<{ saved: void }>();
+  const dispatch = createEventDispatcher<{ saved: void; dirty: boolean }>();
 
   /** The cleanup's AI choices with this month's spending (WP21d); null on an older server. */
   let ai: AiStatus | null = null;
@@ -260,6 +259,8 @@
   /** The state as saved on the server ('' = nothing loaded yet). */
   let savedState = '';
   let dirty = false;
+  // The page asks before it leaves this tab with changes that are not saved.
+  $: dispatch('dirty', dirty);
   function markSaved() {
     savedState = stateText(NO_SECRETS);
     dirty = false;
@@ -637,7 +638,16 @@
   }
 
   async function removeSecret(name: SecretName, label: string) {
-    if (!(await confirmDestructive(removeCleanupSecretCopy(label)))) return;
+    if (
+      !(await confirmDestructive({
+        title: 'Remove',
+        message: [
+          `${label}: the saved value is removed. The cleanup can’t use it until you save a new one.`
+        ],
+        confirmLabel: 'Remove'
+      }))
+    )
+      return;
     try {
       secrets = (await api.removeSecret(name)).secrets;
       dispatch('saved');

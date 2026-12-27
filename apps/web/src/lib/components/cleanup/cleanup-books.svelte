@@ -9,9 +9,10 @@
    * One Calibre library's cleanup page (the redesign approved 2026-12-25): the daily run first,
    * with its stages as a strip and each stage's steps under it; then what needs the user, the
    * jobs outside the run, and the safety records, drawn as the prototype's `pageHTML`
-   * (docs/design/prototype). Everything opens in the side panel (step/step-panel.svelte): the
-   * daily run's own steps, tiles, question, switch and record are cleanup-arrivals*.svelte; every
-   * other step's switch, lists and actions are the card's own (cleanup-library.svelte).
+   * (docs/design/prototype) by cleanup-page-shell.svelte, the page the Audiobooks tab draws too.
+   * Everything opens in the side panel (step/step-panel.svelte): the daily run's own steps,
+   * tiles, question, switch and record are cleanup-arrivals*.svelte; every other step's switch,
+   * lists and actions are the card's own (cleanup-library.svelte); a question opens alone.
    */
   import { onDestroy, onMount } from 'svelte';
   import ArrivalsCard from '$lib/components/cleanup/cleanup-arrivals.svelte';
@@ -19,10 +20,16 @@
   import Question from '$lib/components/cleanup/cleanup-arrivals-question.svelte';
   import Runs from '$lib/components/cleanup/cleanup-arrivals-runs.svelte';
   import Tile from '$lib/components/cleanup/cleanup-arrivals-tile.svelte';
-  import StepBlock from '$lib/components/cleanup/step/step-block.svelte';
+  import Shell, {
+    type ShellRow,
+    type ShellStep
+  } from '$lib/components/cleanup/cleanup-page-shell.svelte';
+  import SafetyPanel from '$lib/components/cleanup/cleanup-safety-panel.svelte';
+  import SeriesPairs from '$lib/components/cleanup/cleanup-series-pairs.svelte';
+  import SharedIdEditions from '$lib/components/cleanup/cleanup-shared-id-editions.svelte';
   import StepNote from '$lib/components/cleanup/step/step-note.svelte';
   import StepPanel from '$lib/components/cleanup/step/step-panel.svelte';
-  import StepPill from '$lib/components/cleanup/step/step-pill.svelte';
+  import StepRun from '$lib/components/cleanup/step/step-run.svelte';
   import {
     RUN_ONLY_STEPS,
     TILE_PANELS,
@@ -37,7 +44,14 @@
     type CleanupStatus
   } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
+  import type { FormatsStatus } from '$lib/cleanup/formats-text';
+  import { formatsJob, ocrState, seriesPairsJob } from '$lib/cleanup/job-states';
   import { needsOf, type Need } from '$lib/cleanup/needs';
+  import { epubFollowState } from '$lib/cleanup/placeholders-text';
+  import type { QuarantineStatus } from '$lib/cleanup/quarantine-text';
+  import { fewerRowsWhy, keptRow } from '$lib/cleanup/safety-text';
+  import type { SeriesPairsStatus } from '$lib/cleanup/series-pairs-text';
+  import type { TrashStatus } from '$lib/cleanup/trash-text';
   import { heldOf, stopsOf, type StopNote } from '$lib/cleanup/page-notes';
   import { STEP, stagesOf, type RunStage } from '$lib/cleanup/run-steps';
   import {
@@ -52,7 +66,6 @@
     rowTime,
     runningLines,
     runView,
-    sizeText,
     stageResult,
     stageSoFar,
     stageTime,
@@ -94,14 +107,22 @@
   let scheduleTime = '';
   /** The safety rows' right-hand figures. */
   let safety: Record<string, string> = {};
+  /** The row "Removed books, kept for a while": its sentence and figure. */
+  let kept = keptRow(library.primary, null, null);
+  /** Where each job outside the daily run stands (the right of its row). */
+  let jobStates: Record<string, string> = {};
 
   /** The stage whose steps are open under the strip, and whether it opened by itself. */
   let stageOpen: StageOpen = NO_STAGE;
   /** The setting "Open the working stage by itself"; null until the server said. */
   let autoOpen: boolean | null = null;
   /** The panel that is open: a step, a question, a safety record, the run's switch or a tile's books. */
-  let panel: { kind: 'step' | 'question' | 'safety' | 'switch' | 'tile'; key: string } | null =
-    null;
+  let panel: {
+    kind: 'step' | 'question' | 'safety' | 'switch' | 'tile';
+    key: string;
+    /** The question as its tile had it (its count may be gone by the time the panel closes). */
+    need?: Need;
+  } | null = null;
 
   $: rules = library.rules;
   $: converts = arrivals?.pairs.some((p) => p.convert) ?? false;
@@ -128,9 +149,15 @@
   $: held = heldOf(status);
   $: failing = (status?.checks ?? []).filter((c) => c.required && !c.ok);
   $: other = ['sp', 'fm', 'ef', 'ocr'].filter((id) => id === 'ocr' || rules.passes);
-  $: manga = libraries.find((l) => !l.primary && l.rules.passes && l.id !== library.id);
-  $: stepName = (id: string) =>
-    id === 'mv' && manga ? `Move manga to ${manga.name}` : (STEP[id]?.n ?? id);
+  // The libraries books move to, by their own names (a step's name says where its books go).
+  $: manga = libraries.find((l) => !l.primary && l.rules.passes);
+  $: english = libraries.find((l) => /^en/i.test(l.language ?? ''));
+  $: first = libraries.find((l) => l.primary);
+  $: stepNames = {
+    ...(manga ? { mv: `Move manga to ${manga.name}` } : {}),
+    ...(english ? { lm: `Move English books to ${english.name}` } : {})
+  } as Record<string, string>;
+  $: stepName = (id: string) => stepNames[id] ?? STEP[id]?.n ?? id;
   $: stepWhat = (id: string) =>
     id === 'scan' && settleMinutes
       ? STEP.scan.w.replace('for a while', `for ${n(settleMinutes)} minutes`)
@@ -210,13 +237,30 @@
       return 0;
     }
   };
-  /** The slower figures: what waits for the user and the safety rows. */
+  /** One answer of the server, or null when it can't be read (each on its own). */
+  async function ask<T>(fn: () => Promise<T>): Promise<T | null> {
+    try {
+      return await fn();
+    } catch {
+      return null;
+    }
+  }
+  /** The slower figures: what waits for the user, where the other jobs stand, the safety rows. */
   async function loadSlow() {
     if (destroyed) return;
     clearTimeout(slowTimer);
     const passes = rules.passes;
+    const none = Promise.resolve(null);
+    // The jobs outside the daily run, each from its own status. "Text from the pages" answers
+    // only where the server has it switched in: no answer, no state.
+    const [sp, fm, ph, ocr] = await Promise.all([
+      passes ? ask<SeriesPairsStatus>(() => api.seriesPairs()) : none,
+      passes ? ask<FormatsStatus>(() => api.formats()) : none,
+      passes ? ask(() => api.placeholders(0, 0)) : none,
+      ask(() => api.ocrBulk())
+    ]);
     const [found, review, fits] = await Promise.all([
-      needsOf(api, library, primaryApi, arrivals?.reviews ?? 0),
+      needsOf(api, library, primaryApi, arrivals?.reviews ?? 0, { sp, fm }),
       total(
         () => api.review(),
         (r: { total: number }) => r.total
@@ -229,37 +273,22 @@
     if (destroyed) return;
     guesses = review;
     needs = found;
+    jobStates = {
+      sp: sp ? seriesPairsJob(sp) : '',
+      fm: fm ? formatsJob(fm) : '',
+      ef: ph ? epubFollowState(ph.epub) : '',
+      ocr: ocr ? ocrState(ocr) : ''
+    };
 
     const next: Record<string, string> = {};
     if (fits) next.titles = `${n(fits)} ${fits === 1 ? 'title' : 'titles'}`;
-    try {
-      const b = (await api.batches()).batches.find((x) => x.finishedAt);
-      next.changes = b?.finishedAt ? `Last: ${dayTime(b.finishedAt)}` : 'None yet';
-    } catch {
-      // Left blank.
-    }
-    if (library.primary)
-      try {
-        const q = (await api.quarantine()) as unknown as { bytes?: number };
-        if (typeof q.bytes === 'number') next.kept = `${sizeText(q.bytes)} kept`;
-      } catch {
-        // Left blank.
-      }
-    else if (passes)
-      try {
-        const t = (await api.trash()) as unknown as {
-          folders?: { entries?: number; bytes?: number }[];
-        };
-        const books = (t.folders ?? []).reduce((a, f) => a + (f.entries ?? 0), 0);
-        const bytes = (t.folders ?? []).reduce((a, f) => a + (f.bytes ?? 0), 0);
-        next.kept = books
-          ? `${n(books)} removed ${books === 1 ? 'book' : 'books'} (${sizeText(bytes)})`
-          : 'Nothing kept now';
-      } catch {
-        // Left blank.
-      }
+    const b = (await ask(() => api.batches()))?.batches.find((x) => x.finishedAt);
+    next.changes = b?.finishedAt ? `Last: ${dayTime(b.finishedAt)}` : 'None yet';
+    const folder = library.primary ? await ask<QuarantineStatus>(() => api.quarantine()) : null;
+    const bin = !library.primary && passes ? await ask<TrashStatus>(() => api.trash()) : null;
     await loadSettings();
     if (destroyed) return;
+    kept = keptRow(library.primary, folder, bin);
     safety = next;
     slowTimer = setTimeout(
       () => void loadSlow(),
@@ -415,25 +444,51 @@
     return mode === 'analyse' ? 'older books: lists only' : mode === 'off' ? 'off' : '';
   };
   $: needOf = (id: string) => needs.find((x) => x.step === id);
-  const first = (text: string) => `${text.split('. ')[0].replace(/\.$/, '')}.`;
+  const firstSentence = (text: string) => `${text.split('. ')[0].replace(/\.$/, '')}.`;
 
   $: panelKey = panel?.key ?? '';
-  $: os = openStage ?? 0;
   $: stageLines = stages.map((g, i) => leadNumber(stageLine(g, i)));
+  $: strip = stages.map((g, i) => ({
+    n: g.n,
+    state: stageState(i),
+    lead: stageLines[i].lead,
+    rest: stageLines[i].rest,
+    note: stageNote(g)
+  }));
+  $: tookOpen =
+    openStage !== null && stageState(openStage) === 'done'
+      ? stageTime(stages[openStage], view?.running ? arrivals?.run?.times : lastDetail?.times)
+      : '';
+  $: stageText =
+    openStage === null ? '' : `${stages[openStage].d}${tookOpen ? ` Took ${tookOpen}.` : ''}`;
   /** The open stage's steps as its rows draw them. */
   $: openRows =
     openStage === null
       ? []
-      : stages[openStage].steps.map((id, j) => ({
-          id,
-          state: rowState(openStage ?? 0, j),
-          val: leadNumber(rowLine(id, openStage ?? 0, j)),
-          need: needOf(id),
-          stopped: stops.some((x) => x.step === id)
-        }));
+      : stages[openStage].steps.map((id, j): ShellStep => {
+          const val = leadNumber(rowLine(id, openStage ?? 0, j));
+          const need = needOf(id);
+          const tags: ShellStep['tags'] = [];
+          if (stops.some((x) => x.step === id))
+            tags.push({ tone: 'bad', text: 'stopped, needs you' });
+          else if (held[id]) tags.push({ tone: 'warn', text: 'held by a check' });
+          if (modeTag(id)) tags.push({ tone: 'pre', text: modeTag(id) });
+          if (need) tags.push({ tone: 'warn', text: `${n(need.count)} wait for you` });
+          return {
+            id,
+            state: rowState(openStage ?? 0, j),
+            name: stepName(id),
+            what: flat(id) ? stepWhat(id) : firstSentence(stepWhat(id)),
+            flat: flat(id),
+            lead: val.lead,
+            rest: val.rest,
+            tags
+          };
+        });
 
+  /** A tile of "Needs you" opens its question alone, in one click. */
   function openNeed(need: Need) {
-    panel = { kind: need.step === 'compare' ? 'question' : 'step', key: need.step };
+    panel = { kind: 'question', key: need.step, need };
   }
   function closePanel() {
     panel = null;
@@ -457,11 +512,7 @@
       title: 'Daily runs',
       what: 'Every run, with what it added, skipped and left for you.'
     },
-    {
-      key: 'kept',
-      title: 'Removed books, kept for a while',
-      what: 'A removed copy is kept for a while before it is deleted for good.'
-    },
+    { key: 'kept', title: 'Removed books, kept for a while', what: '' },
     {
       key: 'titles',
       title: 'Shortened titles',
@@ -473,13 +524,13 @@
       what: 'A repair that ran once and whose cause is fixed. Kept as a record.'
     }
   ];
-  $: safetyRows = SAFETY.filter(
-    (r) =>
-      (r.key !== 'runs' || rules.arrivals) &&
-      (r.key !== 'kept' || rules.passes || library.primary) &&
-      (r.key !== 'once' || rules.passes) &&
-      (r.key !== 'titles' || safety.titles)
-  );
+  /** The records the page's own panel draws (cleanup-safety-panel.svelte). */
+  const RECORDS = ['checks', 'changes', 'kept', 'titles', 'once'];
+  $: hasRow = (key: string) =>
+    (key !== 'runs' || rules.arrivals) &&
+    (key !== 'kept' || rules.passes || library.primary) &&
+    (key !== 'once' || rules.passes) &&
+    (key !== 'titles' || !!safety.titles);
   $: safetyFigure = (key: string): string => {
     if (key === 'checks')
       return failing.length
@@ -491,8 +542,36 @@
         ? `Run ${arrivals.last.id} · ${dayWord(arrivals.last.startedAt, now)}`
         : 'None yet';
     }
+    if (key === 'kept') return kept.figure;
+    if (key === 'once') return '1 job';
     return safety[key] ?? '';
   };
+  $: safetyRows = SAFETY.filter((r) => hasRow(r.key)).map(
+    (r): ShellRow => ({
+      key: r.key,
+      title: r.title,
+      what: r.key === 'kept' ? kept.what : r.what,
+      figure: safetyFigure(r.key),
+      ...(r.key === 'checks' ? { tone: failing.length ? 'bad' : 'ok' } : {})
+    })
+  );
+  // A library with fewer rows than the first one says which and why.
+  $: safetyWhy =
+    library.primary || !first
+      ? null
+      : fewerRowsWhy(
+          first.name,
+          ['kept', 'titles', 'once'].filter((k) => !hasRow(k))
+        );
+  $: jobRows = other.map(
+    (id): ShellRow => ({
+      key: id,
+      title: stepName(id),
+      what: stepWhat(id),
+      figure: jobStates[id] ?? '',
+      ...(needOf(id) ? { extra: `${n(needOf(id)?.count ?? 0)} wait for you` } : {})
+    })
+  );
 
   // A tile's number is the total of the very lists its panel pages through, asked of the server
   // for the same run, so the two can't differ; until that answer is in (or from a server that
@@ -502,33 +581,33 @@
     count: tileTotals && tileTotals.run === view?.runId ? (tileTotals.n[t.key] ?? t.count) : t.count
   }));
   $: tileCount = (key: string) => tiles.find((t) => t.key === key)?.count ?? 0;
-  $: panelNeed = panel?.kind === 'question' ? needOf(panel.key) : undefined;
+  $: panelNeed = panel?.kind === 'question' ? (needOf(panel.key) ?? panel.need) : undefined;
   $: panelTitle = !panel
     ? ''
     : panel.kind === 'step'
       ? stepName(panel.key)
       : panel.kind === 'question'
-        ? (panelNeed?.title ?? 'New books to look at')
+        ? (panelNeed?.title ?? '')
         : panel.kind === 'switch'
           ? 'The daily run’s switch'
           : panel.kind === 'tile'
             ? (TILE_PANELS[panel.key]?.title ?? '')
-            : (SAFETY.find((r) => r.key === panel?.key)?.title ?? 'Best guesses you can check');
+            : panel.key === 'runs'
+              ? 'Daily runs'
+              : 'Best guesses you can check';
   $: panelSub = !panel
     ? ''
     : panel.kind === 'step'
       ? stepWhat(panel.key)
       : panel.kind === 'question'
-        ? `${n(panelNeed?.count ?? arrivals?.reviews ?? 0)} to decide · ${panelNeed?.until ?? 'Until you decide, they are not added.'} · from the step “${stepName(panel.key)}”`
+        ? `${n(panelNeed?.count ?? 0)} to decide · ${panelNeed?.until ?? ''} · from the step “${stepName(panel.key)}”`
         : panel.kind === 'switch'
           ? 'Whether the run adds new books at all'
           : panel.kind === 'tile'
             ? tileSub(tileCount(panel.key), !!view?.running)
             : panel.key === 'runs'
               ? `Every run of ${library.name}, newest first`
-              : panel.key === 'review'
-                ? 'The cleanup already used its best guess for each. Nothing waits for these.'
-                : (SAFETY.find((r) => r.key === panel?.key)?.what ?? '');
+              : 'The cleanup already used its best guess for each. Nothing waits for these.';
   /** The open step's place in the run (null: a job outside it). */
   $: panelAt = ((): { i: number; j: number } | null => {
     if (panel?.kind !== 'step') return null;
@@ -540,367 +619,141 @@
   })();
   $: panelHere = !!panelAt && rowState(panelAt.i, panelAt.j) === 'cur';
   $: panelLast = panelAt ? rowLine(panel?.key ?? '', panelAt.i, panelAt.j) : '';
+
+  // The page as its shell draws it.
+  $: shellAlert =
+    status && (failing.length || !status.sidecar.online)
+      ? {
+          title: 'Nothing is being written to Calibre.',
+          text: `${
+            failing.length
+              ? failing.length === 1
+                ? `A safety check failed: “${checkName(failing[0])}”.`
+                : `${n(failing.length)} safety checks failed, the first: “${checkName(failing[0])}”.`
+              : 'A safety check failed: the helper that writes to Calibre is not running.'
+          } Reading books is not affected. Writing starts again by itself when the check passes.`,
+          button: 'See the checks',
+          testid: 'cleanup-not-writing'
+        }
+      : null;
+  $: shellStops = stops.map((x) => ({
+    key: x.key,
+    title: x.title,
+    detail: x.detail,
+    resumeLabel: x.resume ? x.resumeLabel : null,
+    openLabel: x.step !== 'run' ? 'Open the step ›' : null
+  }));
+  $: working = !!view?.running && !!lines;
+  $: shellRun =
+    arrivals && view
+      ? {
+          noun: 'books',
+          modeWord: MODE_WORD[arrivals.mode] ?? arrivals.mode,
+          running: view.running,
+          bad: view.bad,
+          canStop: true,
+          canRunNow: arrivals.mode !== 'off',
+          head: working && lines ? `${view.head} · ${lines.stage}` : view.head,
+          sub: working && lines ? `${lines.step}${view.sub ? ` · ${view.sub}` : ''}` : view.sub,
+          fraction: view.fraction,
+          before: view.before ?? '',
+          lines: [
+            ...(asked
+              ? [
+                  {
+                    text: 'You asked for a run now. It starts as soon as the cleanup is free.',
+                    testid: 'cleanup-run-asked',
+                    status: true
+                  }
+                ]
+              : []),
+            ...(arrivals.otherRun
+              ? [
+                  {
+                    text: `Another library’s run (run ${arrivals.otherRun.id}) is working now; this library’s run starts after it.`,
+                    testid: 'cleanup-run-other'
+                  }
+                ]
+              : [])
+          ],
+          tilesLabel: view.tilesLabel,
+          runNowTestid: 'cleanup-run-now'
+        }
+      : null;
+  $: shellHeld =
+    arrivals?.importProblem && arrivals.mode !== 'off'
+      ? {
+          title: 'The download folder is not being read',
+          text: `${arrivals.importProblem.replace(/\.$/, '')}. Books added in Calibre are still checked.`,
+          link: 'Open its setting',
+          href: `${pagePath}/cleanup?tab=settings#cleanup-set-arrivals`,
+          testid: 'cleanup-run-folder'
+        }
+      : null;
 </script>
 
 {#if loadError && !status}
   <p class="c-notice mt-6" role="alert">{loadError}</p>
 {:else if !status}
-  <p class="cb-wait">Loading…</p>
+  <Shell t="cleanup" rootTestid="cleanup-books" loading />
 {:else if !rules.arrivals}
   <!-- A library whose language has no rules: stage 1 and the safety checks, as they were. -->
   <CleanupLibrary {api} primary={library.primary} />
 {:else}
-  <div class="cb" data-testid="cleanup-books">
-    {#if loadError}<p class="c-notice" role="alert">{loadError}</p>{/if}
-    {#if actionError}<p class="c-notice font-bold" role="alert">{actionError}</p>{/if}
+  <Shell
+    t="cleanup"
+    rootTestid="cleanup-books"
+    {loadError}
+    {actionError}
+    {busy}
+    alert={shellAlert}
+    stops={shellStops}
+    run={shellRun}
+    held={shellHeld}
+    tiles={tiles.map((x) => ({ ...x, act: x.key === 'look' }))}
+    stages={strip}
+    {openStage}
+    {stageText}
+    steps={openRows}
+    {needs}
+    optional={guesses
+      ? `${n(guesses)} best guesses you can check. The cleanup already used its best guess for each. Nothing waits for these.`
+      : ''}
+    jobs={jobRows}
+    safety={safetyRows}
+    {safetyWhy}
+    on:alert={() => (panel = { kind: 'safety', key: 'checks' })}
+    on:resume={(e) => {
+      const stop = stops.find((x) => x.key === e.detail);
+      if (stop) void resume(stop);
+    }}
+    on:openStop={(e) => {
+      const stop = stops.find((x) => x.key === e.detail);
+      if (stop) panel = { kind: 'step', key: stop.step };
+    }}
+    on:switch={() => (panel = { kind: 'switch', key: 'switch' })}
+    on:stop={stopRun}
+    on:runNow={runNow}
+    on:tile={(e) => (panel = { kind: 'tile', key: e.detail })}
+    on:stage={(e) => (stageOpen = pickStage(stageOpen, e.detail))}
+    on:step={(e) => (panel = { kind: 'step', key: e.detail })}
+    on:need={(e) => openNeed(e.detail)}
+    on:optional={() => (panel = { kind: 'safety', key: 'review' })}
+    on:job={(e) => (panel = { kind: 'step', key: e.detail })}
+    on:safety={(e) => (panel = { kind: 'safety', key: e.detail })}
+  />
 
-    {#if failing.length || !status.sidecar.online}
-      <div class="cb-alert" role="alert" data-testid="cleanup-not-writing">
-        <b>Nothing is being written to Calibre.</b>
-        <span>
-          {failing.length
-            ? failing.length === 1
-              ? `A safety check failed: “${checkName(failing[0])}”.`
-              : `${n(failing.length)} safety checks failed, the first: “${checkName(failing[0])}”.`
-            : 'A safety check failed: the helper that writes to Calibre is not running.'}
-          Reading books is not affected. Writing starts again by itself when the check passes.
-        </span>
-        <button
-          class="c-btn c-btn-secondary c-btn-sm"
-          on:click={() => (panel = { kind: 'safety', key: 'checks' })}>See the checks</button
-        >
-      </div>
-    {/if}
-
-    {#if stops.length}
-      <div class="cb-stopwrap" role="alert" aria-label="Stopped until you act">
-        <div class="cb-sublab">Stopped until you act</div>
-        {#each stops as stop (stop.key)}
-          <div class="cb-stop" data-testid="cleanup-stop">
-            <div>
-              <b>{stop.title}</b>
-              {#if stop.detail}<span>{stop.detail}</span>{/if}
-            </div>
-            <div class="cb-acts">
-              {#if stop.resume}
-                <button
-                  class="c-btn c-btn-primary c-btn-sm"
-                  disabled={busy}
-                  on:click={() => resume(stop)}>{stop.resumeLabel}</button
-                >
-              {/if}
-              {#if stop.step !== 'run'}
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  on:click={() => (panel = { kind: 'step', key: stop.step })}
-                  >Open the step ›</button
-                >
-              {/if}
-            </div>
-          </div>
-        {/each}
-      </div>
-    {/if}
-
-    {#if arrivals && view}
-      <section aria-label="Daily run" data-testid="cleanup-daily-run">
-        <div class="cb-card cb-hero">
-          <div class="cb-hhead">
-            <h2>Daily run</h2>
-            <span class="cb-grow"></span>
-            <button
-              class="c-btn c-btn-ghost c-btn-sm"
-              on:click={() => (panel = { kind: 'switch', key: 'switch' })}
-              data-testid="cleanup-run-switch"
-              >Adds new books: {MODE_WORD[arrivals.mode] ?? arrivals.mode}</button
-            >
-            {#if view.running}
-              <button
-                class="c-btn c-btn-secondary"
-                disabled={busy}
-                on:click={stopRun}
-                data-testid="cleanup-run-stop">Stop the run</button
-              >
-            {:else if arrivals.mode !== 'off'}
-              <button
-                class="c-btn c-btn-primary"
-                disabled={busy}
-                on:click={runNow}
-                data-testid="cleanup-run-now">Run now</button
-              >
-            {/if}
-          </div>
-
-          <div class="cb-status" class:is-run={view.running} class:is-bad={view.bad}>
-            <span class="cb-ic" aria-hidden="true">{view.running ? '…' : view.bad ? '!' : '✓'}</span
-            >
-            <div>
-              {#if view.running && lines}
-                <b data-testid="cleanup-run-head">{view.head} · {lines.stage}</b>
-                <span class="cb-sub" data-testid="cleanup-run-step"
-                  >{lines.step}{view.sub ? ` · ${view.sub}` : ''}</span
-                >
-                {#if view.fraction !== null}
-                  <div
-                    class="cb-bar"
-                    role="progressbar"
-                    aria-label="The run's steps done"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.floor(view.fraction * 100)}
-                  >
-                    <i style="width: {view.fraction * 100}%" />
-                  </div>
-                {/if}
-                {#if view.before}<span class="cb-sub">{view.before}</span>{/if}
-              {:else}
-                <b data-testid="cleanup-run-head">{view.head}</b>
-                <span class="cb-sub">{view.sub}</span>
-                {#if asked}
-                  <span class="cb-sub cb-runline" role="status" data-testid="cleanup-run-asked"
-                    >You asked for a run now. It starts as soon as the cleanup is free.</span
-                  >
-                {/if}
-                {#if arrivals.otherRun}
-                  <span class="cb-sub cb-runline" data-testid="cleanup-run-other"
-                    >Another library’s run (run {arrivals.otherRun.id}) is working now; this
-                    library’s run starts after it.</span
-                  >
-                {/if}
-              {/if}
-            </div>
-          </div>
-
-          {#if arrivals.importProblem && arrivals.mode !== 'off'}
-            <div class="cb-held" data-testid="cleanup-run-folder">
-              <b>The download folder is not being read</b>
-              <span
-                >{arrivals.importProblem.replace(/\.$/, '')}. Books added in Calibre are still
-                checked.
-                <a class="c-link" href="{pagePath}/cleanup?tab=settings#cleanup-set-arrivals"
-                  >Open its setting</a
-                ></span
-              >
-            </div>
-          {/if}
-
-          <div class="cb-lab"><span>{view.tilesLabel}</span></div>
-          <div class="cb-figs">
-            {#each tiles as t (t.key)}
-              {#if t.count}
-                <button
-                  class="cb-fig"
-                  class:is-act={t.key === 'look'}
-                  on:click={() => (panel = { kind: 'tile', key: t.key })}
-                  data-testid="cleanup-tile-{t.key}"
-                >
-                  <b>{n(t.count)}</b><span>{t.label}</span><em>See them ›</em>
-                </button>
-              {:else}
-                <div class="cb-fig is-zero" data-testid="cleanup-tile-{t.key}">
-                  <b>0</b><span>{t.label}</span><em aria-hidden="true">&nbsp;</em>
-                </div>
-              {/if}
-            {/each}
-          </div>
-
-          <div class="cb-lab">
-            <span>{view.running ? 'This run, stage by stage' : 'The run, stage by stage'}</span>
-            <span class="cb-sub">Select a stage to see its steps</span>
-          </div>
-          <div class="cb-strip cb-n{stages.length}">
-            {#each stages as g, i (g.n)}
-              <button
-                class="cb-stg is-{stageState(i)}"
-                aria-expanded={openStage === i}
-                on:click={() => (stageOpen = pickStage(stageOpen, i))}
-                data-testid="cleanup-stage-{i + 1}"
-              >
-                <span class="cb-dot">{stageState(i) === 'done' ? '✓' : i + 1}</span>
-                <span class="cb-tx">
-                  <span class="cb-nm">{g.n}</span>
-                  <span class="cb-rs"
-                    >{#if stageLines[i].lead}<b>{stageLines[i].lead}</b>{/if}{stageLines[i].rest ||
-                      '\u00a0'}</span
-                  >
-                  {#if stageNote(g)}<span class="cb-at">{stageNote(g)}</span>{/if}
-                </span>
-              </button>
-            {/each}
-          </div>
-
-          {#if openStage !== null}
-            <div
-              class="cb-spanel"
-              role="region"
-              aria-label={stages[os].n}
-              data-testid="cleanup-stage-panel"
-            >
-              <div class="cb-ph">
-                <div>
-                  <h3>Stage {os + 1} · {stages[os].n}</h3>
-                  <p>
-                    {stages[os].d}{stageState(os) === 'done' &&
-                    stageTime(stages[os], view.running ? arrivals.run?.times : lastDetail?.times)
-                      ? ` Took ${stageTime(stages[os], view.running ? arrivals.run?.times : lastDetail?.times)}.`
-                      : ''}
-                  </p>
-                </div>
-                <button
-                  class="cb-x"
-                  aria-label="Close this stage"
-                  on:click={() => (stageOpen = pickStage(stageOpen, null))}>✕</button
-                >
-              </div>
-              {#each openRows as { id, state, val, need, stopped } (id)}
-                <svelte:element
-                  this={flat(id) ? 'div' : 'button'}
-                  class="cb-sr is-{state}"
-                  class:is-flat={flat(id)}
-                  role={flat(id) ? undefined : 'button'}
-                  on:click={() => {
-                    if (!flat(id)) panel = { kind: 'step', key: id };
-                  }}
-                  data-testid="cleanup-step-{id}"
-                >
-                  <span>
-                    <span class="cb-n">{stepName(id)}</span>
-                    <span class="cb-w">{flat(id) ? stepWhat(id) : first(stepWhat(id))}</span>
-                  </span>
-                  <span class="cb-v">
-                    {#if val.lead}<b>{val.lead}</b>{/if}{val.rest}
-                    {#if stopped || held[id] || modeTag(id) || need}
-                      <span class="cb-tags">
-                        {#if stopped}
-                          <span class="cb-tag is-bad">stopped, needs you</span>
-                        {:else if held[id]}
-                          <span class="cb-tag is-warn">held by a check</span>
-                        {/if}
-                        {#if modeTag(id)}<span class="cb-tag is-pre">{modeTag(id)}</span>{/if}
-                        {#if need}
-                          <span class="cb-tag is-warn">{n(need.count)} wait for you</span>
-                        {/if}
-                      </span>
-                    {/if}
-                  </span>
-                  <span class="cb-chev" aria-hidden="true">{flat(id) ? '' : '›'}</span>
-                </svelte:element>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      </section>
-    {/if}
-
-    <section aria-label="Needs you" data-testid="cleanup-needs">
-      <div class="cb-sh">
-        <h2>Needs you</h2>
-        <p>
-          {needs.length === 1
-            ? '1 question waits for you. It does not hold up the daily run, and it says what stays as it is until you decide.'
-            : needs.length
-              ? `${n(needs.length)} questions wait for you. None of them holds up the daily run; each says what stays as it is until you decide.`
-              : ''}
-        </p>
-      </div>
-      {#if !needs.length && !guesses}
-        <div class="cb-card cb-empty">
-          <b>Nothing waits for you</b>The cleanup needs no decision from you in this library.
-        </div>
-      {:else}
-        {#if needs.length}
-          <div class="cb-inbox">
-            {#each needs as need (need.step)}
-              <button
-                class="cb-ibx"
-                on:click={() => openNeed(need)}
-                data-testid="cleanup-need-{need.step}"
-              >
-                <b>{n(need.count)}</b>
-                <div><span>{need.title}</span><small>{need.until}</small></div>
-              </button>
-            {/each}
-          </div>
-        {/if}
-        {#if guesses}
-          <button
-            class="cb-optline"
-            on:click={() => (panel = { kind: 'safety', key: 'review' })}
-            data-testid="cleanup-guesses"
-          >
-            <span
-              ><b>Optional:</b>
-              {n(guesses)} best guesses you can check. The cleanup already used its best guess for each.
-              Nothing waits for these.</span
-            >
-            <span class="cb-chev" aria-hidden="true">›</span>
-          </button>
-        {/if}
-      {/if}
-    </section>
-
-    {#if other.length}
-      <section aria-label="Jobs outside the daily run">
-        <div class="cb-sh">
-          <h2>Jobs outside the daily run</h2>
-          <p>
-            They work on books you already have, at their own pace, and never hold up the daily run.
-          </p>
-        </div>
-        <div class="cb-card cb-rows">
-          {#each other as id (id)}
-            <button
-              class="cb-srow"
-              on:click={() => (panel = { kind: 'step', key: id })}
-              data-testid="cleanup-job-{id}"
-            >
-              <div>
-                <div class="cb-n">{stepName(id)}</div>
-                <div class="cb-d">{stepWhat(id)}</div>
-              </div>
-              <div class="cb-r">
-                {#if needOf(id)}
-                  <span class="cb-sub">{n(needOf(id)?.count ?? 0)} wait for you</span>
-                {/if}
-              </div>
-              <span class="cb-chev" aria-hidden="true">›</span>
-            </button>
-          {/each}
-        </div>
-      </section>
-    {/if}
-
-    <section aria-label="Safety and history">
-      <div class="cb-sh">
-        <h2>Safety and history</h2>
-        <p>What protects your library, and a record of what was done. Nothing here needs you.</p>
-      </div>
-      <div class="cb-card cb-rows">
-        {#each safetyRows as r (r.key)}
-          <button
-            class="cb-srow"
-            on:click={() => (panel = { kind: 'safety', key: r.key })}
-            data-testid="cleanup-safety-{r.key}"
-          >
-            <div>
-              <div class="cb-n">{r.title}</div>
-              <div class="cb-d">{r.what}</div>
-            </div>
-            <div class="cb-r">
-              {#if r.key === 'checks'}
-                <StepPill tone={failing.length ? 'bad' : 'ok'}>{safetyFigure(r.key)}</StepPill>
-              {:else}
-                <span class="cb-sub">{safetyFigure(r.key)}</span>
-              {/if}
-            </div>
-            <span class="cb-chev" aria-hidden="true">›</span>
-          </button>
-        {/each}
-      </div>
-    </section>
-  </div>
-
-  {#if panel}
+  {#if panel && panel.kind === 'safety' && RECORDS.includes(panel.key)}
+    <SafetyPanel
+      {api}
+      {library}
+      {libraries}
+      record={panel.key}
+      {status}
+      on:close={closePanel}
+      on:step={(e) => (panel = { kind: 'step', key: e.detail })}
+    />
+  {:else if panel}
     <StepPanel title={panelTitle} subtitle={panelSub} testid="cleanup-panel" on:close={closePanel}>
       {#if panel.kind === 'step'}
         {#each stops.filter((x) => x.step === panelKey) as stop (stop.key)}
@@ -917,28 +770,39 @@
         {#if held[panelKey]}
           <StepNote kind="held" title="Held by a check" text={held[panelKey].join(' ')} />
         {/if}
+        <!-- The step's own "Where it stands" places itself above this block (step-run.svelte). -->
         {#if panelAt && panelLast}
-          <StepBlock title={view?.running ? 'In this run' : 'In the last run'}>
-            <p class="cb-big">{panelLast}</p>
-            {#if panelHere && view && view.fraction !== null}
-              <div class="cb-bar"><i style="width: {view.fraction * 100}%" /></div>
-            {/if}
-          </StepBlock>
+          <StepRun
+            title={view?.running ? 'In this run' : 'In the last run'}
+            line={panelLast}
+            fraction={panelHere ? (view?.fraction ?? null) : null}
+          />
         {/if}
         {#if RUN_ONLY_STEPS.includes(panelKey)}
           <ArrivalsCard {api} step={panelKey} {settleMinutes} libraryId={library.id} />
         {:else if panelKey === 'lm'}
           {#if !library.primary}
-            <p class="cb-sub">
+            <p class="cb-note">
               This step is run from the first library and reads every library’s books.
             </p>
           {/if}
-          <CleanupLibrary api={primaryApi} primary only="lm" />
+          <CleanupLibrary api={primaryApi} primary only="lm" {stepNames} />
         {:else}
-          <CleanupLibrary {api} primary={library.primary} only={panelKey} />
+          <CleanupLibrary {api} primary={library.primary} only={panelKey} {stepNames} />
         {/if}
       {:else if panel.kind === 'question'}
-        <Question {api} libraryId={library.id} />
+        {#if panelKey === 'compare'}
+          <Question {api} libraryId={library.id} />
+        {:else if panelKey === 'sid'}
+          <SharedIdEditions {api} />
+        {:else if panelKey === 'sp'}
+          <SeriesPairs {api} question />
+        {:else if panelKey === 'lm'}
+          <!-- The move by language is run from the first library for every library. -->
+          <CleanupLibrary api={primaryApi} primary only="lm" question {stepNames} />
+        {:else}
+          <CleanupLibrary {api} primary={library.primary} only={panelKey} question {stepNames} />
+        {/if}
       {:else if panel.kind === 'switch'}
         <ArrivalsCard {api} only={['switch']} libraryId={library.id} />
       {:else if panel.kind === 'tile'}
@@ -961,620 +825,8 @@
 {/if}
 
 <style>
-  .cb {
-    margin-top: 4px;
-  }
-  .cb-wait {
-    margin-top: 24px;
+  .cb-note {
     color: var(--c-muted);
     font-size: 14px;
-  }
-  .cb section {
-    margin-top: 28px;
-  }
-  .cb h2 {
-    margin: 0;
-    font-family: 'Shippori Mincho', serif;
-    font-size: 20px;
-    font-weight: 700;
-  }
-  .cb-sub {
-    color: var(--c-muted);
-    font-size: 14px;
-  }
-  .cb-grow {
-    flex: 1;
-  }
-  .cb-card {
-    border: var(--c-border-width, 1px) solid var(--c-line);
-    border-radius: 10px;
-    background: var(--c-raised);
-  }
-  .cb-chev {
-    color: var(--c-muted);
-    font-size: 18px;
-  }
-  .cb-alert {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    margin-top: 14px;
-    border: var(--c-border-width, 1px) solid var(--c-danger);
-    border-radius: 10px;
-    padding: 12px 14px;
-    background: color-mix(in srgb, var(--c-danger) 12%, var(--c-raised));
-  }
-  .cb-alert b {
-    color: var(--c-danger);
-  }
-  .cb-alert span {
-    flex: 1 1 320px;
-    font-size: 14px;
-  }
-  .cb-stopwrap {
-    margin-top: 14px;
-  }
-  .cb-sublab {
-    margin: 0 0 8px;
-    color: var(--c-danger);
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .cb-stop,
-  .cb-held {
-    margin-bottom: 10px;
-    border-radius: 10px;
-    padding: 12px 14px;
-  }
-  .cb-stop {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    border: var(--c-border-width, 1px) solid var(--c-danger);
-    background: color-mix(in srgb, var(--c-danger) 10%, var(--c-raised));
-  }
-  .cb-stop:last-child {
-    margin-bottom: 0;
-  }
-  .cb-stop > div:first-child {
-    flex: 1 1 320px;
-    min-width: 0;
-  }
-  .cb-stop b,
-  .cb-held b {
-    display: block;
-  }
-  .cb-stop b {
-    color: var(--c-danger);
-  }
-  .cb-stop span,
-  .cb-held span {
-    color: var(--c-muted);
-    font-size: 14px;
-  }
-  .cb-held {
-    margin: 10px 0 0;
-    border: var(--c-border-width, 1px) solid var(--c-line-strong);
-    background: var(--c-raised);
-  }
-  .cb-acts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .cb-hero {
-    padding: 20px;
-  }
-  .cb-hhead {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px 14px;
-  }
-  .cb-status {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    margin: 12px 0 2px;
-    border-radius: 10px;
-    padding: 14px 16px;
-    background: var(--c-tint);
-  }
-  .cb-status > div {
-    flex: 1;
-    min-width: 0;
-  }
-  .cb-ic {
-    display: grid;
-    place-items: center;
-    flex: none;
-    border-radius: 50%;
-    width: 34px;
-    height: 34px;
-    background: var(--c-ok);
-    color: var(--c-bg);
-    font-size: 18px;
-    font-weight: 700;
-  }
-  .cb-status.is-run .cb-ic {
-    border: 2px solid var(--c-fill);
-    background: none;
-    color: var(--c-fill);
-  }
-  .cb-status.is-bad .cb-ic {
-    background: var(--c-danger);
-  }
-  .cb-status b {
-    display: block;
-    font-size: 18px;
-    line-height: 1.3;
-  }
-  .cb-status .cb-sub {
-    display: block;
-    margin-top: 2px;
-  }
-  .cb-status .cb-runline {
-    margin-top: 6px;
-  }
-  .cb-bar {
-    border-radius: 99px;
-    height: 8px;
-    overflow: hidden;
-    background: var(--c-track);
-  }
-  .cb-status .cb-bar,
-  .cb-big + .cb-bar {
-    margin-top: 10px;
-  }
-  .cb-bar i {
-    display: block;
-    border-radius: 99px;
-    height: 100%;
-    background: var(--c-fill);
-    transition: width 0.4s;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .cb-bar i {
-      transition: none;
-    }
-  }
-  .cb-lab {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 6px 14px;
-    margin: 16px 0 8px;
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .cb-lab .cb-sub {
-    font-size: 13px;
-    font-weight: 400;
-  }
-  .cb-figs {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .cb-fig {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    column-gap: 12px;
-    border: var(--c-border-width, 1px) solid var(--c-line);
-    border-radius: 10px;
-    padding: 8px 12px;
-    width: 100%;
-    background: none;
-    text-align: left;
-  }
-  button.cb-fig:hover {
-    border-color: var(--c-line-strong);
-    background: var(--c-tint);
-  }
-  .cb-fig b {
-    grid-row: 1 / 3;
-    font-size: 26px;
-    line-height: 1.1;
-    font-variant-numeric: tabular-nums;
-  }
-  .cb-fig span {
-    color: var(--c-muted);
-    font-size: 13px;
-  }
-  .cb-fig em {
-    display: block;
-    margin-top: 2px;
-    color: var(--c-link);
-    font-size: 12px;
-    font-style: normal;
-  }
-  .cb-fig.is-act {
-    border-color: var(--c-warn);
-  }
-  .cb-fig.is-act b {
-    color: var(--c-warn);
-  }
-  .cb-fig.is-zero {
-    opacity: 0.7;
-  }
-  .cb-fig.is-zero b {
-    color: var(--c-muted);
-  }
-  .cb-strip {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 6px;
-  }
-  .cb-strip.cb-n4 {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .cb-strip.cb-n5 {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-  .cb-stg {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    border: var(--c-border-width, 1px) solid var(--c-line);
-    border-radius: 10px;
-    padding: 10px;
-    min-height: 104px;
-    background: none;
-    text-align: left;
-  }
-  .cb-stg:hover {
-    border-color: var(--c-line-strong);
-    background: var(--c-tint);
-  }
-  .cb-stg[aria-expanded='true'],
-  .cb-stg.is-cur {
-    border-color: var(--c-fill);
-  }
-  .cb-stg[aria-expanded='true'] {
-    background: var(--c-tint);
-  }
-  .cb-dot {
-    display: grid;
-    place-items: center;
-    flex: none;
-    border: var(--c-border-width, 1px) solid var(--c-line-strong);
-    border-radius: 50%;
-    width: 22px;
-    height: 22px;
-    color: var(--c-muted);
-    font-size: 11px;
-    font-weight: 700;
-  }
-  .cb-stg.is-done .cb-dot {
-    border-color: var(--c-ok);
-    background: var(--c-ok);
-    color: var(--c-bg);
-  }
-  .cb-stg.is-cur .cb-dot {
-    border: 2px solid var(--c-fill);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-fill) 25%, transparent);
-    color: var(--c-fill);
-  }
-  .cb-tx {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-  .cb-nm {
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1.25;
-  }
-  .cb-rs {
-    color: var(--c-muted);
-    font-size: 13px;
-  }
-  .cb-rs b {
-    color: var(--c-ink);
-  }
-  .cb-stg.is-todo .cb-nm,
-  .cb-stg.is-todo .cb-rs {
-    color: var(--c-muted);
-  }
-  .cb-at {
-    color: var(--c-warn);
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .cb-spanel {
-    margin-top: 10px;
-    border: var(--c-border-width, 1px) solid var(--c-fill);
-    border-radius: 10px;
-    padding: 6px 16px 12px;
-    background: var(--c-bg);
-  }
-  .cb-ph {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 6px 0;
-  }
-  .cb-ph h3 {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 700;
-  }
-  .cb-ph p {
-    margin: 2px 0 0;
-    color: var(--c-muted);
-    font-size: 14px;
-  }
-  .cb-x {
-    flex: none;
-    border-radius: 10px;
-    width: 44px;
-    height: 44px;
-    color: var(--c-muted);
-    font-size: 22px;
-  }
-  .cb-x:hover {
-    background: var(--c-soft-bg);
-  }
-  .cb-sr {
-    display: grid;
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 16px;
-    align-items: center;
-    gap: 4px 14px;
-    border-top: var(--c-border-width, 1px) solid var(--c-line);
-    padding: 10px 4px;
-    width: 100%;
-    min-height: 52px;
-    background: none;
-    font-size: 14px;
-    text-align: left;
-  }
-  .cb-sr:not(.is-flat):hover {
-    background: var(--c-tint);
-  }
-  .cb-n {
-    display: block;
-    font-weight: 600;
-  }
-  .cb-w {
-    display: block;
-    color: var(--c-muted);
-    font-size: 13px;
-  }
-  .cb-v {
-    color: var(--c-muted);
-  }
-  .cb-v b {
-    color: var(--c-ink);
-    font-weight: 600;
-  }
-  .cb-sr.is-cur .cb-n::before {
-    content: '▸ ';
-    color: var(--c-fill);
-  }
-  .cb-sr.is-todo .cb-v {
-    font-style: italic;
-  }
-  .cb-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 4px;
-    font-style: normal;
-  }
-  .cb-tag {
-    border-radius: 6px;
-    padding: 1px 7px;
-    background: var(--c-soft-bg);
-    color: var(--c-muted);
-    font-size: 12px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .cb-tag.is-bad {
-    background: color-mix(in srgb, var(--c-danger) 18%, var(--c-raised));
-    color: var(--c-danger);
-  }
-  .cb-tag.is-warn {
-    background: color-mix(in srgb, var(--c-warn) 16%, var(--c-raised));
-    color: var(--c-warn);
-  }
-  .cb-tag.is-pre {
-    border: var(--c-border-width, 1px) solid var(--c-line-strong);
-    background: none;
-  }
-  .cb-sh {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 10px;
-  }
-  .cb-sh p {
-    margin: 0;
-    color: var(--c-muted);
-    font-size: 14px;
-  }
-  .cb-empty {
-    padding: 22px;
-    color: var(--c-muted);
-    text-align: center;
-  }
-  .cb-empty b {
-    display: block;
-    margin-bottom: 2px;
-    color: var(--c-ok);
-    font-size: 18px;
-  }
-  .cb-inbox {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-    gap: 10px;
-  }
-  .cb-ibx {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    border: var(--c-border-width, 1px) solid var(--c-line);
-    border-radius: 10px;
-    padding: 12px 14px;
-    min-height: 60px;
-    background: var(--c-raised);
-    text-align: left;
-  }
-  .cb-ibx:hover {
-    border-color: var(--c-line-strong);
-    background: var(--c-tint);
-  }
-  .cb-ibx b {
-    min-width: 60px;
-    color: var(--c-warn);
-    font-size: 20px;
-    text-align: right;
-  }
-  .cb-ibx span {
-    display: block;
-    font-weight: 600;
-  }
-  .cb-ibx small {
-    display: block;
-    color: var(--c-muted);
-    font-size: 13px;
-  }
-  .cb-optline {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-top: 10px;
-    border: var(--c-border-width, 1px) dashed var(--c-line-strong);
-    border-radius: 10px;
-    padding: 10px 14px;
-    width: 100%;
-    min-height: 44px;
-    background: none;
-    color: var(--c-muted);
-    font-size: 14px;
-    text-align: left;
-  }
-  .cb-optline:hover {
-    background: var(--c-tint);
-  }
-  .cb-optline b {
-    color: var(--c-ink);
-  }
-  .cb-rows {
-    overflow: hidden;
-  }
-  .cb-srow {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: 14px;
-    border-top: var(--c-border-width, 1px) solid var(--c-line);
-    padding: 12px 16px;
-    width: 100%;
-    min-height: 56px;
-    background: none;
-    text-align: left;
-  }
-  .cb-srow:first-child {
-    border-top: 0;
-  }
-  .cb-srow:hover {
-    background: var(--c-tint);
-  }
-  .cb-d {
-    max-width: 78ch;
-    color: var(--c-muted);
-    font-size: 13px;
-  }
-  .cb-r {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-  }
-  .cb-big {
-    margin: 0;
-    font-size: 17px;
-  }
-  @media (max-width: 900px) {
-    .cb-strip,
-    .cb-strip.cb-n4,
-    .cb-strip.cb-n5 {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-    .cb-stg {
-      min-height: 96px;
-    }
-  }
-  @media (max-width: 640px) {
-    .cb-sr {
-      grid-template-columns: minmax(0, 1fr) 16px;
-    }
-    .cb-sr .cb-v {
-      grid-column: 1;
-    }
-    .cb-sr .cb-chev {
-      grid-row: 1;
-      grid-column: 2;
-    }
-    .cb-srow {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-    .cb-srow .cb-r {
-      grid-column: 1 / -1;
-      justify-content: flex-start;
-    }
-    .cb-srow .cb-chev {
-      grid-row: 1;
-      grid-column: 2;
-    }
-  }
-  @media (max-width: 560px) {
-    .cb-figs {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .cb-fig {
-      column-gap: 8px;
-      padding: 8px 10px;
-    }
-    .cb-fig b {
-      min-width: 3ch;
-      font-size: 22px;
-    }
-    .cb-strip,
-    .cb-strip.cb-n4,
-    .cb-strip.cb-n5 {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .cb-stg {
-      flex-direction: row;
-      align-items: flex-start;
-      gap: 8px;
-      padding: 8px 10px;
-      min-height: 56px;
-    }
-    .cb-nm {
-      font-size: 13px;
-    }
-    .cb-status {
-      gap: 10px;
-      padding: 12px;
-    }
-    .cb-status b {
-      font-size: 16px;
-    }
-    .cb-hero {
-      padding: 14px;
-    }
   }
 </style>

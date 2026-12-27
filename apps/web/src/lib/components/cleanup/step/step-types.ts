@@ -14,6 +14,8 @@ export interface BookRef {
   title: string;
   /** The small grey lines under the title (author · publisher, then format · size …). */
   lines?: string[];
+  /** Small links at the end of a line (a book's store pages), by the line's place in `lines`. */
+  lineLinks?: { label: string; url: string }[][];
   /** A Calibre book's cover: the reader's library id and the book's Calibre id. */
   library?: string | null;
   calibreId?: number | null;

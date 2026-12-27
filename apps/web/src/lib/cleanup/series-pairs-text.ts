@@ -95,13 +95,6 @@ export const SERIES_PAIRS_MODE_LABELS: Record<SeriesPairsMode, string> = {
   on: 'On'
 };
 
-export const SERIES_PAIRS_HINTS: Record<SeriesPairsMode, string> = {
-  off: 'Nothing runs.',
-  analyse:
-    'Preview: finds the series under two names, answers each pair and lists the merges. Nothing is changed in Calibre.',
-  on: 'Writes the merges to Calibre in batches through stage 4 (Undo per batch in the batches list).'
-};
-
 export const SERIES_PAIRS_PHASES: Record<SeriesPairsPhase, string> = {
   pairs: 'Finding the pairs',
   signals: 'Reading each pair’s books and stores',
@@ -240,7 +233,7 @@ export const PAIRS_CHIPS: { id: SeriesPairsView; label: string }[] = [
   { id: 'review', label: 'To decide' },
   { id: 'decided', label: 'Your choices' }
 ];
-const CHOICE_WORDS: Record<'merge' | 'separate', string> = {
+export const CHOICE_WORDS: Record<'merge' | 'separate', string> = {
   merge: 'Merge',
   separate: 'Keep separate'
 };
@@ -250,7 +243,11 @@ const SHOWN = 5;
 
 export interface PairCard {
   id: number;
-  sides: (RowBook & { side: string; linkLabel: string })[];
+  sides: (RowBook & {
+    side: string;
+    linkLabel: string;
+    lineLinks: { label: string; url: string }[][];
+  })[];
   why: string;
   choices: { id: 'merge' | 'separate'; label: string }[];
   /** The user's choice in words (null: the user has not chosen). */
@@ -278,13 +275,26 @@ export function pairCard(
   const side = (name: string, count: number, books: SeriesPairBook[]) => {
     const [first, ...rest] = books;
     const more = rest.length - SHOWN;
-    const book = rowBook(first ?? null, library, first?.calibreId ?? null, first?.title ?? name, [
+    // A line per listed book, kept in place (an empty one too), so its links stay with it.
+    const lines = [
       first ? bookFacts(first) : '',
       ...rest.slice(0, SHOWN).map(bookLine),
-      more > 0 ? `and ${n(more)} more` : ''
-    ]);
+      ...(more > 0 ? [`and ${n(more)} more`] : [])
+    ];
+    const book = rowBook(
+      first ?? null,
+      library,
+      first?.calibreId ?? null,
+      first?.title ?? name,
+      []
+    );
+    // Each listed book keeps the links to its store pages, at the end of its own line.
+    const links = (b: SeriesPairBook | undefined) =>
+      (b?.links ?? []).map((l) => ({ label: l.site, url: l.url }));
     return {
       ...book,
+      lines,
+      lineLinks: [links(first), ...rest.slice(0, SHOWN).map(links)],
       href: seriesHref(name),
       side: `「${name}」 · ${n(count)} ${count === 1 ? 'book' : 'books'}`,
       linkLabel: 'Open the series'

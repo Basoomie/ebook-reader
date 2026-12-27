@@ -111,13 +111,6 @@ export interface LangOtherBook {
   error: string | null;
 }
 
-export const LANG_MOVE_HINTS: Record<MoveMode, string> = {
-  off: 'Nothing runs.',
-  analyse:
-    'Preview: reads the text of every book with an EPUB (not the picture books), finds the books in English, lists the ones to look at and draws the spot check. Nothing is changed in Calibre.',
-  on: 'Moves the books in English to the English library in batches: each is added there with every field and checked, then removed here the usual way. Your reading data stays with each book. Undo per batch in the batches list.'
-};
-
 export const LANG_MOVE_PHASES: Record<LangMovePhase, string> = {
   read: 'Reading the books',
   select: 'Deciding each book',
@@ -156,7 +149,7 @@ export function langMoveTitle(s: LangMoveStatus | null): string {
 }
 
 /** The card's lines: the libraries, what was found, what was moved. */
-export function langMoveLines(s: LangMoveStatus | null): string[] {
+export function langMoveLines(s: LangMoveStatus | null, moveName = STEP.mv.n): string[] {
   if (!s) return [];
   const out: string[] = [];
   if (s.targets.length === 0)
@@ -187,7 +180,7 @@ export function langMoveLines(s: LangMoveStatus | null): string[] {
       out.push(
         `${n(s.counts.forArrivals)} new books are left to New arrivals, which moves its own books in its run; looked at again once that run is done.`
       );
-    if (s.counts.forManga) out.push(mangaWaitsLine(s));
+    if (s.counts.forManga) out.push(mangaWaitsLine(s, moveName));
   }
   // Once decided, the count of the selection (every unreadable book kept); during the read only this
   // pass's own failures are known (a server restart starts a new pass with the books still to read).
@@ -208,7 +201,7 @@ export function langMoveLines(s: LangMoveStatus | null): string[] {
  * The books held in the manga move's review that this rule would take: named (up to 5), with what
  * to do on the manga card.
  */
-export function mangaWaitsLine(s: LangMoveStatus): string {
+export function mangaWaitsLine(s: LangMoveStatus, moveName = STEP.mv.n): string {
   const count = s.counts.forManga ?? 0;
   const names = (s.mangaWaits ?? []).slice(0, 5).map((w) => `“${w.title}”`);
   const more = count - names.length;
@@ -216,7 +209,7 @@ export function mangaWaitsLine(s: LangMoveStatus): string {
     ? `: ${names.join(', ')}${more > 0 ? ` and ${n(more)} more` : ''}`
     : '';
   const target = s.target?.name ?? 'the English library';
-  return `${n(count)} ${count === 1 ? 'book waits' : 'books wait'} for your answer in “Manga held back” (the step “${STEP.mv.n}”)${listed}. “Keep it here” there lets ${count === 1 ? 'it' : 'them'} move to ${target}.`;
+  return `${n(count)} ${count === 1 ? 'book waits' : 'books wait'} for your answer in “Manga held back” (the step “${moveName}”)${listed}. “Keep it here” there lets ${count === 1 ? 'it' : 'them'} move to ${target}.`;
 }
 
 /** The spot check's line (On waits for it). */

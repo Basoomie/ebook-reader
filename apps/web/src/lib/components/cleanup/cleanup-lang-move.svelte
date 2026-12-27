@@ -60,6 +60,9 @@
   export let api: CleanupApi;
   /** The question "Books that may be English" alone (opened straight from "Needs you"). */
   export let question = false;
+  /** The step's name with the real library's name, and the manga move's (the page gives them). */
+  export let name = STEP.lm.n;
+  export let moveName = STEP.mv.n;
 
   const asMode = (v: string) => v as MoveMode;
   const POLL_MS = 5000;
@@ -93,7 +96,7 @@
   let reopened = new Set<number>();
 
   $: bar = langMoveBar(status);
-  $: lines = langMoveLines(status);
+  $: lines = langMoveLines(status, moveName);
   $: reviewCounts = status ? { ...status.counts.review, ...status.counts.held } : {};
   $: reviewCount = Object.values(reviewCounts).reduce((a, b) => a + (b ?? 0), 0);
   // Books that couldn't be read are among them (reason "unreadable").
@@ -147,8 +150,16 @@
   }
 
   onMount(() => {
-    if (question) void loadReview();
-    else void refresh();
+    if (question) {
+      void loadReview();
+      // The step's switch, read once: it says whether "Move it" can still be changed.
+      void api.langMove().then(
+        (s) => {
+          if (!destroyed) status = s;
+        },
+        () => undefined
+      );
+    } else void refresh();
   });
   onDestroy(() => {
     destroyed = true;
@@ -275,6 +286,12 @@
     return m ? CHOICES[m] : moveChoice(b);
   };
   const asChoice = (v: string) => (v === 'move' ? 'move' : 'keep');
+  /**
+   * Whether another choice can still replace the one made: "Keep it here" always; "Move it" only
+   * while the step is not On (On moves the book at once, and the server then refuses a change).
+   */
+  $: changeableOf = (b: LangMoveBook): boolean =>
+    chosenOf(b) !== CHOICES.move || (!!status && status.mode !== 'on');
 </script>
 
 {#if question}
@@ -306,6 +323,7 @@
             why={langWhy(book)}
             choices={choicesOf(book)}
             chosen={chosenOf(book)}
+            changeable={changeableOf(book)}
             {busy}
             testid="lang-move-review-book"
             on:choose={(e) => choose(book, asChoice(e.detail))}
@@ -366,7 +384,7 @@
             name="Books that may be English"
             count={reviewCount}
             need={UNTIL}
-            sub="{n(reviewCount)} to decide · {UNTIL} · from the step “{STEP.lm.n}”"
+            sub="{n(reviewCount)} to decide · {UNTIL} · from the step “{name}”"
             testid="lang-move-review"
             on:close={() => void refresh()}
           >
@@ -379,7 +397,7 @@
         <StepList
           name="Listed only: another language, or unreadable"
           count={otherCount}
-          step={STEP.lm.n}
+          step={name}
           testid="lang-move-other"
           on:open={() => void loadOther()}
         >
@@ -407,7 +425,7 @@
           <StepList
             name="Your check of {n(status.spot.total)} {status.spot.total === 1 ? 'book' : 'books'}"
             count={status.spot.total}
-            step={STEP.lm.n}
+            step={name}
             testid="lang-move-spot"
             on:open={() => void loadSpot()}
           >

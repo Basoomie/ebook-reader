@@ -8,13 +8,9 @@
 
   /** A line of a run's report with each step called by its name on the page. */
   export function plainLine(line: string): string {
-    return line
-      .replace('(stage 4’s Best guesses list)', '(the list “Best guesses you can check”)')
-      .replace('under stage 4’s Best guesses', 'under “Best guesses you can check”')
-      .replace('stage 4’s own On', `the On of “${STEP.s4.n}”`)
-      .replace(/stage ([1-5])/g, (all, k: string) =>
-        STEP[`s${k}`] ? `“${STEP[`s${k}`].n}”:` : all
-      );
+    return line.replace(/stage ([1-5])/g, (all, k: string) =>
+      STEP[`s${k}`] ? `“${STEP[`s${k}`].n}”:` : all
+    );
   }
 </script>
 
@@ -150,10 +146,14 @@
       testid="arrivals-chosen"
     >
       <span class="ar-chose"
-        >Your choice: {CHOICE_LABELS[str(item.decision)] ?? str(item.decision)} ·
-        <button class="c-link" disabled={busy} on:click={() => decide(num(item.id), 'clear')}
-          >Change my choice</button
-        ></span
+        >Your choice: {CHOICE_LABELS[str(item.decision)] ??
+          str(
+            item.decision
+          )}{#if !(str(item.kind) === 'add_failed' && str(item.decision) === 'retry')}
+          ·
+          <button class="c-link" disabled={busy} on:click={() => decide(num(item.id), 'clear')}
+            >Change my choice</button
+          >{/if}</span
       >
     </StepBook>
   {:else if list === 'reviews'}

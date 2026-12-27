@@ -140,7 +140,7 @@ describe('the new arrivals card', () => {
       })!;
     const stat = run('stage1', 7, 'stat');
     expect(stat.label).toBe(
-      'Step 8 of 20: Stage 1: identical files, part 1 of 2: reading the new books’ file sizes (2,833 of 11,690)'
+      'Step 8 of 20: Identical files, part 1 of 2: reading the new books’ file sizes (2,833 of 11,690)'
     );
     expect(stat.eta).toBe('about 9 min left in this part');
     expect(stat.fraction).toBeCloseTo(2833 / 11690);
@@ -148,7 +148,9 @@ describe('the new arrivals card', () => {
     expect(run('ai', 13, 'strong').label).toContain('part 2 of 2: the stronger pair answering');
     // A step with a count and no parts: its count and the whole step's time left.
     const write = run('write2', 11, '', false);
-    expect(write.label).toBe('Step 12 of 20: Writing stage 2’s changes (2,833 of 11,690)');
+    expect(write.label).toBe(
+      'Step 12 of 20: Details from the book’s own file: writing the changes (2,833 of 11,690)'
+    );
     expect(write.eta).toBe('about 9 min left');
   });
 

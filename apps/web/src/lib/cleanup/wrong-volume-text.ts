@@ -87,13 +87,6 @@ export interface WvSpotItem {
 
 export const WV_MODE_LABELS: Record<WvMode, string> = { off: 'Off', analyse: 'Preview', on: 'On' };
 
-export const WV_HINTS: Record<WvMode, string> = {
-  off: 'Off: ISBNs that belong to another volume of the book’s series are not looked at.',
-  analyse:
-    'Preview: reads openBD’s record of each ISBN (the publisher’s registration) and the stored Amazon and Natively pages, and lists the books whose ISBN is another volume of their series, or whose ISBN, Amazon or Natively id is the other kind of edition (a manga’s on a novel, a novel’s on a manga, proven by who the record credits), with the ids that came with it, the books whose BOOK☆WALKER id is another author’s book of the same title (its saved page names nobody the book credits), and the books whose 読書メーター listing is the same work’s other form (the novel’s on a manga, the manga’s on a novel, by the listing’s own ISBN) with the store ids its store list gave. Nothing is written.',
-  on: 'On: those ids are taken off the books in Calibre, in batches through stage 4 (Undo per batch). A book whose title prints no number gets the ISBN its own RanobeDB entry lists in place of the wrong one, and a book whose 読書メーター listing goes gets its own listing where the saved 読書メーター answers prove it; nothing else is added (its other ids come back through Store links in a series).'
-};
-
 export const WV_PHASES: Record<WvPhase, string> = {
   select: 'Step 1 of 4: Finding books whose ISBN can be checked',
   ask: 'Step 2 of 4: Reading openBD’s records',

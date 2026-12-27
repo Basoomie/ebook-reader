@@ -21,7 +21,7 @@ const gate = (followed?: EbookGate['followed']): EbookGate => ({
 describe('stage 8 gate lines', () => {
   it('says how many labeled ebooks were followed to the book that took their place', () => {
     expect(gateLines(gate())).toEqual([
-      'Gate passed: no wrong automatic pair on 235 labeled recordings.'
+      'The check passed: no wrong automatic pair on 235 labeled recordings.'
     ]);
     expect(gateLines(gate([]))).toHaveLength(1);
     expect(gateLines(gate([{ id: 'B024', from: [3746], to: [70569] }]))[1]).toBe(

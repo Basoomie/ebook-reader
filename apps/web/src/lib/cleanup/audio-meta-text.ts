@@ -19,7 +19,7 @@ import { count } from './audio-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 
 export const STAGE5_HINTS: Record<'off' | 'analyse', string> = {
-  off: 'Off: decides nothing. In Preview, each recording’s title, authors, narrators, series and tags are decided from what stages 2-4 found (nothing is fetched or read again), with Claude Haiku and GPT Luna reading every recording; nothing is written anywhere.',
+  off: 'Off: decides nothing. In Preview, each recording’s title, authors, narrators, series and tags are decided from what the earlier steps found (nothing is fetched or read again), with Claude Haiku and GPT Luna reading every recording; nothing is written anywhere.',
   analyse:
     'Preview: decides the metadata and shows it here; nothing is written to the audiobook folders or Audiobookshelf. The models are asked only within the spending limit (Settings > AI).'
 };

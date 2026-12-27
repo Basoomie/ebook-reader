@@ -364,3 +364,60 @@ const FIT_STATE: Record<string, string> = {
 export function titleFitBy(t: Pick<TitleFit, 'stage' | 'state'>): string {
   return [FIT_BY[t.stage] ?? '', FIT_STATE[t.state] ?? ''].filter(Boolean).join(' · ');
 }
+
+// --------------------------------------------------------------------------- the page's rows
+
+/**
+ * The row "Removed books, kept for a while" of a library's page (the prototype's `safety` rows):
+ * its sentence and the figure at its right. The library with the cleanup's safety folder names
+ * the folder and its days; another library names its own Calibre trash.
+ */
+export function keptRow(
+  primary: boolean,
+  folder: QuarantineStatus | null,
+  bin: TrashStatus | null
+): { what: string; figure: string } {
+  if (primary) {
+    const forDays = folder ? `for ${days(folder.keepDays)}` : 'for a while';
+    return {
+      what: `A removed copy is kept in a safety folder ${forDays}, then deleted for good.`,
+      figure: folder && folder.listedAt !== null ? `${bytesText(folder.bytes)} kept` : ''
+    };
+  }
+  if (!bin || bin.listedAt === null)
+    return { what: 'Calibre’s own trash for this library.', figure: '' };
+  const own = trashOwn(bin);
+  // The books folder alone holds whole books (the other holds single removed formats).
+  const books = own.filter((f) => f.folder === 'b').reduce((a, f) => a + f.entries, 0);
+  const bytes = own.reduce((a, f) => a + f.bytes, 0);
+  if (!bytes && !books)
+    return {
+      what: 'Calibre’s own trash for this library: nothing in it now.',
+      figure: 'Nothing kept'
+    };
+  return {
+    what: `Calibre’s own trash for this library: ${n(books)} removed ${books === 1 ? 'book' : 'books'} (${bytesText(bytes)})${bin.mode === 'analyse' ? ', listed only' : ''}.`,
+    figure: `${bytesText(bytes)} kept`
+  };
+}
+
+const NO_ROW: Record<string, string> = {
+  kept: 'No “Removed books”: nothing has been removed from this library.',
+  titles: 'No “Shortened titles”: no title here had to be shortened.',
+  once: 'No “Finished one-time jobs”: the repair of converted books had nothing to repair here.'
+};
+
+/**
+ * The paragraph under "Safety and history" of a library that has fewer rows than the first one
+ * (the prototype's `safetywhy`): its bold lead and one sentence per row it lacks; null when it
+ * lacks none.
+ */
+export function fewerRowsWhy(
+  firstLibrary: string,
+  missing: string[]
+): { lead: string; text: string } | null {
+  const why = missing.map((k) => NO_ROW[k]).filter(Boolean);
+  return why.length
+    ? { lead: `Fewer rows than ${firstLibrary}, and why.`, text: why.join(' ') }
+    : null;
+}

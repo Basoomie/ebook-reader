@@ -901,7 +901,7 @@ export function turnOnContentDuplicatesCopy(counts: {
   return {
     title: `Remove ${what} whose text another copy has?`,
     message: [
-      'From now on this runs on its own, in batches: of two books with the same text, the copy that is worse on every measure (pictures, furigana, contents, cover, text) is exported to the quarantine folder and moved to Calibre’s trash. Your own tags go to the copy that stays, and reading data moves with the book.',
+      'From now on this runs on its own, in batches: of two books with the same text, the copy that is worse on every measure (pictures, furigana, contents, cover, text) is kept in the cleanup’s safety folder and moved to Calibre’s trash. Your own tags go to the copy that stays, and reading data moves with the book.',
       typeof counts.review === 'number' && counts.review > 0
         ? `${counts.review.toLocaleString('en-US')} pairs where each copy is better somewhere, or with extra text inside the chapters, wait in the review list; nothing is removed for them.`
         : 'Pairs where each copy is better somewhere wait in the review list; nothing is removed for them.',
@@ -930,7 +930,7 @@ export function turnOnOnlineSourcesCopy(counts: {
       typeof counts.unconfirmed === 'number' && counts.unconfirmed > 0
         ? `${counts.unconfirmed.toLocaleString('en-US')} values are the best guess where the sources or the models don’t agree; they are not written: they wait in Review with the suggestion.`
         : 'Where the sources or the models don’t agree, the best guess is not written: it waits in Review with the suggestion.',
-      'Calibre moves a book’s folder when its title or first author changes; the reader follows. A value you change in Calibre afterwards is left alone. Format and edition are not written (stage 5 makes them tags). Each batch can be undone on this page; a cover added where Calibre had none stays.'
+      'Calibre moves a book’s folder when its title or first author changes; the reader follows. A value you change in Calibre afterwards is left alone. Format and edition are not written (“Genres and tags” makes them tags). Each batch can be undone on this page; a cover added where Calibre had none stays.'
     ],
     confirmLabel: 'Turn on and write'
   };
@@ -1175,7 +1175,7 @@ export function booksArrivalsOnCopy(lastRun: string | null): ConfirmCopy {
     title: 'Add new books to Calibre and clean them like the rest of the library?',
     message: [
       ...(lastRun ? [lastRun] : []),
-      'From the next run on (daily, Run now, or a book you add in Calibre), new EPUBs from the source folders that are not copies of library books are added to Calibre with calibredb add (copies; nothing under /torrents changes but _extracted/), and every new book goes through stages 1-5 with their changes written. A folder adds only after its first run (a Preview of every file in it) has finished. Each batch can be undone.'
+      'From the next run on (daily, Run now, or a book you add in Calibre), new EPUBs from your download folder that are not copies of library books are added to Calibre (as copies; your download files are not changed), and every new book goes through every stage of the daily run, with its changes written. A folder adds only after its first run (a Preview of every file in it) has finished. Each batch can be undone.'
     ],
     confirmLabel: 'Switch it On',
     irreversible: false
@@ -1226,7 +1226,7 @@ export function arrivalsRunNowCopy(
   return {
     title: 'Run the new arrivals now?',
     message: [
-      'Stages 1-5 run again (hashes, checks and answers already there are kept), new archives are unpacked into torrents/…/_extracted/, and the new books are planned.',
+      'Every step of the daily run runs again (what was read, checked and answered before is kept), new archives are unpacked into an _extracted folder, and the new books are planned.',
       mode === 'on'
         ? 'Adding new audiobooks is On: the new books are added to the library.'
         : 'Adding new audiobooks is in Preview: nothing is added to the library.',
@@ -1287,14 +1287,13 @@ export function setCoversCopy(): ConfirmCopy {
   };
 }
 
-export function removeCleanupSecretCopy(label: string): ConfirmCopy {
-  return {
-    title: `Remove the saved ${label}?`,
-    message: ['The library cleanup can’t use it until you enter it again.'],
-    confirmLabel: `Remove ${label}`,
-    irreversible: true
-  };
-}
+/** Leaving the cleanup's Settings tab with changes that are not saved (the modal frame's words). */
+export const LEAVE_UNSAVED_COPY: ConfirmCopy = {
+  title: 'Discard your changes?',
+  message: ['The settings you changed are not saved yet.'],
+  confirmLabel: 'Discard',
+  cancelLabel: 'Keep editing'
+};
 
 // ---- Calibre metadata editing (tier 3 item 2) ----------------------------------------------
 
@@ -1538,7 +1537,7 @@ export function moveOnCopy(books: number, withData: number, target: string): Con
   return {
     title: `Move ${books.toLocaleString()} ${books === 1 ? 'book' : 'books'} to ${target}?`,
     message: [
-      `Each book is added to ${target} with every field (title, authors, series, store links, tags, cover, illustrator, characters, the date added and the rest), checked there, then removed from this library the usual way: kept in the quarantine and in Calibre's trash.`,
+      `Each book is added to ${target} with every field (title, authors, series, store links, tags, cover, illustrator, characters, the date added and the rest), checked there, then removed from this library the usual way: kept in the cleanup’s safety folder and in Calibre's trash.`,
       withData > 0
         ? `${withData.toLocaleString()} of them have your reading data. It stays with each book: the reader keeps the very same book.`
         : 'The reader keeps the very same books.',
@@ -1554,7 +1553,7 @@ export function langMoveOnCopy(books: number, withData: number, target: string):
   return {
     title: `Move ${books.toLocaleString()} ${books === 1 ? 'book' : 'books'} in English to ${target}?`,
     message: [
-      `Each book is added to ${target} with every field (title, authors, series, store links, tags, cover, illustrator and the rest), checked there, then removed from its library the usual way: kept in the quarantine and in Calibre's trash.`,
+      `Each book is added to ${target} with every field (title, authors, series, store links, tags, cover, illustrator and the rest), checked there, then removed from its library the usual way: kept in the cleanup’s safety folder and in Calibre's trash.`,
       withData > 0
         ? `${withData.toLocaleString()} of them have your reading data. It stays with each book: the reader keeps the very same book.`
         : 'The reader keeps the very same books.',
@@ -1585,7 +1584,7 @@ export function formatsOnCopy(convert: number, fold: number): ConfirmCopy {
     title: `Write ${(convert + fold).toLocaleString()} ${convert + fold === 1 ? 'book' : 'books'} to Calibre?`,
     message: [
       `${convert.toLocaleString()} checked ${convert === 1 ? 'EPUB is' : 'EPUBs are'} added to their own Calibre books; each book's original file stays.`,
-      `${fold.toLocaleString()} ${fold === 1 ? 'copy' : 'copies'} proven to be the same book as an EPUB book ${fold === 1 ? 'is' : 'are'} folded into it: the copy's file is added to that book when it has none of that format, the copy's own tags go with it, and the copy is removed the usual way (kept in the quarantine and in Calibre's trash).`,
+      `${fold.toLocaleString()} ${fold === 1 ? 'copy' : 'copies'} proven to be the same book as an EPUB book ${fold === 1 ? 'is' : 'are'} folded into it: the copy's file is added to that book when it has none of that format, the copy's own tags go with it, and the copy is removed the usual way (kept in the cleanup’s safety folder and in Calibre's trash).`,
       'The next daily run takes the converted books in (duplicates, metadata, store look-ups, genres and tags; picture books move to the manga library). Each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',
@@ -1600,8 +1599,8 @@ export function trashOnCopy(entries: number, size: string, keepDays: number): Co
   return {
     title: `Delete ${books(entries)} from Calibre’s trash for good?`,
     message: [
-      `${books(entries)} (${size}) have been in Calibre’s trash longer than ${keepDays} days. They are deleted for good a few GB at a time, each batch waiting until disk1 has written the last one; nothing is deleted while a parity check runs.`,
-      'Once they are gone, Calibre’s trash can’t restore them; Undo then uses the cleanup quarantine’s copy while the quarantine still keeps it.',
+      `${books(entries)} (${size}) have been in Calibre’s trash longer than ${keepDays} days. They are deleted for good a few GB at a time, each lot waiting until the disk has written the last one; nothing is deleted while a parity check runs.`,
+      'Once they are gone, Calibre’s trash can’t restore them; Undo then uses the copy in the cleanup’s safety folder while that folder still keeps it.',
       'Books removed later are deleted the same way once they pass these days, while this stays On.'
     ],
     confirmLabel: 'Switch it On',
@@ -1612,9 +1611,9 @@ export function trashOnCopy(entries: number, size: string, keepDays: number): Co
 /** Switching the cleanup quarantine's trim On (quarantine-trim.md). */
 export function quarantineOnCopy(folders: number, size: string, keepDays: number): ConfirmCopy {
   return {
-    title: `Delete ${folders === 1 ? '1 batch folder' : `${folders.toLocaleString()} batch folders`} from the cleanup quarantine for good?`,
+    title: `Delete ${folders === 1 ? '1 batch folder' : `${folders.toLocaleString()} batch folders`} from the cleanup’s safety folder for good?`,
     message: [
-      `${size} from cleanup batches that finished more than ${keepDays} days ago. They are deleted for good a few GB at a time, each batch waiting until disk1 has written the last one; nothing is deleted while a parity check runs.`,
+      `${size} from cleanup batches that finished more than ${keepDays} days ago. They are deleted for good a few GB at a time, each lot waiting until the disk has written the last one; nothing is deleted while a parity check runs.`,
       'Undo of those batches’ removals and moves then works only while Calibre’s trash still holds the book. Undo of field changes and covers keeps working (the cover archive has the pictures).',
       'Later batches’ folders are deleted the same way once they pass these days, while this stays On.'
     ],
@@ -1628,8 +1627,8 @@ export function trashFolderCopy(folder: string, entries: number, size: string): 
   return {
     title: `Delete ${quoted(folder)} from Calibre’s trash for good?`,
     message: [
-      `Its ${books(entries)} (${size}) are deleted for good at disk1’s pace while the trash is On, a few GB at a time, then the empty folder.`,
-      'Calibre never reads this folder, so it can’t restore these books; the cleanup’s quarantine copies stay.'
+      `Its ${books(entries)} (${size}) are deleted for good, a few GB at a time while the trash switch is On, then the empty folder.`,
+      'Calibre never reads this folder, so it can’t restore these books; the cleanup’s safety copies stay.'
     ],
     confirmLabel: 'Delete it',
     irreversible: true
@@ -1642,7 +1641,7 @@ export function undoFormatsBatchCopy(count: number): ConfirmCopy {
     title: `Take back ${books(count)}?`,
     message: [
       'Each EPUB this batch added comes off its book again (only while it is still the one the batch added); the book keeps its original file.',
-      'Each folded copy comes back from Calibre’s trash (or the quarantine), and the file it gave its EPUB book comes off that book again.'
+      'Each folded copy comes back from Calibre’s trash (or the cleanup’s safety folder), and the file it gave its EPUB book comes off that book again.'
     ],
     confirmLabel: 'Undo this batch',
     danger: false
@@ -1655,7 +1654,7 @@ export function undoMoveBatchCopy(count: number): ConfirmCopy {
     title: `Move ${books(count)} back?`,
     message: [
       'Each book comes back here: from Calibre’s trash while it is still there, otherwise added again from the cleanup’s safety folder (then with a new Calibre id). Changes made to it in the other library since the move come with it.',
-      'Its copy in the other library is saved to the quarantine and removed there. Your reading data stays with the book.'
+      'Its copy in the other library is saved to the cleanup’s safety folder and removed there. Your reading data stays with the book.'
     ],
     confirmLabel: 'Undo this batch',
     danger: false
@@ -1798,7 +1797,7 @@ export function placeholdersOnCopy(values: number): ConfirmCopy {
     title: `Write ${values.toLocaleString()} ${values === 1 ? 'value' : 'values'} back to Calibre?`,
     message: [
       "Each title, author, language and cover the cleanup took from a converted book's placeholder is put back as it was before (a cover from the cover archive; a picture book that had none gets its own first page). A value changed in Calibre since stays.",
-      'Stage 4 then looks each book up again under its own title.',
+      '“Details from the stores” then looks each book up again under its own title.',
       'Each batch can be undone under “Changes made”.'
     ],
     confirmLabel: 'Switch it On',

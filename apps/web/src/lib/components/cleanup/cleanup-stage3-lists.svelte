@@ -42,6 +42,11 @@
   export let question = false;
   /** The step is on Preview: what is left is listed, not removed. */
   export let preview = false;
+  /**
+   * The step's switch is On: a copy you chose to remove is removed at once, so that choice can
+   * no longer be changed here (its batch's Undo brings the copy back). True unless told.
+   */
+  export let on = true;
   /** The library's copies are told by their pages. */
   export let pictures = false;
   /** Days a removed copy is kept in the safety folder; null: not known. */
@@ -189,7 +194,16 @@
     on:page={(e) => void loadReview(e.detail)}
   >
     {#each review.items as pair (pair.id)}
-      <PairRow {api} {pair} {library} {busy} decide made={made.get(pair.id)} on:decide={decide} />
+      <PairRow
+        {api}
+        {pair}
+        {library}
+        {busy}
+        removing={on}
+        decide
+        made={made.get(pair.id)}
+        on:decide={decide}
+      />
     {/each}
   </StepListView>
 {:else}
@@ -242,6 +256,7 @@
               {pair}
               {library}
               {busy}
+              removing={on}
               decide={!!pair.decision || made.has(pair.id)}
               made={made.get(pair.id)}
               on:decide={decide}
@@ -330,6 +345,7 @@
                 {pair}
                 {library}
                 {busy}
+                removing={on}
                 decide={!!pair.decision || made.has(pair.id)}
                 made={made.get(pair.id)}
                 on:decide={decide}

@@ -29,6 +29,11 @@
   export let library: string | null = null;
   /** A choice made here since the list was read (undefined: the pair's own). */
   export let made: PairDecision | undefined = undefined;
+  /**
+   * The step removes copies now (its switch is On): a choice to remove a copy is carried out at
+   * once and can't be taken back here, so "Change my choice" is left out for it.
+   */
+  export let removing = true;
 
   const dispatch = createEventDispatcher<{
     decide: { pair: Stage3Pair; decision: PairDecision };
@@ -49,6 +54,7 @@
     {why}
     choices={PAIR_CHOICES}
     {chosen}
+    changeable={decision === 'keep_both' || !removing}
     {busy}
     testid="cleanup-pair"
     on:choose={(e) => choose(e.detail)}

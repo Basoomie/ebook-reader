@@ -143,13 +143,6 @@ export const SID_MODE_LABELS: Record<SidMode, string> = {
   on: 'On'
 };
 
-export const SID_HINTS: Record<SidMode, string> = {
-  off: 'Off: nothing is looked at.',
-  analyse:
-    'Preview: finds the store ids and ISBNs that two or more books hold, and works out whose each one is from the books’ own pages, their printed ISBN, or the id’s own record (NDL Search, Google Books, Amazon). Nothing is written.',
-  on: 'On: an id is taken off the books it does not belong to, in batches through stage 4. Nothing is added, and an id no record settles is only listed.'
-};
-
 export const SID_PHASES: Record<SidPhase, string> = {
   groups: 'Finding ids that two or more books hold',
   decide: 'Working out whose each id is',

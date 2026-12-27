@@ -251,7 +251,7 @@
               >
             {:else}
               <button
-                class="c-btn c-btn-secondary c-btn-sm"
+                class="c-btn c-btn-danger c-btn-sm"
                 disabled={busy}
                 on:click={() => chooseFolder(f, true)}
                 data-testid="trash-delete-{f.folder}">Delete this folder…</button

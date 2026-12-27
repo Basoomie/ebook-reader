@@ -98,13 +98,6 @@ export const LINKS_MODE_LABELS: Record<LinksMode, string> = {
   on: 'On'
 };
 
-export const LINKS_HINTS: Record<LinksMode, string> = {
-  off: 'Off: nothing is looked at.',
-  analyse:
-    'Preview: looks through the store pages the cleanup already found for books without a direct link, and proposes the ones that are the same book. Nothing is fetched and nothing is written.',
-  on: 'On: the links are written to Calibre in batches through stage 4. An id Calibre already has is never replaced.'
-};
-
 export const SITE_LABELS: Record<LinkSite, string> = {
   amazon: 'Amazon',
   ranobedb: 'RanobeDB',

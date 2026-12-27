@@ -24,10 +24,10 @@ const ACTION_LABEL: Record<SwitchAction, string> = {
 const PHASE_LABEL: Record<string, string> = {
   'switch:hold':
     'Holding the reader’s audiobooks (scans, merges, link changes and the PC jobs on those folders wait)',
-  'switch:late': 'Looking for audio files that arrived after stage 1',
+  'switch:late': 'Looking for audio files that arrived after the files were listed',
   'switch:from_library':
     'The library-only files: read again, then linked under _from-library and into the new library',
-  'switch:check': 'Stage 6’s check again',
+  'switch:check': 'The build’s check again',
   'switch:links': 'Mapping the reader’s links to the new folders',
   'switch:snapshot': 'A copy of ttsu.db',
   'switch:rename': 'Renaming the folders',
@@ -41,7 +41,7 @@ const PHASE_LABEL: Record<string, string> = {
   'undo:rescan': 'The reader’s scan of the old folders',
   'undo:verify': 'Checking every reader link',
   'undo:release': 'Letting go of the hold',
-  'delete:check': 'Stage 6’s check of the switched folders',
+  'delete:check': 'The build’s check of the switched folders',
   'delete:files': 'The PDFs and archives read again on both sides',
   'delete:inventory': 'Keeping the old copy script’s files',
   'delete:list': 'Listing japanese-old',
@@ -118,7 +118,7 @@ export function switchLines(p: SwitchProgress | null | undefined): string[] {
   const out: string[] = [];
   if (p.lateArrivals.length)
     out.push(
-      `Arrived after stage 1: ${n(p.lateArrivals.length)} audio files (e.g. ${p.lateArrivals[0]}).`
+      `Arrived after the files were listed: ${n(p.lateArrivals.length)} audio files (e.g. ${p.lateArrivals[0]}).`
     );
   if (p.fromLibrary.length)
     out.push(
@@ -126,7 +126,7 @@ export function switchLines(p: SwitchProgress | null | undefined): string[] {
     );
   if (p.check)
     out.push(
-      `Stage 6’s check: ${
+      `The build’s check: ${
         p.check.passed
           ? '✓ passed'
           : `✗ not passed (${p.check.items
@@ -173,7 +173,7 @@ export function switchLines(p: SwitchProgress | null | undefined): string[] {
       out.push(`Not as the build listed them: ${n(d.unknown.length)} (e.g. ${d.unknown[0]}).`);
     if (p.finishedAt && p.action === 'delete')
       out.push(
-        `Freed: ${bytesText(d.freed)}${d.freeBefore !== null && d.freeAfter !== null ? ` (disk1 free ${bytesText(d.freeBefore)} → ${bytesText(d.freeAfter)})` : ''}.`
+        `Freed: ${bytesText(d.freed)}${d.freeBefore !== null && d.freeAfter !== null ? ` (free on the disk: ${bytesText(d.freeBefore)} → ${bytesText(d.freeAfter)})` : ''}.`
       );
   }
   const times = Object.entries(p.phaseTimes)

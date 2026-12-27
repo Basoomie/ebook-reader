@@ -137,7 +137,7 @@ export function audioStage4Lines(s: AudioStage4Status | null | undefined): strin
   const p = s?.progress;
   if (!s || !p) return [];
   const out: string[] = [];
-  if (p.error) out.push(`The analysis stopped: ${p.error}`);
+  if (p.error) out.push(`The step stopped: ${p.error}`);
   out.push(
     `${n(p.units)} recordings: ${n(p.lookupUnits)} to look up, ${n(p.noRecordUnits)} with no store record by nature (AI books, radio clips)${p.labeledUnits ? `; the ${n(p.labeledUnits)} labeled ones first` : ''}.`
   );

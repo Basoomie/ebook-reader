@@ -178,13 +178,6 @@ export const BOOKMETER_MODE_LABELS: Record<BookmeterMode, string> = {
   on: 'On'
 };
 
-export const BOOKMETER_HINTS: Record<BookmeterMode, string> = {
-  off: 'Nothing runs.',
-  analyse:
-    'Preview: finds the new matches, asks the AI check, searches again and reads the store lists. Nothing is changed in Calibre.',
-  on: 'Writes the new store links to Calibre in batches (Undo per batch in the batches list).'
-};
-
 export const BOOKMETER_PHASES: Record<BookmeterPhase, string> = {
   match: 'Deciding the stored search answers again',
   proof: 'Reading the store lists of the near misses’ listings',

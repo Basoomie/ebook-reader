@@ -33,6 +33,7 @@
   import CleanupAudioEbooksLists from './cleanup-audio-ebooks-lists.svelte';
   import StepWork from './cleanup-step-work.svelte';
   import StepBlock from './step/step-block.svelte';
+  import StepRun from './step/step-run.svelte';
   import StepCheck from './step/step-check.svelte';
   import StepList from './step/step-list.svelte';
   import StepNote from './step/step-note.svelte';
@@ -157,12 +158,7 @@
   {/if}
 
   {#if runLine}
-    <StepBlock title={runTitle}>
-      <p class="ae-big">{runLine}</p>
-      {#if runFraction !== null}
-        <div class="ae-bar"><i style="width: {runFraction * 100}%" /></div>
-      {/if}
-    </StepBlock>
+    <StepRun title={runTitle} line={runLine} fraction={runFraction} />
   {/if}
 
   {#if p}
@@ -326,23 +322,3 @@
 
   <StepTech lines={numbers} testid="audio-details-8" />
 </div>
-
-<style>
-  .ae-big {
-    margin: 0;
-    font-size: 17px;
-  }
-  .ae-bar {
-    margin-top: 10px;
-    border-radius: 99px;
-    height: 8px;
-    overflow: hidden;
-    background: var(--c-track);
-  }
-  .ae-bar i {
-    display: block;
-    border-radius: 99px;
-    height: 100%;
-    background: var(--c-fill);
-  }
-</style>

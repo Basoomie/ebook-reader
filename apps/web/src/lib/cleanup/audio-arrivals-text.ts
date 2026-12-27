@@ -16,7 +16,7 @@ import type {
 import { bytesText, eta, etaText, n, type ProgressBar } from './cleanup-text';
 
 export const STAGE7_HINTS: Record<'off' | 'analyse' | 'on', string> = {
-  off: 'Off: nothing runs. In Preview, the daily run finds the new audio under the torrents, unpacks new archives into _extracted/, runs stages 1-5 again and plans the new books; nothing is added to the library. On adds them.',
+  off: 'Off: nothing runs. In Preview, the daily run finds the new audio under the torrents, unpacks new archives into _extracted/, checks and decides every recording again and plans the new books; nothing is added to the library. On adds them.',
   analyse:
     'Preview: once a day (or Run now) the new audio is checked and planned; archives are unpacked into torrents/…/_extracted/ (new files only; the archives stay as they are). Nothing is added to the library or Audiobookshelf.',
   on: 'On: once a day (or Run now) the new books are added to media/audiobooks/japanese as hard links with their metadata.json; Audiobookshelf picks them up. Books already in the library change only when Settings > Audiobooks > Changes to books already in the library is On.'
@@ -25,11 +25,11 @@ export const STAGE7_HINTS: Record<'off' | 'analyse' | 'on', string> = {
 export const MODE_LABEL_ON_7 = 'On (add books)';
 
 const PHASES: Record<string, string> = {
-  stage1: 'Stage 1: listing and hashing',
+  stage1: 'Which files are copies: listing and reading the files',
   archives: 'Archives: listing and unpacking',
-  stage1b: 'Stage 1 again (the unpacked files)',
-  stages: 'Stages 2-5 run again',
-  ebooks: 'Stage 8: pairing with the Calibre ebooks',
+  stage1b: 'Which files are copies, again (the unpacked files)',
+  stages: 'Checking and deciding every recording again',
+  ebooks: 'Genres, tags and series from your ebooks: pairing with the Calibre ebooks',
   classify: 'Sorting the recordings (new, in the library, copies)',
   plan: 'Planning the new books',
   walk_before: 'Listing the torrents and the library (before)',
@@ -52,7 +52,7 @@ const CHANGE_STEPS: Record<string, string> = {
   seen: 'what Audiobookshelf made of the cleanup’s metadata.json',
   plan: 'comparing every book with its decisions now',
   read: 'reading the books that differ (metadata.json, Audiobookshelf)',
-  preflight: 'the sidecar checks each change can be made',
+  preflight: 'the helper that makes the links checks each change can be made',
   hold: 'pausing the reader’s audiobooks',
   snapshot: 'a copy of the reader’s database',
   apply: 'making the changes',
@@ -302,7 +302,7 @@ export function reportLines(s: AudioStage7Status | null | undefined): string[] {
   if (run.mode === 'on') out.push(absLine(run.abs));
   if (run.abs.precedence) out.push(`Audiobookshelf reads (low → high): ${run.abs.precedence}`);
   out.push(`To look at: ${n(r.newReview)} new in this run, ${n(r.openReview)} open in all`);
-  out.push(`AI cost of this run's analysis: $${r.aiCostUsd.toFixed(4)}`);
+  out.push(`AI cost of this run: $${r.aiCostUsd.toFixed(4)}`);
   if (r.changes) out.push(...changesLines(r.changes));
   else if (r.changedExisting)
     out.push(

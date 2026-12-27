@@ -251,19 +251,6 @@ export function precisionLine(stage: CleanupStage): string | null {
   return `Checked again just before removing: ${n(p.identical)} of ${n(p.checked)} pairs still identical (${pct} %).`;
 }
 
-const BATCH_STATE: Record<CleanupBatch['state'], string> = {
-  planned: 'Waiting for the sidecar',
-  claimed: 'Being applied',
-  applied: 'Done',
-  partial: 'Partly done',
-  failed: 'Failed',
-  undone: 'Undone'
-};
-
-export function batchStateText(batch: CleanupBatch): string {
-  return BATCH_STATE[batch.state] ?? batch.state;
-}
-
 /** Stages whose batches write fields (several per book) rather than remove copies. */
 export function writesFields(batch: CleanupBatch): boolean {
   return batch.stage === 2 || batch.stage === 4 || batch.stage === 5;

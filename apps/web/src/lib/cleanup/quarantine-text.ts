@@ -35,13 +35,6 @@ export interface QuarantineStatus {
   disk: DiskView;
 }
 
-export const QUARANTINE_HINTS: Record<TrashMode, string> = {
-  off: 'Nothing is read or deleted here. Every batch keeps its folder in the quarantine for good.',
-  analyse:
-    'The quarantine is listed (about once a day) and you see what would be deleted; nothing is deleted.',
-  on: 'Folders of batches finished longer ago than the days below are deleted for good, a few GB at a time at disk1’s pace.'
-};
-
 /** What the quarantine holds now, in one line. */
 export function holdsLine(s: QuarantineStatus): string {
   return `${n(s.folders)} batch folders (${bytesText(s.bytes)})`;

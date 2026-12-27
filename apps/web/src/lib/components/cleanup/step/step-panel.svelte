@@ -21,8 +21,10 @@
    * back returns to the panel under it, while ✕, Esc and a click outside close them all.
    */
   import { createEventDispatcher, getContext, setContext } from 'svelte';
+  import { writable } from 'svelte/store';
   import Modal from '$lib/components/modal/modal.svelte';
   import { portal } from './portal';
+  import { RUN_SLOT, type RunSlot } from './step-run.svelte';
 
   export let title: string;
   export let subtitle = '';
@@ -39,6 +41,8 @@
     parent?.closeAll();
   }
   setContext<PanelContext>(PANEL, { closeAll });
+  // This panel's own place for "In this run": a panel opened from it has its own, empty one.
+  setContext<RunSlot>(RUN_SLOT, writable(null));
 </script>
 
 <div use:portal class:sp-nested={!!parent}>

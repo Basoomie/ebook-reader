@@ -43,7 +43,11 @@ export interface ArrivalsReport {
   aiCost: number;
   check: { fields: number; same: number; differ: { calibreId: number; field: string }[] } | null;
   /** Copies the run was to remove and kept, because a file changed meanwhile (first 100 named). */
-  keptChanged?: { total: number; books: { calibreId: number; title: string; why: string }[] };
+  keptChanged?: {
+    total: number;
+    /** `readerBookId`: the reader's book, when the server names it (older reports: absent). */
+    books: { calibreId: number; title: string; why: string; readerBookId?: string | null }[];
+  };
   estimate: { books: number; aiUsd: number; seconds: number } | null;
   /** Move books by language: the run's books read, to move (moved in an On run), for review. */
   language?: {
@@ -134,13 +138,6 @@ export const ARRIVALS_MODE_LABELS: Record<ArrivalsMode, string> = {
   on: 'On'
 };
 
-export const ARRIVALS_HINTS: Record<ArrivalsMode, string> = {
-  off: 'New books are not looked at.',
-  analyse:
-    'Preview: each day the source folders are checked and every new book is compared with the library; books added in Calibre get their proposals. Nothing is added or written.',
-  on: 'On: new EPUBs that are not copies of library books are added to Calibre, and the new books go through stages 1-5 (their changes written). A folder adds only after its first run (a Preview) has finished.'
-};
-
 /** The steps of a run as the card names them. */
 export const PHASE_LABELS: Record<string, string> = {
   scan: 'Looking through the source folders',
@@ -151,17 +148,17 @@ export const PHASE_LABELS: Record<string, string> = {
   plan: 'Planning what to add',
   add: 'Adding books to Calibre',
   index: "Waiting for the reader's index",
-  stage1: 'Stage 1: identical files',
-  stage3: 'Stage 3: the same text',
+  stage1: 'Identical files',
+  stage3: 'Same text in other files',
   removals: 'Removing copies',
   language: 'Reading the new books’ language',
-  stage2: 'Stage 2: metadata from the files',
-  write2: 'Writing stage 2’s changes',
-  stage4: 'Stage 4: looking the books up online',
-  ai: 'Stage 4: the AI check',
-  write4: 'Writing stage 4’s changes',
-  stage5: 'Stage 5: genres and tags',
-  write5: 'Writing stage 5’s tags',
+  stage2: 'Details from the book’s own file: reading the files',
+  write2: 'Details from the book’s own file: writing the changes',
+  stage4: 'Details from the stores: looking the books up',
+  ai: 'Details from the stores: the AI models check the answers',
+  write4: 'Details from the stores: writing the changes',
+  stage5: 'Genres and tags: the AI models read each book',
+  write5: 'Genres and tags: writing the tags',
   check: 'Checking what was written against Calibre',
   move: 'Moving manga to the manga library',
   langmove: 'Moving books in English to the English library',
@@ -172,7 +169,7 @@ export const PHASE_LABELS: Record<string, string> = {
 
 /** The compare step's parts as the card names them. */
 export const COMPARE_PART_LABELS: Record<string, string> = {
-  library: 'reading library books stage 3 has not read',
+  library: 'reading library books not read before',
   identical: 'looking for identical files',
   text: 'reading the new books and measuring them against the library',
   pairs: 'finding books with the same text',
@@ -336,11 +333,11 @@ export function arrivalsReportLines(s: ArrivalsStatus | null): string[] {
   }
   if (r.bestGuesses)
     lines.push(
-      `${n(r.bestGuesses)} series numbers are best guesses (stage 4’s Best guesses list).`
+      `${n(r.bestGuesses)} series numbers are best guesses (the list “Best guesses you can check”).`
     );
   if (r.existingSeriesChanges)
     lines.push(
-      `${n(r.existingSeriesChanges)} books already in Calibre would get another number in their series: listed under stage 4’s Best guesses, written only by stage 4’s own On.`
+      `${n(r.existingSeriesChanges)} books already in Calibre would get another number in their series: listed under “Best guesses you can check”, written only by the On of “Details from the stores”.`
     );
   if (r.aiCost) lines.push(`AI this run: $${r.aiCost.toFixed(2)}.`);
   return lines;
@@ -954,7 +951,10 @@ export interface RunReportView {
   check: { ok: boolean; text: string } | null;
   held: { step: string; count: string }[];
   listed: { step: string; count: string }[];
-  kept: { total: number; books: { calibreId: number; title: string; why: string }[] } | null;
+  kept: {
+    total: number;
+    books: { calibreId: number; title: string; why: string; readerBookId?: string | null }[];
+  } | null;
   guesses: string[];
   /** Preview: what On would add. */
   estimate: string;

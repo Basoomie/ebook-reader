@@ -20,6 +20,8 @@ import {
   checkRows,
   checksSubtitle,
   diskHint,
+  fewerRowsWhy,
+  keptRow,
   quarantineStats,
   quarantineSubtitle,
   titleFitBy,
@@ -327,6 +329,47 @@ describe('removed books, kept for a while', () => {
       { n: '4', label: 'older than 15 days (2.0 GB)' },
       { n: '10', label: 'deleted so far (1.0 GB freed)' }
     ]);
+  });
+
+  it('gives the page’s row its sentence and its figure', () => {
+    expect(keptRow(true, quarantine(), null)).toEqual({
+      what: `A removed copy is kept in a safety folder for ${quarantine().keepDays} days, then deleted for good.`,
+      figure: '600.4 GB kept'
+    });
+    // Not listed yet: no figure is made up.
+    expect(keptRow(true, quarantine({ listedAt: null }), null).figure).toBe('');
+    expect(keptRow(true, null, null).figure).toBe('');
+    const other = keptRow(false, null, trash());
+    expect(other.what).toContain(
+      'Calibre’s own trash for this library: 5 removed books (314.0 MB)'
+    );
+    expect(other.figure).toBe('314.0 MB kept');
+    // A set-aside folder is not the trash's own, and removed formats are not books.
+    const mixed = keptRow(
+      false,
+      null,
+      trash({
+        folders: [
+          folder({}),
+          folder({ folder: 'f', entries: 2, bytes: GB, oldest: null }),
+          folder({ folder: 'old-2026-11-30', entries: 1204, bytes: 88.1 * GB, oldest: null })
+        ]
+      })
+    );
+    expect(mixed.what).toContain('5 removed books');
+    expect(keptRow(false, null, null)).toEqual({
+      what: 'Calibre’s own trash for this library.',
+      figure: ''
+    });
+    expect(keptRow(false, null, trash({ folders: [] })).figure).toBe('Nothing kept');
+  });
+
+  it('says why a library has fewer rows than the first one', () => {
+    expect(fewerRowsWhy('Japanese', [])).toBeNull();
+    expect(fewerRowsWhy('Japanese', ['titles', 'once'])).toEqual({
+      lead: 'Fewer rows than Japanese, and why.',
+      text: 'No “Shortened titles”: no title here had to be shortened. No “Finished one-time jobs”: the repair of converted books had nothing to repair here.'
+    });
   });
 
   it('keeps the folders Calibre set aside apart, each with what it holds', () => {

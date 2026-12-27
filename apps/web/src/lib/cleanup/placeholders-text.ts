@@ -133,13 +133,6 @@ export const PLACEHOLDER_MODE_LABELS: Record<PlaceholderMode, string> = {
   on: 'On'
 };
 
-export const PLACEHOLDER_HINTS: Record<PlaceholderMode, string> = {
-  off: 'Off: the converted books are not looked at.',
-  analyse:
-    'Preview: what would be put back is listed. Nothing is written; books needing nothing back are looked up again by stage 4.',
-  on: 'On: the listed values are written back to Calibre (Undo per batch in the batches list); each book is then looked up again by stage 4.'
-};
-
 export const PLACEHOLDER_FIELDS: Record<string, string> = {
   title: 'Title',
   authors: 'Authors',

@@ -12,7 +12,6 @@ import { STEP } from './run-steps';
  */
 export const NEW_BOOKS = 'New books: ';
 export const STOPPED = 'Stopped: ';
-export const SIDECAR_NOTICE = 'The cleanup sidecar';
 export const LABELED_BOOKS = 'Labeled books: ';
 /** A step that starts only once the stores' step has finished with every book. */
 export const WAITS_FOR_STORES = `Waits for “${STEP.s4.n}” to finish (its lookups and the AI models’ check).`;

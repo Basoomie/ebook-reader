@@ -93,7 +93,7 @@ describe('stage 7 texts', () => {
     expect(build.label).toBe('Adding the new books: 50 of 200 operations');
     expect(build.eta).toBe('about 3 min left');
     expect(stage7Bar(run({ finishedAt: NOW }), NOW)).toBeNull();
-    expect(phaseLabel('stages')).toBe('Stages 2-5 run again');
+    expect(phaseLabel('stages')).toBe('Checking and deciding every recording again');
   });
 
   it('the summary: next run, last run, Preview vs On', () => {

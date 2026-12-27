@@ -133,6 +133,8 @@
    * the page draws them above it).
    */
   export let feed: CleanupStatus | null | undefined = undefined;
+  /** The moves' names with the real libraries' names ({ mv, lm }); without: the general names. */
+  export let stepNames: Record<string, string> = {};
   /** The line under the panel's title, for the pieces that have one (read by the panel). */
   export let subtitle = '';
 
@@ -662,7 +664,7 @@
       <StepTech lines={tech2} testid="cleanup-details-2" />
     {/if}
   {:else if only === 's3' && stage3 && question}
-    <Stage3Lists {api} {pictures} question on:changed={refresh} />
+    <Stage3Lists {api} {pictures} question on={stage3.mode === 'on'} on:changed={refresh} />
   {:else if only === 's3' && stage3}
     <StepWork
       bars={bars3}
@@ -679,6 +681,7 @@
       {pictures}
       {keepDays}
       preview={stage3.mode === 'analyse'}
+      on={stage3.mode === 'on'}
       moreCount={gate3 ? 1 : 0}
       on:changed={refresh}
     >
@@ -765,7 +768,7 @@
   {:else if stage4 && passes && only === 'bl'}
     <ListingsCard {api} />
   {:else if stage4 && passes && only === 'sp'}
-    <SeriesPairsCard {api} />
+    <SeriesPairsCard {api} {question} />
   {:else if stage4 && passes && only === 'rdb'}
     <RdbSeriesCard {api} />
   {:else if stage4 && passes && only === 'sid'}
@@ -776,11 +779,16 @@
     <WrongVolumeCard {api} />
   {:else if only === 'mv' && primary && passes}
     <!-- The move goes from the primary library to the manga library: the primary's piece. -->
-    <MoveCard {api} {question} />
+    <MoveCard {api} {question} name={stepNames.mv ?? STEP.mv.n} />
   {:else if only === 'lm' && primary && passes}
     <!-- From every library with the Japanese steps to the one English library: one piece, in
          the primary library's view. -->
-    <LangMoveCard {api} {question} />
+    <LangMoveCard
+      {api}
+      {question}
+      name={stepNames.lm ?? STEP.lm.n}
+      moveName={stepNames.mv ?? STEP.mv.n}
+    />
   {:else if only === 'fm' && passes}
     <FormatsCard {api} {question} />
   {:else if only === 'kept'}

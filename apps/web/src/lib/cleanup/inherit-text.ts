@@ -48,13 +48,6 @@ export const INHERIT_MODE_LABELS: Record<InheritMode, string> = {
   on: 'On'
 };
 
-export const INHERIT_HINTS: Record<InheritMode, string> = {
-  off: 'Off: replaced books are not looked at.',
-  analyse:
-    'Preview: each library book a new arrival replaced is looked at, and the values its new copy lacks are listed. Nothing is written.',
-  on: 'On: the listed values are written to the new copies (Undo per batch in the batches list), and each On new-arrivals run gives its own replacements theirs before its stages read them.'
-};
-
 export const INHERIT_FIELDS: Record<string, string> = {
   series: 'Series',
   identifiers: 'Store ids',

@@ -158,7 +158,7 @@ export function audioStage3Lines(p: AudioStage3Progress | null | undefined): str
     out.push(`${count(p.decodesDone, 'file', 'files')} played all the way through.`);
   if (p.yields)
     out.push(`Gave the disk to the Calibre cleanup ${count(p.yields, 'time', 'times')}.`);
-  if (p.error) out.push(`The analysis failed: ${p.error}`);
+  if (p.error) out.push(`The step failed: ${p.error}`);
   if (p.phase === 'done' && p.finishedAt)
     out.push(`Finished in ${minutes(p.finishedAt - p.startedAt)}.`);
   return out;

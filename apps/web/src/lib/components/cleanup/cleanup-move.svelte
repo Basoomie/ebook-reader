@@ -59,6 +59,8 @@
   export let api: CleanupApi;
   /** The question "Manga held back" alone (opened straight from "Needs you"). */
   export let question = false;
+  /** The step's name with the real library's name (the page gives it). */
+  export let name = STEP.mv.n;
 
   const asMode = (v: string) => v as MoveMode;
   const POLL_MS = 5000;
@@ -148,8 +150,16 @@
   }
 
   onMount(() => {
-    if (question) void loadHeld();
-    else void refresh();
+    if (question) {
+      void loadHeld();
+      // The step's switch, read once: it says whether "Move it" can still be changed.
+      void api.move().then(
+        (s) => {
+          if (!destroyed) status = s;
+        },
+        () => undefined
+      );
+    } else void refresh();
   });
   onDestroy(() => {
     destroyed = true;
@@ -260,6 +270,12 @@
     return m ? CHOICES[m] : moveChoice(b);
   };
   const asChoice = (v: string) => (v === 'move' ? 'move' : 'keep');
+  /**
+   * Whether another choice can still replace the one made: "Keep it here" always; "Move it" only
+   * while the step is not On (On moves the book at once, and the server then refuses a change).
+   */
+  $: changeableOf = (b: MoveBook): boolean =>
+    chosenOf(b) !== CHOICES.move || (!!status && status.mode !== 'on');
 </script>
 
 {#if question}
@@ -291,6 +307,7 @@
             why={holdWhy(book)}
             choices={choicesOf(book)}
             chosen={chosenOf(book)}
+            changeable={changeableOf(book)}
             {busy}
             testid="move-held-book"
             on:choose={(e) => choose(book, asChoice(e.detail))}
@@ -347,7 +364,7 @@
             name="Manga held back"
             count={heldCount}
             need={UNTIL}
-            sub="{n(heldCount)} to decide · {UNTIL} · from the step “{STEP.mv.n}”"
+            sub="{n(heldCount)} to decide · {UNTIL} · from the step “{name}”"
             testid="move-held"
             on:close={() => void refresh()}
           >
@@ -361,7 +378,7 @@
           <StepList
             name="Your check of {n(status.spot.total)} {status.spot.total === 1 ? 'book' : 'books'}"
             count={status.spot.total}
-            step={STEP.mv.n}
+            step={name}
             testid="move-spot"
             on:open={() => void loadSpot()}
           >

@@ -48,6 +48,7 @@
   import StepList from './step/step-list.svelte';
   import StepListView from './step/step-list-view.svelte';
   import StepNote from './step/step-note.svelte';
+  import StepRun from './step/step-run.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepTech from './step/step-tech.svelte';
 
@@ -82,6 +83,8 @@
   /** The question's panel is open: its row stays while it is, whatever its count becomes. */
   let asking = false;
 
+  // Until the status is in, the step counts as On: no way back is promised that may not exist.
+  $: mode = status?.mode ?? 'on';
   $: bar = seriesPairsBar(status);
   $: lines = seriesPairsLines(status);
   $: stopped = lines.filter((l) => l.startsWith(STOPPED));
@@ -122,8 +125,14 @@
   }
 
   onMount(() => {
-    if (question) void load('review');
-    else void refresh();
+    if (question) {
+      void load('review');
+      // Once, for the switch: a merge chosen while the step is On is written and stays.
+      void api
+        .seriesPairs()
+        .then((st) => (status = st))
+        .catch(() => undefined);
+    } else void refresh();
   });
   onDestroy(() => {
     destroyed = true;
@@ -219,7 +228,13 @@
       on:page={(e) => void load(asked[0], e.detail)}
     >
       {#each pages[asked[0]]?.items ?? [] as pair (pair.id)}
-        <SeriesPairRow {pair} {library} {busy} on:decide={(e) => decide(asked[0], e)} />
+        <SeriesPairRow
+          {pair}
+          {library}
+          {busy}
+          writing={mode === 'on'}
+          on:decide={(e) => decide(asked[0], e)}
+        />
       {/each}
     </StepListView>
   </div>
@@ -235,7 +250,7 @@
         <StepWork bars={[bar]} text={waiting ?? ''} testid="series-pairs-progress" />
       {:else}
         <StepBlock title="Where it stands">
-          <p class="sp-big" data-testid="series-pairs-phase">{seriesPairsState(status)}</p>
+          <StepRun line={seriesPairsState(status)} testid="series-pairs-phase" />
           {#if waiting}<StepHint>{waiting}</StepHint>{/if}
         </StepBlock>
       {/if}
@@ -290,7 +305,13 @@
                 on:page={(e) => void load(l.view, e.detail)}
               >
                 {#each pages[l.view]?.items ?? [] as pair (pair.id)}
-                  <SeriesPairRow {pair} {library} {busy} on:decide={(e) => decide(l.view, e)} />
+                  <SeriesPairRow
+                    {pair}
+                    {library}
+                    {busy}
+                    writing={mode === 'on'}
+                    on:decide={(e) => decide(l.view, e)}
+                  />
                 {/each}
               </StepListView>
             </StepList>
@@ -319,9 +340,5 @@
   .ls-wait {
     color: var(--c-muted);
     font-size: 14px;
-  }
-  .sp-big {
-    margin: 0;
-    font-size: 17px;
   }
 </style>

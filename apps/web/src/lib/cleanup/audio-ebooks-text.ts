@@ -12,7 +12,7 @@ import type { AudioStage8Progress, EbookGate } from './cleanup-api';
 import { eta, n, type ProgressBar } from './cleanup-text';
 
 export const STAGE8_HINTS: Record<'off' | 'analyse' | 'on', string> = {
-  off: 'Off: nothing runs. In Preview, each daily run (stage 7) pairs every audiobook with its exact Calibre volume and lists what would change; nothing is written.',
+  off: 'Off: nothing runs. In Preview, each daily run pairs every audiobook with its exact Calibre volume and lists what would change; nothing is written.',
   analyse:
     'Preview: each daily run pairs the audiobooks with their Calibre volumes (by title, author and printed volume) and lists the genres, tags and series each would get. Calibre is only read; nothing changes in the library or Audiobookshelf.',
   on: 'On: each daily run gives the paired audiobooks their ebooks’ genres and tags, and Calibre’s series where an audiobook has none from a store; a book that gains a series moves into its series folder, never while someone is listening to it. Your Audiobookshelf edits stay yours.'
@@ -73,7 +73,7 @@ export function stage8Bar(
 
 /** The card's summary line. */
 export function stage8Summary(p: AudioStage8Progress | null | undefined): string {
-  if (!p) return 'Not run yet: it runs with stage 7’s daily run (or Run now).';
+  if (!p) return 'Not run yet: it runs with the daily run (or Run now).';
   const c = p.counts;
   const parts = [
     `${n(c.auto)} paired`,
@@ -94,7 +94,7 @@ export function valueLines(p: AudioStage8Progress | null | undefined): string[] 
   ];
   if (p.covers.read || p.covers.missing)
     out.push(
-      `Covers kept in cleanup.db (path and SHA-256): ${n(p.covers.read)}${p.covers.missing ? `, ${n(p.covers.missing)} without a cover` : ''}.`
+      `Covers kept in the cleanup’s database (path and SHA-256): ${n(p.covers.read)}${p.covers.missing ? `, ${n(p.covers.missing)} without a cover` : ''}.`
     );
   if (p.ebooks.total)
     out.push(
@@ -116,11 +116,11 @@ export function previewLines(p: AudioStage8Progress | null | undefined): string[
 /** The gate's lines: found and right per kind of recording. */
 export function gateLines(g: EbookGate | null | undefined): string[] {
   if (!g) return ['The labeled recordings are checked at the end of each pass.'];
-  if (g.error) return [`The gate can’t be checked: ${g.error}`];
+  if (g.error) return [`The labeled recordings can’t be checked: ${g.error}`];
   const out = [
     g.passed
-      ? `Gate passed: no wrong automatic pair on ${n(g.labels)} labeled recordings.`
-      : `Gate failed: ${n(g.wrong.length)} wrong automatic pair${g.wrong.length === 1 ? '' : 's'}${g.notFound.length ? `, ${n(g.notFound.length)} labeled recordings not found` : ''} (${n(g.labels)} labeled).`
+      ? `The check passed: no wrong automatic pair on ${n(g.labels)} labeled recordings.`
+      : `The check failed: ${n(g.wrong.length)} wrong automatic pair${g.wrong.length === 1 ? '' : 's'}${g.notFound.length ? `, ${n(g.notFound.length)} labeled recordings not found` : ''} (${n(g.labels)} labeled).`
   ];
   const f = g.followed?.length ?? 0;
   if (f)

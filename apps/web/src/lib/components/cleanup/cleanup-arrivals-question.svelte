@@ -13,7 +13,7 @@
    * has carried out yet, each of which can still be changed.
    */
   import { onMount } from 'svelte';
-  import { reviewCard, type ReviewCard } from '$lib/cleanup/arrivals-text';
+  import { CHOICE_LABELS, reviewCard, type ReviewCard } from '$lib/cleanup/arrivals-text';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import StepHint from './step/step-hint.svelte';
   import StepListView from './step/step-list-view.svelte';
@@ -103,6 +103,7 @@
       why={card.why}
       choices={card.choices}
       chosen={chosenOf(card)}
+      changeable={!(card.kind === 'add_failed' && chosenOf(card) === CHOICE_LABELS.retry)}
       {busy}
       testid="arrivals-review"
       on:choose={(e) =>

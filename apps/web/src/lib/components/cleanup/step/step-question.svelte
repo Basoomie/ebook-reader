@@ -9,6 +9,8 @@
    * One question for the user (a card of the prototype's `decidePanel`): the book or the two
    * books, the reason, and a button per choice. Once a choice is made the buttons give way to
    * "Your choice: X · Change my choice" (`chosen` is the choice's words; null: not chosen).
+   * `changeable` is false where the server can no longer take the choice back or replace it
+   * (it is being carried out, or was at once): then only "Your choice: X" is shown.
    * Extra buttons that decide nothing (Play the start, Show the pages) go in the slot.
    */
   import { createEventDispatcher } from 'svelte';
@@ -22,6 +24,8 @@
   export let chosen: string | null = null;
   /** The link that takes the choice back. */
   export let changeLabel = 'Change my choice';
+  /** Whether the choice can still be changed on the server. */
+  export let changeable = true;
   export let busy = false;
   export let testid = '';
 
@@ -31,10 +35,11 @@
 <StepPair {sides} {why} {lead} {testid}>
   {#if chosen !== null}
     <span class="q-chose" data-testid={testid ? `${testid}-chosen` : undefined}
-      >Your choice: {chosen} ·
-      <button type="button" class="c-link" disabled={busy} on:click={() => dispatch('change')}
-        >{changeLabel}</button
-      ></span
+      >Your choice: {chosen}{#if changeable}
+        ·
+        <button type="button" class="c-link" disabled={busy} on:click={() => dispatch('change')}
+          >{changeLabel}</button
+        >{/if}</span
     >
   {:else}
     {#each choices as c (c.id)}

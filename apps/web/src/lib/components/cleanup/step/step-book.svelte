@@ -16,6 +16,8 @@
 
   export let title: string;
   export let lines: string[] = [];
+  /** Small links at the end of a line (a book's store pages), by the line's place in `lines`. */
+  export let lineLinks: { label: string; url: string }[][] = [];
   export let library: string | null = null;
   export let calibreId: number | null = null;
   export let audio: AudioCoverRef | null = null;
@@ -25,7 +27,9 @@
   export let card = false;
   export let testid = '';
 
-  $: shown = lines.filter(Boolean);
+  $: shown = lines
+    .map((text, i) => ({ text, links: lineLinks[i] ?? [] }))
+    .filter((l) => l.text || l.links.length);
 </script>
 
 <div class:bk-card={card} data-testid={testid || undefined}>
@@ -41,7 +45,12 @@
       <b>{title}</b>
       {#each shown as line, i}
         <small
-          >{line}{#if href && i === shown.length - 1}
+          >{line.text}{#each line.links as l, k (l.url)}{line.text || k ? ' · ' : ''}<a
+              class="c-link"
+              href={l.url}
+              target="_blank"
+              rel="noreferrer">{l.label}</a
+            >{/each}{#if href && i === shown.length - 1}
             · <a class="c-link" {href} target="_blank" rel="noopener">{linkLabel}</a>{/if}</small
         >
       {/each}

@@ -14,6 +14,7 @@
   import { onMount } from 'svelte';
   import type { CleanupApi, TitleFit } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { titleFitBy, titleFitHow } from '$lib/cleanup/safety-text';
   import StepChange from './step/step-change.svelte';
   import StepHint from './step/step-hint.svelte';
   import StepListView from './step/step-list-view.svelte';
@@ -28,36 +29,10 @@
   let items: TitleFit[] = [];
   let error = '';
 
-  /** How the title was shortened, from the rules the server names (else the plain word). */
-  function how(t: TitleFit): string {
-    if (t.step === 'cut') return 'Cut with …';
-    const rules = (t.rules ?? []).join(' ').toLowerCase();
-    if (rules.includes('subtitle')) return 'Shortened: subtitle dropped';
-    if (rules.includes('label') || rules.includes('bracket')) return 'Shortened: label dropped';
-    return 'Shortened';
-  }
-  const STAGE: Record<number, string> = {
-    0: 'when the book was added',
-    2: 'by details from the book’s own file',
-    4: 'by details from the stores',
-    5: 'with the genres and tags'
-  };
-  const STATE: Record<string, string> = {
-    proposed: 'not written yet',
-    queued: 'being written',
-    applied: '',
-    undone: 'undone',
-    skipped: 'not written',
-    kept: 'kept as is',
-    new: 'not added yet',
-    pending: 'not added yet',
-    waiting: 'not added yet',
-    added: ''
-  };
+  /** Which step shortened it, where that change stands, and Calibre's title when it differs now. */
   const source = (t: TitleFit) =>
     [
-      STAGE[t.stage] ?? '',
-      STATE[t.state] ?? t.state,
+      titleFitBy(t),
       t.now && t.now !== t.written && t.state === 'applied' ? `now in Calibre: ${t.now}` : ''
     ]
       .filter(Boolean)
@@ -96,8 +71,9 @@
   {#each items as t (t.id)}
     <StepChange
       book={{ title: t.written, library: api.libraryId, calibreId: t.calibreId }}
-      field={how(t)}
-      text="Was: {t.original}"
+      field={titleFitHow(t)}
+      lead="Was: "
+      now={t.original}
       source={source(t)}
     />
   {/each}

@@ -7,9 +7,9 @@
 
   /**
    * One audiobook library's cleanup page (the redesign approved 2026-12-25), drawn as the
-   * prototype's `pageHTML` and laid out exactly as a Calibre library's page: the markup and the
-   * styles below are cleanup-books.svelte's, copied, so the two tabs cannot differ (they belong in
-   * one shared component). What is stopped until you act, the daily run with its stages as a strip
+   * prototype's `pageHTML` by cleanup-page-shell.svelte, the very page a Calibre library's tab
+   * draws (one markup, one set of styles), so the two tabs cannot differ. This file only works
+   * out what the page shows. What is stopped until you act, the daily run with its stages as a strip
    * and each stage's steps under it, what needs you, and the safety records. Everything opens in
    * the side panel (step/step-panel.svelte): a step, a record and the run's switch are pieces of
    * cleanup-audiobooks.svelte; a tile's books and a question are the lists' own components.
@@ -19,9 +19,11 @@
   import CleanupAudioDups from '$lib/components/cleanup/cleanup-audio-dups.svelte';
   import CleanupAudioEbooksLists from '$lib/components/cleanup/cleanup-audio-ebooks-lists.svelte';
   import CleanupAudiobooks from '$lib/components/cleanup/cleanup-audiobooks.svelte';
-  import StepHint from '$lib/components/cleanup/step/step-hint.svelte';
+  import Shell, {
+    type ShellRow,
+    type ShellStep
+  } from '$lib/components/cleanup/cleanup-page-shell.svelte';
   import StepPanel from '$lib/components/cleanup/step/step-panel.svelte';
-  import StepPill from '$lib/components/cleanup/step/step-pill.svelte';
   import { pageAcross, tileSub } from '$lib/cleanup/arrivals-text';
   import { SITE_LABELS } from '$lib/cleanup/audio-online-text';
   import {
@@ -354,19 +356,44 @@
   const stepName = (id: string) => AUDIO_STEP[id]?.n ?? id;
   const stepWhat = (id: string) => AUDIO_STEP[id]?.w ?? '';
 
-  $: os = openStage ?? 0;
   $: stageLines = stages.map((g, i) => leadNumber(stageLine(g, i)));
+  $: strip = stages.map((g, i) => ({
+    n: g.n,
+    state: stageState(i),
+    lead: stageLines[i].lead,
+    rest: stageLines[i].rest,
+    note: stageNote(g)
+  }));
+  $: tookOpen =
+    openStage !== null && stageState(openStage) === 'done'
+      ? audioStageTime(stages[openStage], times)
+      : '';
+  $: stageText =
+    openStage === null ? '' : `${stages[openStage].d}${tookOpen ? ` Took ${tookOpen}.` : ''}`;
   /** The open stage's steps as its rows draw them. */
   $: openRows =
     openStage === null
       ? []
-      : stages[openStage].steps.map((id, j) => ({
-          id,
-          state: rowState(openStage ?? 0, j),
-          val: leadNumber(rowLine(id, openStage ?? 0, j)),
-          need: needOf(id),
-          stopped: stops.some((x) => x.step === id)
-        }));
+      : stages[openStage].steps.map((id, j): ShellStep => {
+          const val = leadNumber(rowLine(id, openStage ?? 0, j));
+          const need = needOf(id);
+          const tags: ShellStep['tags'] = [];
+          if (stops.some((x) => x.step === id))
+            tags.push({ tone: 'bad', text: 'stopped, needs you' });
+          else if (held[id]) tags.push({ tone: 'warn', text: 'held by a check' });
+          if (modeTag(id)) tags.push({ tone: 'pre', text: modeTag(id) });
+          if (need) tags.push({ tone: 'warn', text: `${n(need.count)} wait for you` });
+          return {
+            id,
+            state: rowState(openStage ?? 0, j),
+            name: stepName(id),
+            what: flat(id) ? stepWhat(id) : first(stepWhat(id)),
+            flat: flat(id),
+            lead: val.lead,
+            rest: val.rest,
+            tags
+          };
+        });
 
   function openNeed(need: Need) {
     panel = { kind: 'question', key: need.step };
@@ -486,318 +513,119 @@
   })();
   $: panelHere = !!panelAt && rowState(panelAt.i, panelAt.j) === 'cur';
   $: panelLast = panelAt ? rowLine(panel?.key ?? '', panelAt.i, panelAt.j) : '';
+
+  // The page as its shell draws it.
+  $: shellAlert =
+    status && rootsBad
+      ? {
+          title: 'An audiobook folder can’t be read.',
+          text: `${status.roots.problem} Nothing runs until it is fixed. Listening is not affected.`,
+          button: 'See more',
+          testid: 'audio-not-reading'
+        }
+      : null;
+  $: shellStops = stops.map((x) => ({
+    key: x.key,
+    title: x.title,
+    detail: x.detail,
+    resumeLabel: x.resume ? x.resumeLabel : null,
+    openLabel:
+      x.panel === 'run' ? null : x.panel === 'safety' ? 'Open the record ›' : 'Open the step ›'
+  }));
+  $: working = !!view?.running && !!lines;
+  $: shellRun =
+    view && stage7 && s7
+      ? {
+          noun: 'audiobooks',
+          modeWord: MODE_WORD[mode] ?? mode,
+          running: view.running,
+          bad: view.bad,
+          canStop: !!stopRequest,
+          canRunNow: mode !== 'off' && !view.blocked,
+          head: working && lines ? `${view.head} · ${lines.stage}` : view.head,
+          sub: working && lines ? `${lines.step}${view.sub ? ` · ${view.sub}` : ''}` : view.sub,
+          fraction: view.fraction,
+          before: view.before ?? '',
+          lines: asked
+            ? [
+                {
+                  text: 'You asked for a run now. It starts as soon as the cleanup is free.',
+                  testid: 'audio-run-asked',
+                  status: true
+                }
+              ]
+            : [],
+          tilesLabel: view.tilesLabel,
+          runNowTestid: 'audio-arrivals-run-now'
+        }
+      : null;
+  $: shellHeld =
+    shellRun && view?.blocked
+      ? {
+          title: 'The daily run can’t work yet',
+          text: view.blocked,
+          link: 'How the library was built ›',
+          testid: 'audio-run-blocked'
+        }
+      : null;
+  $: safetyRows = SAFETY.map(
+    (r): ShellRow => ({
+      key: r.key,
+      title: r.title,
+      what: r.what,
+      figure: safetyFigure(r.key),
+      ...(r.key === 'a_safe' ? { tone: rootsBad ? 'bad' : 'ok' } : {})
+    })
+  );
+  const SAFETY_WHY = {
+    lead: 'How this page differs from Books, and why.',
+    text: 'There is no “Jobs outside the daily run” section: every audiobook job is a step of the daily run. There is no “Changes made” with Undo: audiobook changes are renames and links, and the app has no Undo for them. There is no “Removed books”: nothing is ever deleted. Audiobookshelf’s own data is protected by the snapshot instead.'
+  };
 </script>
 
 {#if loadError && !status}
   <p class="c-notice mt-6" role="alert">{loadError}</p>
 {:else if !status}
-  <p class="cb-wait">Loading…</p>
+  <Shell t="audio" rootTestid="audio-page" loading />
 {:else}
-  <div class="cb" data-testid="audio-page">
-    {#if loadError}<p class="c-notice" role="alert">{loadError}</p>{/if}
-    {#if actionError}<p class="c-notice font-bold" role="alert">{actionError}</p>{/if}
-
-    {#if rootsBad}
-      <div class="cb-alert" role="alert" data-testid="audio-not-reading">
-        <b>An audiobook folder can’t be read.</b>
-        <span
-          >{status.roots.problem} Nothing runs until it is fixed. Listening is not affected.</span
-        >
-        <button
-          class="c-btn c-btn-secondary c-btn-sm"
-          on:click={() => (panel = { kind: 'safety', key: 'a_safe' })}>See more</button
-        >
-      </div>
-    {/if}
-
-    {#if stops.length}
-      <div class="cb-stopwrap" role="alert" aria-label="Stopped until you act">
-        <div class="cb-sublab">Stopped until you act</div>
-        {#each stops as stop (stop.key)}
-          <div class="cb-stop" data-testid="audio-stop">
-            <div>
-              <b>{stop.title}</b>
-              {#if stop.detail}<span>{stop.detail}</span>{/if}
-            </div>
-            <div class="cb-acts">
-              {#if stop.resume}
-                <button
-                  class="c-btn c-btn-primary c-btn-sm"
-                  disabled={busy}
-                  on:click={() => resume(stop)}>{stop.resumeLabel}</button
-                >
-              {/if}
-              {#if stop.panel !== 'run'}
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  on:click={() =>
-                    (panel = {
-                      kind: stop.panel === 'safety' ? 'safety' : 'step',
-                      key: stop.step
-                    })}>{stop.panel === 'safety' ? 'Open the record ›' : 'Open the step ›'}</button
-                >
-              {/if}
-            </div>
-          </div>
-        {/each}
-      </div>
-    {/if}
-
-    {#if view && stage7 && s7}
-      <section aria-label="Daily run" data-testid="audio-daily-run">
-        <div class="cb-card cb-hero">
-          <div class="cb-hhead">
-            <h2>Daily run</h2>
-            <span class="cb-grow"></span>
-            <button
-              class="c-btn c-btn-ghost c-btn-sm"
-              on:click={() => (panel = { kind: 'switch', key: 'switch' })}
-              data-testid="audio-run-switch">Adds new audiobooks: {MODE_WORD[mode] ?? mode}</button
-            >
-            {#if view.running}
-              {#if stopRequest}
-                <button
-                  class="c-btn c-btn-secondary"
-                  disabled={busy}
-                  on:click={stopRun}
-                  data-testid="audio-run-stop">Stop the run</button
-                >
-              {/if}
-            {:else if mode !== 'off' && !view.blocked}
-              <button
-                class="c-btn c-btn-primary"
-                disabled={busy}
-                on:click={runNow}
-                data-testid="audio-arrivals-run-now">Run now</button
-              >
-            {/if}
-          </div>
-
-          <div class="cb-status" class:is-run={view.running} class:is-bad={view.bad}>
-            <span class="cb-ic" aria-hidden="true">{view.running ? '…' : view.bad ? '!' : '✓'}</span
-            >
-            <div>
-              {#if view.running && lines}
-                <b data-testid="audio-run-head">{view.head} · {lines.stage}</b>
-                <span class="cb-sub" data-testid="audio-run-step"
-                  >{lines.step}{view.sub ? ` · ${view.sub}` : ''}</span
-                >
-                {#if view.fraction !== null}
-                  <div
-                    class="cb-bar"
-                    role="progressbar"
-                    aria-label="The run's steps done"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.floor(view.fraction * 100)}
-                  >
-                    <i style="width: {view.fraction * 100}%" />
-                  </div>
-                {/if}
-                {#if view.before}<span class="cb-sub">{view.before}</span>{/if}
-              {:else}
-                <b data-testid="audio-run-head">{view.head}</b>
-                <span class="cb-sub">{view.sub}</span>
-                {#if asked}
-                  <span class="cb-sub cb-runline" role="status" data-testid="audio-run-asked"
-                    >You asked for a run now. It starts as soon as the cleanup is free.</span
-                  >
-                {/if}
-              {/if}
-            </div>
-          </div>
-
-          {#if view.blocked}
-            <div class="cb-held" data-testid="audio-run-blocked">
-              <b>The daily run can’t work yet</b>
-              <span
-                >{view.blocked}
-                <button class="c-link" on:click={() => (panel = { kind: 'safety', key: 'built' })}
-                  >How the library was built ›</button
-                ></span
-              >
-            </div>
-          {/if}
-
-          <div class="cb-lab"><span>{view.tilesLabel}</span></div>
-          <div class="cb-figs">
-            {#each tiles as t (t.key)}
-              {#if t.count}
-                <button
-                  class="cb-fig"
-                  class:is-act={t.key === 'better'}
-                  on:click={() => (panel = { kind: 'tile', key: t.key })}
-                  data-testid="audio-tile-{t.key}"
-                >
-                  <b>{n(t.count)}</b><span>{t.label}</span><em>See them ›</em>
-                </button>
-              {:else}
-                <div class="cb-fig is-zero" data-testid="audio-tile-{t.key}">
-                  <b>0</b><span>{t.label}</span><em aria-hidden="true">&nbsp;</em>
-                </div>
-              {/if}
-            {/each}
-          </div>
-
-          <div class="cb-lab">
-            <span>{view.running ? 'This run, stage by stage' : 'The run, stage by stage'}</span>
-            <span class="cb-sub">Select a stage to see its steps</span>
-          </div>
-          <div class="cb-strip cb-n{stages.length}">
-            {#each stages as g, i (g.n)}
-              <button
-                class="cb-stg is-{stageState(i)}"
-                aria-expanded={openStage === i}
-                on:click={() => (stageOpen = pickStage(stageOpen, i))}
-                data-testid="audio-stage-{i + 1}"
-              >
-                <span class="cb-dot">{stageState(i) === 'done' ? '✓' : i + 1}</span>
-                <span class="cb-tx">
-                  <span class="cb-nm">{g.n}</span>
-                  <span class="cb-rs"
-                    >{#if stageLines[i].lead}<b>{stageLines[i].lead}</b>{/if}{stageLines[i].rest ||
-                      '\u00a0'}</span
-                  >
-                  {#if stageNote(g)}<span class="cb-at">{stageNote(g)}</span>{/if}
-                </span>
-              </button>
-            {/each}
-          </div>
-
-          {#if openStage !== null}
-            <div
-              class="cb-spanel"
-              role="region"
-              aria-label={stages[os].n}
-              data-testid="audio-stage-panel"
-            >
-              <div class="cb-ph">
-                <div>
-                  <h3>Stage {os + 1} · {stages[os].n}</h3>
-                  <p>
-                    {stages[os].d}{stageState(os) === 'done' && audioStageTime(stages[os], times)
-                      ? ` Took ${audioStageTime(stages[os], times)}.`
-                      : ''}
-                  </p>
-                </div>
-                <button
-                  class="cb-x"
-                  aria-label="Close this stage"
-                  on:click={() => (stageOpen = pickStage(stageOpen, null))}>✕</button
-                >
-              </div>
-              {#each openRows as { id, state, val, need, stopped } (id)}
-                <svelte:element
-                  this={flat(id) ? 'div' : 'button'}
-                  class="cb-sr is-{state}"
-                  class:is-flat={flat(id)}
-                  role={flat(id) ? undefined : 'button'}
-                  on:click={() => {
-                    if (!flat(id)) panel = { kind: 'step', key: id };
-                  }}
-                  data-testid="audio-step-{id}"
-                >
-                  <span>
-                    <span class="cb-n">{stepName(id)}</span>
-                    <span class="cb-w">{flat(id) ? stepWhat(id) : first(stepWhat(id))}</span>
-                  </span>
-                  <span class="cb-v">
-                    {#if val.lead}<b>{val.lead}</b>{/if}{val.rest}
-                    {#if stopped || held[id] || modeTag(id) || need}
-                      <span class="cb-tags">
-                        {#if stopped}
-                          <span class="cb-tag is-bad">stopped, needs you</span>
-                        {:else if held[id]}
-                          <span class="cb-tag is-warn">held by a check</span>
-                        {/if}
-                        {#if modeTag(id)}<span class="cb-tag is-pre">{modeTag(id)}</span>{/if}
-                        {#if need}
-                          <span class="cb-tag is-warn">{n(need.count)} wait for you</span>
-                        {/if}
-                      </span>
-                    {/if}
-                  </span>
-                  <span class="cb-chev" aria-hidden="true">{flat(id) ? '' : '›'}</span>
-                </svelte:element>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      </section>
-    {:else if view}
-      <section aria-label="Daily run" data-testid="audio-daily-run">
-        <div class="cb-card cb-empty" data-testid="audio-run-blocked">
-          <b>No daily run in this library yet</b>{view.blocked}
-        </div>
-      </section>
-    {/if}
-
-    <section aria-label="Needs you" data-testid="audio-needs">
-      <div class="cb-sh">
-        <h2>Needs you</h2>
-        <p>
-          {needs.length === 1
-            ? '1 question waits for you. It does not hold up the daily run, and it says what stays as it is until you decide.'
-            : needs.length
-              ? `${n(needs.length)} questions wait for you. None of them holds up the daily run; each says what stays as it is until you decide.`
-              : ''}
-        </p>
-      </div>
-      {#if !needs.length}
-        <div class="cb-card cb-empty">
-          <b>Nothing waits for you</b>The cleanup needs no decision from you in this library.
-        </div>
-      {:else}
-        <div class="cb-inbox">
-          {#each needs as need (need.step)}
-            <button
-              class="cb-ibx"
-              on:click={() => openNeed(need)}
-              data-testid="audio-need-{need.step}"
-            >
-              <b>{n(need.count)}</b>
-              <div><span>{need.title}</span><small>{need.until}</small></div>
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </section>
-
-    <section aria-label="Safety and history">
-      <div class="cb-sh">
-        <h2>Safety and history</h2>
-        <p>What protects your library, and a record of what was done. Nothing here needs you.</p>
-      </div>
-      <div class="cb-card cb-rows">
-        {#each SAFETY as r (r.key)}
-          <button
-            class="cb-srow"
-            on:click={() => (panel = { kind: 'safety', key: r.key })}
-            data-testid="audio-safety-{r.key}"
-          >
-            <div>
-              <div class="cb-n">{r.title}</div>
-              <div class="cb-d">{r.what}</div>
-            </div>
-            <div class="cb-r">
-              {#if r.key === 'a_safe'}
-                <StepPill tone={rootsBad ? 'bad' : 'ok'}>{safetyFigure(r.key)}</StepPill>
-              {:else}
-                <span class="cb-sub">{safetyFigure(r.key)}</span>
-              {/if}
-            </div>
-            <span class="cb-chev" aria-hidden="true">›</span>
-          </button>
-        {/each}
-      </div>
-      <StepHint>
-        <b>How this page differs from Books, and why.</b> There is no “Jobs outside the daily run” section:
-        every audiobook job is a step of the daily run. There is no “Changes made” with Undo: audiobook
-        changes are renames and links, and the app has no Undo for them. There is no “Removed books”:
-        nothing is ever deleted. Audiobookshelf’s own data is protected by the snapshot instead.
-      </StepHint>
-    </section>
-  </div>
+  <Shell
+    t="audio"
+    rootTestid="audio-page"
+    {loadError}
+    {actionError}
+    {busy}
+    alert={shellAlert}
+    stops={shellStops}
+    run={shellRun}
+    noRun={shellRun ? '' : (view?.blocked ?? '')}
+    held={shellHeld}
+    tiles={tiles.map((x) => ({ ...x, act: x.key === 'better' }))}
+    stages={strip}
+    {openStage}
+    {stageText}
+    steps={openRows}
+    {needs}
+    safety={safetyRows}
+    safetyWhy={SAFETY_WHY}
+    on:alert={() => (panel = { kind: 'safety', key: 'a_safe' })}
+    on:resume={(e) => {
+      const stop = stops.find((x) => x.key === e.detail);
+      if (stop) void resume(stop);
+    }}
+    on:openStop={(e) => {
+      const stop = stops.find((x) => x.key === e.detail);
+      if (stop) panel = { kind: stop.panel === 'safety' ? 'safety' : 'step', key: stop.step };
+    }}
+    on:switch={() => (panel = { kind: 'switch', key: 'switch' })}
+    on:stop={stopRun}
+    on:runNow={runNow}
+    on:held={() => (panel = { kind: 'safety', key: 'built' })}
+    on:tile={(e) => (panel = { kind: 'tile', key: e.detail })}
+    on:stage={(e) => (stageOpen = pickStage(stageOpen, e.detail))}
+    on:step={(e) => (panel = { kind: 'step', key: e.detail })}
+    on:need={(e) => openNeed(e.detail)}
+    on:safety={(e) => (panel = { kind: 'safety', key: e.detail })}
+  />
 
   {#if panel}
     <StepPanel title={panelTitle} subtitle={panelSub} testid="audio-panel" on:close={closePanel}>
@@ -832,622 +660,3 @@
     </StepPanel>
   {/if}
 {/if}
-
-<style>
-  .cb {
-    margin-top: 4px;
-  }
-  .cb-wait {
-    margin-top: 24px;
-    color: var(--c-muted);
-    font-size: 14px;
-  }
-  .cb section {
-    margin-top: 28px;
-  }
-  .cb h2 {
-    margin: 0;
-    font-family: 'Shippori Mincho', serif;
-    font-size: 20px;
-    font-weight: 700;
-  }
-  .cb-sub {
-    color: var(--c-muted);
-    font-size: 14px;
-  }
-  .cb-grow {
-    flex: 1;
-  }
-  .cb-card {
-    border: var(--c-border-width, 1px) solid var(--c-line);
-    border-radius: 10px;
-    background: var(--c-raised);
-  }
-  .cb-chev {
-    color: var(--c-muted);
-    font-size: 18px;
-  }
-  .cb-alert {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    margin-top: 14px;
-    border: var(--c-border-width, 1px) solid var(--c-danger);
-    border-radius: 10px;
-    padding: 12px 14px;
-    background: color-mix(in srgb, var(--c-danger) 12%, var(--c-raised));
-  }
-  .cb-alert b {
-    color: var(--c-danger);
-  }
-  .cb-alert span {
-    flex: 1 1 320px;
-    font-size: 14px;
-  }
-  .cb-stopwrap {
-    margin-top: 14px;
-  }
-  .cb-sublab {
-    margin: 0 0 8px;
-    color: var(--c-danger);
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .cb-stop,
-  .cb-held {
-    margin-bottom: 10px;
-    border-radius: 10px;
-    padding: 12px 14px;
-  }
-  .cb-stop {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    border: var(--c-border-width, 1px) solid var(--c-danger);
-    background: color-mix(in srgb, var(--c-danger) 10%, var(--c-raised));
-  }
-  .cb-stop:last-child {
-    margin-bottom: 0;
-  }
-  .cb-stop > div:first-child {
-    flex: 1 1 320px;
-    min-width: 0;
-  }
-  .cb-stop b,
-  .cb-held b {
-    display: block;
-  }
-  .cb-stop b {
-    color: var(--c-danger);
-  }
-  .cb-stop span,
-  .cb-held span {
-    color: var(--c-muted);
-    font-size: 14px;
-  }
-  .cb-held {
-    margin: 10px 0 0;
-    border: var(--c-border-width, 1px) solid var(--c-line-strong);
-    background: var(--c-raised);
-  }
-  .cb-acts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .cb-hero {
-    padding: 20px;
-  }
-  .cb-hhead {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px 14px;
-  }
-  .cb-status {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    margin: 12px 0 2px;
-    border-radius: 10px;
-    padding: 14px 16px;
-    background: var(--c-tint);
-  }
-  .cb-status > div {
-    flex: 1;
-    min-width: 0;
-  }
-  .cb-ic {
-    display: grid;
-    place-items: center;
-    flex: none;
-    border-radius: 50%;
-    width: 34px;
-    height: 34px;
-    background: var(--c-ok);
-    color: var(--c-bg);
-    font-size: 18px;
-    font-weight: 700;
-  }
-  .cb-status.is-run .cb-ic {
-    border: 2px solid var(--c-fill);
-    background: none;
-    color: var(--c-fill);
-  }
-  .cb-status.is-bad .cb-ic {
-    background: var(--c-danger);
-  }
-  .cb-status b {
-    display: block;
-    font-size: 18px;
-    line-height: 1.3;
-  }
-  .cb-status .cb-sub {
-    display: block;
-    margin-top: 2px;
-  }
-  .cb-status .cb-runline {
-    margin-top: 6px;
-  }
-  .cb-bar {
-    border-radius: 99px;
-    height: 8px;
-    overflow: hidden;
-    background: var(--c-track);
-  }
-  .cb-status .cb-bar,
-  .cb-big + .cb-bar {
-    margin-top: 10px;
-  }
-  .cb-bar i {
-    display: block;
-    border-radius: 99px;
-    height: 100%;
-    background: var(--c-fill);
-    transition: width 0.4s;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .cb-bar i {
-      transition: none;
-    }
-  }
-  .cb-lab {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 6px 14px;
-    margin: 16px 0 8px;
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .cb-lab .cb-sub {
-    font-size: 13px;
-    font-weight: 400;
-  }
-  .cb-figs {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .cb-fig {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    column-gap: 12px;
-    border: var(--c-border-width, 1px) solid var(--c-line);
-    border-radius: 10px;
-    padding: 8px 12px;
-    width: 100%;
-    background: none;
-    text-align: left;
-  }
-  button.cb-fig:hover {
-    border-color: var(--c-line-strong);
-    background: var(--c-tint);
-  }
-  .cb-fig b {
-    grid-row: 1 / 3;
-    font-size: 26px;
-    line-height: 1.1;
-    font-variant-numeric: tabular-nums;
-  }
-  .cb-fig span {
-    color: var(--c-muted);
-    font-size: 13px;
-  }
-  .cb-fig em {
-    display: block;
-    margin-top: 2px;
-    color: var(--c-link);
-    font-size: 12px;
-    font-style: normal;
-  }
-  .cb-fig.is-act {
-    border-color: var(--c-warn);
-  }
-  .cb-fig.is-act b {
-    color: var(--c-warn);
-  }
-  .cb-fig.is-zero {
-    opacity: 0.7;
-  }
-  .cb-fig.is-zero b {
-    color: var(--c-muted);
-  }
-  .cb-strip {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 6px;
-  }
-  .cb-strip.cb-n4 {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .cb-strip.cb-n5 {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-  .cb-stg {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    border: var(--c-border-width, 1px) solid var(--c-line);
-    border-radius: 10px;
-    padding: 10px;
-    min-height: 104px;
-    background: none;
-    text-align: left;
-  }
-  .cb-stg:hover {
-    border-color: var(--c-line-strong);
-    background: var(--c-tint);
-  }
-  .cb-stg[aria-expanded='true'],
-  .cb-stg.is-cur {
-    border-color: var(--c-fill);
-  }
-  .cb-stg[aria-expanded='true'] {
-    background: var(--c-tint);
-  }
-  .cb-dot {
-    display: grid;
-    place-items: center;
-    flex: none;
-    border: var(--c-border-width, 1px) solid var(--c-line-strong);
-    border-radius: 50%;
-    width: 22px;
-    height: 22px;
-    color: var(--c-muted);
-    font-size: 11px;
-    font-weight: 700;
-  }
-  .cb-stg.is-done .cb-dot {
-    border-color: var(--c-ok);
-    background: var(--c-ok);
-    color: var(--c-bg);
-  }
-  .cb-stg.is-cur .cb-dot {
-    border: 2px solid var(--c-fill);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-fill) 25%, transparent);
-    color: var(--c-fill);
-  }
-  .cb-tx {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-  .cb-nm {
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1.25;
-  }
-  .cb-rs {
-    color: var(--c-muted);
-    font-size: 13px;
-  }
-  .cb-rs b {
-    color: var(--c-ink);
-  }
-  .cb-stg.is-todo .cb-nm,
-  .cb-stg.is-todo .cb-rs {
-    color: var(--c-muted);
-  }
-  .cb-at {
-    color: var(--c-warn);
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .cb-spanel {
-    margin-top: 10px;
-    border: var(--c-border-width, 1px) solid var(--c-fill);
-    border-radius: 10px;
-    padding: 6px 16px 12px;
-    background: var(--c-bg);
-  }
-  .cb-ph {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 6px 0;
-  }
-  .cb-ph h3 {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 700;
-  }
-  .cb-ph p {
-    margin: 2px 0 0;
-    color: var(--c-muted);
-    font-size: 14px;
-  }
-  .cb-x {
-    flex: none;
-    border-radius: 10px;
-    width: 44px;
-    height: 44px;
-    color: var(--c-muted);
-    font-size: 22px;
-  }
-  .cb-x:hover {
-    background: var(--c-soft-bg);
-  }
-  .cb-sr {
-    display: grid;
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 16px;
-    align-items: center;
-    gap: 4px 14px;
-    border-top: var(--c-border-width, 1px) solid var(--c-line);
-    padding: 10px 4px;
-    width: 100%;
-    min-height: 52px;
-    background: none;
-    font-size: 14px;
-    text-align: left;
-  }
-  .cb-sr:not(.is-flat):hover {
-    background: var(--c-tint);
-  }
-  .cb-n {
-    display: block;
-    font-weight: 600;
-  }
-  .cb-w {
-    display: block;
-    color: var(--c-muted);
-    font-size: 13px;
-  }
-  .cb-v {
-    color: var(--c-muted);
-  }
-  .cb-v b {
-    color: var(--c-ink);
-    font-weight: 600;
-  }
-  .cb-sr.is-cur .cb-n::before {
-    content: '▸ ';
-    color: var(--c-fill);
-  }
-  .cb-sr.is-todo .cb-v {
-    font-style: italic;
-  }
-  .cb-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 4px;
-    font-style: normal;
-  }
-  .cb-tag {
-    border-radius: 6px;
-    padding: 1px 7px;
-    background: var(--c-soft-bg);
-    color: var(--c-muted);
-    font-size: 12px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .cb-tag.is-bad {
-    background: color-mix(in srgb, var(--c-danger) 18%, var(--c-raised));
-    color: var(--c-danger);
-  }
-  .cb-tag.is-warn {
-    background: color-mix(in srgb, var(--c-warn) 16%, var(--c-raised));
-    color: var(--c-warn);
-  }
-  .cb-tag.is-pre {
-    border: var(--c-border-width, 1px) solid var(--c-line-strong);
-    background: none;
-  }
-  .cb-sh {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 10px;
-  }
-  .cb-sh p {
-    margin: 0;
-    color: var(--c-muted);
-    font-size: 14px;
-  }
-  .cb-empty {
-    padding: 22px;
-    color: var(--c-muted);
-    text-align: center;
-  }
-  .cb-empty b {
-    display: block;
-    margin-bottom: 2px;
-    color: var(--c-ok);
-    font-size: 18px;
-  }
-  .cb-inbox {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-    gap: 10px;
-  }
-  .cb-ibx {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    border: var(--c-border-width, 1px) solid var(--c-line);
-    border-radius: 10px;
-    padding: 12px 14px;
-    min-height: 60px;
-    background: var(--c-raised);
-    text-align: left;
-  }
-  .cb-ibx:hover {
-    border-color: var(--c-line-strong);
-    background: var(--c-tint);
-  }
-  .cb-ibx b {
-    min-width: 60px;
-    color: var(--c-warn);
-    font-size: 20px;
-    text-align: right;
-  }
-  .cb-ibx span {
-    display: block;
-    font-weight: 600;
-  }
-  .cb-ibx small {
-    display: block;
-    color: var(--c-muted);
-    font-size: 13px;
-  }
-  .cb-optline {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-top: 10px;
-    border: var(--c-border-width, 1px) dashed var(--c-line-strong);
-    border-radius: 10px;
-    padding: 10px 14px;
-    width: 100%;
-    min-height: 44px;
-    background: none;
-    color: var(--c-muted);
-    font-size: 14px;
-    text-align: left;
-  }
-  .cb-optline:hover {
-    background: var(--c-tint);
-  }
-  .cb-optline b {
-    color: var(--c-ink);
-  }
-  .cb-rows {
-    overflow: hidden;
-  }
-  .cb-srow {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: 14px;
-    border-top: var(--c-border-width, 1px) solid var(--c-line);
-    padding: 12px 16px;
-    width: 100%;
-    min-height: 56px;
-    background: none;
-    text-align: left;
-  }
-  .cb-srow:first-child {
-    border-top: 0;
-  }
-  .cb-srow:hover {
-    background: var(--c-tint);
-  }
-  .cb-d {
-    max-width: 78ch;
-    color: var(--c-muted);
-    font-size: 13px;
-  }
-  .cb-r {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-  }
-  .cb-big {
-    margin: 0;
-    font-size: 17px;
-  }
-  @media (max-width: 900px) {
-    .cb-strip,
-    .cb-strip.cb-n4,
-    .cb-strip.cb-n5 {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-    .cb-stg {
-      min-height: 96px;
-    }
-  }
-  @media (max-width: 640px) {
-    .cb-sr {
-      grid-template-columns: minmax(0, 1fr) 16px;
-    }
-    .cb-sr .cb-v {
-      grid-column: 1;
-    }
-    .cb-sr .cb-chev {
-      grid-row: 1;
-      grid-column: 2;
-    }
-    .cb-srow {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-    .cb-srow .cb-r {
-      grid-column: 1 / -1;
-      justify-content: flex-start;
-    }
-    .cb-srow .cb-chev {
-      grid-row: 1;
-      grid-column: 2;
-    }
-  }
-  @media (max-width: 560px) {
-    .cb-figs {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .cb-fig {
-      column-gap: 8px;
-      padding: 8px 10px;
-    }
-    .cb-fig b {
-      min-width: 3ch;
-      font-size: 22px;
-    }
-    .cb-strip,
-    .cb-strip.cb-n4,
-    .cb-strip.cb-n5 {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .cb-stg {
-      flex-direction: row;
-      align-items: flex-start;
-      gap: 8px;
-      padding: 8px 10px;
-      min-height: 56px;
-    }
-    .cb-nm {
-      font-size: 13px;
-    }
-    .cb-status {
-      gap: 10px;
-      padding: 12px;
-    }
-    .cb-status b {
-      font-size: 16px;
-    }
-    .cb-hero {
-      padding: 14px;
-    }
-  }
-</style>

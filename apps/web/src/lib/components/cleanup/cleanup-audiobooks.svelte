@@ -91,6 +91,7 @@
   import GateTable from './cleanup-gate-table.svelte';
   import StepWork from './cleanup-step-work.svelte';
   import StepBlock from './step/step-block.svelte';
+  import StepRun from './step/step-run.svelte';
   import StepBook from './step/step-book.svelte';
   import StepCheck from './step/step-check.svelte';
   import StepHint from './step/step-hint.svelte';
@@ -1029,12 +1030,7 @@
           {/if}
 
           {#if runLine}
-            <StepBlock title={runTitle}>
-              <p class="ab-big">{runLine}</p>
-              {#if runFraction !== null}
-                <div class="ab-bar"><i style="width: {runFraction * 100}%" /></div>
-              {/if}
-            </StepBlock>
+            <StepRun title={runTitle} line={runLine} fraction={runFraction} />
           {/if}
 
           {#if statsOf(key).length}
@@ -1254,12 +1250,7 @@
           {/if}
 
           {#if runLine}
-            <StepBlock title={runTitle}>
-              <p class="ab-big">{runLine}</p>
-              {#if runFraction !== null}
-                <div class="ab-bar"><i style="width: {runFraction * 100}%" /></div>
-              {/if}
-            </StepBlock>
+            <StepRun title={runTitle} line={runLine} fraction={runFraction} />
           {/if}
 
           {#if statsOf(key).length}
@@ -1794,23 +1785,6 @@
     margin: 22px 0 10px;
     font-size: 17px;
     font-weight: 700;
-  }
-  .ab-big {
-    margin: 0;
-    font-size: 17px;
-  }
-  .ab-bar {
-    margin-top: 10px;
-    border-radius: 99px;
-    height: 8px;
-    overflow: hidden;
-    background: var(--c-track);
-  }
-  .ab-bar i {
-    display: block;
-    border-radius: 99px;
-    height: 100%;
-    background: var(--c-fill);
   }
   .ab-p {
     margin-top: 10px;

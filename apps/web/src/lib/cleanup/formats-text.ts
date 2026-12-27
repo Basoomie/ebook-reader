@@ -99,18 +99,11 @@ export const FORMATS_HELPER = 'The helper that writes to Calibre';
 /** How the line about the user's check of the converted books opens (the panel shows that check in a block of its own). */
 export const FORMATS_CHECK = 'Your check';
 
-export const FORMATS_HINTS: Record<FormatsMode, string> = {
-  off: 'Nothing runs.',
-  analyse:
-    'Preview: the sidecar converts each book without an EPUB in its own folder (nothing is written to Calibre), the reader checks every EPUB, copies of EPUB books are compared by their text, and 30 converted books are drawn for the spot check.',
-  on: 'Adds each checked EPUB to its own Calibre book (the original file stays) and folds proven copies into their EPUB book (the copy’s file kept there, the copy removed the usual way). The next new-arrivals run takes the converted books in. Undo per batch in the batches list.'
-};
-
 export const FORMATS_PHASES: Record<FormatsPhase, string> = {
   select: 'Finding the books',
   convert: 'Converting and checking the books',
   compare: 'Comparing copies with their EPUB books',
-  propose: 'Making the proposals',
+  propose: 'Listing the changes',
   spot: 'Your check',
   write: 'Writing to Calibre',
   done: 'Done'

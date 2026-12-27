@@ -18,6 +18,8 @@
   import StepHint from './step/step-hint.svelte';
   import StepListView from './step/step-list-view.svelte';
   import StepPanel from './step/step-panel.svelte';
+  import StepRun from './step/step-run.svelte';
+  import StepRuns from './step/step-runs.svelte';
   import StepStats from './step/step-stats.svelte';
 
   export let api: CleanupApi;
@@ -72,28 +74,18 @@
   testid="audio-arrivals-items"
   on:page={(e) => void load(e.detail)}
 >
-  <div class="rn-tw">
-    <table class="rn-hist">
-      <tr><th>Run</th><th>Started</th><th>Why it ran</th><th>What it did</th><th>Took</th><th /></tr
-      >
-      {#each runs as r (r.id)}
-        <tr data-testid="audio-run">
-          <td>{str(r.id)}</td>
-          <td>{dayTime(num(r.started_at))}</td>
-          <td>{runWhy(r.trigger)}</td>
-          <td>{runDid(r)}</td>
-          <td>{took(r)}</td>
-          <td>
-            {#if str(r.state) !== 'running'}
-              <button class="c-btn c-btn-ghost c-btn-sm" on:click={() => (open = r)}
-                >Report ›</button
-              >
-            {/if}
-          </td>
-        </tr>
-      {/each}
-    </table>
-  </div>
+  <StepRuns
+    rows={runs.map((r) => ({
+      id: str(r.id),
+      started: dayTime(num(r.started_at)),
+      why: runWhy(r.trigger),
+      did: runDid(r),
+      took: took(r),
+      running: str(r.state) === 'running'
+    }))}
+    rowTestid="audio-run"
+    on:report={(e) => (open = runs.find((r) => str(r.id) === e.detail) ?? null)}
+  />
 </StepListView>
 
 {#if open}
@@ -107,12 +99,12 @@
   >
     {#if !view}
       <StepBlock title="What it did">
-        <p class="rn-big">{runDid(open)}</p>
+        <StepRun line={runDid(open)} />
         <StepHint>This run left no report.</StepHint>
       </StepBlock>
     {:else if !view.happened.length && !view.changed.length}
       <StepBlock title="New audiobooks">
-        <p class="rn-big">None</p>
+        <StepRun line="None" />
         <StepHint>The run found nothing new, so it added and changed nothing.</StepHint>
       </StepBlock>
     {:else}
@@ -127,7 +119,7 @@
         >
       {/if}
       {#if view.aiCost}
-        <StepBlock title="AI cost of this run"><p class="rn-big">{view.aiCost}</p></StepBlock>
+        <StepBlock title="AI cost of this run"><StepRun line={view.aiCost} /></StepBlock>
       {/if}
     {/if}
     {#if open.error}
@@ -135,33 +127,3 @@
     {/if}
   </StepPanel>
 {/if}
-
-<style>
-  .rn-tw {
-    overflow-x: auto;
-  }
-  .rn-hist {
-    border-collapse: collapse;
-    width: 100%;
-    font-size: 14px;
-  }
-  .rn-hist td,
-  .rn-hist th {
-    border-bottom: var(--c-border-width, 1px) solid var(--c-line);
-    padding: 8px 6px;
-    text-align: left;
-    vertical-align: top;
-  }
-  .rn-hist th {
-    color: var(--c-muted);
-    font-size: 13px;
-    font-weight: 500;
-  }
-  .rn-hist :global(.c-btn) {
-    white-space: nowrap;
-  }
-  .rn-big {
-    font-size: 22px;
-    font-weight: 700;
-  }
-</style>

@@ -11,6 +11,9 @@
  * (its step still shows the list's own error).
  */
 import type { CleanupApi, CleanupLibrarySummary } from './cleanup-api';
+import type { FormatsStatus } from './formats-text';
+import { formatsWaiting } from './job-states';
+import type { SeriesPairsStatus } from './series-pairs-text';
 
 export interface Need {
   /** The step whose panel holds the list (a key of STEP). */
@@ -34,12 +37,15 @@ const listTotal = (r: { total: number }) => r.total;
 /**
  * @param arrivalReviews the new books left for the user (the daily run's own count)
  * @param primaryApi the first library's client: the move by language is run from it
+ * @param jobs the two jobs' own status when the page already holds it (asked for here otherwise);
+ *   their counts are the ones their rows and panels show
  */
 export async function needsOf(
   api: CleanupApi,
   library: CleanupLibrarySummary,
   primaryApi: CleanupApi,
-  arrivalReviews: number
+  arrivalReviews: number,
+  jobs?: { sp: SeriesPairsStatus | null; fm: FormatsStatus | null }
 ): Promise<Need[]> {
   const passes = library.rules.passes;
   const has3 = library.rules.stages.includes(3);
@@ -50,11 +56,16 @@ export async function needsOf(
     passes ? total(() => api.sharedIdsEditions(0, 1), listTotal) : 0,
     passes
       ? total(
-          () => api.seriesPairs(),
-          (r: { progress?: { counts?: { review?: number } } }) => r.progress?.counts?.review
+          () => (jobs ? Promise.resolve(jobs.sp) : api.seriesPairs()),
+          (r: SeriesPairsStatus | null) => r?.progress?.counts?.review
         )
       : 0,
-    passes ? total(() => api.formatsBooks('review', null, 0, 1), listTotal) : 0
+    passes
+      ? total(
+          () => (jobs ? Promise.resolve(jobs.fm) : api.formats()),
+          (r: FormatsStatus | null) => (r ? formatsWaiting(r) : 0)
+        )
+      : 0
   ]);
   return [
     {

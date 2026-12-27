@@ -92,7 +92,7 @@ describe('stage 6 on the page', () => {
       )
     );
     expect(pre).toEqual({
-      label: 'The sidecar checks the planned torrent files: 50 of 200',
+      label: 'The helper that makes the links checks the planned torrent files: 50 of 200',
       fraction: 0.25,
       eta: expect.stringMatching(/estimate/)
     });
@@ -193,9 +193,11 @@ describe('stage 6 on the page', () => {
       'Move list: 5,248 moved, 122 to the AI library, 211 dropped as proven duplicates (pointing to the kept copy), 5 library-only, 0 written by the reader, 0 unaccounted.'
     );
     expect(lines).toContain(
-      'Sources checked by the sidecar: 10 of 10; 2 can’t be linked (changed (mtime) 2).'
+      'Sources checked by the helper that makes the links: 10 of 10; 2 can’t be linked (changed (mtime) 2).'
     );
-    expect(lines).toContain('Linking sidecar offline (start ttsu-cleanup-link).');
+    expect(lines).toContain(
+      'The helper that makes the links is offline (start ttsu-cleanup-link).'
+    );
     expect(lines).toContain(
       'Build: 5 of 16,804 done in 2 batches; waited for the disk 1 time (2 min), gave it to Calibre 3 times.'
     );

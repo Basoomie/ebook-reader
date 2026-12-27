@@ -97,13 +97,6 @@ export const RDB_MODE_LABELS: Record<RdbMode, string> = {
   on: 'On'
 };
 
-export const RDB_HINTS: Record<RdbMode, string> = {
-  off: 'Off: nothing is looked at.',
-  analyse:
-    'Preview: matches each book by its own title to RanobeDB’s series lists (side stories and spin-offs too) and works out the series it belongs to. Nothing is written.',
-  on: 'On: books are put in the series RanobeDB gives them, in batches through stage 4: books with no series join theirs, fanbooks, short story collections and side stories go to their own series, one series under two spellings takes one. Undo per batch.'
-};
-
 export const RDB_PHASES: Record<RdbPhase, string> = {
   lists: 'Reading RanobeDB’s series lists',
   related: 'Fetching the related series’ lists',

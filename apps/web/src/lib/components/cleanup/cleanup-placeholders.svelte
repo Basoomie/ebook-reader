@@ -34,6 +34,7 @@
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { epubFollowOnCopy, placeholdersOnCopy } from '$lib/confirm/confirm-copy';
   import StepBlock from './step/step-block.svelte';
+  import StepRun from './step/step-run.svelte';
   import StepChange from './step/step-change.svelte';
   import StepEmpty from './step/step-empty.svelte';
   import StepHint from './step/step-hint.svelte';
@@ -247,9 +248,9 @@
 
         <StepBlock title="Where it stands">
           {#if epub && epub.books > 0}
-            <p class="ph-big" data-testid="epub-follow-state">{epubFollowState(epub)}</p>
+            <StepRun line={epubFollowState(epub)} testid="epub-follow-state" />
           {:else}
-            <p class="ph-big">Nothing to do</p>
+            <StepRun line="Nothing to do" />
             <StepHint>This library has no converted EPUB.</StepHint>
           {/if}
         </StepBlock>
@@ -310,10 +311,6 @@
   .ph-wait {
     color: var(--c-muted);
     font-size: 14px;
-  }
-  .ph-big {
-    font-size: 22px;
-    font-weight: 700;
   }
   .ph-next {
     margin-top: 22px;

@@ -117,13 +117,6 @@ export const LISTINGS_MODE_LABELS: Record<ListingsMode, string> = {
   on: 'On'
 };
 
-export const LISTINGS_HINTS: Record<ListingsMode, string> = {
-  off: 'Off: nothing is looked at.',
-  analyse:
-    'Preview: reads the 読書メーター listings of the author of every book with a saved link (most registered first, at its usual pace) and proposes the listing most readers registered, where it is the same book. Nothing is written.',
-  on: 'On: the changed links are written to Calibre in batches through stage 4. Only the 読書メーター id changes; every other id stays as it is.'
-};
-
 export const LISTINGS_PHASES: Record<ListingsPhase, string> = {
   search: 'Reading the authors’ listings on 読書メーター',
   propose: 'Preparing the changes',

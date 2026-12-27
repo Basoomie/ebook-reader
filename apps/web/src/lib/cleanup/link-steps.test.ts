@@ -56,8 +56,8 @@ describe('“Can it be trusted?”', () => {
     expect(yourCheck({ ...spot, size: 0 }, false, '')).toBeNull();
   });
 
-  it('names today’s button in a sentence written before the redesign', () => {
-    expect(yourCheck({ ...spot, size: 0 }, false, 'run Look again from the start once')).toEqual({
+  it('gives the reason as it is when there is nothing to check', () => {
+    expect(yourCheck({ ...spot, size: 0 }, false, `run “${AGAIN_TITLE}” once`)).toEqual({
       ok: false,
       text: `run “${AGAIN_TITLE}” once`
     });
@@ -241,7 +241,7 @@ describe('the rows of the lists', () => {
       authors: ['著者'],
       index: 1,
       kind: 'novel',
-      links: []
+      links: calibreId === 2 ? [{ site: 'Amazon', url: 'https://example.com/2' }] : []
     });
     const p = {
       id: 9,
@@ -282,6 +282,11 @@ describe('the rows of the lists', () => {
       linkLabel: 'Open the series'
     });
     expect(card.sides[0].lines).toEqual(['#1 · 著者', '#1 本 2 — 著者']);
+    // Each listed book keeps the links to its store pages, on its own line.
+    expect(card.sides[0].lineLinks).toEqual([
+      [],
+      [{ label: 'Amazon', url: 'https://example.com/2' }]
+    ]);
     expect(card.choices.map((c) => c.label)).toEqual(['Merge', 'Keep separate']);
     expect(card.chosen).toBeNull();
     expect(card.why).toContain('kept name if merged: 「本」');

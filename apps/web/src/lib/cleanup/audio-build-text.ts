@@ -14,17 +14,17 @@ import { count } from './audio-text';
 import { bytesText, etaText, n, type ProgressBar } from './cleanup-text';
 
 export const STAGE6_HINTS: Record<'off' | 'analyse' | 'on', string> = {
-  off: 'Off: builds nothing. In Preview, the new library is planned from stages 1-5 (folders, hard links, metadata.json, the move list) and the linking sidecar checks every torrent file it would link (read only). On builds it.',
+  off: 'Off: builds nothing. In Preview, the new library is planned from what the earlier steps found (folders, hard links, metadata.json, the move list) and the helper that makes the links checks every torrent file it would link (read only). On builds it.',
   analyse:
-    'Preview: the plan and the sidecar’s check of the sources; nothing is written. The live library, the torrents, Audiobookshelf and the reader are not touched.',
-  on: 'On: the linking sidecar builds media/audiobooks/japanese-new/ (and japanese-generated-new/ for the AI books) next to the live library: new folders, hard links to the torrents’ files, each book’s metadata.json. Nothing else is changed; the switch is a later step.'
+    'Preview: the plan and the check of the sources by the helper that makes the links; nothing is written. The live library, the torrents, Audiobookshelf and the reader are not touched.',
+  on: 'On: the helper that makes the links builds media/audiobooks/japanese-new/ (and japanese-generated-new/ for the AI books) next to the live library: new folders, hard links to the torrents’ files, each book’s metadata.json. Nothing else is changed; the switch is a later step.'
 };
 
 export const MODE_LABEL_ON = 'On (build)';
 
 const PHASE_LABELS: Record<string, string> = {
   plan: 'Planning',
-  preflight: 'The sidecar checks the planned torrent files',
+  preflight: 'The helper that makes the links checks the planned torrent files',
   planned: 'Planned',
   walk_before: 'Listing the torrents and the library (before)',
   build: 'Building',
@@ -126,15 +126,15 @@ export function audioStage6Lines(s: AudioStage6Status | null | undefined): strin
       .map(([why, c]) => `${why} ${n(c)}`)
       .join(', ');
     out.push(
-      `Sources checked by the sidecar: ${n(p.preflight.done)} of ${n(p.preflight.total)}${p.preflight.problems ? `; ${n(p.preflight.problems)} can’t be linked (${probs})` : ', all linkable'}.`
+      `Sources checked by the helper that makes the links: ${n(p.preflight.done)} of ${n(p.preflight.total)}${p.preflight.problems ? `; ${n(p.preflight.problems)} can’t be linked (${probs})` : ', all linkable'}.`
     );
   }
   const sc = s.sidecar;
   if (sc)
     out.push(
       sc.online
-        ? `Linking sidecar online${sc.version ? ` (${sc.version})` : ''}${sc.problem ? `: ${sc.problem}` : ''}.`
-        : 'Linking sidecar offline (start ttsu-cleanup-link).'
+        ? `The helper that makes the links is online${sc.version ? ` (${sc.version})` : ''}${sc.problem ? `: ${sc.problem}` : ''}.`
+        : 'The helper that makes the links is offline (start ttsu-cleanup-link).'
     );
   const b = p.build;
   if (b.startedAt)

@@ -132,7 +132,7 @@ export function audioStage1Lines(p: AudioStage1Progress | null, now = Date.now()
     out.push(`Gave the disk to the Calibre cleanup ${count(p.yields, 'time', 'times')}.`);
   if (p.walk && p.walk.errors.length)
     out.push(`Folders that could not be listed: ${p.walk.errors.slice(0, 3).join('; ')}`);
-  if (p.error) out.push(`The analysis failed: ${p.error}`);
+  if (p.error) out.push(`The step failed: ${p.error}`);
   if (p.phase === 'done' && p.finishedAt) {
     out.push(`Finished in ${minutes(p.finishedAt - p.startedAt)}.`);
   }
@@ -184,7 +184,7 @@ export function audioStage2Lines(p: AudioStage2Progress | null): string[] {
     out.push(
       `${count(p.healthReused, 'file was', 'files were')} checked before and had not changed.`
     );
-  if (p.error) out.push(`The analysis failed: ${p.error}`);
+  if (p.error) out.push(`The step failed: ${p.error}`);
   if (p.phase === 'done' && p.finishedAt)
     out.push(`Finished in ${minutes(p.finishedAt - p.startedAt)}.`);
   return out;

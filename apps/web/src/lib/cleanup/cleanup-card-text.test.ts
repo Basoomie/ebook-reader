@@ -70,11 +70,11 @@ describe('the Cleanup tab’s short lines', () => {
         required
       }) as CleanupCheck;
     expect(checksSummary([check(true), check(true, false)], true)).toBe(
-      '✓ All 2 checks pass · sidecar running.'
+      '✓ All 2 checks pass · the helper that writes to Calibre is running.'
     );
     // A failing check nothing waits for is counted, never under "all pass".
     expect(checksSummary([check(true), check(false, false)], true)).toBe(
-      '✓ 1 of 2 checks pass · 1 does not, and nothing waits for it · sidecar running.'
+      '✓ 1 of 2 checks pass · 1 does not, and nothing waits for it · the helper that writes to Calibre is running.'
     );
     expect(checksSummary([check(true), check(false)], true)).toBeNull();
   });

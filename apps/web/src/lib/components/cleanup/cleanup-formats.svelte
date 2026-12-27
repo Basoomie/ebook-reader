@@ -38,9 +38,11 @@
   import { askSwitch, askTool } from '$lib/cleanup/step-ask';
   import { formatWhen } from '$lib/notes/notes-format';
   import { confirmStartOver } from '$lib/cleanup/start-over';
+  import { formatsWaiting } from '$lib/cleanup/job-states';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { formatsOnCopy } from '$lib/confirm/confirm-copy';
   import StepBlock from './step/step-block.svelte';
+  import StepRun from './step/step-run.svelte';
   import StepBook from './step/step-book.svelte';
   import StepChange from './step/step-change.svelte';
   import StepCheck from './step/step-check.svelte';
@@ -106,9 +108,7 @@
     status !== null && status.progress.phase !== 'write' && status.progress.phase !== 'done';
   $: listed = status?.counts?.listed ?? {};
   $: listedTotal = Object.values(listed).reduce((a, b) => a + b, 0);
-  $: reviewCount = Object.entries(status?.counts?.proposals ?? {})
-    .filter(([k]) => k.startsWith('fold:review:proposed'))
-    .reduce((a, [, v]) => a + v, 0);
+  $: reviewCount = status ? formatsWaiting(status) : 0;
   // What stopped it and what must be updated are said at the top; the check has its own block.
   $: stopped = lines.filter((l) => l.startsWith(STOPPED));
   $: helper = lines.filter((l) => l.startsWith(FORMATS_HELPER));
@@ -269,7 +269,11 @@
     }
   }
 
-  /** "Change my choice": the buttons come back; the earlier choice stands until another is pressed. */
+  /**
+   * "Change my choice": the buttons come back; the earlier choice stands until another is pressed.
+   * Offered for "Leave it" only: the server takes no other choice once a book is to be folded or
+   * made its own book.
+   */
   function reopen(book: FormatsBook) {
     if (book.change) made = new Map(made).set(book.change.id, null);
   }
@@ -361,6 +365,7 @@
           why={nearCopyWhy(book)}
           choices={choicesOf(book)}
           chosen={chosenOf(book)}
+          changeable={chosenOf(book) === CHOICES.leave}
           {busy}
           testid="formats-book"
           on:choose={(e) => choose(book, e.detail)}
@@ -408,7 +413,7 @@
       {/if}
 
       <StepBlock title="Where it stands">
-        <p class="fm-big" data-testid="formats-phase">{formatsState(status)}</p>
+        <StepRun line={formatsState(status)} testid="formats-phase" />
         {#each bars as bar (bar.phase)}
           <div class="fm-work" data-testid="formats-bar-{bar.phase}">
             <p>{barLine(bar)} · {Math.floor(barFraction(bar) * 100)} %</p>
@@ -609,10 +614,6 @@
 {/if}
 
 <style>
-  .fm-big {
-    margin: 0;
-    font-size: 17px;
-  }
   .fm-work {
     margin-top: 10px;
   }

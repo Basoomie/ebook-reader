@@ -16,6 +16,7 @@
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { ocrState } from '$lib/cleanup/job-states';
   import { pagePath } from '$lib/data/env';
   import { bookDetailsHref } from '$lib/library/format';
   import {
@@ -29,6 +30,7 @@
   import { STEP, STEP_SWITCH } from '$lib/cleanup/run-steps';
   import { askSwitch, askTool } from '$lib/cleanup/step-ask';
   import StepBlock from './step/step-block.svelte';
+  import StepRun from './step/step-run.svelte';
   import StepBook from './step/step-book.svelte';
   import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
@@ -70,17 +72,7 @@
     : [];
 
   /** The state in one line: the switch's word and the main figure. */
-  $: state = !status
-    ? ''
-    : [
-        status.mode !== 'on' ? 'Off' : status.paused ? 'Paused' : 'On',
-        status.mode === 'on' && status.counts.done > 0 ? `${n(status.counts.done)} read` : '',
-        status.counts.toRead > 0
-          ? `${n(status.counts.toRead)} ${status.counts.toRead === 1 ? 'book' : 'books'} to read`
-          : 'nothing to read'
-      ]
-        .filter(Boolean)
-        .join(' · ');
+  $: state = status ? ocrState(status) : '';
   $: tech = status
     ? [
         KINDS,
@@ -158,7 +150,7 @@
   {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
   {#if status}
     <StepBlock title="Where it stands">
-      <p class="oc-big" data-testid="ocr-state">{state}</p>
+      <StepRun line={state} testid="ocr-state" />
       {#if share !== null && status.mode === 'on'}
         <div class="oc-work">
           <p>
@@ -300,10 +292,6 @@
 </div>
 
 <style>
-  .oc-big {
-    margin: 0;
-    font-size: 17px;
-  }
   .oc-work {
     margin-top: 10px;
   }

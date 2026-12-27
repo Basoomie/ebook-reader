@@ -65,13 +65,6 @@ export const TRASH_MODE_LABELS: Record<TrashMode, string> = {
   on: 'On'
 };
 
-export const TRASH_HINTS: Record<TrashMode, string> = {
-  off: 'Nothing is read or deleted here. Calibre empties its trash itself after its own days, all at once.',
-  analyse:
-    'The trash is listed (about once a day) and you see what would be deleted; nothing is deleted.',
-  on: 'Books in the trash longer than the days below are deleted for good, a few GB at a time at disk1’s pace.'
-};
-
 /** A trash folder's name in plain words. */
 export function folderName(folder: string): string {
   if (folder === 'b') return 'Removed books';

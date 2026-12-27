@@ -29,6 +29,7 @@
         <StepBook
           title={s.title}
           lines={s.lines ?? []}
+          lineLinks={s.lineLinks ?? []}
           library={s.library ?? null}
           calibreId={s.calibreId ?? null}
           audio={s.audio ?? null}
