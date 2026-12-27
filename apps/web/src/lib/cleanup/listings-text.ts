@@ -13,6 +13,14 @@ import { STEP } from './run-steps';
 import type { DailyIds, IdRules } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import { waitingLookLine } from './empty-look-text';
+import {
+  dots,
+  proposalWord,
+  rowBook,
+  type ChangeRow,
+  type RowBook,
+  type RowLink
+} from './link-steps';
 
 export type ListingsMode = 'off' | 'analyse' | 'on';
 export type ListingsPhase = 'search' | 'propose' | 'spot' | 'write' | 'done';
@@ -124,29 +132,33 @@ export const LISTINGS_PHASES: Record<ListingsPhase, string> = {
   done: 'Done'
 };
 
-/** The folded lists on the card, in order, with their headings. */
-export const LISTING_LISTS: { state: ListingState; label: string; note: string }[] = [
-  {
-    state: 'change',
-    label: 'Links to change',
-    note: 'The saved listing, and the one the link goes to instead.'
-  },
-  {
-    state: 'adaptation',
-    label: 'Saved links to a comic, an adaptation or an audiobook',
-    note: 'No listing of the book itself was found. Nothing here is changed: open the listing, and to fix one, edit the book’s details.'
-  },
-  {
-    state: 'unsearched',
-    label: 'Books 読書メーター could not search',
-    note: 'It answered their search "not found". Nothing here is changed; "Look again from the start" asks again.'
-  },
-  {
-    state: 'unseen',
-    label: 'Saved listings the searches did not show',
-    note: 'Their reader count is not known, so nothing is changed.'
-  }
-];
+/**
+ * The step's lists in the page's order (the prototype's `lists6.js`): each with its name, its chip
+ * on "From the daily run: new books", and whether it sits under "More lists, for checking the
+ * cleanup’s work".
+ */
+export const LISTING_LISTS: { state: ListingState; label: string; chip: string; more: boolean }[] =
+  [
+    { state: 'change', label: 'Links changed, or to change', chip: 'Links to change', more: false },
+    {
+      state: 'adaptation',
+      label: 'Saved links to a comic, an adaptation or an audiobook',
+      chip: 'Comic, adaptation or audiobook',
+      more: false
+    },
+    {
+      state: 'unseen',
+      label: 'Saved listings the searches did not show',
+      chip: 'Not shown by the searches',
+      more: false
+    },
+    {
+      state: 'unsearched',
+      label: 'Books 読書メーター could not search',
+      chip: 'Could not be searched',
+      more: true
+    }
+  ];
 
 export const GUARD_TEXT: Record<'comic' | 'adaptation' | 'novel' | 'audio', string> = {
   comic: 'the saved listing is a comic edition',
@@ -271,4 +283,71 @@ export function listingsSpotLine(s: ListingsStatus | null): string {
     return `${base} A wrong change was found: On stays off (the rules are looked at again).`;
   if (s.spot.open > 0) return `${base} On needs every book marked and none wrong.`;
   return s.mode === 'on' ? `${base} Passed.` : `${base} Passed: On can be switched on.`;
+}
+
+/** The library book of a row. */
+export function listingBook(m: ListingItem, library: string | null): RowBook {
+  return rowBook(m, library, m.calibreId, m.book.title, [
+    dots([m.book.authors.join(', '), `Calibre #${m.calibreId}`]),
+    dots([
+      m.book.decidedTitle ? `title from the stores: ${m.book.decidedTitle}` : '',
+      m.labeled ? 'a labeled book' : ''
+    ])
+  ]);
+}
+
+/** A listing in a few words: its title (or its id) and how many readers registered it. */
+export function listingText(r: ListingRef): string {
+  return r.title ? `${r.title} (${registeredText(r)})` : r.id;
+}
+
+const listingPages = (m: ListingItem): RowLink[] => [
+  { label: `Saved listing ${m.saved.id}`, url: m.saved.url },
+  ...(m.pick && m.pick.id !== m.saved.id
+    ? [
+        {
+          label: `${m.state === 'change' ? 'New listing' : 'Best found'} ${m.pick.id}`,
+          url: m.pick.url
+        }
+      ]
+    : [])
+];
+
+/**
+ * A book's 読書メーター link as a change row. A link that changes reads "saved listing → the one
+ * most readers registered"; a saved link that is only listed (a comic's, one the searches did not
+ * show, a book that could not be searched) reads as one sentence, because nothing changes.
+ */
+export function listingChange(m: ListingItem, library: string | null): ChangeRow {
+  const changes = m.state === 'change' && !!m.pick && m.pick.id !== m.saved.id;
+  const best = !changes && m.pick && m.pick.id !== m.saved.id ? m.pick : null;
+  return {
+    book: listingBook(m, library),
+    field: '読書メーター link',
+    old: changes ? listingText(m.saved) : null,
+    now: changes && m.pick ? listingText(m.pick) : null,
+    text: changes ? '' : `Saved: ${listingText(m.saved)}`,
+    source: dots([
+      m.savedGuard ? GUARD_TEXT[m.savedGuard] : '',
+      best ? `best found: ${listingText(best)}` : '',
+      changes ? 'the listing most readers registered' : '',
+      proposalWord(m.proposal)
+    ]),
+    links: listingPages(m)
+  };
+}
+
+/** A book of the user's check: the listing the step decided for it, beside the saved one. */
+export function listingSpotRow(m: ListingItem, library: string | null): ChangeRow {
+  return {
+    book: listingBook(m, library),
+    field: '',
+    old: null,
+    now: null,
+    text: m.pick
+      ? `Its listing is ${listingText(m.pick)}, not the saved ${listingText(m.saved)}`
+      : `Its listing is ${listingText(m.saved)}`,
+    source: m.savedGuard ? GUARD_TEXT[m.savedGuard] : '',
+    links: listingPages(m)
+  };
 }

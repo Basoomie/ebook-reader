@@ -6,206 +6,362 @@
    */
 
   /**
-   * Stage 3 (WP20c): what the analysis found, by list. The copies to remove (each beside the
-   * copy that stays), the pairs by class (review first, with your decision), the pairs with
-   * extra text inside the chapters (most first: the special-edition measure), 30 random pairs
-   * of one class, and the omnibus files, picture books and unreadable files.
+   * “Same text in other files”: the step's question and lists (the prototype's `decidePanel`
+   * with `DEC.pair`, and the lists of `lists6.js`).
+   * - `question`: only the question “Same text: which copy stays?”: one card per pair for
+   *   review, with both books, what the comparison found and the three choices; a choice is
+   *   sent at once and can be changed.
+   * - otherwise: the block "Waiting on you" (the same question, opened from its row) and the
+   *   block "Its lists": the copies by what became of them, the pairs by what the comparison
+   *   called them, the single books, and under "More lists" the ones that only check the
+   *   cleanup's work. The slot `more` adds rows to that fold (`moreCount` says how many).
    */
   import { createEventDispatcher, onMount } from 'svelte';
-  import type {
-    CleanupApi,
-    PairDecision,
-    Proposal,
-    Stage3Book,
-    Stage3Pair
-  } from '$lib/cleanup/cleanup-api';
+  import type { CleanupApi, PairDecision, Stage3Book, Stage3Pair } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
-  import { EXAMPLE_CLASSES, PAIR_VIEWS, kindText } from '$lib/cleanup/stage3-text';
-  import CopyRow from './cleanup-copy-row.svelte';
+  import { STEP } from '$lib/cleanup/run-steps';
+  import {
+    BOOK_LISTS,
+    copyLists,
+    pairLists,
+    pairQuestion,
+    stage3BookLines,
+    type PairListDef
+  } from '$lib/cleanup/stage3-text';
   import PairRow from './cleanup-pair-row.svelte';
+  import ProposalList from './cleanup-proposal-list.svelte';
+  import StepBlock from './step/step-block.svelte';
+  import StepBook from './step/step-book.svelte';
+  import StepHint from './step/step-hint.svelte';
+  import StepList from './step/step-list.svelte';
+  import StepListView from './step/step-list-view.svelte';
+  import StepMore from './step/step-more.svelte';
 
   export let api: CleanupApi;
+  /** Only the question's cards (the panel names it). */
+  export let question = false;
+  /** The step is on Preview: what is left is listed, not removed. */
+  export let preview = false;
+  /** The library's copies are told by their pages. */
+  export let pictures = false;
+  /** Days a removed copy is kept in the safety folder; null: not known. */
+  export let keepDays: number | null = null;
+  /** Rows the owner adds to "More lists". */
+  export let moreCount = 0;
 
   const dispatch = createEventDispatcher<{ changed: void }>();
-  const PAGE = 50;
+  const PAGE = 20;
+  const step = STEP.s3.n;
 
-  type View = 'remove' | 'pairs' | 'examples' | 'books';
-  let view: View = 'remove';
-  let removeState = 'proposed';
-  let pairView = 'review';
-  let exampleClass = 'duplicate';
-  let bookView = 'omnibus';
-  let offset = 0;
-  let total = 0;
-  let removals: Proposal[] = [];
-  let pairs: Stage3Pair[] = [];
-  let books: Stage3Book[] = [];
-  let error = '';
+  interface Page<T> {
+    total: number | null;
+    /** The list's own count (not a random draw's). */
+    count: number | null;
+    items: T[];
+    offset: number;
+    error: string;
+    random: boolean;
+  }
+  const blank = <T,>(): Page<T> => ({
+    total: null,
+    count: null,
+    items: [],
+    offset: 0,
+    error: '',
+    random: false
+  });
+
+  $: q = pairQuestion(pictures);
+  $: pairDefs = pairLists(pictures).filter((d) => !(pictures && d.id === 'pictures'));
+  $: copyDefs = copyLists(preview);
+  $: library = api.libraryId;
+
+  let review: Page<Stage3Pair> = blank();
+  let pairs: Record<string, Page<Stage3Pair>> = {};
+  let books: Record<string, Page<Stage3Book>> = {};
+  /** Choices made here since the page was read (a pair's id → the choice; 'clear': taken back). */
+  let made = new Map<number, PairDecision>();
   let busy = false;
+  let actionError = '';
 
-  onMount(() => void load(0));
+  const viewOf = (d: PairListDef) => (pictures && d.id === 'duplicate' ? 'pictures' : d.id);
 
-  async function load(at = offset) {
-    error = '';
+  async function loadReview(at = 0) {
     try {
-      if (view === 'remove') {
-        const r = await api.proposals(3, removeState || null, at, PAGE);
-        removals = r.items;
-        total = r.total;
-      } else if (view === 'pairs') {
-        const r = await api.stage3Pairs(pairView, { offset: at, limit: PAGE });
-        pairs = r.items;
-        total = r.total;
-      } else if (view === 'examples') {
-        const r = await api.stage3Pairs('examples', { cls: exampleClass });
-        pairs = r.items;
-        total = r.total;
-      } else {
-        const r = await api.stage3Books(bookView, at);
-        books = r.items;
-        total = r.total;
-      }
-      offset = at;
+      const r = await api.stage3Pairs('review', { offset: at, limit: PAGE });
+      made = new Map();
+      review = { ...blank(), total: r.total, count: r.total, items: r.items, offset: at };
     } catch (err) {
-      error = (err as Error).message;
+      review = { ...review, error: (err as Error).message };
     }
   }
 
-  async function decide(event: CustomEvent<{ pair: Stage3Pair; decision: PairDecision }>) {
-    busy = true;
+  async function loadPairs(d: PairListDef, at = 0) {
+    const was = pairs[d.id] ?? blank<Stage3Pair>();
     try {
-      await api.decidePair(event.detail.pair.id, event.detail.decision);
-      await load(offset);
+      const r = await api.stage3Pairs(viewOf(d), { offset: at, limit: PAGE });
+      pairs = {
+        ...pairs,
+        [d.id]: { ...blank(), total: r.total, count: r.total, items: r.items, offset: at }
+      };
+    } catch (err) {
+      pairs = { ...pairs, [d.id]: { ...was, error: (err as Error).message } };
+    }
+  }
+
+  /** 30 pairs of the list's kind, drawn by the server. */
+  async function loadRandom(d: PairListDef) {
+    const was = pairs[d.id] ?? blank<Stage3Pair>();
+    try {
+      const r = await api.stage3Pairs('examples', { cls: d.random });
+      pairs = {
+        ...pairs,
+        [d.id]: {
+          ...was,
+          total: r.items.length,
+          items: r.items,
+          offset: 0,
+          error: '',
+          random: true
+        }
+      };
+    } catch (err) {
+      pairs = { ...pairs, [d.id]: { ...was, error: (err as Error).message } };
+    }
+  }
+
+  async function loadBooks(id: string, at = 0) {
+    const was = books[id] ?? blank<Stage3Book>();
+    try {
+      // The server sends 50 from the place asked for; a page here is the first 20 of them.
+      const r = await api.stage3Books(id, at);
+      books = {
+        ...books,
+        [id]: {
+          ...blank(),
+          total: r.total,
+          count: r.total,
+          items: r.items.slice(0, PAGE),
+          offset: at
+        }
+      };
+    } catch (err) {
+      books = { ...books, [id]: { ...was, error: (err as Error).message } };
+    }
+  }
+
+  onMount(() => {
+    void loadReview();
+    if (question) return;
+    for (const d of pairLists(pictures)) void loadPairs(d);
+    for (const b of BOOK_LISTS) void loadBooks(b.id);
+  });
+
+  async function decide(event: CustomEvent<{ pair: Stage3Pair; decision: PairDecision }>) {
+    const { pair, decision } = event.detail;
+    busy = true;
+    actionError = '';
+    try {
+      await api.decidePair(pair.id, decision);
+      made = new Map(made).set(pair.id, decision);
       dispatch('changed');
     } catch (err) {
-      error = (err as Error).message;
+      actionError = (err as Error).message;
     } finally {
       busy = false;
     }
   }
 
-  $: shown = view === 'remove' ? removals.length : view === 'books' ? books.length : pairs.length;
+  $: mainPairs = pairDefs.filter((d) => !d.more);
+  $: morePairs = pairDefs.filter((d) => d.more);
 </script>
 
-<div class="flex flex-wrap items-center gap-2" data-testid="cleanup-stage3-lists">
-  <label class="flex items-center gap-2 text-sm">
-    Show
-    <select
-      class="c-input"
-      bind:value={view}
-      on:change={() => load(0)}
-      data-testid="cleanup-stage3-view"
-    >
-      <option value="remove">Copies to remove</option>
-      <option value="pairs">Pairs</option>
-      <option value="examples">30 random pairs</option>
-      <option value="books">Books</option>
-    </select>
-  </label>
-  {#if view === 'remove'}
-    <select class="c-input" bind:value={removeState} on:change={() => load(0)}>
-      <option value="proposed">To remove</option>
-      <option value="applied">Removed</option>
-      <option value="undone">Brought back</option>
-      <option value="skipped">Skipped</option>
-      <option value="">All</option>
-    </select>
-  {:else if view === 'pairs'}
-    <select
-      class="c-input"
-      bind:value={pairView}
-      on:change={() => load(0)}
-      data-testid="cleanup-stage3-pair-view"
-    >
-      {#each PAIR_VIEWS as v (v.id)}
-        <option value={v.id}>{v.label}</option>
-      {/each}
-    </select>
-  {:else if view === 'examples'}
-    <select class="c-input" bind:value={exampleClass} on:change={() => load(0)}>
-      {#each EXAMPLE_CLASSES as v (v.id)}
-        <option value={v.id}>{v.label}</option>
-      {/each}
-    </select>
-  {:else}
-    <select class="c-input" bind:value={bookView} on:change={() => load(0)}>
-      <option value="omnibus">Omnibus files</option>
-      <option value="image_only">Picture books</option>
-      <option value="errors">Couldn’t be read</option>
-    </select>
-  {/if}
-  <button class="c-btn c-btn-ghost" on:click={() => load(offset)}>Refresh</button>
-</div>
-
-{#if error}<p class="c-notice" role="alert">{error}</p>{/if}
-
-{#if view === 'pairs' && pairView === 'review'}
-  <p class="max-w-prose text-sm text-c-muted">
-    Optional: nothing waits for these. Keep both leaves both copies in Calibre; removing one sends
-    it through the same checks, quarantine and Undo as every other removal.
-  </p>
-{:else if view === 'pairs' && pairView === 'spread'}
-  <p class="max-w-prose text-sm text-c-muted">
-    Copies with extra text inside the chapters (author’s notes, commentary), most first. The limit
-    above which both copies stay is set after this list has been looked at; until then these pairs
-    wait for review.
-  </p>
-{/if}
-
-{#if shown === 0}
-  <p class="text-sm text-c-muted">None.</p>
+{#if question}
+  <StepHint>{q.hint}</StepHint>
+  {#if actionError}<p class="c-notice" role="alert">{actionError}</p>{/if}
+  <StepListView
+    total={review.error ? null : review.total}
+    offset={review.offset}
+    pageSize={PAGE}
+    error={review.error}
+    emptyText="No pair waits for you."
+    testid="cleanup-stage3-question"
+    on:page={(e) => void loadReview(e.detail)}
+  >
+    {#each review.items as pair (pair.id)}
+      <PairRow {api} {pair} {library} {busy} decide made={made.get(pair.id)} on:decide={decide} />
+    {/each}
+  </StepListView>
 {:else}
-  {#if view !== 'examples'}
-    <p class="text-sm text-c-muted">{n(offset + 1)}–{n(offset + shown)} of {n(total)}</p>
-  {:else}
-    <p class="text-sm text-c-muted">{n(shown)} picked at random.</p>
+  {#if review.count}
+    <StepBlock title="Waiting on you">
+      <StepList
+        name={q.title}
+        count={review.count}
+        need={q.until}
+        sub="{n(review.count)} to decide · {q.until} · from the step “{step}”"
+        testid="cleanup-stage3-need"
+        on:close={() => void loadReview()}
+      >
+        <svelte:self {api} {pictures} question on:changed />
+      </StepList>
+    </StepBlock>
   {/if}
-  <ul class="flex flex-col gap-2">
-    {#if view === 'remove'}
-      {#each removals as item (item.id)}
-        <CopyRow {item} />
-      {/each}
-    {:else if view === 'books'}
-      {#each books as b (b.calibre_id)}
-        <li
-          class="c-tile flex flex-col gap-1 rounded p-3 text-sm"
-          data-testid="cleanup-stage3-book"
+
+  <StepBlock title="Its lists" testid="cleanup-stage3-lists">
+    {#if actionError}<p class="c-notice" role="alert">{actionError}</p>{/if}
+    {#each copyDefs.slice(0, 2) as c (c.state)}
+      <ProposalList
+        {api}
+        stage={3}
+        state={c.state}
+        name={c.name}
+        {step}
+        {keepDays}
+        testid="cleanup-stage3-{c.state}"
+      />
+    {/each}
+    {#each mainPairs as d (d.id)}
+      <StepList
+        name={d.name}
+        count={pairs[d.id]?.count ?? null}
+        {step}
+        testid="cleanup-stage3-pairs-{d.id}"
+        on:open={() => void loadPairs(d)}
+      >
+        <StepListView
+          total={pairs[d.id]?.error ? null : (pairs[d.id]?.total ?? null)}
+          offset={pairs[d.id]?.offset ?? 0}
+          pageSize={pairs[d.id]?.random ? 30 : PAGE}
+          error={pairs[d.id]?.error ?? ''}
+          on:page={(e) => void loadPairs(d, e.detail)}
         >
-          <span class="font-medium">{b.title ?? '(no title)'} · Calibre #{b.calibre_id}</span>
-          <span class="text-c-muted">
-            {b.author ?? ''}
-            {#if typeof b.chars === 'number'}· {n(b.chars)} characters{/if}
-            {#if b.kind && b.kind !== 'full'}· {kindText(b.kind)}
-              {b.kind_by === 'text' ? '(by its text)' : b.kind_marker ? `(“${b.kind_marker}”)` : ''}
+          {#each pairs[d.id]?.items ?? [] as pair (pair.id)}
+            <PairRow
+              {api}
+              {pair}
+              {library}
+              {busy}
+              decide={!!pair.decision || made.has(pair.id)}
+              made={made.get(pair.id)}
+              on:decide={decide}
+            />
+          {/each}
+        </StepListView>
+        {#if d.random && (pairs[d.id]?.count ?? 0) > 30}
+          <StepHint>
+            {#if pairs[d.id]?.random}
+              30 drawn at random.
+              <button type="button" class="c-link" on:click={() => void loadPairs(d)}
+                >Show the whole list</button
+              >
+            {:else}
+              <button type="button" class="c-link" on:click={() => void loadRandom(d)}
+                >Show 30 at random instead</button
+              >, to check a sample by eye.
             {/if}
-          </span>
-          {#if b.error}<span class="font-bold">{b.error}</span>{/if}
-        </li>
-      {/each}
-    {:else}
-      {#each pairs as pair (pair.id)}
-        <PairRow
-          {api}
-          {pair}
-          {busy}
-          decide={view === 'pairs' && (pairView === 'review' || !!pair.decision)}
-          on:decide={decide}
-        />
-      {/each}
-    {/if}
-  </ul>
-  {#if view !== 'examples'}
-    <div class="flex gap-2">
-      <button
-        class="c-btn c-btn-secondary"
-        disabled={offset === 0}
-        on:click={() => load(Math.max(0, offset - PAGE))}>Previous</button
+          </StepHint>
+        {/if}
+      </StepList>
+    {/each}
+    {#each BOOK_LISTS as b (b.id)}
+      <StepList
+        name={b.name}
+        count={books[b.id]?.count ?? null}
+        {step}
+        testid="cleanup-stage3-books-{b.id}"
+        on:open={() => void loadBooks(b.id)}
       >
-      <button
-        class="c-btn c-btn-secondary"
-        disabled={offset + shown >= total}
-        on:click={() => load(offset + PAGE)}>Next</button
-      >
-    </div>
-  {/if}
+        <StepListView
+          total={books[b.id]?.error ? null : (books[b.id]?.total ?? null)}
+          offset={books[b.id]?.offset ?? 0}
+          pageSize={PAGE}
+          error={books[b.id]?.error ?? ''}
+          on:page={(e) => void loadBooks(b.id, e.detail)}
+        >
+          {#each books[b.id]?.items ?? [] as book (book.calibre_id)}
+            <StepBook
+              card
+              title={book.title ?? '(no title)'}
+              lines={stage3BookLines(book)}
+              {library}
+              calibreId={book.calibre_id}
+              testid="cleanup-stage3-book"
+            />
+          {/each}
+        </StepListView>
+      </StepList>
+    {/each}
+    {#each copyDefs.slice(2) as c (c.state)}
+      <ProposalList
+        {api}
+        stage={3}
+        state={c.state}
+        name={c.name}
+        {step}
+        {keepDays}
+        testid="cleanup-stage3-{c.state}"
+      />
+    {/each}
+    <StepMore count={morePairs.length + 1 + moreCount} testid="cleanup-stage3-more">
+      {#each morePairs as d (d.id)}
+        <StepList
+          name={d.name}
+          count={pairs[d.id]?.count ?? null}
+          {step}
+          testid="cleanup-stage3-pairs-{d.id}"
+          on:open={() => void loadPairs(d)}
+        >
+          {#if d.id === 'spread'}
+            <StepHint>
+              Copies with extra text inside the chapters (author’s notes, commentary), most first.
+            </StepHint>
+          {/if}
+          <StepListView
+            total={pairs[d.id]?.error ? null : (pairs[d.id]?.total ?? null)}
+            offset={pairs[d.id]?.offset ?? 0}
+            pageSize={pairs[d.id]?.random ? 30 : PAGE}
+            error={pairs[d.id]?.error ?? ''}
+            on:page={(e) => void loadPairs(d, e.detail)}
+          >
+            {#each pairs[d.id]?.items ?? [] as pair (pair.id)}
+              <PairRow
+                {api}
+                {pair}
+                {library}
+                {busy}
+                decide={!!pair.decision || made.has(pair.id)}
+                made={made.get(pair.id)}
+                on:decide={decide}
+              />
+            {/each}
+          </StepListView>
+          {#if d.random && (pairs[d.id]?.count ?? 0) > 30}
+            <StepHint>
+              {#if pairs[d.id]?.random}
+                30 drawn at random.
+                <button type="button" class="c-link" on:click={() => void loadPairs(d)}
+                  >Show the whole list</button
+                >
+              {:else}
+                <button type="button" class="c-link" on:click={() => void loadRandom(d)}
+                  >Show 30 at random instead</button
+                >, to check a sample by eye.
+              {/if}
+            </StepHint>
+          {/if}
+        </StepList>
+      {/each}
+      <slot name="more" />
+      <ProposalList
+        {api}
+        stage={3}
+        spot
+        name="A random 30 of the removed copies, to check by eye"
+        {step}
+        {keepDays}
+        testid="cleanup-stage3-spot"
+      />
+    </StepMore>
+  </StepBlock>
 {/if}

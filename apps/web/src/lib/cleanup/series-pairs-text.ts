@@ -11,6 +11,7 @@
 
 import { STEP } from './run-steps';
 import { STOPPED } from './daily-ids-text';
+import { dots, rowBook, type RowBook } from './link-steps';
 
 /** How the line about the stores' step's own open series changes opens (the panel words it itself). */
 export const SERIES_PAIRS_FOLLOWED = `Open series changes “${STEP.s4.n}” had for those books: `;
@@ -227,4 +228,100 @@ export function bookLine(b: SeriesPairBook): string {
 /** The Library search for one series name, or null when the name can't be put in quotes. */
 export function seriesQuery(name: string): string | null {
   return name.includes('"') ? null : `series:"${name}"`;
+}
+
+/** The question's sentences (the prototype's `decidePanel` for the kind "series"). */
+export const PAIRS_TITLE = 'Series under two names';
+export const PAIRS_UNTIL = 'Until you decide, they stay two series.';
+export const PAIRS_HINT =
+  'One series may be stored under two names. The stores do not settle it. A choice is carried out by the next run and can be changed until then.';
+/** The question's two views. */
+export const PAIRS_CHIPS: { id: SeriesPairsView; label: string }[] = [
+  { id: 'review', label: 'To decide' },
+  { id: 'decided', label: 'Your choices' }
+];
+const CHOICE_WORDS: Record<'merge' | 'separate', string> = {
+  merge: 'Merge',
+  separate: 'Keep separate'
+};
+
+/** Books of a name listed under its first one before "and N more". */
+const SHOWN = 5;
+
+export interface PairCard {
+  id: number;
+  sides: (RowBook & { side: string; linkLabel: string })[];
+  why: string;
+  choices: { id: 'merge' | 'separate'; label: string }[];
+  /** The user's choice in words (null: the user has not chosen). */
+  chosen: string | null;
+}
+
+/** "#3 · Author, Author" of a book under its title. */
+function bookFacts(b: SeriesPairBook): string {
+  return dots([
+    b.index === null ? '' : `#${Number.isInteger(b.index) ? b.index : b.index.toFixed(1)}`,
+    b.authors.slice(0, 2).join(', ')
+  ]);
+}
+
+/**
+ * A pair as a question card: each name with its first book's cover and its other books under
+ * it, why the pair has its answer, and the choices. Merge is not offered where two books would
+ * share a number (the reason is said). `seriesHref`: the Library search for a series name.
+ */
+export function pairCard(
+  p: SeriesPair,
+  library: string | null,
+  seriesHref: (name: string) => string | null
+): PairCard {
+  const side = (name: string, count: number, books: SeriesPairBook[]) => {
+    const [first, ...rest] = books;
+    const more = rest.length - SHOWN;
+    const book = rowBook(first ?? null, library, first?.calibreId ?? null, first?.title ?? name, [
+      first ? bookFacts(first) : '',
+      ...rest.slice(0, SHOWN).map(bookLine),
+      more > 0 ? `and ${n(more)} more` : ''
+    ]);
+    return {
+      ...book,
+      href: seriesHref(name),
+      side: `「${name}」 · ${n(count)} ${count === 1 ? 'book' : 'books'}`,
+      linkLabel: 'Open the series'
+    };
+  };
+  const mine = p.decision?.by === 'you';
+  const blocked = mergeBlocked(p);
+  return {
+    id: p.id,
+    sides: [side(p.short, p.shortBooks, p.books.short), side(p.long, p.longBooks, p.books.long)],
+    why: dots([
+      mine ? '' : pairReason(p),
+      pairSignalsLine(p),
+      `kept name if merged: 「${p.kept}」`,
+      p.note,
+      p.signals?.collisionExamples.length
+        ? `same number: ${p.signals.collisionExamples.join(', ')}`
+        : '',
+      blocked && !mine
+        ? `Merge is not offered: ${blocked.charAt(0).toLowerCase()}${blocked.slice(1)}`
+        : ''
+    ]),
+    choices: (['merge', 'separate'] as const)
+      .filter((c) => c !== 'merge' || !blocked)
+      .map((c) => ({ id: c, label: CHOICE_WORDS[c] })),
+    chosen: mine ? CHOICE_WORDS[p.decision?.decision === 'merged' ? 'merge' : 'separate'] : null
+  };
+}
+
+/** The job's state in a few words, for "Where it stands". */
+export function seriesPairsState(s: SeriesPairsStatus): string {
+  const p = s.progress;
+  if (s.mode === 'off') return 'Off';
+  const looked = `${n(p.pairs)} ${p.pairs === 1 ? 'pair' : 'pairs'} looked at`;
+  const left = (s.proposals.proposed ?? 0) + (s.proposals.queued ?? 0);
+  if (p.phase === 'done') return `Done · ${looked}`;
+  if (s.mode === 'analyse' && p.phase === 'write')
+    return `Lists only · ${n(left)} ${left === 1 ? 'book' : 'books'} to write`;
+  return SERIES_PAIRS_PHASES[p.phase];
 }

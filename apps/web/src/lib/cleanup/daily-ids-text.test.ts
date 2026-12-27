@@ -27,7 +27,7 @@ describe('an id card’s lines about new books', () => {
       { ...daily, listed: 3, review: 1 }
     );
     expect(lines[0]).toMatch(/only lists what it finds/);
-    expect(lines[0]).toMatch(/Look again from the start/);
+    expect(lines[0]).toMatch(/Run again over every book/);
     expect(lines[1]).toBe(
       'Run 61: 12 books looked at, 3 changes listed, not written, 1 id no record settles.'
     );
@@ -37,7 +37,7 @@ describe('an id card’s lines about new books', () => {
     expect(
       dailyIdsLines('on', { version: 1, approved: 1 }, { ...daily, books: 1, written: 1 })
     ).toEqual([
-      'New books: each daily run checks its books here and writes what it finds.',
+      'New books: each daily run checks its new books here and writes what it finds, by the rules you approved.',
       'Run 61: 1 book looked at, 1 change written so far.'
     ]);
   });
@@ -46,7 +46,7 @@ describe('an id card’s lines about new books', () => {
     expect(
       dailyIdsLines('analyse', { version: 1, approved: null }, { ...daily, phase: 'ask' })
     ).toEqual([
-      'New books: each daily run checks its books here and only lists what it finds (Preview).',
+      'New books: each daily run checks its new books here and only lists what it finds (Preview).',
       'Run 61: 12 books looked at (still working).'
     ]);
     expect(dailyIdsLines('analyse', { version: 1, approved: null }, null).length).toBe(1);
@@ -61,7 +61,7 @@ describe('the P3 cards’ lines about new books', () => {
       { ...daily, listed: 1, written: 2, mates: 3, left: 4 }
     );
     expect(lines[1]).toBe(
-      'Run 61: 12 books looked at, 1 change listed, not written, 2 changes written so far, 3 changes left for “Look again from the start” (other books of the series change with it), 4 books left for the next run (a series list is open).'
+      'Run 61: 12 books looked at, 1 change listed, not written, 2 changes written so far, 3 changes left for “Run again over every book” (other books of the series change with it), 4 books left for the next run (a series list is open).'
     );
   });
 

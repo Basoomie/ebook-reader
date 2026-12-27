@@ -9,9 +9,13 @@
  * bars). Pure: the server's answers in, text out.
  */
 
-import { SIDECAR_NOTICE, STOPPED } from './daily-ids-text';
+import { STOPPED } from './daily-ids-text';
 import { etaText } from './cleanup-text';
 import type { MoveMode } from './move-text';
+import { STEP } from './run-steps';
+
+/** How the line about an old helper starts (the panel shows it at the top). */
+export const LANG_HELPER_NOTICE = 'The helper that writes to Calibre';
 
 export type LangMovePhase = 'read' | 'select' | 'spot' | 'write' | 'done';
 
@@ -168,7 +172,7 @@ export function langMoveLines(s: LangMoveStatus | null): string[] {
     out.push(`Reads the books of ${s.sources.map((x) => x.name).join(' and ')}.`);
   if (s.error) out.push(`${STOPPED}${s.error}`);
   if (!s.sidecarReady && s.mode === 'on')
-    out.push(`${SIDECAR_NOTICE} is older than 1.9.3: rebuild ttsu-cleanup-apply before On.`);
+    out.push(`${LANG_HELPER_NOTICE} is older than 1.9.3: rebuild ttsu-cleanup-apply before On.`);
   if (s.phase === 'spot' || s.phase === 'write' || s.phase === 'done') {
     const review = sum(s.counts.review) + sum(s.counts.held);
     const other = sum(s.counts.other);
@@ -212,7 +216,7 @@ export function mangaWaitsLine(s: LangMoveStatus): string {
     ? `: ${names.join(', ')}${more > 0 ? ` and ${n(more)} more` : ''}`
     : '';
   const target = s.target?.name ?? 'the English library';
-  return `${n(count)} ${count === 1 ? 'book waits' : 'books wait'} for your answer in “Move manga to the manga library” (held for review there)${listed}. “Keep it here” there lets ${count === 1 ? 'it' : 'them'} move to ${target}.`;
+  return `${n(count)} ${count === 1 ? 'book waits' : 'books wait'} for your answer in “Manga held back” (the step “${STEP.mv.n}”)${listed}. “Keep it here” there lets ${count === 1 ? 'it' : 'them'} move to ${target}.`;
 }
 
 /** The spot check's line (On waits for it). */
@@ -278,3 +282,43 @@ export function langReviewLine(b: LangMoveBook): string {
   if (b.state === 'applied') return 'Moved';
   return [b.holdText ?? b.reasonText, b.holdDetail].filter(Boolean).join(': ');
 }
+
+/** A sentence with its full stop. */
+function sentence(text: string): string {
+  const t = text.trim();
+  return !t || /[.!?。]$/.test(t) ? t : `${t}.`;
+}
+
+/** The small lines under a book's title: who wrote it and its formats, what the read found, and a sample of its text. */
+export function langBookLines(b: {
+  authors?: string[];
+  formats?: string[];
+  jaShare: number;
+  englishShare: number;
+  letters: number;
+  marked?: string[];
+  sampleEn?: string;
+  sampleJa?: string;
+}): string[] {
+  return [
+    [(b.authors ?? []).slice(0, 2).join(', '), (b.formats ?? []).join(', ')]
+      .filter(Boolean)
+      .join(' · '),
+    langFactsLine(b),
+    b.sampleEn ? `“${b.sampleEn}”` : '',
+    b.sampleJa ? `「${b.sampleJa}」` : ''
+  ].filter(Boolean);
+}
+
+/** Why a book waits for the user, as the question's sentence. */
+export function langWhy(b: LangMoveBook): string {
+  return sentence([b.holdText ?? b.reasonText, b.holdDetail].filter(Boolean).join(': '));
+}
+
+/** The chips of "Books that may be English": every reason a book can wait for. */
+export const LANG_REVIEW_CHIPS: { id: string; label: string }[][] = [
+  [
+    { id: 'all', label: 'All' },
+    ...LANG_REVIEW_REASONS.map((r) => ({ id: r.reason, label: r.label }))
+  ]
+];

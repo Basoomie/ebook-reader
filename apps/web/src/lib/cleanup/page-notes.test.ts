@@ -48,8 +48,8 @@ describe('what is stopped until the user acts', () => {
       stage4: {
         fieldPauses: [],
         sites: [
-          { site: 'amazon', pausedReason: '8 refusals in a row', queued: 9, leased: 1 },
-          { site: 'amazon_search', pausedReason: '8 refusals in a row', queued: 2, leased: 0 },
+          { site: 'amazon-dp', pausedReason: '8 refusals in a row', queued: 9, leased: 1 },
+          { site: 'amazon-search', pausedReason: '8 refusals in a row', queued: 2, leased: 0 },
           { site: 'bookwalker', pausedReason: null, queued: 3, leased: 0 }
         ]
       }
@@ -61,9 +61,13 @@ describe('what is stopped until the user acts', () => {
       ['run', 'run', 'run'],
       ['stage3', 's3', 'stage'],
       ['field2:authors', 's2', 'field'],
-      ['site:amazon,amazon_search', 's4', 'sites']
+      ['site:amazon-dp,amazon-search', 's4', 'sites']
     ]);
-    expect(stops[3].title.startsWith('Not asking ')).toBe(true);
+    expect(stops[1].title.startsWith('Same text in other files is paused: ')).toBe(true);
+    expect(stops[2].title).toBe('Authors are not being written');
+    expect(stops[2].resumeLabel).toBe('Resume authors');
+    expect(stops[3].title).toBe('Amazon lookups have stopped');
+    expect(stops[3].resumeLabel).toBe('Resume Amazon');
     expect(stops[3].detail).toBe('8 refusals in a row. Until you resume, 12 lookups wait.');
     // A field its check holds is no stop: it lifts by itself.
     expect(Object.keys(heldOf(s))).toEqual(['s2']);

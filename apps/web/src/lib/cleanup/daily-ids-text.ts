@@ -47,7 +47,11 @@ export interface IdRules {
 
 const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** The card's lines about new books; none for a server from before the daily check. */
+/**
+ * The step's lines about new books; none for a server from before the daily check. The first
+ * line is the hint under the step's switch (the approved prototype's sentence while the step is On
+ * under approved rules); the others are numbers of the last run.
+ */
 export function dailyIdsLines(
   mode: 'off' | 'analyse' | 'on',
   rules: IdRules | undefined,
@@ -61,14 +65,16 @@ export function dailyIdsLines(
   }
   const approved = rules.approved === rules.version;
   if (mode === 'on' && approved)
-    out.push(`${NEW_BOOKS}each daily run checks its books here and writes what it finds.`);
+    out.push(
+      `${NEW_BOOKS}each daily run checks its new books here and writes what it finds, by the rules you approved.`
+    );
   else if (mode === 'on')
     out.push(
-      `${NEW_BOOKS}each daily run checks its books here and only lists what it finds. It writes once a look over every book passes with today’s rules: “Look again from the start”, do your check, then On.`
+      `${NEW_BOOKS}each daily run checks its new books here and only lists what it finds. It writes once a look over every book passes with today’s rules: “Run again over every book”, do your check, then On.`
     );
   else
     out.push(
-      `${NEW_BOOKS}each daily run checks its books here and only lists what it finds (Preview).`
+      `${NEW_BOOKS}each daily run checks its new books here and only lists what it finds (Preview).`
     );
   if (daily && daily.run !== null) {
     const parts = [n(daily.books, 'book', 'books') + ' looked at'];
@@ -78,7 +84,7 @@ export function dailyIdsLines(
     if (daily.mates)
       parts.push(
         n(daily.mates, 'change', 'changes') +
-          ' left for “Look again from the start” (other books of the series change with it)'
+          ' left for “Run again over every book” (other books of the series change with it)'
       );
     if (daily.left)
       parts.push(n(daily.left, 'book', 'books') + ' left for the next run (a series list is open)');

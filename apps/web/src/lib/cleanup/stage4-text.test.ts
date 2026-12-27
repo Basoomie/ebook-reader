@@ -27,6 +27,9 @@ import {
   readingsLine,
   rereadBar,
   siteLine,
+  storeState,
+  trustLine,
+  readingRowLine,
   timeLeftLine,
   sourceName,
   valueText,
@@ -398,6 +401,45 @@ describe("stage 4's re-read passes on the card", () => {
       rereadBar(st({ done: 10, total: 100, read: 4, changed: 2, etaSeconds: null }))?.label
     ).toBe(
       'Reading again the files first read with no text: 10 of 100 books · 4 read again · 2 have text'
+    );
+  });
+});
+
+describe('the step panel of “Details from the stores”', () => {
+  it('says a store’s state beside its line, not inside it', () => {
+    expect(storeState(site({}))).toEqual({ text: 'working', ok: true });
+    expect(storeState(site({ pausedReason: '8 refusals in a row' }))).toEqual({
+      text: 'stopped: 8 refusals in a row',
+      ok: false
+    });
+    expect(storeState(site({ enabled: false }))).toBeNull();
+    expect(siteLine(site({ done: 5, pausedReason: '8 refusals in a row' }), 0, false)).toBe(
+      '5 answered'
+    );
+  });
+
+  it('answers “Can it be trusted?” in one sentence', () => {
+    expect(trustLine(null, 0, null)).toBeNull();
+    expect(trustLine([], 936, null)).toEqual({
+      ok: true,
+      text: 'On the 936 labeled books every field is at or above its bar.'
+    });
+    expect(trustLine(['Format (manga)'], 936, { passed: true, below: [] })).toEqual({
+      ok: false,
+      text: 'One field is below its bar on the labeled books: Format (manga), 936 checked. Only that field is held back. The AI models’ check passes on the labeled books.'
+    });
+    expect(trustLine([], 10, { passed: false, below: ['series'] })?.ok).toBe(false);
+  });
+
+  it('says how an author’s name is read and where the reading came from', () => {
+    expect(readingRowLine({ state: 'found', reading: 'わたり わたる', ambiguous: 0 })).toBe(
+      'reading わたり わたる · from Web NDL Authorities'
+    );
+    expect(readingRowLine({ state: 'generated', reading: 'せな', ambiguous: 1 })).toBe(
+      'reading せな · generated (to check by eye) · several authorities'
+    );
+    expect(readingRowLine({ state: 'none', reading: null, ambiguous: 0 })).toBe(
+      'without a reading'
     );
   });
 });

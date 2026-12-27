@@ -12,7 +12,9 @@
 import type { ArrivalsStatus } from './arrivals-text';
 import type { CleanupStatus, FieldPause } from './cleanup-api';
 import { pauseNeedsAnalysis, pauseTitle } from './cleanup-text';
+import { STEP } from './run-steps';
 import { fieldLabel, fieldPauseResumable, fieldPauseTitle } from './stage2-text';
+import { stage3PauseTitle } from './stage3-text';
 import { SITE_NAMES } from './stage4-text';
 
 export type ResumeAction =
@@ -69,7 +71,7 @@ export function stopsOf(status: CleanupStatus | null, arrivals: ArrivalsStatus |
     out.push({
       key: `stage${s.stage}`,
       step,
-      title: `${s.name} is paused: ${pauseTitle(s.pauseReason)}`,
+      title: `${STEP[step]?.n ?? s.name} is paused: ${s.stage === 3 ? stage3PauseTitle(s.pauseReason) : pauseTitle(s.pauseReason)}`,
       detail:
         `${s.pauseDetail ?? ''}${again ? ' Resuming alone would pause again: open the step and run it again over every book.' : ''}`.trim(),
       resume: again ? null : { kind: 'stage', stage: s.stage },
@@ -79,13 +81,17 @@ export function stopsOf(status: CleanupStatus | null, arrivals: ArrivalsStatus |
   for (const stage of [2, 4, 5])
     for (const p of pausesOf(status, stage)) {
       if (!fieldPauseResumable(p)) continue;
+      // "Authors are not being written" / "A check stopped them: …" / "Resume authors".
+      const label = fieldLabel(p.field);
+      const many = label.endsWith('s');
+      const why = fieldPauseTitle(p).split(' paused: ')[1] ?? p.reason;
       out.push({
         key: `field${stage}:${p.field}`,
         step: STAGE_STEP[stage],
-        title: fieldPauseTitle(p),
-        detail: p.detail ?? '',
+        title: `${label} ${many ? 'are' : 'is'} not being written`,
+        detail: `A check stopped ${many ? 'them' : 'it'}: ${why}.${p.detail ? ` ${p.detail}` : ''}`,
         resume: { kind: 'field', stage, field: p.field },
-        resumeLabel: `Resume ${fieldLabel(p.field).toLowerCase()}`
+        resumeLabel: `Resume ${label.toLowerCase()}`
       });
     }
   const sites = (status as unknown as { stage4?: { sites?: unknown } }).stage4?.sites;
@@ -106,15 +112,22 @@ export function stopsOf(status: CleanupStatus | null, arrivals: ArrivalsStatus |
       g.waits += (x.queued ?? 0) + (x.leased ?? 0);
       groups.set(x.pausedReason, g);
     }
-    for (const [reason, g] of groups)
+    for (const [reason, g] of groups) {
+      // "Amazon lookups have stopped" / "Resume Amazon": one store's pages, search and covers
+      // are named by the store.
+      const bare = g.names.map((x) => x.replace(/ \(.*\)$/, ''));
+      const amazon = bare.every((x) => x.startsWith('Amazon'));
+      const who = amazon ? 'Amazon' : listOf(bare);
+      const one = amazon || bare.length === 1;
       out.push({
         key: `site:${g.ids.join(',')}`,
         step: 's4',
-        title: `Not asking ${listOf(g.names)}`,
+        title: `${who} lookups have stopped`,
         detail: `${reason}. Until you resume, ${g.waits === 1 ? '1 lookup waits' : `${g.waits.toLocaleString('en-US')} lookups wait`}.`,
         resume: { kind: 'sites', sites: g.ids },
-        resumeLabel: 'Resume'
+        resumeLabel: one ? `Resume ${who}` : 'Resume the lookups'
       });
+    }
   }
   return out;
 }

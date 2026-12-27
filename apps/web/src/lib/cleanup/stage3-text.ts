@@ -203,7 +203,7 @@ export function stage3Lines(stage: CleanupStage, status: Stage3Status | undefine
     );
     return lines;
   }
-  if (p.error) return [`The analysis stopped: ${p.error}`];
+  if (p.error) return [`The look over every book stopped: ${p.error}`];
   const c = p.classes ?? {};
   lines.push(
     `Read ${n(p.textDone)} ${p.newBooksTaken ? 'new books since the whole library was read' : 'books'}${p.textErrors ? ` (${n(p.textErrors)} couldn’t be read)` : ''}` +
@@ -211,7 +211,7 @@ export function stage3Lines(stage: CleanupStage, status: Stage3Status | undefine
   );
   lines.push(
     `${n(p.toRemove)} copies to remove. Same text: ${n(c.duplicate)} pairs · one holds the other: ${n(c.superset)}` +
-      ` · for review: ${n(p.review)} · both stay: ${n(c.keep_both)} · never the same book: ${n(c.never)}` +
+      ` · for you to decide: ${n(p.review)} · both stay: ${n(c.keep_both)} · never the same book: ${n(c.never)}` +
       ` · different books: ${n(c.different)}.`
   );
   if (p.pictureStats)
@@ -240,7 +240,7 @@ export function stage3Lines(stage: CleanupStage, status: Stage3Status | undefine
   if (extras.length) lines.push(`${extras.join('; ')}.`);
   const spb = secondsPerBook(p);
   const total = Object.values(p.times ?? {}).reduce((a, t) => a + (t?.ms ?? 0), 0);
-  if (spb) lines.push(`The analysis took ${durationText(total)} (${spb} read).`);
+  if (spb) lines.push(`Reading every book took ${durationText(total)} (${spb} read).`);
   return lines;
 }
 
@@ -282,7 +282,7 @@ export function gateLines(gate: Stage3Gate | null): string[] {
 /** Stage 3's pauses: a changed file is its own reason. */
 export function stage3PauseTitle(reason: string): string {
   return reason === 'not_identical'
-    ? 'A copy’s file changed since the analysis'
+    ? 'A copy’s file changed since this step read it'
     : pauseTitle(reason);
 }
 
@@ -373,4 +373,150 @@ export function keepLine(p: Stage3Pair): string | null {
   if (p.class !== 'duplicate' && p.class !== 'superset') return null;
   if (p.keepId === null) return 'No copy is better on every measure: waiting for your decision.';
   return p.keepId === p.a.calibreId ? 'The left copy stays.' : 'The right copy stays.';
+}
+
+// ---------------------------------------------------------------------------------------------
+// The step's panel (the cleanup pages' redesign, 2026-12-27): its lists as the approved
+// prototype names them, and a pair as a card.
+
+/** One of the step's lists of pairs: the server's view, its name, and where it sits. */
+export interface PairListDef {
+  /** The server's view of /cleanup/stage3/pairs. */
+  id: string;
+  name: string;
+  /** Under "More lists, for checking the cleanup’s work". */
+  more: boolean;
+  /** The server can draw 30 of this class at random ('' when it can't). */
+  random: string;
+}
+
+/**
+ * The lists of pairs, in the prototype's order. `pictures`: the library's copies are told by
+ * their pages, so "Same text" reads "Same pictures".
+ */
+export function pairLists(pictures: boolean): PairListDef[] {
+  return [
+    {
+      id: 'duplicate',
+      name: pictures ? 'Same pictures' : 'Same text',
+      more: false,
+      random: 'duplicate'
+    },
+    { id: 'keep_both', name: 'Both stay', more: false, random: 'keep_both' },
+    { id: 'never', name: 'Never the same book', more: false, random: 'never' },
+    { id: 'different', name: 'Different books', more: false, random: 'different' },
+    { id: 'superset', name: 'One holds the other', more: true, random: 'superset' },
+    { id: 'pictures', name: 'Picture books with the same pages', more: true, random: '' },
+    { id: 'spread', name: 'Extra text inside the chapters', more: true, random: '' },
+    { id: 'errors', name: 'Could not be compared', more: true, random: '' }
+  ];
+}
+
+/** The lists of single books: the server's view and the list's name. */
+export const BOOK_LISTS: { id: string; name: string }[] = [
+  { id: 'omnibus', name: 'Omnibus files' },
+  { id: 'image_only', name: 'Picture books' },
+  { id: 'errors', name: 'Could not be read' }
+];
+
+/** The lists of copies by what became of them, in the prototype's order. */
+export function copyLists(preview: boolean): { state: string; name: string }[] {
+  return [
+    { state: 'applied', name: 'Copies removed' },
+    {
+      state: 'proposed',
+      name: preview ? 'Listed, not removed (the step is on Preview)' : 'Left to remove'
+    },
+    { state: 'undone', name: 'Brought back by Undo' },
+    { state: 'skipped', name: 'Skipped' }
+  ];
+}
+
+/** The question's choices (the prototype's `DEC.pair`). */
+export const PAIR_CHOICES: { id: string; label: string }[] = [
+  { id: 'keep_both', label: 'Keep both' },
+  { id: 'remove_a', label: 'Remove the left copy' },
+  { id: 'remove_b', label: 'Remove the right copy' }
+];
+
+/** The question “Same text: which copy stays?” (pictures: “Same pictures: …”). */
+export function pairQuestion(pictures: boolean): { title: string; until: string; hint: string } {
+  return {
+    title: pictures ? 'Same pictures: which copy stays?' : 'Same text: which copy stays?',
+    until: 'Until you decide, both copies stay.',
+    hint: 'Two files hold the same book and neither copy is clearly better. A choice is carried out by the next run and can be changed until then.'
+  };
+}
+
+/** A pair's two books as a card draws them: Left and Right, each with its facts. */
+export function pairSides(
+  pair: Stage3Pair,
+  library: string | null
+): {
+  side: string;
+  title: string;
+  lines: string[];
+  library: string | null;
+  calibreId: number;
+}[] {
+  const one = (label: string, b: PairBookFacts) => ({
+    side: pair.keepId === b.calibreId ? `${label} · stays` : label,
+    title: b.title ?? '(not in the library any more)',
+    lines: [
+      b.author ?? '',
+      [(b.formats ?? []).join(', '), bookFactsLine(b)].filter(Boolean).join(' · '),
+      b.tags?.length ? `Tags: ${b.tags.join(', ')}` : 'no tags of yours',
+      (b as { error?: string | null }).error
+        ? `Couldn’t be read: ${(b as { error?: string | null }).error}`
+        : ''
+    ].filter(Boolean),
+    library,
+    calibreId: b.calibreId
+  });
+  return [one('Left', pair.a), one('Right', pair.b)];
+}
+
+/**
+ * Why the pair is what it is, in one paragraph: what the comparison found, the measures on
+ * which one copy is better, and (in a list) which copy stays.
+ */
+export function pairWhy(pair: Stage3Pair, withKeep = true): string {
+  const out: string[] = [];
+  const head = `${classText(pair.class, pair.source)}${pair.reason || pair.error ? `: ${pair.reason ?? pair.error}` : ''}`;
+  out.push(/[.!?]$/.test(head) ? head : `${head}.`);
+  const overlap = overlapLine(pair);
+  if (overlap) out.push(overlap);
+  const spread = spreadLine(pair);
+  if (spread) out.push(spread);
+  const measures = (pair.best?.measures ?? []).filter((m) => m.winner !== 'tie');
+  if (measures.length)
+    out.push(
+      `${measures.map((m) => `${measureLabel(m)}: ${measureWinner(m)} (${m.detail})`).join('; ')}.`
+    );
+  else if (pair.best) out.push('The same on every measure.');
+  const keep = withKeep ? keepLine(pair) : null;
+  if (keep && !keep.startsWith('You chose')) out.push(keep);
+  return out.join(' ');
+}
+
+/** A single book of the step's lists (omnibus, picture book, unreadable) as a row's lines. */
+export function stage3BookLines(b: {
+  author: string | null;
+  chars: number | null;
+  kind: string | null;
+  kind_marker: string | null;
+  kind_by: string | null;
+  error: string | null;
+}): string[] {
+  const kind =
+    b.kind && b.kind !== 'full'
+      ? `${kindText(b.kind)}${b.kind_by === 'text' ? ' (by its text)' : b.kind_marker ? ` (“${b.kind_marker}”)` : ''}`
+      : '';
+  return [
+    b.author ?? '',
+    [typeof b.chars === 'number' ? `${n(b.chars)} characters` : '', kind]
+      .filter(Boolean)
+      .join(' · '),
+    b.error ?? ''
+  ].filter(Boolean);
 }

@@ -6,57 +6,88 @@
    */
 
   /**
-   * Manga part A on /cleanup: "Move manga to the manga library". Off / Preview / On (On only
-   * after the spot check, and it asks first), the step with its bar and time left, what was found,
-   * the 30-book spot check (Right / Wrong, each book linked to its page), and the books held for
-   * review (by reason, paged) with Move it anyway / Keep it here.
+   * The step "Move manga to manga-library" on /cleanup (manga part A; the redesign of
+   * 2026-12-27), drawn as the prototype's `stepPage`: what stops it, "Where it stands" while it
+   * works, the totals, the question "Manga held back", its list (your check of the sample, Right /
+   * Wrong), the check, the switch Off / Preview / On (On only after the check, and it asks
+   * first), "Run it again" and every number.
+   *
+   * With `question` it is the question alone (the prototype's `decidePanel` with `DEC.hold_mv`):
+   * one card per held book with its cover, the reason, and Move it / Keep it here.
    */
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
-    MOVE_HOLDS,
+    MOVE_HOLD_CHIPS,
     MOVE_PHASES,
-    holdLine,
+    checkText,
+    holdWhy,
     moveBar,
-    moveBookLine,
+    moveBookLines,
+    moveChoice,
     moveLines,
+    moveStops,
+    spotLine,
     type MoveBook,
     type MoveHold,
     type MoveMode,
     type MoveStatus
   } from '$lib/cleanup/move-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import { AGAIN_NEW_BOOKS, STEP, STEP_AGAIN, STEP_SWITCH } from '$lib/cleanup/run-steps';
+  import { askSwitch, askTool } from '$lib/cleanup/step-ask';
   import { formatWhen } from '$lib/notes/notes-format';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { moveOnCopy } from '$lib/confirm/confirm-copy';
+  import StepWork from './cleanup-step-work.svelte';
   import StepBlock from './step/step-block.svelte';
+  import StepChange from './step/step-change.svelte';
   import StepCheck from './step/step-check.svelte';
+  import StepEmpty from './step/step-empty.svelte';
+  import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
+  import StepListView from './step/step-list-view.svelte';
   import StepNote from './step/step-note.svelte';
+  import StepPair from './step/step-pair.svelte';
+  import StepQuestion from './step/step-question.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
+  import StepTech from './step/step-tech.svelte';
   import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
+  /** The question "Manga held back" alone (opened straight from "Needs you"). */
+  export let question = false;
 
   const asMode = (v: string) => v as MoveMode;
   const POLL_MS = 5000;
   const PAGE = 20;
+  const UNTIL = 'Until you decide, they stay in this library.';
+  const CHOICES = { move: 'Move it', keep: 'Keep it here' };
 
   let status: MoveStatus | null = null;
   let error = '';
-  /** A list that could not be read says so itself: `error` is cleared by the next status. */
-  let listError = '';
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
+
   let spot: MoveBook[] | null = null;
-  let held: { total: number; books: MoveBook[]; offset: number } | null = null;
-  let reason: MoveHold | null = null;
+  let spotError = '';
+
+  // The question's page.
+  let picked = ['all'];
+  let held: MoveBook[] = [];
+  let heldTotal: number | null = null;
+  let heldOffset = 0;
+  let heldError = '';
+  let asked = 0;
+  /** Choices made here since the page was read (a held book's id → the choice). */
+  let made = new Map<number, 'move' | 'keep'>();
+  /** Cards whose buttons are shown again ("Change my choice"); the choice stands until another is pressed. */
+  let reopened = new Set<number>();
 
   $: bar = moveBar(status);
-  $: lines = moveLines(status);
   $: heldCount = status
     ? Object.values(status.progress.counts.held).reduce((a, b) => a + (b ?? 0), 0)
     : 0;
@@ -65,6 +96,41 @@
     : 0;
   $: spotOpen =
     status !== null && status.progress.phase !== 'write' && status.progress.phase !== 'done';
+  $: working =
+    !!status && status.mode !== 'off' && ['select', 'write'].includes(status.progress.phase);
+  $: stops = moveStops(status);
+  $: target = status?.target.name ?? status?.target.folder ?? 'the manga library';
+  $: library = status?.source?.id ?? api.libraryId;
+  // The check has its own block, and what stops the step is said at the top.
+  $: tech = status ? techLines(status, stops) : [];
+  $: waiting = status ? waitingText(status, !!bar) : '';
+
+  function techLines(s: MoveStatus, top: string[]): string[] {
+    const out = moveLines(s).filter((l) => !top.includes(l) && l !== spotLine(s));
+    const p = s.progress;
+    if (s.mode !== 'off' && p.phase === 'spot')
+      out.push(
+        s.mode === 'analyse'
+          ? 'The look over every book is done: the books wait for your check and On.'
+          : 'The look over every book is done: the books wait for your check.'
+      );
+    if (p.phase === 'done' && p.finishedAt)
+      out.push(`This look over every book finished ${formatWhen(p.finishedAt)}.`);
+    return out;
+  }
+
+  /** What it is doing when there is no bar for it, and what it waits for. */
+  function waitingText(s: MoveStatus, hasBar: boolean): string {
+    if (s.mode === 'off') return '';
+    const p = s.progress;
+    const doing = !hasBar && (p.phase === 'select' || p.phase === 'write');
+    const waits =
+      p.write.waiting &&
+      (s.mode === 'on' ? p.phase !== 'spot' : p.phase === 'select' || p.phase === 'done');
+    return [doing ? `${MOVE_PHASES[p.phase]}.` : '', waits ? (p.write.waiting ?? '') : '']
+      .filter(Boolean)
+      .join(' ');
+  }
 
   async function refresh() {
     clearTimeout(timer);
@@ -81,7 +147,10 @@
       );
   }
 
-  onMount(() => void refresh());
+  onMount(() => {
+    if (question) void loadHeld();
+    else void refresh();
+  });
   onDestroy(() => {
     destroyed = true;
     clearTimeout(timer);
@@ -90,13 +159,11 @@
   async function setMode(mode: MoveMode) {
     if (!status || status.mode === mode || busy) return;
     if (mode === 'on') {
-      const books =
-        (status.proposals['auto:proposed'] ?? 0) + (status.proposals['auto:queued'] ?? 0);
       const ok = await confirmDestructive(
-        moveOnCopy(books, status.progress.counts.withData, status.target.folder)
+        moveOnCopy(toMove, status.progress.counts.withData, status.target.folder)
       );
       if (!ok) return;
-    }
+    } else if (!(await askSwitch('mv', mode))) return;
     await act(() => api.setMoveMode(mode));
   }
 
@@ -115,26 +182,40 @@
   async function startOver() {
     if (busy) return;
     await act(async () =>
-      (await confirmStartOver(api, 'move', 'Select again')) ? api.moveAgain() : status!
+      (await confirmStartOver(api, 'move', STEP_AGAIN.mv[0])) ? api.moveAgain() : status!
     );
   }
 
+  async function resume() {
+    if (busy || !status) return;
+    if (!(await askTool('Resume', status.pausedDetail ?? status.pausedReason ?? '', 'Resume')))
+      return;
+    await act(() => api.moveResume());
+  }
+
   async function loadSpot() {
-    listError = '';
+    spotError = '';
     try {
       spot = (await api.moveSpot()).books;
     } catch (err) {
-      error = listError = (err as Error).message;
+      spotError = (err as Error).message;
     }
   }
 
   async function loadHeld(offset = 0) {
-    listError = '';
+    const mine = ++asked;
+    heldError = '';
     try {
+      const reason = picked[0] === 'all' ? null : (picked[0] as MoveHold);
       const r = await api.moveHeld(reason, offset, PAGE);
-      held = { ...r, offset };
+      if (mine !== asked) return;
+      made = new Map();
+      reopened = new Set();
+      held = r.books;
+      heldTotal = r.total;
+      heldOffset = offset;
     } catch (err) {
-      error = listError = (err as Error).message;
+      if (mine === asked) heldError = (err as Error).message;
     }
   }
 
@@ -144,307 +225,221 @@
   }
 
   async function choose(book: MoveBook, choice: 'move' | 'keep') {
-    await act(() => api.chooseMove(book.changeId, choice));
-    await loadHeld(held?.offset ?? 0);
-  }
-
-  function pickReason(r: MoveHold | null) {
-    reason = r;
-    void loadHeld(0);
+    error = '';
+    busy = true;
+    try {
+      status = await api.chooseMove(book.changeId, choice);
+      made = new Map(made).set(book.changeId, choice);
+      reopened.delete(book.changeId);
+      reopened = new Set(reopened);
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      busy = false;
+    }
   }
 
   const bookHref = (b: MoveBook) =>
     b.readerBookId ? `/library/book?id=${encodeURIComponent(b.readerBookId)}` : null;
+  $: sideOf = (b: MoveBook) => ({
+    title: b.title,
+    lines: moveBookLines(b),
+    library,
+    calibreId: b.calibreId,
+    href: bookHref(b)
+  });
+  /** A held book that can still be answered. */
+  const open = (b: MoveBook) => b.state === 'proposed' || b.state === 'kept';
+  const choicesOf = (b: MoveBook) => [
+    ...(b.formats.includes('EPUB') ? [{ id: 'move', label: CHOICES.move }] : []),
+    { id: 'keep', label: CHOICES.keep }
+  ];
+  $: chosenOf = (b: MoveBook): string | null => {
+    if (reopened.has(b.changeId)) return null;
+    const m = made.get(b.changeId);
+    return m ? CHOICES[m] : moveChoice(b);
+  };
+  const asChoice = (v: string) => (v === 'move' ? 'move' : 'keep');
 </script>
 
-<div class="flex flex-col gap-4" data-testid="move-card">
-  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
-  {#if status}
-    {#if status.pausedReason}
-      <StepNote text={status.pausedDetail ?? status.pausedReason} testid="move-paused">
-        {#if status.pausedReason === 'library_changed'}
-          <!-- Resuming would plan the same changed books again: the way on is a new selection. -->
-          <button
-            class="c-btn c-btn-primary c-btn-sm"
-            disabled={busy}
-            on:click={startOver}
-            data-testid="move-again-paused">Select again</button
-          >
+{#if question}
+  <div data-testid="move-question">
+    {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
+    <StepHint>
+      The cleanup is not sure these belong in the other library. A choice is carried out by the next
+      run and can be changed until then.
+    </StepHint>
+    <StepListView
+      chips={MOVE_HOLD_CHIPS}
+      bind:picked
+      total={heldTotal}
+      offset={heldOffset}
+      pageSize={PAGE}
+      error={heldError}
+      emptyText="No book is held back for this reason."
+      testid="move-held-list"
+      on:pick={() => {
+        heldTotal = null;
+        void loadHeld();
+      }}
+      on:page={(e) => void loadHeld(e.detail)}
+    >
+      {#each held as book (book.changeId)}
+        {#if open(book)}
+          <StepQuestion
+            sides={[sideOf(book)]}
+            why={holdWhy(book)}
+            choices={choicesOf(book)}
+            chosen={chosenOf(book)}
+            {busy}
+            testid="move-held-book"
+            on:choose={(e) => choose(book, asChoice(e.detail))}
+            on:change={() => (reopened = new Set(reopened).add(book.changeId))}
+          />
         {:else}
-          <button
-            class="c-btn c-btn-primary c-btn-sm"
-            disabled={busy}
-            on:click={() => act(() => api.moveResume())}
-            data-testid="move-resume">Resume</button
-          >
+          <StepPair sides={[sideOf(book)]} why={holdWhy(book)} testid="move-held-book" />
         {/if}
-      </StepNote>
-    {/if}
-
-    {#if status.mode !== 'off'}
-      <StepBlock title="Where it stands">
-        {#if bar}
-          <div class="flex flex-col gap-1" data-testid="move-progress">
-            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-              <span>{bar.label}</span>
-              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-            </div>
-            <div
-              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-              role="progressbar"
-              aria-label={bar.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.floor(bar.fraction * 100)}
-            >
-              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-            </div>
-          </div>
-        {:else}
-          <p class="font-bold" data-testid="move-phase">
-            {status.mode === 'analyse' && status.progress.phase === 'spot'
-              ? 'Done: the books wait for your check and On'
-              : MOVE_PHASES[status.progress.phase]}
-          </p>
-        {/if}
-        {#if status.progress.phase === 'done' && status.progress.finishedAt}
-          <p class="text-sm text-c-muted" data-testid="move-finished">
-            This look over every book finished {formatWhen(status.progress.finishedAt)}.
-          </p>
-        {/if}
-        {#if status.progress.write.waiting && (status.mode === 'on' ? status.progress.phase !== 'spot' : status.progress.phase === 'select' || status.progress.phase === 'done')}
-          <p class="text-sm text-c-muted" data-testid="move-waiting">
-            {status.progress.write.waiting}
-          </p>
-        {/if}
-      </StepBlock>
-    {/if}
-
-    <StepBlock title="All your books so far">
-      <StepStats
-        items={[
-          { n: n(status.moved), label: 'moved' },
-          { n: n(toMove), label: 'left to move' }
-        ]}
-      />
-    </StepBlock>
-
-    {#if heldCount > 0}
-      <StepBlock title="Waiting on you">
-        <StepList
-          name="Manga held back"
-          count={heldCount}
-          need="Until you decide, they stay in this library."
-          sub="The cleanup is not sure these belong in the manga library."
-          testid="move-held"
-          on:open={() => void loadHeld()}
-        >
-          <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
+      {/each}
+    </StepListView>
+  </div>
+{:else}
+  <div data-testid="move-card">
+    {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
+    {#if status}
+      {#if status.pausedReason}
+        <StepNote text={status.pausedDetail ?? status.pausedReason} testid="move-paused">
+          {#if status.pausedReason === 'library_changed'}
+            <!-- Resuming would plan the same changed books again: the way on is a new selection. -->
             <button
-              class="c-chip c-chip-sm"
-              aria-pressed={reason === null}
-              on:click={() => pickReason(null)}>All</button
+              class="c-btn c-btn-primary c-btn-sm"
+              disabled={busy}
+              on:click={startOver}
+              data-testid="move-again-paused">{STEP_AGAIN.mv[0]}</button
             >
-            {#each MOVE_HOLDS.filter((h) => (status?.progress.counts.held[h.hold] ?? 0) > 0) as h (h.hold)}
-              <button
-                class="c-chip c-chip-sm"
-                aria-pressed={reason === h.hold}
-                data-testid="move-held-{h.hold}"
-                on:click={() => pickReason(h.hold)}
-                >{h.label} ({n(status?.progress.counts.held[h.hold] ?? 0)})</button
-              >
-            {/each}
-          </div>
-          {#if held}
-            <ul class="flex flex-col gap-2">
-              {#each held.books as book (book.changeId)}
-                <li
-                  class="c-tile flex flex-col gap-1 rounded p-2 text-sm"
-                  data-testid="move-held-book"
-                >
-                  {#if bookHref(book)}
-                    <a
-                      class="font-bold underline"
-                      href={bookHref(book)}
-                      target="_blank"
-                      rel="noopener">{moveBookLine(book)}</a
-                    >
-                  {:else}
-                    <span class="font-bold">{moveBookLine(book)}</span>
-                  {/if}
-                  <span class="text-c-muted">{holdLine(book)}</span>
-                  {#if book.state === 'proposed' || book.state === 'kept'}
-                    <div class="flex flex-wrap gap-2">
-                      {#if book.formats.includes('EPUB')}
-                        <button
-                          class="c-btn c-btn-secondary c-btn-sm"
-                          aria-pressed={book.klass === 'auto'}
-                          disabled={busy}
-                          on:click={() => choose(book, 'move')}
-                          data-testid="move-anyway">Move it anyway</button
-                        >
-                      {/if}
-                      <button
-                        class="c-btn c-btn-secondary c-btn-sm"
-                        aria-pressed={book.state === 'kept'}
-                        disabled={busy}
-                        on:click={() => choose(book, 'keep')}
-                        data-testid="move-keep">Keep it here</button
-                      >
-                    </div>
-                  {/if}
-                </li>
-              {:else}
-                <li class="text-sm text-c-muted">Nothing here.</li>
-              {/each}
-            </ul>
-            {#if held.total > PAGE}
-              <div class="flex items-center gap-2 text-sm">
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  disabled={held.offset === 0}
-                  on:click={() => loadHeld(Math.max(0, (held?.offset ?? 0) - PAGE))}
-                  >Previous</button
-                >
-                <span
-                  >{n(held.offset + 1)}-{n(Math.min(held.total, held.offset + PAGE))} of {n(
-                    held.total
-                  )}</span
-                >
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  disabled={held.offset + PAGE >= held.total}
-                  on:click={() => loadHeld((held?.offset ?? 0) + PAGE)}>Next</button
-                >
-              </div>
-            {/if}
           {:else}
-            {#if listError}
-              <p class="c-notice text-sm" role="alert">{listError}</p>
-            {:else}
-              <p class="text-sm text-c-muted">Loading…</p>
-            {/if}
+            <button
+              class="c-btn c-btn-primary c-btn-sm"
+              disabled={busy}
+              on:click={resume}
+              data-testid="move-resume">Resume</button
+            >
           {/if}
-        </StepList>
-      </StepBlock>
-    {/if}
+        </StepNote>
+      {/if}
+      {#each stops as line}
+        <StepNote text={line.replace(/^Stopped: /, '')} testid="move-stopped" />
+      {/each}
 
-    {#if status.spot.total > 0}
-      <StepBlock title="Its lists">
-        <StepList
-          name="Your check of {n(status.spot.total)} {status.spot.total === 1 ? 'book' : 'books'}"
-          count={status.spot.total}
-          sub="Open each book and mark it: Right when it is manga or a picture book that belongs in the manga library, Wrong when it is a book with text."
-          testid="move-spot"
-          on:open={() => void loadSpot()}
-        >
-          {#if spot}
-            <ul class="flex flex-col gap-2">
-              {#each spot as book (book.uuid)}
-                <li
-                  class="c-tile flex flex-col gap-1 rounded p-2 text-sm"
-                  data-testid="move-spot-book"
-                >
-                  {#if bookHref(book)}
-                    <a
-                      class="font-bold underline"
-                      href={bookHref(book)}
-                      target="_blank"
-                      rel="noopener">{moveBookLine(book)}</a
-                    >
-                  {:else}
-                    <span class="font-bold">{moveBookLine(book)}</span>
-                  {/if}
-                  <span class="text-c-muted">{book.matched.join(', ')}</span>
-                  <div class="flex flex-wrap gap-2">
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={book.verdict === 'right'}
-                      disabled={busy || !spotOpen}
-                      on:click={() => verdict(book, 'right')}
-                      data-testid="move-right">Right</button
-                    >
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm"
-                      aria-pressed={book.verdict === 'wrong'}
-                      disabled={busy || !spotOpen}
-                      on:click={() => verdict(book, 'wrong')}
-                      data-testid="move-wrong">Wrong</button
-                    >
-                  </div>
-                </li>
-              {/each}
-            </ul>
-          {:else}
-            {#if listError}
-              <p class="c-notice text-sm" role="alert">{listError}</p>
-            {:else}
-              <p class="text-sm text-c-muted">Loading…</p>
-            {/if}
-          {/if}
-        </StepList>
-      </StepBlock>
+      <StepWork bars={bar ? [bar] : []} text={waiting} testid="move-progress" />
 
-      <StepBlock title="Can it be trusted?">
-        <StepCheck
-          ok={status.spotPassed}
-          text={status.spot.wrong > 0
-            ? `Your check: ${n(status.spot.wrong)} of ${n(status.spot.total)} marked wrong. On stays closed until none is wrong.`
-            : status.spot.open > 0
-              ? `Your check: ${n(status.spot.total - status.spot.open)} of ${n(status.spot.total)} marked so far. On opens when every one is marked and none is wrong.`
-              : `Your check: ${n(status.spot.right)} of ${n(status.spot.total)} marked right.`}
+      <StepBlock title="All your books so far">
+        <StepStats
+          items={[
+            { n: n(status.moved), label: 'moved' },
+            { n: n(toMove), label: 'left to move' }
+          ]}
         />
       </StepBlock>
-    {/if}
 
-    <StepBlock title="Its switch">
-      <StepSwitch
-        label="Move manga"
-        value={status.mode}
-        {busy}
-        testid="move-mode"
-        options={[
-          { value: 'off', label: 'Off', what: 'Nothing runs.' },
-          {
-            value: 'analyse',
-            label: 'Preview',
-            what: 'Finds the books, holds the ones that look like text, and draws 30 for you to check. Moves nothing.'
-          },
-          {
-            value: 'on',
-            label: 'On',
-            what: 'Moves the books a batch at a time: each is added there, checked, then removed here. Each batch can be undone.',
-            disabled: !status.spotPassed,
-            why: 'On opens when your check is done: every book marked, none wrong.'
-          }
-        ]}
-        on:pick={(e) => setMode(asMode(e.detail))}
-      />
-    </StepBlock>
+      {#if heldCount > 0}
+        <StepBlock title="Waiting on you">
+          <StepList
+            name="Manga held back"
+            count={heldCount}
+            need={UNTIL}
+            sub="{n(heldCount)} to decide · {UNTIL} · from the step “{STEP.mv.n}”"
+            testid="move-held"
+            on:close={() => void refresh()}
+          >
+            <svelte:self {api} question />
+          </StepList>
+        </StepBlock>
+      {/if}
 
-    {#if status.mode !== 'off' && status.progress.phase !== 'write'}
+      {#if status.spot.total > 0}
+        <StepBlock title="Its lists">
+          <StepList
+            name="Your check of {n(status.spot.total)} {status.spot.total === 1 ? 'book' : 'books'}"
+            count={status.spot.total}
+            step={STEP.mv.n}
+            testid="move-spot"
+            on:open={() => void loadSpot()}
+          >
+            {#if spotError}
+              <p class="c-notice" role="alert">{spotError}</p>
+            {:else if !spot}
+              <StepHint>Loading…</StepHint>
+            {:else if !spot.length}
+              <StepEmpty />
+            {:else}
+              {#each spot as book (book.uuid)}
+                <StepChange
+                  book={sideOf(book)}
+                  field="What the step decided"
+                  text="This book is manga or a picture book, and belongs in {target}"
+                  source={book.matched.length ? `tagged ${book.matched.join(', ')}` : ''}
+                  testid="move-spot-book"
+                >
+                  <button
+                    class="c-btn c-btn-secondary c-btn-sm"
+                    aria-pressed={book.verdict === 'right'}
+                    disabled={busy || !spotOpen}
+                    on:click={() => verdict(book, 'right')}
+                    data-testid="move-right">Right</button
+                  >
+                  <button
+                    class="c-btn c-btn-secondary c-btn-sm"
+                    aria-pressed={book.verdict === 'wrong'}
+                    disabled={busy || !spotOpen}
+                    on:click={() => verdict(book, 'wrong')}
+                    data-testid="move-wrong">Wrong</button
+                  >
+                </StepChange>
+              {/each}
+            {/if}
+          </StepList>
+        </StepBlock>
+
+        <StepBlock title="Can it be trusted?">
+          <StepCheck ok={status.spotPassed} text={checkText(status.spot)} />
+        </StepBlock>
+      {/if}
+
+      <StepBlock title="Its switch">
+        <StepSwitch
+          label="Switch"
+          value={status.mode}
+          {busy}
+          testid="move-mode"
+          options={[
+            { value: 'off', label: 'Off', what: STEP_SWITCH.mv[0] },
+            { value: 'analyse', label: 'Preview', what: STEP_SWITCH.mv[1] ?? '' },
+            {
+              value: 'on',
+              label: 'On',
+              what: STEP_SWITCH.mv[2] ?? '',
+              disabled: !status.spotPassed,
+              why: 'On opens when your check is done: every book marked, none wrong.'
+            }
+          ]}
+          on:pick={(e) => setMode(asMode(e.detail))}
+        />
+      </StepBlock>
+
       <StepBlock title="Run it again">
-        <StepTool
-          title="Select again"
-          what="Looks through every book again and draws a new sample for your check."
-        >
+        <StepTool title={STEP_AGAIN.mv[0]} what="{STEP_AGAIN.mv[1]} {AGAIN_NEW_BOOKS}">
           <button
             class="c-btn c-btn-secondary c-btn-sm"
-            disabled={busy}
+            disabled={busy || working}
             on:click={startOver}
-            data-testid="move-again">Select again</button
+            data-testid="move-again">{working ? 'Working…' : STEP_AGAIN.mv[0]}</button
           >
         </StepTool>
       </StepBlock>
-    {/if}
 
-    {#if lines.length}
-      <details class="text-sm">
-        <summary class="cursor-pointer">Every number of this step ({n(lines.length)})</summary>
-        {#each lines as line}<p class="mt-1" data-testid="move-line">{line}</p>{/each}
-      </details>
+      <StepTech lines={tech} testid="move-lines" />
+    {:else if !error}
+      <StepHint>Loading…</StepHint>
     {/if}
-  {:else if !error}
-    <p class="text-sm text-c-muted">Loading…</p>
-  {/if}
-</div>
+  </div>
+{/if}

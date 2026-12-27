@@ -184,3 +184,64 @@ export function holdLine(b: MoveBook): string {
   if (b.decidedBy === 'you' && b.klass === 'auto') return 'Moved anyway (your choice)';
   return [b.holdText, b.holdDetail].filter(Boolean).join(': ');
 }
+
+/** A sentence with its full stop. */
+function sentence(text: string): string {
+  const t = text.trim();
+  return !t || /[.!?。]$/.test(t) ? t : `${t}.`;
+}
+
+/** The small lines under a book's title in a row: who wrote it, then what the file is. */
+export function moveBookLines(b: MoveBook): string[] {
+  return [
+    [b.authors.slice(0, 2).join(', '), b.series ?? ''].filter(Boolean).join(' · '),
+    [b.formats.join(', '), b.chars === null ? '' : `${n(b.chars)} characters`]
+      .filter(Boolean)
+      .join(' · ')
+  ].filter(Boolean);
+}
+
+/** Why a book is held back, as the question's sentence. */
+export function holdWhy(b: MoveBook): string {
+  return sentence([b.holdText, b.holdDetail].filter(Boolean).join(': '));
+}
+
+/** The choice made for a held book, in the words of its button; null: not decided. */
+export function moveChoice(b: {
+  state: string;
+  klass: string;
+  decidedBy: string | null;
+}): string | null {
+  if (b.state === 'kept') return 'Keep it here';
+  if (b.decidedBy === 'you' && b.klass === 'auto') return 'Move it';
+  return null;
+}
+
+/** The chips of "Manga held back": every reason a book can be held for. */
+export const MOVE_HOLD_CHIPS: { id: string; label: string }[][] = [
+  [{ id: 'all', label: 'All' }, ...MOVE_HOLDS.map((h) => ({ id: h.hold, label: h.label }))]
+];
+
+/** What stops the move before it can start: the error, or the manga library not being ready. */
+export function moveStops(s: MoveStatus | null): string[] {
+  return moveLines(s).filter(
+    (l) =>
+      l.startsWith('Stopped: ') ||
+      l.startsWith('The reader has no library') ||
+      l.startsWith('Switch the library')
+  );
+}
+
+/** The sentence of "Can it be trusted?": how the user's check stands. */
+export function checkText(c: {
+  total: number;
+  right: number;
+  wrong: number;
+  open: number;
+}): string {
+  if (c.wrong > 0)
+    return `Your check: ${n(c.wrong)} of ${n(c.total)} marked wrong. On stays closed until none is wrong.`;
+  if (c.open > 0)
+    return `Your check: ${n(c.total - c.open)} of ${n(c.total)} marked so far. On opens when every one is marked and none is wrong.`;
+  return `Your check: ${n(c.right)} of ${n(c.total)} marked right.`;
+}

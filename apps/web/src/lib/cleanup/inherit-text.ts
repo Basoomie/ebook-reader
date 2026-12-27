@@ -151,3 +151,41 @@ export function inheritState(i: InheritItem): string {
   const s = STATES[i.state] ?? i.state;
   return i.reason && i.state === 'skipped' ? `${s}: ${i.reason}` : s;
 }
+
+/** An item as a change row: the field, what the new copy had, what it gets, and how it stands. */
+export function inheritChange(i: InheritItem): {
+  field: string;
+  old: string | null;
+  now: string;
+  source: string;
+} {
+  const field = INHERIT_FIELDS[i.field] ?? i.field;
+  const source = `from the book it replaced · ${inheritState(i)}`;
+  if (i.field === 'identifiers') {
+    const before = new Set(Object.keys((i.before ?? {}) as Record<string, string>));
+    const added = Object.keys((i.value ?? {}) as Record<string, string>).filter(
+      (k) => !before.has(k)
+    );
+    return { field, old: null, now: `+ ${added.sort().join(', ')}`, source };
+  }
+  const old = inheritValue(i.field, i.before);
+  return {
+    field,
+    old: old === '—' ? '(none)' : old,
+    now: inheritValue(i.field, i.value),
+    source
+  };
+}
+
+/** The totals of the panel: values written, books given values, books with nothing missing. */
+export function inheritStats(s: InheritStatus): { n: string; label: string }[] {
+  const left = (s.counts.proposed ?? 0) + (s.counts.queued ?? 0);
+  return [
+    { n: n(s.counts.applied ?? 0), label: 'values written' },
+    {
+      n: n(s.books.proposed ?? 0),
+      label: left > 0 ? 'books with values to take over' : 'books given values'
+    },
+    { n: n(s.books.nothing ?? 0), label: 'had nothing missing' }
+  ];
+}

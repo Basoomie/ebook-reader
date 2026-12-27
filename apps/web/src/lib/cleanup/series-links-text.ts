@@ -11,6 +11,16 @@
 import { n } from './cleanup-text';
 import { WAITS_FOR_STORES, type DailyIds, type IdRules } from './daily-ids-text';
 import { waitingLookLine } from './empty-look-text';
+import {
+  NONE,
+  dots,
+  proposalWord,
+  rowBook,
+  seriesLine,
+  type ChangeRow,
+  type RowBook,
+  type RowLink
+} from './link-steps';
 
 export type SlMode = 'off' | 'analyse' | 'on';
 export type SlPhase = 'select' | 'ask' | 'decide' | 'propose' | 'spot' | 'write' | 'done';
@@ -242,4 +252,63 @@ export function slSpotLine(s: SlStatus | null): string {
     return `${base} A wrong one was found: On stays off (the rules are looked at again).`;
   if (s.spot.open > 0) return `${base} On needs every one marked and none wrong.`;
   return s.mode === 'on' ? `${base} Passed.` : `${base} Passed: On can be switched on.`;
+}
+
+/** The two lists of the step, as the page names them; `found` is what the server's list is asked for. */
+export const SL_LISTS: { id: string; found: boolean; label: string; chip: string }[] = [
+  { id: 'found', found: true, label: 'New links', chip: 'New links' },
+  { id: 'none', found: false, label: 'Books no link was found for', chip: 'No link found' }
+];
+
+/** What the step looks for and where (lines of "Every number of this step"). */
+export const SL_FACTS = [
+  'The links looked for are the ones the other books of the series have: ISBN, honto, ebookjapan, U-NEXT, Rakuten, BOOK☆WALKER, Amazon and Natively.',
+  'Where they are read from: the store list of the book’s 読書メーター listing; for Amazon, its Kindle search; for Natively, the series’ Natively page.'
+];
+
+/** The book of a row. */
+export function slBook(l: SlLink, library: string | null, extra = ''): RowBook {
+  return rowBook(l, library, l.calibreId, l.title, [
+    dots([seriesLine(l.series, l.number), `Calibre #${l.calibreId}`]),
+    extra
+  ]);
+}
+
+const pages = (l: SlLink): RowLink[] =>
+  slLinks(l.part, l.value).flatMap((k) =>
+    k.url ? [{ label: `${k.label} ${k.id}`, url: k.url }] : []
+  );
+
+/** A book's new links as a change row: "(none) → the ids", read from where. */
+export function slChange(l: SlLink, library: string | null): ChangeRow {
+  const ids = slLinks(l.part, l.value);
+  const one = ids.length === 1;
+  return {
+    book: slBook(l, library),
+    field: one ? ids[0].label : 'Store links',
+    old: NONE,
+    now: one ? ids[0].id : ids.map((k) => `${k.label} ${k.id}`).join(', '),
+    text: '',
+    source: dots([`from ${PART_LABELS[l.part]}`, l.storeTitle, l.why, proposalWord(l.proposal)]),
+    links: pages(l)
+  };
+}
+
+/** A book no link was found for: what was read, and why nothing came of it. */
+export function slNoneBook(l: SlLink, library: string | null): RowBook {
+  return slBook(l, library, dots([PART_LABELS[l.part], l.storeTitle, l.why]));
+}
+
+/** A link of the user's check: what the step decided, and the pages to check it on. */
+export function slSpotRow(l: SlLink, library: string | null): ChangeRow {
+  const ids = slLinks(l.part, l.value);
+  return {
+    book: slBook(l, library),
+    field: '',
+    old: null,
+    now: null,
+    text: `${ids.map((k) => `${k.label} ${k.id}`).join(', ')} ${ids.length === 1 ? 'is this book’s link' : 'are this book’s links'}`,
+    source: dots([`from ${PART_LABELS[l.part]}`, l.storeTitle]),
+    links: pages(l)
+  };
 }

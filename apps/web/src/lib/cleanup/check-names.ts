@@ -16,13 +16,13 @@ export const CHECK_NAMES: Record<string, string> = {
   library_found: 'The library is found in Calibre',
   versions_match: 'The helper and Calibre are the same version',
   illustrator_column: 'The Illustrator column exists in Calibre',
-  quarantine_writable: 'The cleanup’s safety folder can be written, with free space',
+  quarantine_writable: 'The safety folder can be written, with free space',
   trash_restore: 'Undo can bring books back from Calibre’s trash',
   target_library: 'A library to clean is chosen',
   reference_labels: 'The labeled books are found',
   library_indexed: 'The reader’s index of the library is ready',
   move_target: 'The manga library is set up the same way',
-  lang_move_target: 'The library that books are moved to by language is set up the same way'
+  lang_move_target: 'The English library is set up the same way'
 };
 /** A check's note or an unlisted label: dates as the page writes them, the server's terms in plain words. */
 export function checkNote(text: string): string {

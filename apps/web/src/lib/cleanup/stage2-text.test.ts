@@ -87,7 +87,7 @@ describe('stage 2 wording', () => {
     const held = { id: 1, calibre_id: 76144, calibre_uuid: 'u', state: 'proposed' };
     expect(proposalTitle({ ...held, evidence: { title: 'SAO' } } as never)).toBe('SAO');
     expect(proposalTitle({ ...held, evidence: null } as never)).toBeNull();
-    expect(fieldStateText('proposed', 'review')).toBe('Waiting for your review');
+    expect(fieldStateText('proposed', 'review')).toBe('A best guess you can check');
     expect(fieldStateText('applied')).toBe('Written');
   });
 
@@ -149,7 +149,7 @@ describe('stage 2 wording', () => {
     );
     expect(lines[0]).toBe('Read 62,000 books: 45,000 get changes written automatically.');
     expect(lines).toContain('Changes by field: title 30,000 · cover 32,000.');
-    expect(lines.some((l) => l.includes('1,200 wait for your review'))).toBe(true);
+    expect(lines.some((l) => l.includes('1,200 are best guesses you can check'))).toBe(true);
     expect(lines.some((l) => l.includes('30,000 books get a new title or first author'))).toBe(
       true
     );
@@ -246,5 +246,42 @@ describe('stage 2 wording', () => {
     const undo = undoFileMetadataBatchCopy(12);
     expect(undo.title).toBe('Put back the old values of 12 changes in this batch?');
     expect(undo.danger).toBe(false);
+  });
+});
+
+describe('the step’s panel and “Best guesses you can check”', () => {
+  it('names the lists as the approved prototype does', async () => {
+    const t = await import('./stage2-text');
+    expect(t.changeLists(false).map((c) => c.name)).toEqual([
+      'Written',
+      'Left to write',
+      'Put back by Undo',
+      'Skipped'
+    ]);
+    expect(t.changeLists(true)[1].name).toBe('Listed, not written (the step is on Preview)');
+  });
+
+  it('says a best guess as one sentence', async () => {
+    const t = await import('./stage2-text');
+    const p = {
+      id: 1,
+      stage: 2,
+      calibre_id: 5,
+      calibre_uuid: 'u',
+      state: 'proposed',
+      class: 'review',
+      field: 'title',
+      source: 'file',
+      old: 'SAO',
+      new: 'ソードアート・オンライン',
+      review_reason: 'Calibre has its own value',
+      evidence: null
+    } as unknown as Proposal;
+    expect(t.reviewWhy(p)).toBe(
+      'Title: Calibre has “SAO”, the file says “ソードアート・オンライン”. Calibre has its own value.'
+    );
+    expect(t.reviewWhy({ ...p, stage: 4, source: 'bookwalker', review_reason: null })).toBe(
+      'Title: Calibre has “SAO”, the stores say “ソードアート・オンライン”.'
+    );
   });
 });

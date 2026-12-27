@@ -9,6 +9,7 @@
  * stage4/bookmeter-more.ts (GET /cleanup/bookmeter, its lists and the spot check).
  */
 import { LABELED_BOOKS, NEW_BOOKS, WAITS_FOR_STORES } from './daily-ids-text';
+import { NONE, dots, rowBook, seriesLine, type ChangeRow, type RowBook } from './link-steps';
 import { STEP } from './run-steps';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 
@@ -364,7 +365,7 @@ export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
     'A match proven twice (a listing’s own store list names an id the book already holds, and the authors and volume agree)';
   const out = [
     d?.writes === undefined
-      ? `${NEW_BOOKS}each daily run hands its books to this step. Their matches are listed below and none is written: no rule has been shown yet to write none wrong.`
+      ? `${NEW_BOOKS}each daily run hands its books to this step. Their matches are listed in “New books’ matches” and none is written: no rule has been shown yet to write none wrong.`
       : `${NEW_BOOKS}each daily run hands its books to this step. ${proofWord}${
           d.listed.plain === undefined
             ? ''
@@ -375,7 +376,7 @@ export function bookmeterDailyLines(s: BookmeterStatus | null): string[] {
             : d.writes === 'card-not-on'
               ? 'is written by itself only while this step is On; now it is listed'
               : 'is listed: that rule changed since it was checked, and writes again once checked'
-        }. Every other match, and one whose listing may be another edition’s, is listed below and not written.`
+        }. Every other match, and one whose listing may be another edition’s, is listed in “New books’ matches” and not written.`
   ];
   if (!d) return out;
   const listed = d.listed.rules + d.listed.ai + d.listed.second;
@@ -450,4 +451,106 @@ export function addedText(m: BookmeterMatch): string {
   return m.proposal
     ? 'nothing to add'
     : 'nothing (store links you edited, or nothing new for this book)';
+}
+
+/** The filter of "New matches": how a match was found (the list's own chips). */
+export const MATCH_CHIPS: { id: string; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'rules', label: 'By the rules' },
+  { id: 'ai', label: 'By the AI check' },
+  { id: 'second', label: 'By the second search' }
+];
+
+/**
+ * The filter of "New books’ matches". The two kinds that are written by themselves come first;
+ * each is offered only by a server that tells them apart (`listed.proof`, `listed.plain`).
+ */
+export function dailyMatchChips(
+  d: BookmeterDaily | null | undefined
+): { id: string; label: string }[] {
+  return [
+    MATCH_CHIPS[0],
+    ...(d?.listed.proof === undefined ? [] : [{ id: 'proof', label: 'Two proofs' }]),
+    ...(d?.listed.plain === undefined
+      ? []
+      : [{ id: 'plain', label: 'Same title, number and author' }]),
+    ...MATCH_CHIPS.slice(1)
+  ];
+}
+
+/** What the step reads that its switch does not say (a line of "Every number of this step"). */
+export const BOOKMETER_FACTS = [
+  'For each new match the store list of its 読書メーター listing is read too: the new store links come from it.'
+];
+
+/** The library book of a match. */
+export function matchBook(m: BookmeterMatch, library: string | null): RowBook {
+  return rowBook(m, library, m.calibreId, m.book.calibreTitle ?? m.book.title, [
+    dots([m.book.calibreAuthors.join(', '), `Calibre #${m.calibreId}`]),
+    m.book.title
+      ? `from the stores: ${dots([
+          m.book.title,
+          m.book.authors.join(', '),
+          seriesLine(m.book.series, m.book.number),
+          m.book.format
+        ])}`
+      : '',
+    m.labeled ? 'a labeled book' : ''
+  ]);
+}
+
+/** The 読書メーター listing a match found, and how it was found. */
+export function matchEvidence(m: BookmeterMatch, withTitle = true): string {
+  return dots([
+    withTitle ? `読書メーター: ${m.result.title}` : '',
+    m.result.authors.join(', ') || 'no author listed',
+    m.result.pages ? `${m.result.pages} pages` : '',
+    m.result.listTitle && m.result.listTitle !== m.result.title
+      ? `its list shows: ${m.result.listTitle}`
+      : '',
+    m.source ? `found by ${sourceText(m)}${m.reason ? `: ${m.reason}` : ''}` : (m.reason ?? ''),
+    ...(m.ai ?? []).map(
+      (a) => `${a.model ?? 'model'}: ${a.answer ?? 'no answer'}${a.reason ? ` (${a.reason})` : ''}`
+    )
+  ]);
+}
+
+const MATCH_STATE: Record<string, string> = {
+  listed: 'listed, not written',
+  applied: 'written',
+  undone: 'written, then undone'
+};
+
+/** A match as a change row: the store links it adds ("(none) → the ids"), and the listing they come from. */
+export function matchChange(m: BookmeterMatch, library: string | null): ChangeRow {
+  const added = Object.keys(m.proposal?.added ?? {}).length > 0;
+  return {
+    book: matchBook(m, library),
+    field: 'Store links',
+    old: added ? NONE : null,
+    now: added ? addedText(m) : null,
+    text: added ? '' : `${addedVerb(m)}: ${addedText(m)}`,
+    source: dots([
+      matchEvidence(m),
+      m.proposal ? (MATCH_STATE[m.proposal.state] ?? 'to write') : '',
+      m.storesFailed ? 'its store list could not be read' : ''
+    ]),
+    links: [{ label: `読書メーター ${m.result.id}`, url: m.result.url }]
+  };
+}
+
+/** A match of the user's check: the listing the step decided is this book's, with its evidence. */
+export function matchSpotRow(m: BookmeterMatch, library: string | null): ChangeRow {
+  return {
+    ...matchChange(m, library),
+    field: '',
+    old: null,
+    now: null,
+    text: `読書メーター ${m.result.id} is this book’s listing: ${m.result.title}`,
+    source: dots([
+      matchEvidence(m, false),
+      `${addedVerb(m).toLowerCase()}: ${addedText(m)}`,
+      m.storesFailed ? 'its store list could not be read' : ''
+    ])
+  };
 }

@@ -46,7 +46,7 @@ export const MODE_HINTS: Record<StageMode, string> = {
 const PAUSE_TEXT: Record<string, string> = {
   not_identical: 'A copy is no longer identical to the copy it was matched with',
   batch_failed: 'Some items of the last batch failed',
-  library_changed: 'Calibre changed since the analysis',
+  library_changed: 'Calibre changed since this step last looked over the library',
   mass_missing: "The reader's library index refused to mark many books as gone",
   ingest_mismatch: "The reader's library index doesn't show the last batch"
 };
@@ -206,7 +206,7 @@ export function stage1Lines(stage: CleanupStage): string[] {
     lines.push('Grouping identical files…');
   } else if (p.phase === 'done') {
     if (p.error) {
-      lines.push(`The analysis stopped: ${String(p.error)}`);
+      lines.push(`The look over every book stopped: ${String(p.error)}`);
     } else {
       lines.push(
         `Found ${n(p.duplicateSets)} sets of identical files: ${n(p.toRemove)} copies to remove ` +
@@ -408,8 +408,8 @@ export function canUndo(batch: CleanupBatch, all: CleanupBatch[]): boolean {
 const ITEM_STATE: Record<string, string> = {
   pending: 'Waiting',
   verified: 'Checked',
-  exported: 'Saved to the quarantine',
-  tagged: 'Saved to the quarantine, your tags copied',
+  exported: 'Saved to the safety folder',
+  tagged: 'Saved to the safety folder, your tags copied',
   removed: 'Removed (in Calibre’s trash)',
   written: 'Written in Calibre',
   restored: 'Brought back',
@@ -441,7 +441,7 @@ export function restoreText(method: string | null | undefined): string | null {
   if (!method) return null;
   if (method.startsWith('trash')) return 'Brought back from Calibre’s trash (same Calibre id).';
   if (method.startsWith('readd')) {
-    return 'Added again from the quarantine (a new Calibre id; the reader kept its book).';
+    return 'Added again from the safety folder (a new Calibre id; the reader kept its book).';
   }
   return null;
 }

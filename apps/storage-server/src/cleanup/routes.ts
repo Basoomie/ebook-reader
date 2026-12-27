@@ -36,7 +36,7 @@ import { streamSource } from './arrivals/sources-fs';
 import { FormatsError } from './formats/pass';
 import { FORMATS_CONVERT_SIDECAR_VERSION, FORMATS_STAGE } from './field-stages';
 import type { JobFacts } from './formats/check';
-import { arrivalsList, arrivalsStatus, notImportedCsv } from './arrivals/views';
+import { arrivalsList, arrivalsStatus, notImportedCsv, withReaderBookIds } from './arrivals/views';
 import { runDetail } from './arrivals/run-detail';
 import { embedClaim, embedDone, type EmbedResult } from './arrivals/embed';
 import { FOLLOW_BASE, followClaim, followDone } from './epub-follow/follow';
@@ -3066,14 +3066,22 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     if (run !== null && (!Number.isSafeInteger(run) || run <= 0))
       throw new ApiError(400, 'bad_run', 'run must be a run id');
     try {
-      const page = arrivalsList(
+      const library = libOf(service, req);
+      const listed = arrivalsList(
         service.db,
         req.params.list,
         Number(q.offset ?? 0) || 0,
         Number(q.limit ?? 50) || 50,
-        libOf(service, req),
+        library,
         run,
       );
+      // The reader's book of each row that names a Calibre book ("Open in the library").
+      const page = {
+        ...listed,
+        items: withReaderBookIds(listed.items, library, (lib, ids) =>
+          service.readerBookIds(lib, ids),
+        ),
+      };
       // Manga part B: a matched book's library by name (the other library's copies).
       const names = new Map<string, string>();
       const nameOf = (id: string) => {

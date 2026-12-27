@@ -6,6 +6,9 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  LANG_REVIEW_CHIPS,
+  langBookLines,
+  langWhy,
   langCanMove,
   langFactsLine,
   langMoveBar,
@@ -103,13 +106,13 @@ describe('the language move card', () => {
 
   it('names the books waiting on the manga move’s review', () => {
     const base = status();
-    expect(langMoveLines(base).join(' ')).not.toMatch(/Move manga/);
+    expect(langMoveLines(base).join(' ')).not.toMatch(/Manga held back/);
     const one = status({
       counts: { ...base.counts, forManga: 1 },
       mangaWaits: [{ title: 'The Last Children of Tokyo', library: 'japanese-library' }]
     });
     expect(langMoveLines(one)).toContain(
-      '1 book waits for your answer in “Move manga to the manga library” (held for review there): “The Last Children of Tokyo”. “Keep it here” there lets it move to english-library.'
+      '1 book waits for your answer in “Manga held back” (the step “Move manga to manga-library”): “The Last Children of Tokyo”. “Keep it here” there lets it move to english-library.'
     );
     const many = status({
       counts: { ...base.counts, forManga: 7 },
@@ -155,6 +158,28 @@ describe('the language move card', () => {
     ).toBe('Name too long: 260 bytes');
     expect(langReviewLine(book({ state: 'kept' }))).toBe('Kept here (your choice)');
     expect(langReviewLine(book({ decidedBy: 'you', klass: 'auto' }))).toBe('To move (your choice)');
+  });
+
+  it('a book’s lines, its reason as a sentence, and the chips', () => {
+    expect(langBookLines(book({ sampleEn: 'Once upon a time', sampleJa: 'むかし' }))).toEqual([
+      expect.any(String),
+      langFactsLine(book()),
+      '“Once upon a time”',
+      '「むかし」'
+    ]);
+    expect(langWhy(book())).toBe('English and Japanese text.');
+    expect(
+      langWhy(book({ hold: 'too_long', holdText: 'Name too long', holdDetail: '260 bytes' }))
+    ).toBe('Name too long: 260 bytes.');
+    expect(LANG_REVIEW_CHIPS[0].map((c) => c.label)).toEqual([
+      'All',
+      'English and Japanese',
+      'Little text',
+      'Same title there',
+      'Name too long',
+      'Not in the reader',
+      'A column not there'
+    ]);
   });
 
   it('offers "Move it" only for an EPUB nothing holds', () => {

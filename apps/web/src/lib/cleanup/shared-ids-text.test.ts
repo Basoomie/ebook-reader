@@ -124,7 +124,7 @@ describe('the list of two editions', () => {
   it('says where an id comes from and what the write did', () => {
     const id = { key: 'k', value: 'v', record: null, owners: null, status: null };
     expect(choiceIdOrigin({ ...id, origin: 'held', holders: ['d', 'p'] }, books)).toBe(
-      'Held by A, B'
+      'held by A, B'
     );
     expect(choiceIdOrigin({ ...id, origin: 'found', holders: [] }, books)).toBe(
       'Found for both by More direct links'

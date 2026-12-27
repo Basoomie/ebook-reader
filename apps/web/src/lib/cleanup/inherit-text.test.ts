@@ -7,6 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   inheritBar,
+  inheritChange,
+  inheritStats,
   inheritItemLine,
   inheritLines,
   inheritState,
@@ -104,5 +106,35 @@ describe('replaced books card', () => {
         })
       )
     ).toMatchObject({ label: 'Writing the values: 50 of 200', fraction: 0.25 });
+  });
+
+  it('draws a value as a change row and the totals of the panel', () => {
+    const item = { id: 1, calibreId: 7, title: 'T', state: 'applied', reason: null };
+    expect(inheritChange({ ...item, field: 'publisher', before: null, value: 'KADOKAWA' })).toEqual(
+      {
+        field: 'Publisher',
+        old: '(none)',
+        now: 'KADOKAWA',
+        source: 'from the book it replaced · written'
+      }
+    );
+    expect(
+      inheritChange({
+        ...item,
+        field: 'identifiers',
+        before: { isbn: '1' },
+        value: { isbn: '1', amazon: 'B0' }
+      })
+    ).toMatchObject({ field: 'Store ids', old: null, now: '+ amazon' });
+    expect(
+      inheritStats(status({ counts: { applied: 2009 }, books: { proposed: 994, nothing: 127 } }))
+    ).toEqual([
+      { n: '2,009', label: 'values written' },
+      { n: '994', label: 'books given values' },
+      { n: '127', label: 'had nothing missing' }
+    ]);
+    expect(inheritStats(status({ counts: { proposed: 3 }, books: { proposed: 2 } }))[1].label).toBe(
+      'books with values to take over'
+    );
   });
 });

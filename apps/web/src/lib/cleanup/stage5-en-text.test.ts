@@ -5,7 +5,15 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { en5Bar, en5CountLines, en5GateRows, en5PauseLine, isEn5Status } from './stage5-en-text';
+import {
+  en5Bar,
+  en5CheckText,
+  en5CountLines,
+  en5GateRows,
+  en5GateTable,
+  en5PauseLine,
+  isEn5Status
+} from './stage5-en-text';
 import { turnOnGenresTagsEnCopy } from '$lib/confirm/confirm-copy';
 
 const score = (right: number | null, found: number | null) => ({
@@ -86,5 +94,26 @@ describe('English stage 5 card words', () => {
     expect(c.title).toBe('Write genres and tags into 409 books in Calibre?');
     expect(c.message.join(' ')).toContain('25 labeled books');
     expect(c.message.join(' ')).toContain('Story tags are paused');
+  });
+
+  it('says the check in one sentence and lists it with its bars', () => {
+    const g = {
+      build: { genres: score(94.4, 94.9), subjects: score(95, 100), tags: score(89.7, 84.6) },
+      held: { genres: score(96.1, 100), subjects: score(97, 100), tags: score(81.8, 86.4) },
+      below: ['tags: 81.8 % right (bar 95 %)'],
+      held_fields: { genres: false, tags: true }
+    };
+    expect(en5CheckText(g)).toBe(
+      'Story tags are 81.8 % right on the labeled books; the bar is 95 %.'
+    );
+    expect(en5CheckText({ ...g, below: [] })).toBe(
+      'On the labeled books: genres 96.1 % right, story tags 81.8 % right.'
+    );
+    const rows = en5GateTable(g, { genresRight: 95, tagsRight: 95, genresFound: 0, tagsFound: 0 });
+    expect(rows.map((r) => [r.label, r.bar, r.ok])).toEqual([
+      ['Genres and subjects', '95 % right', true],
+      ['Subjects', '', null],
+      ['Story tags', '95 % right', false]
+    ]);
   });
 });

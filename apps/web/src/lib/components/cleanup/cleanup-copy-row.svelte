@@ -6,10 +6,12 @@
    */
 
   /**
-   * One removed (or to-be-removed) copy beside the copy that stays (WP20a). A row that is not
-   * a removal (a held move, a held book without an EPUB) says what it proposes instead.
+   * One removed (or to-be-removed) copy beside the copy that stays (the prototype's
+   * `ROWS.copies`): both books with their covers, then why this copy goes and what happens to
+   * it. A row that is not a removal (a held move, a held book without an EPUB) is the book with
+   * what it proposes. Buttons (Apply / Keep as is) go in the slot.
    */
-  import type { Proposal } from '$lib/cleanup/cleanup-api';
+  import type { CopyEvidence, Proposal } from '$lib/cleanup/cleanup-api';
   import {
     copyEvidence,
     handoffText,
@@ -24,90 +26,126 @@
   } from '$lib/cleanup/cleanup-text';
   import { formatWhen } from '$lib/notes/notes-format';
   import { classText, pct } from '$lib/cleanup/stage3-text';
+  import StepBook from './step/step-book.svelte';
+  import StepPair from './step/step-pair.svelte';
 
   export let item: Proposal;
   /** A batch item's own state (else the proposal's). */
   export let state: string | null = null;
   /** The row's step when the item doesn't carry it (a batch's items). */
   export let stage: number | undefined = undefined;
+  /** The reader library the books are of (their covers). */
+  export let library: string | null = null;
+  /** Days a removed copy is kept in the safety folder (the server's setting); null: not known. */
+  export let keepDays: number | null = null;
+  /** The row was answered here: it no longer waits. */
+  export let answered = false;
+  export let testid = 'cleanup-copy';
 
   $: ev = copyEvidence(item);
   $: kind = rowKind(item, stage ?? item.stage);
   $: held = kind === 'move' || kind === 'format' ? heldRowLines(item, kind) : [];
   $: shown = state ?? item.state;
-  $: waits = shown === 'proposed' && item.class === 'review';
+  $: waits = !answered && shown === 'proposed' && item.class === 'review';
+
+  const side = (c: CopyEvidence, title: string, label: string) => ({
+    side: label,
+    title,
+    lines: [
+      `Tags: ${tagsText(c.tags)}`,
+      [c.formats.join(', '), c.addedAt ? `added ${formatWhen(c.addedAt)}` : '']
+        .filter(Boolean)
+        .join(' · ')
+    ],
+    library,
+    calibreId: c.calibreId
+  });
+  $: sides = ev
+    ? [
+        side(ev.removed, ev.removed.title, 'Removed copy'),
+        side(ev.kept, ev.kept.title || ev.removed.title, 'Stays')
+      ]
+    : [];
+
+  function whyOf(p: Proposal): string {
+    const e = copyEvidence(p);
+    if (!e) return '';
+    const out: string[] = [];
+    const many = e.setSize > 2 ? ` ${e.setSize} copies in all.` : '';
+    if (e.rule === 'stage3' && e.stage3) {
+      const s = e.stage3;
+      out.push(
+        `${classText(s.class, s.basis ?? null)}: ${pct(s.removedInKept)} of the removed copy’s ${s.basis === 'pictures' ? 'pages are' : 'text is'} in the copy that stays, ${pct(s.keptInRemoved)} the other way.`
+      );
+      const who = s.byUser
+        ? 'You chose this copy to go.'
+        : s.decidedBy === 'claude'
+          ? `Decided in the review: ${s.decisionNote ?? ''}`
+          : (s.best?.reason ?? '');
+      if (who.trim()) out.push(who.trim());
+      if (many) out.push(many.trim());
+    } else {
+      out.push(
+        `Identical files, byte for byte. ${ruleText(p) === 'kept: more of your tags' ? 'The copy with more of your tags stays.' : 'The older record stays.'}${many}`
+      );
+    }
+    if (e.removed.extraFormats?.length)
+      out.push(`Also has ${e.removed.extraFormats.join(', ')}, kept in the safety folder.`);
+    if (tagsMoving(p).length)
+      out.push(
+        `Your tags ${tagsMoving(p).join(', ')} ${p.state === 'undone' ? 'were taken off the copy that stays again' : 'go to the copy that stays'}.`
+      );
+    const handoff = handoffText(p);
+    if (handoff) out.push(handoff);
+    const restore = restoreText(p.restore_method);
+    if (restore) out.push(restore);
+    if (shown !== 'undone' && shown !== 'skipped' && shown !== 'kept')
+      out.push(
+        keepDays
+          ? `The removed copy is kept in the safety folder for ${keepDays} days.`
+          : 'The removed copy is kept in the safety folder for a while.'
+      );
+    return out.join(' ');
+  }
+  $: why = whyOf(item);
+  $: note = item.detail
+    ? item.detail
+    : item.state === 'skipped' && item.review_reason
+      ? `Skipped: ${item.review_reason}.`
+      : '';
+  /** A state the list's name does not already say (a batch's items, Review). */
+  $: lead = shown && !['proposed', 'applied'].includes(shown) ? `${itemStateText(shown)}.` : '';
 </script>
 
-<li class="c-tile flex flex-col gap-2 rounded p-3 text-sm" data-testid="cleanup-copy">
-  {#if ev}
-    <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <span class="font-bold">{ev.removed.title}</span>
-      <span class="c-count">{itemStateText(state ?? item.state)}</span>
-    </div>
-    <div class="grid gap-2 sm:grid-cols-2">
-      <div>
-        <div class="font-medium">Removed copy · Calibre #{ev.removed.calibreId}</div>
-        <div class="text-c-muted">
-          Tags: {tagsText(ev.removed.tags)} · {ev.removed.formats.join(', ')}
-          {#if ev.removed.addedAt}· added {formatWhen(ev.removed.addedAt)}{/if}
-        </div>
-      </div>
-      <div>
-        <div class="font-medium">Stays · Calibre #{ev.kept.calibreId}</div>
-        <div class="text-c-muted">
-          Tags: {tagsText(ev.kept.tags)} · {ev.kept.formats.join(', ')}
-          {#if ev.kept.addedAt}· added {formatWhen(ev.kept.addedAt)}{/if}
-        </div>
-      </div>
-    </div>
-    <div class="text-c-muted">
-      {#if ev.rule === 'stage3' && ev.stage3}
-        {classText(ev.stage3.class, ev.stage3.basis ?? null)}: {pct(ev.stage3.removedInKept)} of the
-        removed copy’s {ev.stage3.basis === 'pictures' ? 'pages are' : 'text is'} in the copy that stays,
-        {pct(ev.stage3.keptInRemoved)} the other way.
-        {ev.stage3.byUser
-          ? 'You chose this copy to go.'
-          : ev.stage3.decidedBy === 'claude'
-            ? `Decided in the review: ${ev.stage3.decisionNote ?? ''}`
-            : (ev.stage3.best?.reason ?? '')}{ev.setSize > 2 ? ` ${ev.setSize} copies in all.` : ''}
-      {:else}
-        Identical files ({ruleText(item)}{ev.setSize > 2 ? `; ${ev.setSize} copies in all` : ''}).
-      {/if}
-      {#if ev.removed.extraFormats?.length}
-        Also has {ev.removed.extraFormats.join(', ')}, kept in the quarantine.
-      {/if}
-      {#if tagsMoving(item).length}
-        Your tags {tagsMoving(item).join(', ')}
-        {item.state === 'undone'
-          ? 'were taken off the copy that stays again'
-          : 'go to the copy that stays'}.
-      {/if}
-      {#if handoffText(item)}{handoffText(item)}{/if}
-      {#if restoreText(item.restore_method)}{restoreText(item.restore_method)}{/if}
-      {#if item.detail}<span class="font-bold">{item.detail}</span>
-      {:else if item.state === 'skipped' && item.review_reason}
-        <span class="font-bold" data-testid="cleanup-skip-reason"
-          >Skipped: {item.review_reason}.</span
-        >
-      {/if}
-    </div>
+{#if ev}
+  {#if $$slots.default}
+    <StepPair {sides} {lead} {testid}>
+      <svelte:fragment slot="why"
+        >{why}{#if note}{' '}<b data-testid="cleanup-skip-reason">{note}</b>{/if}</svelte:fragment
+      >
+      <slot />
+    </StepPair>
   {:else}
-    <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <span class="break-all font-bold">{rowTitle(item)}</span>
-      {#if waits}
-        <span class="c-count">Waiting for your answer</span>
-      {:else if shown && shown !== 'proposed'}
-        <span class="c-count">{itemStateText(shown)}</span>
-      {/if}
-    </div>
-    <div class="text-c-muted">Calibre #{item.calibre_id}</div>
-    {#each held as line}<div>{line}</div>{/each}
-    {#if item.detail}<div class="font-bold">{item.detail}</div>
-    {:else if item.review_reason}<div class="text-c-muted">{item.review_reason}</div>{/if}
-    {#if kind === 'bare'}
-      <div class="text-c-muted" data-testid="cleanup-row-bare">
-        The server sent nothing else about this row.
-      </div>
-    {/if}
+    <StepPair {sides} {lead} {testid}>
+      <svelte:fragment slot="why"
+        >{why}{#if note}{' '}<b data-testid="cleanup-skip-reason">{note}</b>{/if}</svelte:fragment
+      >
+    </StepPair>
   {/if}
-</li>
+{:else}
+  <StepBook
+    card
+    title={rowTitle(item)}
+    lines={[
+      waits ? 'Waiting for your answer' : shown && shown !== 'proposed' ? itemStateText(shown) : '',
+      ...held,
+      item.detail ?? item.review_reason ?? '',
+      kind === 'bare' ? 'The server sent nothing else about this row.' : ''
+    ]}
+    {library}
+    calibreId={item.calibre_id}
+    {testid}
+  >
+    <slot />
+  </StepBook>
+{/if}

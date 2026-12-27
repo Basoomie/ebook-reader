@@ -10,11 +10,18 @@
  * from the server's status. Words and grouping only. No number is made up here: a result the
  * server did not send is left out.
  */
+import { stage7Bar } from './audio-arrivals-text';
+import { gateSummary, metaGateSummary } from './audio-card-text';
+import { audioStage3Bar } from './audio-dup-text';
+import { stage8Bar } from './audio-ebooks-text';
+import { audioStage5Bar } from './audio-meta-text';
+import { audioStage4Bar } from './audio-online-text';
+import { audioStage1Bar, audioStage2Bar } from './audio-text';
 import type { AudioStatus, AudioStageRow, CleanupApi } from './cleanup-api';
-import { n } from './cleanup-text';
+import { n, type ProgressBar } from './cleanup-text';
 import type { Need } from './needs';
 import { tookText, type RunPosition, type RunStage } from './run-steps';
-import { dayAt } from './run-view';
+import { clockText, dayAt } from './run-view';
 
 export interface AudioStepText {
   /** The step's name on the page. */
@@ -407,6 +414,44 @@ export interface AudioTile {
   lists: string[];
 }
 
+/** The four tiles' panels (the prototype's TILE): title, the lists it pages through, its sentence. */
+export const AUDIO_TILE_PANELS: Record<
+  AudioTile['key'],
+  { title: string; lists: string[]; what: string; empty: string }
+> = {
+  new: {
+    title: 'Added to the library',
+    lists: ['new'],
+    what: 'New books of this run.',
+    empty: 'This run added nothing.'
+  },
+  copies: {
+    title: 'Copies of books you have',
+    lists: ['identical', 'duplicate'],
+    what: 'Recordings already in the library, or proven copies of one. Nothing was added.',
+    empty: 'This run added nothing.'
+  },
+  better: {
+    title: 'Better copies, left for you',
+    lists: ['better'],
+    what: 'A new recording that looks better than the one in the library. Nothing changes until you choose.',
+    empty: 'Nothing was left over.'
+  },
+  held: {
+    title: 'Held: the start or end won’t play',
+    lists: ['held'],
+    what: 'A file that does not play at one end is not added.',
+    empty: 'Nothing was left over.'
+  }
+};
+
+/** A run of the library as the list of runs gives it. */
+export interface AudioRunBefore {
+  id: number;
+  startedAt: number;
+  finishedAt: number | null;
+}
+
 export interface AudioRunView {
   /** The daily run can't work yet, and why ('' when it can). */
   blocked: string;
@@ -415,6 +460,12 @@ export interface AudioRunView {
   sub: string;
   /** While running: the stage and row the run is on. */
   at: RunPosition | null;
+  /** While running: how far the step it is on has come ("412 of 1,300", "38 %"; '' when unknown). */
+  progress: string;
+  /** While running: the share of the run's own steps that are done (null: not running). */
+  fraction: number | null;
+  /** While running: the run before this one, in a sentence ('' when there is none). */
+  before: string;
   tilesLabel: string;
   tiles: AudioTile[];
   runId: number | null;
@@ -465,11 +516,59 @@ function nextText(s: AudioStatus, now: number, locale?: string): string {
   return `next run ${dayAt(s7.nextRunAt, now, locale)}`;
 }
 
+/**
+ * The bar of the step a running run is on: the run's own, or, while it waits for the steps it does
+ * together, the working one's. Null when the server sends nothing to measure.
+ */
+export function audioWorkingBar(s: AudioStatus, now = Date.now()): ProgressBar | null {
+  const s7 = stage7(s);
+  const run = s7?.running ? (s7.run ?? null) : null;
+  if (!s7 || !run) return null;
+  if (run.phase === 'stage1' || run.phase === 'stage1b')
+    return audioStage1Bar(s.stage1.progress, now);
+  if (run.phase === 'stages') {
+    const working = [2, 3, 4, 5].find(
+      (k) => s.stages.find((x) => x.stage === k)?.state === 'analysing'
+    );
+    if (working === 2) return audioStage2Bar(s.stage2.progress, now);
+    if (working === 3) return audioStage3Bar(s.stage3?.progress, now);
+    if (working === 4) return audioStage4Bar(s.stage4);
+    if (working === 5) return audioStage5Bar(s.stage5);
+    return null;
+  }
+  if (run.phase === 'ebooks') return stage8Bar(s.stage8?.available ? s.stage8.progress : null, now);
+  return stage7Bar(run, now, s7.absWaitMinutes ?? 30);
+}
+
+/**
+ * How far the working step has come and how long it still takes, in the page's words: "412 of
+ * 1,300" or "38 %", and "about 9 min left in this step". Each is '' when the server gives no
+ * count or no time.
+ */
+export function audioRunProgress(
+  s: AudioStatus,
+  now = Date.now()
+): { progress: string; left: string } {
+  const s7 = stage7(s);
+  const run = s7?.running ? (s7.run ?? null) : null;
+  const bar = audioWorkingBar(s, now);
+  if (!run || !bar) return { progress: '', left: '' };
+  let progress = `${Math.floor(Math.min(1, Math.max(0, bar.fraction)) * 100)} %`;
+  if (run.phase === 'build' && run.build.total)
+    progress = `${n(run.build.done)} of ${n(run.build.total)}`;
+  else if (run.phase === 'changes')
+    progress = run.changes?.total ? `${n(run.changes.done)} of ${n(run.changes.total)}` : '';
+  // While it waits for Audiobookshelf the bar is the time waited, not work done.
+  else if (run.phase === 'abs') progress = '';
+  return { progress, left: bar.eta ? `${bar.eta} in this step` : '' };
+}
+
 export function audioRunView(
   s: AudioStatus,
   stages: RunStage[],
   now = Date.now(),
-  locale?: string
+  locale?: string,
+  before: AudioRunBefore | null = null
 ): AudioRunView {
   const s7 = stage7(s);
   const run = s7?.run ?? null;
@@ -482,12 +581,20 @@ export function audioRunView(
   if (s7?.running && run) {
     const working =
       [2, 3, 4, 5].find((k) => s.stages.find((x) => x.stage === k)?.state === 'analysing') ?? 0;
+    const { progress, left } = audioRunProgress(s, now);
+    const index = AUDIO_RUN_STEPS.findIndex(([p]) => p === run.phase);
     return {
       blocked,
       running: true,
-      head: `Running since ${new Date(run.startedAt).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}`,
-      sub: run.waiting ?? '',
+      head: `Running since ${clockText(run.startedAt, locale)}`,
+      sub: [progress, run.waiting ?? '', left].filter(Boolean).join(' · '),
       at: audioPosition(stages, run.phase, working),
+      progress,
+      fraction: index < 0 ? null : index / AUDIO_RUN_STEPS.length,
+      before:
+        before && before.id !== run.runId
+          ? `The run before: ${dayAt(before.startedAt, now, locale)}${before.finishedAt ? `, took ${tookText(before.finishedAt - before.startedAt) || 'under a second'}` : ''} (run ${before.id}).`
+          : '',
       tilesLabel: 'This run so far',
       tiles: tilesOf(
         c(run.classify, 'new'),
@@ -527,6 +634,9 @@ export function audioRunView(
       .filter(Boolean)
       .join(' · '),
     at: null,
+    progress: '',
+    fraction: null,
+    before: '',
     tilesLabel: run ? 'What it found in your downloads' : 'What a run reports',
     tiles: tilesOf(
       r ? (r.mode === 'on' ? r.added : r.planned) : 0,
@@ -562,6 +672,8 @@ export interface AudioStop {
   detail: string;
   /** What "Resume" does (null: the panel says what to do). */
   resume: { kind: 'run' } | { kind: 'sites'; sites: string[] } | null;
+  /** The button's words. */
+  resumeLabel: string;
 }
 
 function pauseText(row: AudioStageRow): string {
@@ -580,7 +692,8 @@ export function audioStops(s: AudioStatus, siteName: (site: string) => string): 
       panel: 'run',
       title: 'The daily run is paused',
       detail: pauseText(r7),
-      resume: { kind: 'run' }
+      resume: { kind: 'run' },
+      resumeLabel: 'Resume the run'
     });
   for (const k of [1, 2, 3, 4, 5, 8]) {
     const x = row(k);
@@ -591,7 +704,8 @@ export function audioStops(s: AudioStatus, siteName: (site: string) => string): 
       panel: 'step',
       title: `${AUDIO_STEP[STAGE_STEP[k]].n} is paused`,
       detail: pauseText(x),
-      resume: null
+      resume: null,
+      resumeLabel: ''
     });
   }
   const groups = new Map<string, { names: string[]; ids: string[]; waits: number }>();
@@ -610,7 +724,8 @@ export function audioStops(s: AudioStatus, siteName: (site: string) => string): 
       panel: 'step',
       title: `Not asking ${g.names.length < 2 ? g.names[0] : `${g.names.slice(0, -1).join(', ')} and ${g.names[g.names.length - 1]}`}`,
       detail: `${reason}. Until you resume, ${g.waits === 1 ? '1 lookup waits' : `${n(g.waits)} lookups wait`}.`,
-      resume: { kind: 'sites', sites: g.ids }
+      resume: { kind: 'sites', sites: g.ids },
+      resumeLabel: 'Resume'
     });
   const r6 = row(6);
   if (r6?.pauseReason)
@@ -620,7 +735,8 @@ export function audioStops(s: AudioStatus, siteName: (site: string) => string): 
       panel: 'safety',
       title: 'Building the library is paused',
       detail: pauseText(r6),
-      resume: null
+      resume: null,
+      resumeLabel: ''
     });
   if (s.switch?.pause)
     out.push({
@@ -629,7 +745,8 @@ export function audioStops(s: AudioStatus, siteName: (site: string) => string): 
       panel: 'safety',
       title: 'The switch to the new library is paused',
       detail: s.switch.pause.detail ?? s.switch.pause.reason,
-      resume: null
+      resume: null,
+      resumeLabel: ''
     });
   if (s.switch?.covers?.pause)
     out.push({
@@ -638,7 +755,8 @@ export function audioStops(s: AudioStatus, siteName: (site: string) => string): 
       panel: 'safety',
       title: 'Setting the missing covers is paused',
       detail: s.switch.covers.pause.detail ?? s.switch.covers.pause.reason,
-      resume: null
+      resume: null,
+      resumeLabel: ''
     });
   return out;
 }
@@ -651,6 +769,30 @@ export function audioHeld(s: AudioStatus): Record<string, true> {
   if (s.stage5?.progress?.gate && !s.stage5.progress.gate.passed) out.a5 = true;
   const p8 = s.stage8?.available ? s.stage8.progress : null;
   if (p8?.gate && !p8.gate.passed) out.a8 = true;
+  return out;
+}
+
+/**
+ * Why each held step is held, in the check's own words (the keys are `audioHeld`'s). The run
+ * stops at a held step and goes on by itself when the check passes.
+ */
+export function audioHeldWhy(s: AudioStatus): Record<string, string> {
+  const clean = (t: string | null) => (t ?? '').replace(/ [✓✗] /, ' ');
+  const p8 = s.stage8?.available ? s.stage8.progress : null;
+  const why: Record<string, string> = {
+    a3: clean(gateSummary(3, s.stage3?.progress?.gate)),
+    a4: clean(gateSummary(4, s.stage4?.progress?.gate)),
+    a5: clean(metaGateSummary(s.stage5?.progress?.gate)),
+    a8: p8?.gate
+      ? p8.gate.error
+        ? `The labeled recordings can’t be checked: ${p8.gate.error}`
+        : `${plural(p8.gate.wrong?.length ?? 0, 'wrong pair')} on ${plural(p8.gate.labels ?? 0, 'labeled recording')}.`
+      : ''
+  };
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(audioHeld(s)))
+    out[key] =
+      `${why[key] ? `${why[key]} ` : ''}The daily run stops at this step. Nothing to press here: it goes on by itself when the check passes.`;
   return out;
 }
 
@@ -702,7 +844,7 @@ export function audioNeeds(
     a8: p8 ? p8.counts.review + p8.values.seriesReview : 0,
     a_chg: changes ?? stage7(s)?.report?.changes?.counts.reviews ?? 0
   };
-  return ['a_sort', 'a3', 'a8', 'a_chg']
+  return ['a3', 'a8', 'a_sort', 'a_chg']
     .map((step) => ({ step, count: counts[step], ...AUDIO_NEEDS[step] }))
     .filter((x) => x.count > 0);
 }

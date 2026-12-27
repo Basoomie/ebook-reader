@@ -13,6 +13,16 @@ import { BOOK_LINKS } from '$lib/book-links/links';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
 import { waitingLookLine } from './empty-look-text';
+import {
+  NONE,
+  dots,
+  proposalWord,
+  rowBook,
+  seriesLine,
+  type ChangeRow,
+  type RowBook,
+  type RowLink
+} from './link-steps';
 
 export type SidMode = 'off' | 'analyse' | 'on';
 export type SidPhase = 'groups' | 'decide' | 'lookup' | 'propose' | 'spot' | 'write' | 'done';
@@ -201,7 +211,7 @@ export function choiceIdOrigin(id: SidChoiceId, books: SidChoiceSet['books']): s
     return `Found for ${books.length === 2 ? 'both' : 'several'} by More direct links${who.length ? `; ${who.join(', ')} holds it` : ''}`;
   if (id.origin === 'added')
     return `Added on this list${who.length ? `; ${who.join(', ')} holds it` : ''}`;
-  return who.length ? `Held by ${who.join(', ')}` : 'Held by none of them now';
+  return who.length ? `held by ${who.join(', ')}` : 'held by none of them now';
 }
 
 /** The state of a chosen id. */
@@ -323,4 +333,156 @@ export function sidSpotLine(s: SidStatus | null): string {
 /** "Series 3" or "". */
 export function sidSeriesText(b: { series: string | null; number: number | null }): string {
   return b.series ? `${b.series}${b.number !== null ? ` ${b.number}` : ''}` : '';
+}
+
+/** The two lists of the step, as the page names them. */
+export const SID_LISTS: { o: SidOutcome; label: string; chip: string }[] = [
+  { o: 'settled', label: 'Ids taken off the books they do not belong to', chip: 'Ids taken off' },
+  { o: 'review', label: 'Ids no record settles, never changed', chip: 'Ids no record settles' }
+];
+
+/** What the step reads that its switch does not say (a line of "Every number of this step"). */
+export const SID_FACTS = [
+  'Whose an id is comes from the books’ own pages, the ISBN printed in the book, or the id’s own record (NDL Search, Google Books, Amazon).'
+];
+
+/** The question's sentences (the prototype's `decidePanel` for the kind "edition"). */
+export const EDITIONS_TITLE = 'Two editions sharing an id';
+export const EDITIONS_UNTIL = 'Until you choose, both books keep the id.';
+export const EDITIONS_HINT =
+  'Each set is one work in two or more editions that share a store id. Open each id’s page and press the letter of the book it belongs to; an id can belong to more than one. Nothing is written until you press “Write your choices”.';
+export const EDITIONS_WRITE_TITLE = 'Write your choices to Calibre';
+export const EDITIONS_WRITE_WHAT =
+  'Each chosen id stays on the book you chose and comes off the others. One batch, which can be undone.';
+export const EDITIONS_WRITE_BUTTON = 'Write your choices';
+export const EDITIONS_ADD = 'Add an id: paste a link to the right edition’s page';
+
+type GroupBook = SidGroup['books'][number];
+
+/** A book of a shared id as a row shows it. */
+export function sidBook(
+  b: {
+    calibreId: number | null;
+    title: string | null;
+    series?: string | null;
+    number?: number | null;
+  },
+  library: string | null,
+  extra = ''
+): RowBook {
+  return rowBook(b, library, b.calibreId, b.title, [
+    dots([
+      seriesLine(b.series ?? null, b.number ?? null),
+      b.calibreId !== null ? `Calibre #${b.calibreId}` : '',
+      extra
+    ])
+  ]);
+}
+
+/** The page of an id's record, as a row's link. */
+export function sidRecordLink(g: Pick<SidGroup, 'key' | 'value'>): RowLink[] {
+  const url = recordUrl(g.key, g.value) ?? idPageUrl(g.key, g.value);
+  return url ? [{ label: `${keyLabel(g.key)} ${g.value}`, url }] : [];
+}
+
+/** How an id was settled, and what its record says. */
+export function sidSource(g: SidGroup): string {
+  return dots([
+    g.how ? `from ${SID_HOW_LABELS[g.how]}` : '',
+    g.record ? `its record: ${g.record.length ? g.record.join(' / ') : 'no such book'}` : '',
+    g.why,
+    g.elsewhere.length
+      ? `the record is ${g.elsewhere
+          .map(
+            (b) => `${b.title ?? '?'}${b.calibreId !== null ? ` (Calibre #${b.calibreId})` : ''}`
+          )
+          .join(', ')}`
+      : ''
+  ]);
+}
+
+const titles = (books: GroupBook[]) =>
+  books.map((b) => `“${b.title ?? '(not in the library now)'}”`).join(', ');
+
+/**
+ * A settled id as change rows: one per book that loses it (the id → none), naming the book that
+ * keeps it. `only`: the one book a row of the user's check asks about.
+ */
+export function sidChanges(g: SidGroup, library: string | null, only?: string): ChangeRow[] {
+  const keepers = g.books.filter((b) => b.keeps);
+  const losers = g.books.filter((b) => !b.keeps && (!only || b.uuid === only));
+  const stays = keepers.length ? `stays on ${titles(keepers)}` : '';
+  return losers.map((b) => ({
+    book: sidBook(b, library),
+    field: keyLabel(g.key),
+    old: g.value,
+    now: NONE,
+    text: '',
+    source: dots([stays, sidSource(g), proposalWord(b.proposal)]),
+    links: sidRecordLink(g)
+  }));
+}
+
+/** A row of the user's check: the book asked about, what the step decided for it, and why. */
+export function sidSpotRow(m: SidSpotItem, library: string | null): ChangeRow {
+  const g = m.group;
+  const b = g?.books.find((x) => x.uuid === m.uuid);
+  // The id's books are no longer listed: the row stays, so its mark can still be given.
+  if (!g || !b)
+    return {
+      book: rowBook(null, library, null, null, []),
+      field: '',
+      old: null,
+      now: null,
+      text: `${keyLabel(m.key)}: this id’s books are no longer listed`,
+      source: '',
+      links: []
+    };
+  const keepers = g.books.filter((x) => x.keeps);
+  return {
+    book: sidBook(b, library),
+    field: '',
+    old: null,
+    now: null,
+    text:
+      `${keyLabel(g.key)} ${g.value} is not this book’s, and is taken off` +
+      (keepers.length ? `; it stays on ${titles(keepers)}` : ''),
+    source: sidSource(g),
+    links: sidRecordLink(g)
+  };
+}
+
+/** An id no record settles: the books that hold it side by side, and why it stays. */
+export function sidUnsettled(
+  g: SidGroup,
+  library: string | null
+): { sides: (RowBook & { side: string })[]; why: string; links: RowLink[] } {
+  return {
+    sides: g.books.map((b, i) => ({
+      ...sidBook(b, library, proposalWord(b.proposal)),
+      side: g.outcome === 'settled' ? (b.keeps ? 'Keeps it' : 'Loses it') : bookLetter(i)
+    })),
+    why: dots([`${keyLabel(g.key)} ${g.value}`, sidSource(g)]),
+    links: sidRecordLink(g)
+  };
+}
+
+/** A book of a set of editions: its letter, its cover and what tells the editions apart. */
+export function editionSide(
+  b: SidChoiceSet['books'][number],
+  i: number,
+  library: string | null
+): RowBook & { side: string } {
+  return {
+    ...sidBook(b, library, b.chars !== null ? `${n(b.chars)} characters` : ''),
+    side: bookLetter(i)
+  };
+}
+
+/** Under an id of a set: who holds it now, where it came from, its state and what its page says. */
+export function editionIdLines(id: SidChoiceId, books: SidChoiceSet['books']): string[] {
+  return [
+    dots([choiceIdOrigin(id, books), choiceStatusText(id.status)]),
+    id.record?.length ? `Its page: ${id.record.join(' / ')}` : ''
+  ].filter(Boolean);
 }

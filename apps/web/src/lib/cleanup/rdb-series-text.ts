@@ -12,6 +12,14 @@ import { WAITS_FOR_STORES } from './daily-ids-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import { waitingLookLine } from './empty-look-text';
+import {
+  dots,
+  proposalWord,
+  rowBook,
+  type ChangeRow,
+  type RowBook,
+  type RowLink
+} from './link-steps';
 
 export type RdbMode = 'off' | 'analyse' | 'on';
 export type RdbPhase =
@@ -112,9 +120,25 @@ export const RDB_OUTCOME_LABELS: Record<RdbOutcome, string> = {
   move: 'Books moving to their own series (fanbooks, short stories, side stories)',
   onename: 'Books of one series under another spelling',
   edition: 'Books of another edition moving to its own series (a children’s imprint)',
-  review: 'Books to look at (a number another book holds; never written)',
-  leave: 'Books left alone (their series is your own grouping)'
+  review: 'Books to look at: a number another book holds, never written',
+  leave: 'Books left in your own grouping'
 };
+
+/** The step's lists in the page's order, with each one's chip on "From the daily run: new books". */
+export const RDB_LISTS: { o: RdbOutcome; label: string; chip: string }[] = [
+  { o: 'join', label: RDB_OUTCOME_LABELS.join, chip: 'Join their series' },
+  { o: 'move', label: RDB_OUTCOME_LABELS.move, chip: 'Move to their own series' },
+  { o: 'onename', label: RDB_OUTCOME_LABELS.onename, chip: 'Another spelling' },
+  { o: 'edition', label: RDB_OUTCOME_LABELS.edition, chip: 'Another edition' },
+  { o: 'review', label: RDB_OUTCOME_LABELS.review, chip: 'To look at' },
+  { o: 'leave', label: RDB_OUTCOME_LABELS.leave, chip: 'Left in your grouping' }
+];
+
+/** What the step reads and does that its switch does not say (lines of "Every number of this step"). */
+export const RDB_FACTS = [
+  'Each book is matched by its own title to RanobeDB’s series lists, side stories and spin-offs included.',
+  'What On changes: a book with no series joins its series; fanbooks, short story collections and side stories go to their own series; one series under two spellings takes one spelling.'
+];
 
 export const ranobedbSeriesUrl = (sid: string): string => `https://ranobedb.org/series/${sid}`;
 export const ranobedbBookUrl = (bid: string): string => `https://ranobedb.org/book/${bid}`;
@@ -208,4 +232,64 @@ export function rdbSpotLine(s: RdbStatus | null): string {
 /** "Series 3", or "no series". */
 export function rdbSeriesText(name: string | null, index: number | null): string {
   return name ? `${name}${index !== null ? ` ${index}` : ''}` : 'no series';
+}
+
+/** The RanobeDB pages a book was matched to: its entry, and the series list it is in. */
+export function rdbPages(b: RdbBook): RowLink[] {
+  if (!b.entry) return [];
+  return [
+    { label: `RanobeDB: ${b.entry.title ?? b.entry.bid}`, url: ranobedbBookUrl(b.entry.bid) },
+    ...(b.entry.list
+      ? [{ label: `Its list: ${b.entry.list}`, url: ranobedbSeriesUrl(b.entry.sid) }]
+      : [])
+  ];
+}
+
+/** The book of a row; a book left as it is says its series and why under its title. */
+export function rdbBook(b: RdbBook, library: string | null, left = false): RowBook {
+  return rowBook(b, library, b.calibreId, b.title, [
+    `Calibre #${b.calibreId}`,
+    left ? dots([rdbSeriesText(b.series, b.index), b.why]) : ''
+  ]);
+}
+
+/** A book's series as a change row: its series now → the one RanobeDB lists it under. */
+export function rdbChange(b: RdbBook, library: string | null): ChangeRow {
+  return {
+    book: rdbBook(b, library),
+    field: 'Series',
+    old: rdbSeriesText(b.series, b.index),
+    now: rdbSeriesText(b.name, b.number),
+    text: '',
+    source: dots([b.why, proposalWord(b.proposal)]),
+    links: rdbPages(b)
+  };
+}
+
+/** A book of the user's check: the series the step decided for it, and the RanobeDB entry its title matched. */
+export function rdbSpotRow(m: RdbSpotItem, library: string | null): ChangeRow {
+  const b = m.book;
+  // The book is no longer listed: the row stays, so its mark can still be given.
+  if (!b)
+    return {
+      book: rowBook(null, library, null, null, []),
+      field: '',
+      old: null,
+      now: null,
+      text: 'This book is no longer listed',
+      source: '',
+      links: []
+    };
+  return {
+    book: rdbBook(b, library),
+    field: '',
+    old: null,
+    now: null,
+    text: `This book belongs in ${rdbSeriesText(b.name, b.number)} (now: ${rdbSeriesText(b.series, b.index)})`,
+    source: dots([
+      b.entry ? `it is RanobeDB’s “${b.entry.title ?? b.entry.bid}”` : '',
+      b.entry?.list ? `in the list “${b.entry.list}”` : ''
+    ]),
+    links: rdbPages(b)
+  };
 }

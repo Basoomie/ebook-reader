@@ -8,7 +8,12 @@ import { describe, expect, it } from 'vitest';
 import {
   barLine,
   bookFacts,
+  bookRowLines,
   formatsLines,
+  formatsState,
+  listedLine,
+  nearCopyChoice,
+  nearCopyWhy,
   type FormatsBook,
   type FormatsStatus
 } from './formats-text';
@@ -54,7 +59,7 @@ describe('the books-without-an-EPUB card', () => {
       'Your check: 10 of 30 marked. On waits for every book marked and none wrong.'
     ]);
     expect(formatsLines(status({ sidecar: { ready: false, need: '1.8.0' } }))[0]).toMatch(
-      /sidecar must be 1\.8\.0/
+      /^The helper that writes to Calibre must be version 1\.8\.0 or newer/
     );
   });
 
@@ -88,5 +93,59 @@ describe('the books-without-an-EPUB card', () => {
     expect(bookFacts(b)).toBe(
       'CBZ → EPUB · picture book · the reader counts 2 · 4 pictures (3 in the archive) · 3.0 MB'
     );
+  });
+
+  it('says where the job stands in one line', () => {
+    expect(formatsState(status({ mode: 'off' }))).toBe('Off');
+    expect(formatsState(status())).toBe('Lists only · 900 books to write, after your check');
+    expect(formatsState(status({ mode: 'on' }))).toBe('Waits for your check · 900 books to write');
+    const base = status();
+    const done = status({
+      mode: 'on',
+      progress: { ...base.progress, phase: 'done' },
+      counts: { ...base.counts!, written: { convert: 460, fold: 209, undone: 0 } }
+    });
+    expect(formatsState(done)).toBe('Done · 669 books written');
+    expect(formatsState(status({ progress: { ...base.progress, phase: 'convert' } }))).toBe(
+      'Converting and checking the books'
+    );
+  });
+
+  it('keeps the count of each reason a book was listed and left for', () => {
+    expect(listedLine(status())).toBe('Listed and left, by reason: PDF only 85.');
+    expect(listedLine(null)).toBe('');
+  });
+
+  it('reads a near copy’s choice and reason from the server’s row', () => {
+    const b = (change: Partial<NonNullable<FormatsBook['change']>> | null) =>
+      ({
+        reason: 'Shares 96 % of its text',
+        authors: ['A', 'B'],
+        formats: ['AZW3'],
+        sourceFormat: null,
+        group: null,
+        sourceChars: null,
+        epubChars: null,
+        readerChars: null,
+        epubImages: null,
+        epubSize: null,
+        change: change && {
+          id: 1,
+          state: 'proposed',
+          klass: 'review',
+          field: 'fold',
+          reason: null,
+          decidedBy: null,
+          ...change
+        }
+      }) as FormatsBook;
+    expect(nearCopyChoice(b({}))).toBeNull();
+    expect(nearCopyChoice(b({ state: 'kept' }))).toBe('Leave it');
+    expect(nearCopyChoice(b({ field: 'epub' }))).toBe('Its own book');
+    expect(nearCopyChoice(b({ klass: 'auto' }))).toBe('Fold it into the EPUB book');
+    expect(nearCopyWhy(b({ reason: 'The copy has an afterword.' }))).toBe(
+      'Shares 96 % of its text. The copy has an afterword.'
+    );
+    expect(bookRowLines(b(null))).toEqual(['A, B', 'AZW3']);
   });
 });

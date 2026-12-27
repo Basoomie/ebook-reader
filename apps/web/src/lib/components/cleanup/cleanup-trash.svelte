@@ -6,9 +6,11 @@
    */
 
   /**
-   * Calibre's trash on /cleanup (disk1-paced-deletes.md): Off / Preview / On (On asks first),
-   * each trash folder with what is due, a folder renamed aside deleted only on the user's word,
-   * the deletion's bar with time left, why it waits now, and disk1's state.
+   * Calibre's trash (the prototype's `SAFE.kept`; disk1-paced-deletes.md): what it holds, its
+   * switch Off / Preview / On (every switch asks first; On with what it deletes), the block
+   * "Trash folders Calibre set aside" with "Delete this folder…" / "Keep it" (only while such a
+   * folder exists; deleted only on the user's word), the deletion's bar with time left, why it
+   * waits now, what could not be deleted, "List it again" and the disk's state.
    */
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
@@ -16,17 +18,23 @@
   import {
     diskLine,
     dueTotal,
-    folderLine,
-    folderName,
     trashBar,
     type TrashFolder,
     type TrashMode,
     type TrashStatus
   } from '$lib/cleanup/trash-text';
+  import {
+    asideLine,
+    askSwitchTo,
+    diskHint,
+    trashAside,
+    trashStats
+  } from '$lib/cleanup/safety-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { trashFolderCopy, trashOnCopy } from '$lib/confirm/confirm-copy';
   import { plainWait } from '$lib/cleanup/check-names';
   import StepBlock from './step/step-block.svelte';
+  import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
   import StepNote from './step/step-note.svelte';
   import StepStats from './step/step-stats.svelte';
@@ -34,39 +42,45 @@
   import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
+  /** What the server said last (read by the panel for its subtitle and figure). */
+  export let status: TrashStatus | null = null;
+  /** Under the safety folder in the same panel: "Calibre’s own trash", its switch in the block. */
+  export let second = false;
+  /** Its own "List it again" and the disk's line; off when the panel draws one for both folders. */
+  export let tools = true;
 
   const asMode = (v: string) => v as TrashMode;
   const POLL_MS = 5000;
+  const OPTIONS = [
+    {
+      value: 'off',
+      label: 'Off',
+      what: 'Nothing is read or deleted here. Calibre empties its trash itself after its own days, all at once.'
+    },
+    {
+      value: 'analyse',
+      label: 'Preview',
+      what: 'Lists the trash and shows what would be deleted. Deletes nothing.'
+    },
+    {
+      value: 'on',
+      label: 'On',
+      what: 'Deletes books that have been in the trash longer than the days set, a few GB at a time.'
+    }
+  ];
 
-  let status: TrashStatus | null = null;
   let error = '';
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
 
   $: bar = trashBar(status);
-  $: disk = diskLine(status?.disk);
-  /** Calibre's own folders (removed books, removed formats) and the ones renamed aside. */
-  $: kept = (status?.folders ?? []).filter((f) => !f.folder.startsWith('old-'));
-  $: aside = (status?.folders ?? []).filter((f) => f.folder.startsWith('old-'));
-  $: dueNow = dueTotal(status);
-  $: freed = kept.reduce((a, f) => a + f.freed, 0);
-  $: gone = kept.reduce((a, f) => a + f.deleted, 0);
-  $: holds = [
-    ...kept.map((f) => ({
-      n: n(f.entries),
-      label: `${folderName(f.folder).toLowerCase()} (${bytesText(f.bytes)})`
-    })),
-    ...(dueNow.entries
-      ? [
-          {
-            n: n(dueNow.entries),
-            label: `older than ${status?.keepDays ?? 0} days (${bytesText(dueNow.bytes)})`
-          }
-        ]
-      : []),
-    ...(gone ? [{ n: n(gone), label: `deleted so far (${bytesText(freed)} freed)` }] : [])
-  ];
+  $: disk = diskHint(diskLine(status?.disk));
+  /** The folders Calibre set aside (`old-…`): kept until the user chooses. */
+  $: aside = trashAside(status).filter((f) => !f.removedAt && f.entries > 0);
+  $: holds = status && status.mode !== 'off' && status.listedAt !== null ? trashStats(status) : [];
+  /** It can be listed again now (not while Off, nor while a listing runs). */
+  $: canList = !!status && status.mode !== 'off' && !status.listing;
 
   async function refresh() {
     clearTimeout(timer);
@@ -101,15 +115,26 @@
     }
   }
 
+  /** Reads the trash folder now (the panel's "List them again" calls it too). */
+  export async function again() {
+    if (canList) await act(() => api.trashAgain());
+  }
+
   async function setMode(mode: TrashMode) {
     if (!status || status.mode === mode || busy) return;
+    let ok: boolean;
     if (mode === 'on') {
       const due = dueTotal(status);
-      const ok = await confirmDestructive(
+      ok = await confirmDestructive(
         trashOnCopy(due.entries, bytesText(due.bytes), status.keepDays)
       );
-      if (!ok) return;
-    }
+    } else
+      ok = await askSwitchTo(
+        'Calibre’s trash',
+        mode,
+        OPTIONS.find((o) => o.value === mode)?.what ?? ''
+      );
+    if (!ok) return;
     await act(() => api.setTrashMode(mode));
   }
 
@@ -122,12 +147,8 @@
   }
 </script>
 
-<div class="flex flex-col gap-4" data-testid="trash-card">
-  <div>
-    <p class="font-bold">Calibre’s trash</p>
-    <p class="text-sm text-c-muted">Books removed in Calibre go to Calibre’s trash first.</p>
-  </div>
-  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
+<div data-testid="trash-card">
+  {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
   {#if status}
     {#if status.pause}
       <StepNote text={status.pause.detail ?? status.pause.reason}>
@@ -141,118 +162,108 @@
     {/if}
 
     {#if (status.waiting && !status.pause) || status.listing || bar}
-      <StepBlock title="Where it stands">
+      <StepBlock title={second ? 'Where Calibre’s trash stands' : 'Where it stands'}>
         {#if status.waiting && !status.pause}
-          <p class="text-sm text-c-muted" data-testid="trash-waiting">
-            {plainWait(status.waiting)}
-          </p>
+          <p data-testid="trash-waiting">{plainWait(status.waiting)}</p>
         {/if}
         {#if status.listing}
-          <p class="text-sm" data-testid="trash-listing">
+          <p data-testid="trash-listing">
             Listing the trash{status.listing.folder ? ` (${status.listing.folder})` : ''}: {n(
               status.listing.entries
             )} entries so far
           </p>
         {/if}
         {#if bar}
-          <div class="flex flex-col gap-1" data-testid="trash-bar">
-            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-              <span>{bar.label}{bar.eta ? ` · ${bar.eta}` : ''}</span>
-              <span>{Math.floor(bar.fraction * 100)} %</span>
-            </div>
-            <div
-              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-              role="progressbar"
-              aria-label="Calibre’s trash deleted"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.floor(bar.fraction * 100)}
-            >
-              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-            </div>
+          <p data-testid="trash-bar">{bar.label}{bar.eta ? ` · ${bar.eta}` : ''}</p>
+          <div
+            class="tr-bar"
+            role="progressbar"
+            aria-label="Calibre’s trash deleted"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.floor(bar.fraction * 100)}
+          >
+            <i style="width: {bar.fraction * 100}%" />
           </div>
         {/if}
       </StepBlock>
     {/if}
 
-    {#if status.folders.length}
-      <StepBlock title="What it holds">
-        {#if holds.length}<StepStats items={holds} />{/if}
-        {#each aside as f (f.folder)}
-          <div data-testid="trash-folder-{f.folder}">
-            <StepTool title={folderLine(f, status.keepDays)}>
-              {#if !f.removedAt && f.entries > 0}
-                {#if f.confirmedAt}
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={busy}
-                    on:click={() => chooseFolder(f, false)}
-                    data-testid="trash-keep-{f.folder}">Keep it</button
-                  >
-                {:else}
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    disabled={busy}
-                    on:click={() => chooseFolder(f, true)}
-                    data-testid="trash-delete-{f.folder}">Delete this folder…</button
-                  >
-                {/if}
-              {/if}
-            </StepTool>
-          </div>
-        {/each}
-        {#if status.mode !== 'off' && status.listedAt}
-          <p class="text-sm text-c-muted">
-            Listed {new Date(status.listedAt).toLocaleString()} · removed books are deleted after {status.keepDays}
-            days (Settings › Storage and deleting)
-          </p>
-        {/if}
+    <StepBlock title={second ? 'Calibre’s own trash' : 'Calibre’s trash'} testid="trash-holds">
+      {#if second || !holds.length}<p>Books removed in Calibre go to Calibre’s trash first.</p>{/if}
+      {#if holds.length}
+        <StepStats items={holds} />
+        <StepHint>Listed about once a day.</StepHint>
+      {/if}
+      {#if second}
+        <StepSwitch
+          label="Calibre’s trash"
+          value={status.mode}
+          {busy}
+          testid="trash-mode"
+          options={OPTIONS}
+          on:pick={(e) => setMode(asMode(e.detail))}
+        />
+      {/if}
+    </StepBlock>
+
+    {#if !second}
+      <StepBlock title="Its switch">
+        <StepSwitch
+          label="Calibre’s trash"
+          value={status.mode}
+          {busy}
+          testid="trash-mode"
+          options={OPTIONS}
+          on:pick={(e) => setMode(asMode(e.detail))}
+        />
       </StepBlock>
     {/if}
 
     {#if status.failures.length}
-      <StepBlock title="Its lists">
+      <StepBlock title={second ? 'Calibre’s trash: its lists' : 'Its lists'}>
         <StepList
           name="Could not be deleted"
           count={status.failures.length}
           testid="trash-failures"
         >
           {#each status.failures as x}
-            <p class="text-sm">{x.folder}/{x.name}: {x.error ?? 'failed'}</p>
+            <p>{x.folder}/{x.name}: {x.error ?? 'failed'}</p>
           {/each}
         </StepList>
       </StepBlock>
     {/if}
 
-    <StepBlock title="Its switch">
-      <StepSwitch
-        label="Calibre’s trash"
-        value={status.mode}
-        {busy}
-        testid="trash-mode"
-        options={[
-          {
-            value: 'off',
-            label: 'Off',
-            what: 'Nothing is read or deleted here. Calibre empties its trash itself after its own days, all at once.'
-          },
-          {
-            value: 'analyse',
-            label: 'Preview',
-            what: 'Lists the trash and shows what would be deleted. Deletes nothing.'
-          },
-          {
-            value: 'on',
-            label: 'On',
-            what: 'Deletes books that have been in the trash longer than the days set, a few GB at a time.'
-          }
-        ]}
-        on:pick={(e) => setMode(asMode(e.detail))}
-      />
-    </StepBlock>
+    {#if aside.length}
+      <StepBlock title="Trash folders Calibre set aside" testid="trash-aside">
+        <p>
+          An older trash folder that Calibre no longer reads. Its books can’t be restored by
+          Calibre; the cleanup’s safety copies stay. It is kept until you choose.
+        </p>
+        {#each aside as f (f.folder)}
+          <StepTool title={f.folder} what={asideLine(f)} testid="trash-folder-{f.folder}">
+            {#if f.confirmedAt}
+              <button
+                class="c-btn c-btn-secondary c-btn-sm"
+                disabled={busy}
+                on:click={() => chooseFolder(f, false)}
+                data-testid="trash-keep-{f.folder}">Keep it</button
+              >
+            {:else}
+              <button
+                class="c-btn c-btn-secondary c-btn-sm"
+                disabled={busy}
+                on:click={() => chooseFolder(f, true)}
+                data-testid="trash-delete-{f.folder}">Delete this folder…</button
+              >
+            {/if}
+          </StepTool>
+        {/each}
+      </StepBlock>
+    {/if}
 
-    {#if status.mode !== 'off' && !status.listing}
-      <StepBlock title="Run it again">
+    {#if tools}
+      {#if canList}
         <StepTool
           title="List it again"
           what="Reads the trash folder now instead of waiting for the daily listing."
@@ -260,28 +271,32 @@
           <button
             class="c-btn c-btn-secondary c-btn-sm"
             disabled={busy}
-            on:click={() => act(() => api.trashAgain())}
+            on:click={again}
             data-testid="trash-again">List it again</button
           >
         </StepTool>
-      </StepBlock>
+      {/if}
+      {#if disk}<StepHint testid="trash-disk">{disk}</StepHint>{/if}
     {/if}
-
-    <details class="text-sm">
-      <summary class="cursor-pointer"
-        >Every number of Calibre’s trash{#if kept.length + (disk ? 1 : 0) > 0}{' '}({n(
-            kept.length + (disk ? 1 : 0)
-          )}){/if}</summary
-      >
-      <p class="mt-1">A book deleted from the trash is gone for good.</p>
-      {#each kept as f (f.folder)}
-        <p class="mt-1" data-testid="trash-folder-{f.folder}">
-          {folderLine(f, status.keepDays)}
-        </p>
-      {/each}
-      {#if disk}<p class="mt-1" data-testid="trash-disk">{disk}</p>{/if}
-    </details>
   {:else if !error}
-    <p class="text-sm text-c-muted">Loading…</p>
+    <p class="tr-wait">Loading…</p>
   {/if}
 </div>
+
+<style>
+  .tr-bar {
+    overflow: hidden;
+    border-radius: 99px;
+    height: 8px;
+    background: var(--c-track);
+  }
+  .tr-bar i {
+    display: block;
+    height: 100%;
+    background: var(--c-fill);
+  }
+  .tr-wait {
+    color: var(--c-muted);
+    font-size: 14px;
+  }
+</style>

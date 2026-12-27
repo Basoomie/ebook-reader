@@ -197,3 +197,94 @@ export function placeholderLines(st: PlaceholderStatus | null): string[] {
     out.push(`Looked up again by “${STEP.s4.n}”: ${n(st.relook.done)} of ${n(st.relook.total)}`);
   return out;
 }
+
+/** One put-back value as a change row draws it: the field, and the value before → after. */
+export function placeholderChange(item: PlaceholderItem): {
+  field: string;
+  old: string | null;
+  now: string | null;
+  text: string;
+} {
+  const field = PLACEHOLDER_FIELDS[item.field] ?? item.field;
+  if (item.field === 'cover')
+    return {
+      field,
+      old: null,
+      now: null,
+      text: item.firstPage
+        ? 'the converter’s placeholder → the book’s first page'
+        : 'the converter’s placeholder → the earlier cover'
+    };
+  return { field, old: show(item.old), now: show(item.new), text: '' };
+}
+
+/** The totals of the repair: converted books looked at, and the values put back per kind. */
+export function placeholderStats(st: PlaceholderStatus): { n: string; label: string }[] {
+  const put: [string, string][] = [
+    ['title', 'titles put back'],
+    ['authors', 'authors put back'],
+    ['publisher', 'publishers put back'],
+    ['identifiers', 'store ids put back'],
+    ['languages', 'languages put back'],
+    ['cover', 'covers put back']
+  ];
+  return [
+    { n: `${n(st.looked)} of ${n(st.books)}`, label: 'converted books looked at' },
+    ...put
+      .map(([field, label]) => ({ v: st.changes[`${field}:applied`] ?? 0, label }))
+      .filter((x) => x.v > 0)
+      .map((x) => ({ n: n(x.v), label: x.label }))
+  ];
+}
+
+const epubCount = (st: EpubFollowStatus, k: string) => st.counts[k] ?? 0;
+
+/**
+ * Where "Converted EPUBs follow Calibre" stands, in one line (its panel's large line and its
+ * row's right side): "Lists only · 1 EPUB to write", "On · 220 EPUBs written", "Off".
+ */
+export function epubFollowState(st: EpubFollowStatus | null): string {
+  if (!st) return '';
+  const epubs = (v: number) => `${n(v)} ${v === 1 ? 'EPUB' : 'EPUBs'}`;
+  if (st.mode === 'off') return 'Off';
+  if (st.mode === 'analyse')
+    return `Lists only · ${epubs(epubCount(st, 'due') + epubCount(st, 'claimed'))} to write`;
+  return `On · ${epubs(epubCount(st, 'embedded'))} written`;
+}
+
+/** Its figures: what holds Calibre's values, what is to write, what is held or failed. */
+export function epubFollowStats(st: EpubFollowStatus): { n: string; label: string }[] {
+  const c = (k: string) => epubCount(st, k);
+  const out: { n: string; label: string }[] = [];
+  if (c('same') + c('embedded'))
+    out.push({ n: n(c('same') + c('embedded')), label: 'hold Calibre’s values' });
+  out.push({ n: n(c('due') + c('claimed')), label: 'to write' });
+  out.push({ n: n(c('held')), label: 'held until Calibre names every author' });
+  if (c('unreadable')) out.push({ n: n(c('unreadable')), label: 'could not be read' });
+  if (c('failed')) out.push({ n: n(c('failed')), label: 'failed' });
+  out.push({ n: n(c('gone')), label: 'no longer in Calibre' });
+  return out;
+}
+
+/** One EPUB as a change row draws it: what differs, the title inside the file → Calibre's. */
+export function epubFollowChange(item: EpubFollowItem): {
+  field: string;
+  old: string | null;
+  now: string | null;
+  text: string;
+  source: string;
+} {
+  const fields = item.fields.map((f) => EPUB_FIELDS[f] ?? f).join(', ');
+  const field = fields ? fields.charAt(0).toUpperCase() + fields.slice(1) : 'The EPUB';
+  const state = EPUB_STATES[item.state] ?? item.state;
+  const source = [
+    item.reason === 'changed' ? 'changed in Calibre' : '',
+    item.detail ? `${state} (${item.detail})` : state
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const titled = item.fileTitle !== null && item.title !== null && item.fileTitle !== item.title;
+  return titled
+    ? { field, old: item.fileTitle, now: item.title, text: '', source }
+    : { field, old: null, now: null, text: 'Calibre’s values are written into the file', source };
+}

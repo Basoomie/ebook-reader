@@ -4,7 +4,7 @@
  * All rights reserved.
  */
 
-import { SIDECAR_NOTICE, STOPPED } from './daily-ids-text';
+import { STOPPED } from './daily-ids-text';
 import { etaText } from './cleanup-text';
 
 /**
@@ -93,6 +93,9 @@ export const FORMATS_MODE_LABELS: Record<FormatsMode, string> = {
   on: 'On'
 };
 
+/** How the line about the helper being too old opens (the panel shows it as a note at the top). */
+export const FORMATS_HELPER = 'The helper that writes to Calibre';
+
 /** How the line about the user's check of the converted books opens (the panel shows that check in a block of its own). */
 export const FORMATS_CHECK = 'Your check';
 
@@ -134,6 +137,67 @@ export function barFraction(b: FormatsBar): number {
   return b.total > 0 ? Math.min(1, b.done / b.total) : 0;
 }
 
+/**
+ * Where the job stands, in one line of large type (the panel's "Where it stands"): the switch's
+ * word or what it is doing, and its main figure. "Done · 669 books written", "Off".
+ */
+export function formatsState(s: FormatsStatus): string {
+  const written = s.counts ? s.counts.written.convert + s.counts.written.fold : 0;
+  const wrote = written > 0 ? ` · ${count(written, 'book', 'books')} written` : '';
+  if (s.mode === 'off') return `Off${wrote}`;
+  const phase = s.progress.phase;
+  if (phase === 'done') return `Done${wrote}`;
+  if (phase === 'spot') {
+    const p = s.counts?.proposals ?? {};
+    const left = ['epub', 'fold'].reduce(
+      (a, f) => a + (p[`${f}:auto:proposed`] ?? 0) + (p[`${f}:auto:queued`] ?? 0),
+      0
+    );
+    const books = count(left, 'book', 'books');
+    return s.mode === 'analyse'
+      ? `Lists only · ${books} to write, after your check`
+      : `Waits for your check · ${books} to write`;
+  }
+  return `${FORMATS_PHASES[phase]}${wrote}`;
+}
+
+/** "Listed and left, by reason: PDF 85 · no file 12." for the panel's numbers; '' when none. */
+export function listedLine(s: FormatsStatus | null): string {
+  const listed = Object.entries(s?.counts?.listed ?? {});
+  if (!listed.length) return '';
+  return `Listed and left, by reason: ${listed
+    .map(([r, c]) => `${s?.listedText[r] ?? r} ${n(c)}`)
+    .join(' · ')}.`;
+}
+
+/** The user's choice a near copy already carries, in the button's words; null: to decide. */
+export function nearCopyChoice(b: FormatsBook): string | null {
+  const c = b.change;
+  if (!c) return null;
+  if (c.state === 'kept') return 'Leave it';
+  if (c.field === 'epub') return 'Its own book';
+  if (c.field === 'fold' && c.klass === 'auto') return 'Fold it into the EPUB book';
+  return null;
+}
+
+/** Why a near copy is asked about: the server's own sentences. */
+export function nearCopyWhy(b: FormatsBook): string {
+  const parts = [b.reason ?? ''];
+  if (b.change?.reason && b.change.reason !== b.reason) parts.push(b.change.reason);
+  return parts
+    .filter(Boolean)
+    .map((t) => (/[.!?。]$/.test(t) ? t : `${t}.`))
+    .join(' ');
+}
+
+/** A book row's small lines: authors, then its files and what the conversion kept. */
+export function bookRowLines(b: FormatsBook): string[] {
+  return [
+    b.authors.join(', '),
+    [b.formats.join(', ') || 'no file', bookFacts(b)].filter(Boolean).join(' · ')
+  ].filter(Boolean);
+}
+
 /** The card's lines: what was found, what is proposed, what was written. */
 export function formatsLines(s: FormatsStatus | null): string[] {
   if (!s || !s.counts) return [];
@@ -142,7 +206,7 @@ export function formatsLines(s: FormatsStatus | null): string[] {
   if (p.error) out.push(`${STOPPED}${p.error}`);
   if (!s.sidecar.ready)
     out.push(
-      `${SIDECAR_NOTICE} must be ${s.sidecar.need} or newer (rebuild ttsu-cleanup-apply) before books are converted.`
+      `${FORMATS_HELPER} must be version ${s.sidecar.need} or newer before books are converted. Until it is updated, nothing is converted.`
     );
   const c = s.counts;
   const books = Object.values(c.byState).reduce((a, x) => a + x, 0);

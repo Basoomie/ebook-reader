@@ -12,6 +12,7 @@ import { LABELED_BOOKS, WAITS_FOR_STORES } from './daily-ids-text';
 import { etaText, n, type ProgressBar } from './cleanup-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
 import { waitingLookLine } from './empty-look-text';
+import { NONE, dots, proposalWord, rowBook, type ChangeRow, type RowBook } from './link-steps';
 
 export type LinksMode = 'off' | 'analyse' | 'on';
 export type LinksPhase = 'record' | 'series' | 'settle' | 'propose' | 'spot' | 'write' | 'done';
@@ -237,4 +238,59 @@ export function seriesText(m: LinkItem): string {
   return m.book.series
     ? `${m.book.series}${m.book.number !== null ? ` ${m.book.number}` : ''}`
     : '';
+}
+
+/** The filter of "New links": every site, or one (the list's own chips). */
+export const LINK_SITE_CHIPS: { id: string; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'amazon', label: SITE_LABELS.amazon },
+  { id: 'ranobedb', label: SITE_LABELS.ranobedb },
+  { id: 'bookwalker', label: SITE_LABELS.bookwalker }
+];
+
+/** The library book of a link. */
+export function linkBook(m: LinkItem, library: string | null): RowBook {
+  return rowBook(m, library, m.calibreId, m.book.title, [
+    dots([m.book.authors.join(', '), seriesText(m), `Calibre #${m.calibreId}`]),
+    dots([
+      m.book.decidedTitle ? `title from the stores: ${m.book.decidedTitle}` : '',
+      m.labeled ? 'a labeled book' : ''
+    ])
+  ]);
+}
+
+/**
+ * A link as a change row. A new link reads "(none) → the store's id"; a saved link its series'
+ * list disagrees with is never changed, so it reads as one sentence.
+ */
+export function linkChange(m: LinkItem, library: string | null): ChangeRow {
+  const saved = m.state === 'saved' && m.saved;
+  return {
+    book: linkBook(m, library),
+    field: SITE_LABELS[m.site],
+    old: saved ? null : (m.saved?.id ?? NONE),
+    now: saved ? null : m.store.id,
+    text: saved ? `Saved: ${saved.id}. Its series’ list has ${m.store.id}.` : '',
+    source: dots([
+      m.store.title,
+      `from ${HOW_LABELS[m.how]}`,
+      saved ? '' : proposalWord(m.proposal)
+    ]),
+    links: [
+      { label: `${SITE_LABELS[m.site]} ${m.store.id}`, url: m.store.url },
+      ...(m.saved ? [{ label: `Saved now: ${m.saved.id}`, url: m.saved.url }] : [])
+    ]
+  };
+}
+
+/** A link of the user's check: what the step decided, and the page to check it on. */
+export function linkSpotRow(m: LinkItem, library: string | null): ChangeRow {
+  return {
+    ...linkChange(m, library),
+    field: '',
+    old: null,
+    now: null,
+    text: `${SITE_LABELS[m.site]} ${m.store.id} is this book’s page`,
+    source: dots([m.store.title, `from ${HOW_LABELS[m.how]}`])
+  };
 }

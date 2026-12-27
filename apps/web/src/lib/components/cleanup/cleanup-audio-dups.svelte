@@ -6,11 +6,13 @@
    */
 
   /**
-   * Stage 3 of the Audiobooks tab (WP21b): copies of the same recording side by side, with what
-   * was heard (start, middle, end), the rule that picked the best copy, and your choice for the
-   * items to review: keep all, or keep only one. A choice is only recorded; nothing is changed
-   * until the library is rebuilt (a later step). Each copy can play a few seconds from its start
-   * and its end; while the Calibre cleanup uses the disk the clip waits and tries again.
+   * "Same recording twice?": copies of one recording side by side, as a panel shows them. With
+   * `ask` it is the question of "Needs you" (the prototype's `DEC.adup`): keep only one copy, or
+   * all of them; a choice is only recorded and can be changed. With `only` it is one of the
+   * step's lists (proven copies as "Stays" / "Not needed", different recordings, files left out,
+   * the check on the labeled pairs). Every copy can play a few seconds from its start and its
+   * end; while the book cleanup uses the disk the clip waits and tries again. A copy's row
+   * carries only its files, not a book of the library, so it has no cover picture.
    */
   import { onDestroy } from 'svelte';
   import type {
@@ -21,34 +23,43 @@
     CleanupApi
   } from '$lib/cleanup/cleanup-api';
   import {
-    DUP_LISTS,
-    TEST_LABELS,
-    copyFacts,
-    damageLine,
-    decisionText,
-    groupHeadline,
-    pairCopies,
-    scoresLine
-  } from '$lib/cleanup/audio-dup-text';
+    ASK_CARRIED,
+    ASK_HINT,
+    copyLines,
+    copyTitle,
+    dupChoices,
+    dupChosen,
+    dupSide,
+    ordinal
+  } from '$lib/cleanup/audio-ask-text';
+  import { TEST_LABELS, decisionText, pairCopies, scoresLine } from '$lib/cleanup/audio-dup-text';
   import { n } from '$lib/cleanup/cleanup-text';
+  import GateTable from './cleanup-gate-table.svelte';
+  import StepFile from './step/step-file.svelte';
+  import StepHint from './step/step-hint.svelte';
+  import StepListView from './step/step-list-view.svelte';
+  import StepPair from './step/step-pair.svelte';
+  import StepQuestion from './step/step-question.svelte';
 
   export let api: CleanupApi;
-  /** Changes when stage 3 finishes or starts again: the list is loaded again. */
+  /** Changes when the step finishes or starts again: the list is read again. */
   export let analysis = '';
+  /** One of the step's lists. */
+  export let only: string | null = null;
+  /** The question of "Needs you". */
+  export let ask = false;
+  /** The step's check on the labeled pairs, for the list `gate`. */
+  export let gate: AudioGateResult | null = null;
+  // The copies' rows name no book of the library, so no cover is asked for: kept for one
+  // interface across the lists.
+  export let library = 'japanese';
+  $: void library;
 
-  const PAGE = 50;
+  const PAGE = 20;
   const RETRY_MS = 15_000;
 
-  /** One list only, without the picker (a step's panel opens each list on its own). */
-  export let only: string | null = null;
-  /** With `only`: narrower lists of the same kind, offered as chips beside "All". */
-  export let filters: { id: string; label: string }[] = [];
-  let list = only ?? DUP_LISTS[0].id;
-  function pickList(id: string) {
-    list = id;
-    void load(0);
-  }
-  let total = 0;
+  $: list = ask ? 'review' : (only ?? 'auto');
+  let total: number | null = null;
   let offset = 0;
   let groups: AudioDupGroup[] = [];
   let different: AudioDupDifferent[] = [];
@@ -79,7 +90,6 @@
     error = '';
     try {
       const r = await api.audioDups(list, at, PAGE);
-      total = r.total;
       offset = at;
       groups = [];
       different = [];
@@ -89,6 +99,7 @@
       else if (list === 'excluded') excluded = r.items as unknown as AudioDupCopy[];
       else if (list === 'gate') gateRows = r.items as unknown as AudioGateResult['misses'];
       else groups = r.items as unknown as AudioDupGroup[];
+      total = r.total;
     } catch (err) {
       error = (err as Error).message;
     }
@@ -137,208 +148,166 @@
     clipUrl = '';
   }
 
-  function chosen(g: AudioDupGroup, c: AudioDupCopy): boolean {
-    return g.decision?.decision === `keep:${c.key}`;
-  }
+  const sidesOf = (g: AudioDupGroup) =>
+    g.copies.map((c, i) => ({ side: dupSide(g, c, i), title: copyTitle(c), lines: copyLines(c) }));
+  /** Why the group is here: the reason, what was heard, and the choice or the rule that decided. */
+  const whyOf = (g: AudioDupGroup, withDecision: boolean) =>
+    [
+      g.reviewReason ?? '',
+      ...g.pairs
+        .filter((p) => p.scores)
+        .map((p) => `${pairCopies(g, p)}${scoresLine(p)}${p.detail ? ` · ${p.detail}` : ''}`),
+      withDecision ? (decisionText(g) ?? '') : ''
+    ]
+      .filter(Boolean)
+      .join(' ');
+  const differentWhy = (d: AudioDupDifferent) =>
+    scoresLine({
+      a_id: 0,
+      b_id: 0,
+      test: d.test,
+      verdict: d.verdict,
+      fp_verdict: null,
+      length_diff: d.lengthDiff,
+      detail: d.detail,
+      scores: d.scores
+    });
 
-  function roleText(g: AudioDupGroup, c: AudioDupCopy): string {
-    if (g.outcome === 'review') return c.id === g.bestCopyId ? 'best guess' : '';
-    return c.role === 'keep' ? 'stays' : 'not needed';
-  }
+  $: gateTable = gate
+    ? [
+        {
+          label: 'Same recording, or not',
+          right: `${n(gate.sameCorrect)} of ${n(gate.sameChecked)}`,
+          bar: 'every pair',
+          ok: gate.sameCorrect === gate.sameChecked
+        },
+        {
+          label: 'Which copy is the best',
+          right: `${n(gate.bestCorrect)} of ${n(gate.bestChecked)}`,
+          bar: 'every pair',
+          ok: gate.bestCorrect === gate.bestChecked
+        }
+      ]
+    : [];
 </script>
 
-<div class="flex flex-col gap-3" data-testid="audio-dups">
-  {#if only === null}
-    <label class="flex flex-col gap-1 text-sm">
-      <span class="font-medium">List</span>
-      <select
-        class="c-input"
-        bind:value={list}
-        on:change={() => load(0)}
-        data-testid="audio-dup-list"
+{#if ask}
+  <StepHint>{ASK_HINT.a3} {ASK_CARRIED}</StepHint>
+{:else if list === 'gate' && gate && !gate.error}
+  <GateTable
+    rows={gateTable}
+    hint="Labeled pairs are pairs of recordings whose right answer was checked by hand. The step must get every one of them right; until it does, the daily run stops at this step."
+    testid="audio-gate-table"
+  />
+{/if}
+
+{#if clipKey}
+  <div class="ad-clip" data-testid="audio-clip">
+    {#if clipWaiting}
+      <span data-testid="audio-clip-waiting"
+        >Waiting: the book cleanup is using the disk. The clip plays when it is free.</span
       >
-        {#each DUP_LISTS as l (l.id)}
-          <option value={l.id}>{l.label}</option>
+    {:else if clipError}
+      <span role="alert">{clipError}</span>
+    {:else if clipUrl}
+      <!-- svelte-ignore a11y-media-has-caption -->
+      <audio src={clipUrl} controls autoplay data-testid="audio-clip-player" />
+    {:else}
+      <span>Cutting the clip…</span>
+    {/if}
+    <button class="c-btn c-btn-ghost c-btn-sm" on:click={stopClip}>Close</button>
+  </div>
+{/if}
+
+<StepListView
+  {total}
+  {offset}
+  pageSize={PAGE}
+  {error}
+  emptyText={ask ? 'Nothing waits for you here.' : 'This list is empty right now.'}
+  testid="audio-dups"
+  on:page={(e) => void load(e.detail)}
+>
+  {#each groups as g (g.id)}
+    {#if g.outcome === 'review'}
+      <StepQuestion
+        sides={sidesOf(g)}
+        why={whyOf(g, false)}
+        choices={dupChoices(g)}
+        chosen={dupChosen(g)}
+        {busy}
+        testid="audio-dup-group"
+        on:choose={(e) => decide(g, e.detail)}
+        on:change={() => decide(g, 'clear')}
+      >
+        {#each g.copies as c, i (c.id)}
+          <button
+            class="c-btn c-btn-ghost c-btn-sm"
+            on:click={() => play(c, 'start')}
+            data-testid="audio-dup-play-start"
+            >Play the start{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
+          >
+          <button
+            class="c-btn c-btn-ghost c-btn-sm"
+            on:click={() => play(c, 'end')}
+            data-testid="audio-dup-play-end"
+            >Play the end{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
+          >
         {/each}
-      </select>
-    </label>
-  {:else if filters.length}
-    <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
-      {#each [{ id: only, label: 'All' }, ...filters] as f (f.id)}
-        <button
-          class="c-chip c-chip-sm"
-          aria-pressed={list === f.id}
-          on:click={() => pickList(f.id)}>{f.label}</button
-        >
-      {/each}
-    </div>
-  {/if}
-  {#if list === 'review'}
-    <p class="max-w-prose text-sm text-c-muted">
-      Both copies stay in the library until you choose. Your choice is only recorded here; the
-      library is rebuilt later, and every choice can still be changed then.
-    </p>
-  {/if}
-  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
-  <p class="text-sm text-c-muted" data-testid="audio-dup-total">{n(total)} in this list</p>
-
-  {#if clipKey}
-    <div
-      class="c-tile flex flex-wrap items-center gap-2 rounded p-2 text-sm"
-      data-testid="audio-clip"
-    >
-      {#if clipWaiting}
-        <span data-testid="audio-clip-waiting"
-          >Waiting: the Calibre cleanup is using the disk. The clip plays when it is free.</span
-        >
-      {:else if clipError}
-        <span role="alert">{clipError}</span>
-      {:else if clipUrl}
-        <!-- svelte-ignore a11y-media-has-caption -->
-        <audio src={clipUrl} controls autoplay data-testid="audio-clip-player" />
-      {:else}
-        <span>Cutting the clip…</span>
-      {/if}
-      <button class="c-btn c-btn-ghost" on:click={stopClip}>Close</button>
-    </div>
-  {/if}
-
-  <ul class="flex flex-col gap-3">
-    {#each groups as g (g.id)}
-      <li class="c-tile flex flex-col gap-2 rounded p-3 text-sm" data-testid="audio-dup-group">
-        <div class="flex flex-col gap-0.5">
-          <span class="font-bold">{groupHeadline(g)}</span>
-          {#if g.reviewReason}<span class="text-c-muted" data-testid="audio-dup-reason"
-              >{g.reviewReason}</span
-            >{/if}
-        </div>
-        <div class="grid gap-2 {g.copies.length === 2 ? 'sm:grid-cols-2' : ''}">
-          {#each g.copies as c, i (c.id)}
-            <div
-              class="flex flex-col gap-0.5 border-t pt-2"
-              style="border-color: var(--c-line)"
-              data-testid="audio-dup-copy"
-            >
-              <div class="font-medium">
-                Copy {i + 1}
-                {#if roleText(g, c)}<span class="c-count">{roleText(g, c)}</span>{/if}
-                {#if chosen(g, c)}<span class="c-count">your choice</span>{/if}
-              </div>
-              {#each c.paths.slice(0, 3) as p}<div class="break-all">{p}</div>{/each}
-              {#if c.paths.length > 3}<div class="text-c-muted">
-                  and {n(c.paths.length - 3)} more files
-                </div>{/if}
-              <div class="text-c-muted">{copyFacts(c)}</div>
-              {#if damageLine(c)}<div class={c.damage === 'damaged' ? 'font-bold' : 'text-c-muted'}>
-                  {damageLine(c)}
-                </div>{/if}
-              <div class="flex flex-wrap gap-2">
-                <button
-                  class="c-btn c-btn-secondary"
-                  on:click={() => play(c, 'start')}
-                  data-testid="audio-dup-play-start">Play the start</button
-                >
-                <button
-                  class="c-btn c-btn-secondary"
-                  on:click={() => play(c, 'end')}
-                  data-testid="audio-dup-play-end">Play the end</button
-                >
-                {#if g.outcome === 'review'}
-                  <button
-                    class="c-btn c-btn-secondary"
-                    disabled={busy}
-                    on:click={() => decide(g, `keep:${c.key}`)}
-                    data-testid="audio-dup-keep-one">Keep only this copy</button
-                  >
-                {/if}
-              </div>
-            </div>
-          {/each}
-        </div>
-        {#each g.pairs.filter((p) => p.scores) as p}
-          <p class="text-c-muted" data-testid="audio-dup-scores">
-            {pairCopies(g, p)}{scoresLine(p)}{p.detail ? ` · ${p.detail}` : ''}
-          </p>
+      </StepQuestion>
+    {:else}
+      <StepPair sides={sidesOf(g)} why={whyOf(g, true)} testid="audio-dup-group">
+        {#each g.copies as c, i (c.id)}
+          <button
+            class="c-btn c-btn-ghost c-btn-sm"
+            on:click={() => play(c, 'start')}
+            data-testid="audio-dup-play-start"
+            >Play the start{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
+          >
+          <button
+            class="c-btn c-btn-ghost c-btn-sm"
+            on:click={() => play(c, 'end')}
+            data-testid="audio-dup-play-end"
+            >Play the end{g.copies.length > 1 ? `: ${ordinal(i)}` : ''}</button
+          >
         {/each}
-        {#if decisionText(g)}<p class="font-medium" data-testid="audio-dup-decision">
-            {decisionText(g)}
-          </p>{/if}
-        {#if g.outcome === 'review'}
-          <div class="flex flex-wrap gap-2">
-            <button
-              class="c-btn c-btn-secondary"
-              disabled={busy}
-              on:click={() => decide(g, 'keep_all')}
-              data-testid="audio-dup-keep-all"
-              >{g.copies.length === 2 ? 'Keep both' : 'Keep all'}</button
-            >
-            {#if g.decision}
-              <button
-                class="c-btn c-btn-ghost"
-                disabled={busy}
-                on:click={() => decide(g, 'clear')}
-                data-testid="audio-dup-clear">Forget my choice</button
-              >
-            {/if}
-          </div>
-        {/if}
-      </li>
-    {/each}
-    {#each different as d (d.id)}
-      <li class="c-tile flex flex-col gap-2 rounded p-3 text-sm" data-testid="audio-dup-different">
-        <span class="font-bold">Different recordings ({TEST_LABELS[d.test] ?? d.test})</span>
-        <div class="grid gap-2 sm:grid-cols-2">
-          {#each d.copies as c, i (c.id)}
-            <div class="flex flex-col gap-0.5">
-              <div class="font-medium">Copy {i + 1}</div>
-              {#each c.paths.slice(0, 2) as p}<div class="break-all">{p}</div>{/each}
-              <div class="text-c-muted">{copyFacts(c)}</div>
-            </div>
-          {/each}
-        </div>
-        <p class="text-c-muted">
-          {scoresLine({
-            a_id: 0,
-            b_id: 0,
-            test: d.test,
-            verdict: d.verdict,
-            fp_verdict: null,
-            length_diff: d.lengthDiff,
-            detail: d.detail,
-            scores: d.scores
-          })}
-        </p>
-      </li>
-    {/each}
-    {#each excluded as c (c.id)}
-      <li class="flex flex-col gap-0.5 border-b py-2 text-sm" style="border-color: var(--c-line)">
-        {#each c.paths as p}<span class="break-all">{p}</span>{/each}
-        <span class="text-c-muted">{c.excluded}</span>
-      </li>
-    {/each}
-    {#each gateRows as r (r.n)}
-      <li class="flex flex-col gap-0.5 border-b py-2 text-sm" style="border-color: var(--c-line)">
-        <span class={r.ok ? '' : 'font-bold'}
-          >{r.ok ? '✓' : '✗'} Pair {r.n} ({r.kind}): labeled {r.expected}, came out {r.got}</span
-        >
-        {#if r.note}<span class="text-c-muted">{r.note}</span>{/if}
-      </li>
-    {/each}
-  </ul>
+      </StepPair>
+    {/if}
+  {/each}
+  {#each different as d (d.id)}
+    <StepPair
+      sides={d.copies.map((c, i) => ({
+        side: i === 0 ? 'One recording' : 'Another recording',
+        title: copyTitle(c),
+        lines: copyLines(c)
+      }))}
+      lead="Different recordings"
+      why="({TEST_LABELS[d.test] ?? d.test}). {differentWhy(d)}"
+      testid="audio-dup-different"
+    />
+  {/each}
+  {#each excluded as c (c.id)}
+    <StepFile path name={c.paths[0] ?? c.name} lines={[...c.paths.slice(1), c.excluded ?? '']} />
+  {/each}
+  {#each gateRows as r (r.n)}
+    <StepFile
+      name="{r.ok ? '✓' : '✗'} Pair {r.n} ({r.kind})"
+      lines={[`Labeled ${r.expected}, came out ${r.got}`, r.note ?? '']}
+    />
+  {/each}
+</StepListView>
 
-  {#if total > PAGE}
-    <div class="flex flex-wrap items-center gap-2">
-      <button
-        class="c-btn c-btn-secondary"
-        disabled={offset === 0}
-        on:click={() => load(Math.max(0, offset - PAGE))}>Previous</button
-      >
-      <span class="text-sm">{n(offset + 1)}–{n(Math.min(total, offset + PAGE))} of {n(total)}</span>
-      <button
-        class="c-btn c-btn-secondary"
-        disabled={offset + PAGE >= total}
-        on:click={() => load(offset + PAGE)}>Next</button
-      >
-    </div>
-  {/if}
-</div>
+<style>
+  .ad-clip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    border: var(--c-border-width) solid var(--c-line);
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: var(--c-raised);
+    font-size: 14px;
+  }
+</style>

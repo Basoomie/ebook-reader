@@ -20,7 +20,7 @@ export const STAGE4_MODE_HINTS: Record<StageMode, string> = {
   off: 'Nothing runs.',
   analyse:
     'Looks every book up online through the VPN and lists what it would change, with where each value came from; nothing in Calibre is changed.',
-  on: 'Writes the confirmed values into Calibre in batches, after the AI check; best guesses wait in Review; format and edition wait for stage 5.'
+  on: 'Writes the confirmed values into Calibre in batches, after the AI check; best guesses wait in “Best guesses you can check”; format and edition are written by “Genres and tags”.'
 };
 
 /** The two sets of labeled books the step is graded on (the server's `the600` and `checkD`). */
@@ -273,8 +273,71 @@ export function duration(seconds: number): string {
   return `${d} days ${h % 24} h`;
 }
 
-/** One line per site: what is done, what is left at the measured pace, and any wait. */
-export function siteLine(s: Stage4Site, now = Date.now()): string {
+/**
+ * A store's state in the list "The stores, one by one": "working", or "stopped: <why>" (bad);
+ * null for a store that is switched off.
+ */
+export function storeState(s: {
+  enabled?: boolean;
+  pausedReason?: string | null;
+}): { text: string; ok: boolean } | null {
+  if (s.enabled === false) return null;
+  return s.pausedReason
+    ? { text: `stopped: ${s.pausedReason}`, ok: false }
+    : { text: 'working', ok: true };
+}
+
+/** "Can it be trusted?" in one sentence: the labeled books by the rules, then after the AI check. */
+export function trustLine(
+  heldBack: string[] | null,
+  books: number,
+  ai: { passed: boolean; below: string[] } | null | undefined
+): { ok: boolean; text: string } | null {
+  const parts: string[] = [];
+  if (heldBack) {
+    if (!heldBack.length)
+      parts.push(`On the ${n(books)} labeled books every field is at or above its bar.`);
+    else if (heldBack.length === 1)
+      parts.push(
+        `One field is below its bar on the labeled books: ${heldBack[0]}, ${n(books)} checked. Only that field is held back.`
+      );
+    else
+      parts.push(
+        `${n(heldBack.length)} fields are below their bar on the labeled books: ${heldBack.join(', ')}, ${n(books)} checked. Only those fields are held back.`
+      );
+  }
+  if (ai)
+    parts.push(
+      ai.passed
+        ? 'The AI models’ check passes on the labeled books.'
+        : `After the AI models’ check, held back: ${ai.below.join(', ') || 'no labeled books'}.`
+    );
+  if (!parts.length) return null;
+  return { ok: !(heldBack?.length ?? 0) && (ai?.passed ?? true), text: parts.join(' ') };
+}
+
+/** An author's row in "Author readings": the reading, and where it came from. */
+export function readingRowLine(r: {
+  state: string;
+  reading: string | null;
+  ambiguous: number;
+}): string {
+  const from =
+    r.state === 'found'
+      ? 'from Web NDL Authorities'
+      : r.state === 'generated'
+        ? 'generated (to check by eye)'
+        : 'without a reading';
+  return [r.reading ? `reading ${r.reading}` : '', from, r.ambiguous ? 'several authorities' : '']
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/**
+ * One line per site: what is done, what is left at the measured pace, and any wait. `state`
+ * false leaves "paused: …" out, for a row that says the store's state beside it.
+ */
+export function siteLine(s: Stage4Site, now = Date.now(), state = true): string {
   if (!s.enabled) return 'Switched off';
   const parts = [`${n(s.done + s.gone)} answered`];
   if (s.queued + s.leased) parts.push(`${n(s.queued + s.leased)} to ask`);
@@ -290,8 +353,9 @@ export function siteLine(s: Stage4Site, now = Date.now()): string {
   } else if (s.queued + s.leased > 0) {
     parts.push(`${s.secondsPerRequest} s per request · about ${duration(s.secondsLeft)} left`);
   }
-  if (s.pausedReason) parts.push(`paused: ${s.pausedReason}`);
-  else if (s.backoffUntil && s.backoffUntil > now) {
+  if (s.pausedReason) {
+    if (state) parts.push(`paused: ${s.pausedReason}`);
+  } else if (s.backoffUntil && s.backoffUntil > now) {
     parts.push(
       `${s.backoffReason ?? 'waiting'} (until ${new Date(s.backoffUntil).toLocaleTimeString()})`
     );

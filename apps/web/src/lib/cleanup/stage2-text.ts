@@ -202,7 +202,7 @@ export function stage2Lines(stage: CleanupStage): string[] {
   const p = stage.progress as Record<string, unknown>;
   if (!p || typeof p.phase !== 'string') return stage.mode === 'off' ? [] : ['Waiting to start.'];
   if (p.phase !== 'done') return [];
-  if (p.error) return [`The analysis stopped: ${String(p.error)}`];
+  if (p.error) return [`The look over every book stopped: ${String(p.error)}`];
   const lines = [
     `Read ${n(p.books)} books: ${n(p.booksWithChanges)} get changes written automatically.`
   ];
@@ -214,7 +214,7 @@ export function stage2Lines(stage: CleanupStage): string[] {
   const review = FIELDS.reduce((a, f) => a + num(fields[f]?.review), 0);
   if (review)
     lines.push(
-      `${n(review)} wait for your review (Calibre has its own value, or the file’s looks wrong).`
+      `${n(review)} are best guesses you can check (Calibre has its own value, or the file’s looks wrong).`
     );
   if (num(p.folderMoves)) {
     lines.push(
@@ -355,6 +355,43 @@ const STATE_TEXT: Record<string, string> = {
 };
 
 export function fieldStateText(state: string, cls?: string): string {
-  if (state === 'proposed' && cls === 'review') return 'Waiting for your review';
+  if (state === 'proposed' && cls === 'review') return 'A best guess you can check';
   return STATE_TEXT[state] ?? state;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The step's panel and “Best guesses you can check” (the cleanup pages' redesign, 2026-12-27).
+
+/** The step's lists of changes by what became of them, in the prototype's order. */
+export function changeLists(preview: boolean): { state: string; name: string }[] {
+  return [
+    { state: 'applied', name: 'Written' },
+    {
+      state: 'proposed',
+      name: preview ? 'Listed, not written (the step is on Preview)' : 'Left to write'
+    },
+    { state: 'undone', name: 'Put back by Undo' },
+    { state: 'skipped', name: 'Skipped' }
+  ];
+}
+
+/** The hint over “Best guesses you can check” (the prototype's words). */
+export const REVIEW_HINT =
+  'The cleanup already wrote its best guess, or kept Calibre’s value. Apply the other value only if you want it.';
+
+/**
+ * One best guess as a sentence: "Title: Calibre has “A”, the file says “B”." with the step's
+ * own note after it.
+ */
+export function reviewWhy(p: Proposal): string {
+  const who =
+    p.stage === 2 || p.source?.startsWith('file')
+      ? 'the file says'
+      : p.stage === 4
+        ? 'the stores say'
+        : p.source === 'inherit'
+          ? 'the book it replaced had'
+          : 'the cleanup proposes';
+  const note = p.review_reason ?? fieldEvidence(p)?.reason ?? '';
+  return `${fieldLabel(p.field)}: Calibre has “${valueText(p.field, p.old)}”, ${who} “${valueText(p.field, p.new)}”.${note ? ` ${note.replace(/[.]?$/, '.')}` : ''}`;
 }

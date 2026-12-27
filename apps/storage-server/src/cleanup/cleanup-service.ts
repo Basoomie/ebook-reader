@@ -15,7 +15,7 @@ import { existsSync } from 'fs';
 import path from 'path';
 import { snapshotFile } from '../calibre/indexer';
 import { getIndexState, getLibrary, listLibraries } from '../calibre/libraries';
-import { calibreCoverUrls, type CatalogUser } from '../catalog/queries';
+import { calibreCoverUrls, calibreReaderBookIds, type CatalogUser } from '../catalog/queries';
 import { pageThumbnail } from './stage3-picture-work';
 import { LibraryParts } from './library-parts';
 import { COUNTER_BUNDLE, readCounterInfo } from '../counts/counter-bundle';
@@ -1523,6 +1523,14 @@ export class CleanupService {
     calibreIds: number[],
   ): Record<string, string | null> {
     return calibreCoverUrls(this.opts.main, user, libraryId, calibreIds);
+  }
+
+  /**
+   * The reader's book of each Calibre book of a library, by Calibre id (the cleanup pages' "Open
+   * in the library"; reading only): null when it is not in the reader or is missing.
+   */
+  readerBookIds(libraryId: string, calibreIds: number[]): Record<string, string | null> {
+    return calibreReaderBookIds(this.opts.main, libraryId, calibreIds);
   }
 
   libraryName(libraryId: string): string {

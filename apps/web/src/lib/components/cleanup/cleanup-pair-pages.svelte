@@ -6,7 +6,8 @@
    */
 
   /**
-   * Manga part D1: a picture pair's pages side by side, so a pair is decided by looking: the
+   * Manga part D1: a picture pair's pages side by side, so a pair is decided by looking (the
+   * prototype's ghost button “Show the pages” on a picture pair's card): the
    * covers, the pages each copy has that the other lacks (up to 4 each), and a page from the
    * middle. Loaded when shown; each picture a small JPEG cut by the server.
    */
@@ -68,24 +69,53 @@
 </script>
 
 {#if !open}
-  <div>
-    <button class="c-btn c-btn-ghost c-btn-sm" data-testid="cleanup-pair-pages-show" on:click={show}
-      >Show the pages</button
-    >
-  </div>
+  <button class="c-btn c-btn-ghost c-btn-sm" data-testid="cleanup-pair-pages-show" on:click={show}
+    >Show the pages</button
+  >
 {:else}
-  <div class="flex flex-wrap gap-2" data-testid="cleanup-pair-pages">
+  <div class="pp" data-testid="cleanup-pair-pages">
     {#each cells as c (c.side + c.at)}
-      <figure class="flex w-28 flex-col gap-0.5">
+      <figure>
         {#if c.url}
-          <img src={c.url} alt={c.label} class="max-h-40 w-full object-contain" />
+          <img src={c.url} alt={c.label} />
         {:else}
-          <div class="flex h-40 items-center justify-center text-xs text-c-muted">
-            {c.failed ? 'Couldn’t be read' : 'Loading…'}
-          </div>
+          <div class="pp-wait">{c.failed ? 'Couldn’t be read' : 'Loading…'}</div>
         {/if}
-        <figcaption class="text-xs text-c-muted">{c.label}</figcaption>
+        <figcaption>{c.label}</figcaption>
       </figure>
     {/each}
   </div>
 {/if}
+
+<style>
+  .pp {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  figure {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    width: 112px;
+  }
+  img {
+    width: 100%;
+    max-height: 160px;
+    object-fit: contain;
+  }
+  .pp-wait {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 160px;
+    color: var(--c-muted);
+    font-size: 12px;
+  }
+  figcaption {
+    color: var(--c-muted);
+    font-size: 12px;
+  }
+</style>

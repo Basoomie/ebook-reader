@@ -6,12 +6,14 @@
    */
 
   /**
-   * The audiobook cleanup's steps, one at a time. `only` names the piece shown: a step of the
-   * daily run (a1, a_arch, a2, a3, a4, a5, a8, a_sort, a_add, a_chg, a_abs), the run's switch
-   * (`switch`), lists of the last run (`lists`), or a record under "Safety and history" (a_safe,
-   * snapshot, aruns, built). With `only` null every piece is shown, one under the other. Every
-   * piece is built from the step blocks (components/cleanup/step). Asks the server again every
-   * few seconds while open.
+   * What an audiobook library's panels hold, one piece at a time. `only` names the piece: a step
+   * of the daily run (a1, a_arch, a2, a3, a4, a5, a8, a_sort, a_add, a_chg, a_abs), the run's
+   * switch (`switch`), or a record under "Safety and history" (a_safe, snapshot, aruns, built).
+   * With `only` null every piece is shown, one under the other. A step is the prototype's
+   * `stepPage`: what stops or holds it, where it stands while it works, its line of the run, the
+   * whole library's numbers, what waits on you, its lists (the ones for checking the cleanup's
+   * work folded), its check, its switch, "Run it again", its files, and every number folded.
+   * Asks the server again every few seconds while open.
    */
   import { onDestroy, onMount } from 'svelte';
   import type {
@@ -30,9 +32,9 @@
     audioStage2Lines,
     booksLines,
     diskLine,
-    identityLines,
-    snapshotLine
+    identityLines
   } from '$lib/cleanup/audio-text';
+  import { FIELD_LABELS } from '$lib/cleanup/audio-meta-text';
   import {
     STAGE3_HINTS,
     audioStage3Bar,
@@ -53,7 +55,7 @@
     SITE_LABELS,
     siteLine
   } from '$lib/cleanup/audio-online-text';
-  import { n, type ProgressBar } from '$lib/cleanup/cleanup-text';
+  import { bytesText, n, type ProgressBar } from '$lib/cleanup/cleanup-text';
   import { LibraryApiError } from '$lib/library/api';
   import { formatWhen } from '$lib/notes/notes-format';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -74,6 +76,7 @@
     AUDIO_STEP,
     STAGE_STEP,
     audioHeld,
+    audioHeldWhy,
     audioPosition,
     audioStagesOf,
     openArrivals,
@@ -84,12 +87,21 @@
   } from '$lib/cleanup/audio-run';
   import { absLine, changesLines, reportLines } from '$lib/cleanup/audio-arrivals-text';
   import CleanupAudioFiles from './cleanup-audio-files.svelte';
+  import CleanupAudioRuns from './cleanup-audio-runs.svelte';
+  import GateTable from './cleanup-gate-table.svelte';
+  import StepWork from './cleanup-step-work.svelte';
   import StepBlock from './step/step-block.svelte';
+  import StepBook from './step/step-book.svelte';
   import StepCheck from './step/step-check.svelte';
+  import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
+  import StepListView from './step/step-list-view.svelte';
+  import StepMore from './step/step-more.svelte';
   import StepNote from './step/step-note.svelte';
+  import StepTech from './step/step-tech.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
+  import StepFile from './step/step-file.svelte';
   import StepTool from './step/step-tool.svelte';
   import CleanupAudioDups from './cleanup-audio-dups.svelte';
   import CleanupAudioOnline from './cleanup-audio-online.svelte';
@@ -129,8 +141,11 @@
   const POLL_MS = 5000;
   /** The one piece to show (see the top of this file); null shows them all. */
   export let only: string | null = null;
-  /** With `only` "lists": the lists of the last run to show. */
-  export let lists: string[] = [];
+  /** The step's line of the run, under "In this run" or "In the last run" (`runTitle`). */
+  export let runTitle = 'In the last run';
+  export let runLine = '';
+  /** How far the run is, while it is on this step (null: no bar). */
+  export let runFraction: number | null = null;
 
   const ALL = [
     'switch',
@@ -152,76 +167,57 @@
   ];
   $: keys = only ? [only] : ALL;
   const TITLES: Record<string, string> = {
-    switch: 'Adding new audiobooks',
+    switch: 'The daily run’s switch',
     a_safe: 'Your downloads are never changed',
     snapshot: 'Audiobookshelf snapshot',
     aruns: 'Daily runs',
-    built: 'How this library was built'
+    built: 'How the library was built'
   };
   const titleOf = (key: string) => TITLES[key] ?? AUDIO_STEP[key]?.n ?? key;
   const MODE_WORD: Record<string, string> = { off: 'Off', analyse: 'Preview', on: 'On' };
-  /** The lists of the last run by the names the page gives them. */
-  const ARRIVAL_NAMES: Record<string, string> = {
-    new: 'New books of this run',
-    identical: 'Already in the library: the same file',
-    duplicate: 'Already in the library: a proven copy',
-    better: 'Better copies of a book in the library',
-    held: 'Held: the start or the end doesn’t play',
-    waiting: 'Waiting: still downloading',
-    removed: 'Removed from the library by hand: never added again',
-    review: 'New audiobooks to look at',
-    reviewed: 'Your choices'
-  };
-
   interface ListDef {
     kind: 'files' | 'books' | 'dups' | 'online' | 'meta' | 'arrivals';
     id: string;
     name: string;
-    sub?: string;
+    /** Under "More lists, for checking the cleanup’s work". */
+    more?: boolean;
     filters?: { id: string; label: string }[];
   }
   /** Each step's lists (the ones that wait on you are under "Waiting on you"). */
   $: STEP_LISTS = {
     a1: [
-      { kind: 'files', id: 'torrent_only', name: 'Download files not in the library' },
-      { kind: 'files', id: 'torrent_copy', name: 'Download files that are copies of each other' },
+      { kind: 'files', id: 'torrent_only', name: 'Download audio not in the library' },
+      { kind: 'files', id: 'torrent_copy', name: 'Download files that are copies of another' },
       { kind: 'files', id: 'library_only', name: 'Library files with no download file' },
-      { kind: 'files', id: 'ai', name: 'Library files from the AI folder' },
-      { kind: 'files', id: 'archive_torrents', name: 'Archives in the downloads' },
-      { kind: 'files', id: 'size_only', name: 'Same size, other contents' },
-      { kind: 'files', id: 'unhashed', name: 'Could not be compared' },
-      { kind: 'files', id: 'linked', name: 'Already links to a download file' }
+      { kind: 'files', id: 'ai', name: 'Library files from the AI folder', more: true },
+      { kind: 'files', id: 'archive_torrents', name: 'Archives in the downloads', more: true },
+      { kind: 'files', id: 'size_only', name: 'Same size, other contents', more: true },
+      { kind: 'files', id: 'unhashed', name: 'Could not be compared', more: true },
+      { kind: 'files', id: 'linked', name: 'Already links to a download file', more: true }
     ],
     a_arch: [{ kind: 'arrivals', id: 'archives', name: 'Archives' }],
     a2: [
-      { kind: 'files', id: 'damaged', name: 'Files that won’t play at the start or the end' },
-      { kind: 'files', id: 'unreadable', name: 'Files that can’t be read' },
-      { kind: 'files', id: 'ext_mismatch', name: 'Files named as another format' },
-      { kind: 'files', id: 'no_chapters', name: 'Files without chapters' },
-      { kind: 'files', id: 'no_cover', name: 'Files without a cover' },
-      { kind: 'files', id: 'mojibake', name: 'Garbled Japanese names' },
-      { kind: 'files', id: 'raw_names', name: 'Names that are not UTF-8' },
+      { kind: 'files', id: 'damaged', name: 'Files that fail to play at an end' },
       { kind: 'books', id: 'parts', name: 'Books in parts' },
       { kind: 'books', id: 'likely_copies', name: 'Folders that look like full copies' },
-      { kind: 'books', id: 'unclear', name: 'Folders that are unclear' },
-      { kind: 'books', id: 'decoded', name: 'Books with garbled names' }
+      { kind: 'files', id: 'no_chapters', name: 'Files without chapters' },
+      { kind: 'files', id: 'no_cover', name: 'Files without a cover' },
+      { kind: 'files', id: 'mojibake', name: 'Garbled Japanese names, read back', more: true },
+      { kind: 'files', id: 'unreadable', name: 'Files that can’t be read', more: true },
+      { kind: 'files', id: 'ext_mismatch', name: 'Files named as another format', more: true },
+      { kind: 'files', id: 'raw_names', name: 'Names that are not UTF-8', more: true },
+      { kind: 'books', id: 'unclear', name: 'Folders that are unclear', more: true },
+      { kind: 'books', id: 'decoded', name: 'Books with garbled names', more: true }
     ],
     a3: [
       { kind: 'dups', id: 'auto', name: 'Proven the same: one copy is enough' },
-      { kind: 'dups', id: 'unsure', name: 'Not sure it is the same recording' },
-      { kind: 'dups', id: 'damaged', name: 'Groups with a damaged copy' },
       { kind: 'dups', id: 'different', name: 'Same name, different recordings' },
-      { kind: 'dups', id: 'excluded', name: 'Left out: written by the reader' },
-      { kind: 'dups', id: 'gate', name: 'Checked on the labeled pairs' }
+      { kind: 'dups', id: 'excluded', name: 'Left out: files the reader wrote' },
+      { kind: 'dups', id: 'gate', name: 'Checked on the labeled pairs' },
+      { kind: 'dups', id: 'unsure', name: 'Not sure it is the same recording', more: true },
+      { kind: 'dups', id: 'damaged', name: 'Groups with a damaged copy', more: true }
     ],
     a4: [
-      {
-        kind: 'online',
-        id: 'review',
-        name: 'Uncertain matches',
-        sub: 'The best match found, and why it isn’t certain. Nothing here waits for you: the next step treats them as not confirmed.',
-        filters: Object.entries(REASON_LABELS).map(([id, label]) => ({ id: `review:${id}`, label }))
-      },
       {
         kind: 'online',
         id: 'auto',
@@ -234,47 +230,69 @@
               { id: 'auto:audiobookjp', label: 'audiobook.jp' }
             ]
       },
+      {
+        kind: 'online',
+        id: 'review',
+        name: english
+          ? 'Matched with a difference: another edition, author or volume'
+          : 'Matched with a difference: another edition, volume or title',
+        filters: Object.entries(REASON_LABELS).map(([id, label]) => ({ id: `review:${id}`, label }))
+      },
       { kind: 'online', id: 'unknown', name: 'Not found' },
       {
         kind: 'online',
         id: 'none_expected',
         name: 'No store record expected: AI books, radio clips'
       },
-      { kind: 'online', id: 'error', name: 'Lookups that failed' },
-      { kind: 'online', id: 'gate', name: 'Checked on the labeled books' }
+      { kind: 'online', id: 'gate', name: 'Checked on the labeled books' },
+      { kind: 'online', id: 'error', name: 'Lookups that failed', more: true }
     ],
     a5: [
-      {
-        kind: 'meta',
-        id: 'flagged',
-        name: 'Unconfirmed fields',
-        sub: 'Nothing here waits for you: an unconfirmed field already has its best guess.'
-      },
+      { kind: 'meta', id: 'flagged', name: 'Fields not confirmed: the best guess is used' },
       { kind: 'meta', id: 'no_record', name: 'No store record' },
       { kind: 'meta', id: 'ai', name: 'AI audiobooks and radio clips' },
       {
         kind: 'meta',
         id: 'labeled',
         name: 'Labeled books',
-        filters: [{ id: 'gate', label: 'differ from the label' }]
+        filters: [{ id: 'gate', label: 'Differ from the label' }]
       },
-      { kind: 'meta', id: 'field:authors:both_models', name: 'Authors decided by both models' },
-      { kind: 'meta', id: 'field:series:both_models', name: 'Series decided by both models' },
-      { kind: 'meta', id: 'field:record:both_models', name: 'Store record chosen by both models' },
-      { kind: 'meta', id: 'all', name: 'Every recording' }
+      {
+        kind: 'meta',
+        id: 'field:authors:both_models',
+        name: 'Authors decided by both models',
+        more: true
+      },
+      {
+        kind: 'meta',
+        id: 'field:series:both_models',
+        name: 'Series decided by both models',
+        more: true
+      },
+      {
+        kind: 'meta',
+        id: 'field:record:both_models',
+        name: 'Store record decided by both models',
+        more: true
+      },
+      { kind: 'meta', id: 'all', name: 'Every recording', more: true }
     ],
     a_sort: [
-      { kind: 'arrivals', id: 'reviewed', name: ARRIVAL_NAMES.reviewed },
-      { kind: 'arrivals', id: 'identical', name: ARRIVAL_NAMES.identical },
-      { kind: 'arrivals', id: 'duplicate', name: ARRIVAL_NAMES.duplicate },
-      { kind: 'arrivals', id: 'better', name: ARRIVAL_NAMES.better },
-      { kind: 'arrivals', id: 'removed', name: ARRIVAL_NAMES.removed },
-      { kind: 'arrivals', id: 'waiting', name: ARRIVAL_NAMES.waiting },
-      { kind: 'arrivals', id: 'held', name: ARRIVAL_NAMES.held }
+      { kind: 'arrivals', id: 'identical', name: 'Identical to a file in the library' },
+      { kind: 'arrivals', id: 'duplicate', name: 'Proven copies of a book in the library' },
+      { kind: 'arrivals', id: 'better', name: 'Better copies of a book in the library' },
+      {
+        kind: 'arrivals',
+        id: 'removed',
+        name: 'Removed from the library by hand, not added again'
+      },
+      { kind: 'arrivals', id: 'waiting', name: 'Waiting: still changing' },
+      { kind: 'arrivals', id: 'held', name: 'Held: the start or end doesn’t play' },
+      { kind: 'arrivals', id: 'reviewed', name: 'Your choices, not carried out yet' }
     ],
     a_add: [
-      { kind: 'arrivals', id: 'new', name: ARRIVAL_NAMES.new },
-      { kind: 'arrivals', id: 'plan', name: 'The plan: each new book’s folder' }
+      { kind: 'arrivals', id: 'new', name: 'New books of this run' },
+      { kind: 'arrivals', id: 'plan', name: 'The plan: the folder each book gets' }
     ],
     a_chg: [
       { kind: 'arrivals', id: 'library_changes', name: 'Changes of this run' },
@@ -282,12 +300,13 @@
       {
         kind: 'arrivals',
         id: 'library_reader',
-        name: 'Files the reader wrote',
-        sub: 'Each keeps its original name under the downloads.'
+        name: 'Files the reader wrote, given back their original name'
       },
-      { kind: 'arrivals', id: 'library_links', name: 'Reader links moved' }
+      { kind: 'arrivals', id: 'library_links', name: 'Reader links that followed a move' }
     ]
   } as Record<string, ListDef[]>;
+  $: mainLists = (key: string) => (STEP_LISTS[key] ?? []).filter((l) => !l.more);
+  $: moreLists = (key: string) => (STEP_LISTS[key] ?? []).filter((l) => l.more);
 
   /** How many rows each list holds (asked once per pass; null until it answers). */
   let totals: Record<string, number | null> = {};
@@ -338,6 +357,7 @@
   ) as Record<string, AudioStageRow | null>;
   $: viewOf = (key: string) => views[rows[key]?.stage ?? 0] ?? EMPTY_VIEW;
   $: held = status ? audioHeld(status) : {};
+  $: heldWhy = status ? audioHeldWhy(status) : {};
   /** The step the daily run is on now ('' when none runs). */
   $: runRow = (() => {
     if (!status?.stage7?.available || !status.stage7.running || !run7) return '';
@@ -347,18 +367,19 @@
   })();
 
   const cnt = (k: Record<string, number> | null | undefined, key: string) => k?.[key] ?? 0;
-  /** The step's numbers about the whole library (or, for a step of the run, the last run). */
+  /** The step's numbers about the whole library. */
   $: statsOf = (key: string): { n: string; label: string }[] => {
     if (!status) return [];
-    const r = status.stage7?.available ? (status.stage7.report ?? null) : null;
-    const o = r?.outcomes ?? run7?.classify ?? null;
     switch (key) {
       case 'a1': {
-        const k = status.stage1.counts;
-        return k
+        const w = p1?.walk;
+        return w
           ? [
-              { n: n(cnt(k, 'torrents.torrent_only')), label: 'download files not in the library' },
-              { n: n(cnt(k, 'torrents.torrent_copy')), label: 'download files that are copies' }
+              {
+                n: n(w.audio.torrents),
+                label: `audio files in your downloads (${bytesText(w.bytes.torrents)})`
+              },
+              { n: n(w.audio.library), label: 'audio files in the library' }
             ]
           : [];
       }
@@ -375,80 +396,113 @@
                 ),
                 label: 'books'
               },
-              { n: n(cnt(k, 'torrents.parts')), label: 'books in parts' },
-              { n: n(cnt(k, 'torrents.health.damaged')), label: 'files won’t play at an end' },
-              { n: n(cnt(k, 'torrents.health.mp4_no_chapters')), label: 'files without chapters' },
-              { n: n(cnt(k, 'torrents.health.no_cover')), label: 'files without a cover' }
+              {
+                n: n(cnt(k, 'torrents.health.damaged')),
+                label: 'files fail to play at the start or the end'
+              },
+              { n: n(cnt(k, 'torrents.parts')), label: 'books in parts' }
             ]
           : [];
       }
-      case 'a3':
-        return p3
+      case 'a3': {
+        const k = status.stage3?.counts;
+        return k
           ? [
-              { n: n(p3.copies), label: 'copies compared' },
-              { n: n(provenCopies(status.stage3?.counts)), label: 'proven copies' },
-              { n: n(cnt(status.stage3?.counts, 'review')), label: 'not proven: every copy stays' }
+              { n: n(provenCopies(k)), label: 'recordings with a copy not needed' },
+              { n: n(cnt(k, 'dropped')), label: 'copies not needed' },
+              {
+                n: n(
+                  Object.keys(k)
+                    .filter((x) => x.startsWith('pairs.') && x.endsWith('.different'))
+                    .reduce((a, x) => a + k[x], 0)
+                ),
+                label: 'same name, different recordings'
+              }
             ]
           : [];
+      }
       case 'a4': {
         const k = s4?.counts;
         return k
           ? [
               { n: n(cnt(k, 'auto')), label: 'matched' },
-              { n: n(cnt(k, 'review')), label: 'uncertain' },
-              { n: n(cnt(k, 'unknown')), label: 'not found' }
+              { n: n(cnt(k, 'review')), label: 'matched with a difference' },
+              { n: n(cnt(k, 'unknown')), label: 'not found' },
+              { n: n(cnt(k, 'none_expected')), label: 'no store record expected' }
             ]
           : [];
       }
       case 'a5':
-        return p5 ? [{ n: n(p5.units), label: 'recordings decided' }] : [];
+        return p5
+          ? [
+              { n: n(p5.units), label: 'recordings decided' },
+              { n: n(p5.counts?.title?.flagged ?? 0), label: 'titles not confirmed' },
+              ...(p5.inUse
+                ? [
+                    {
+                      n: `$${p5.inUse.costUsd.toFixed(2)}`,
+                      label: 'AI cost of the answers in use'
+                    }
+                  ]
+                : [])
+            ]
+          : [];
+      case 'a_chg': {
+        const ch = status.stage7?.available ? status.stage7.report?.changes : null;
+        return ch
+          ? [
+              { n: n(ch.ledger), label: 'books in the library' },
+              { n: n(ch.candidates), label: 'differ from what the cleanup decides now' }
+            ]
+          : [];
+      }
+      default:
+        return [];
+    }
+  };
+  /** A run step's figures of the last run, as lines of "Every number of this step". */
+  $: runFigures = (key: string): string[] => {
+    if (!status) return [];
+    const r = status.stage7?.available ? (status.stage7.report ?? null) : null;
+    const o = r?.outcomes ?? run7?.classify ?? null;
+    const a = run7?.abs;
+    switch (key) {
       case 'a_arch':
         return run7?.archives
           ? [
-              { n: n(run7.archives.total), label: 'archives known' },
-              { n: n(run7.archives.thisRun), label: 'files unpacked in the last run' }
+              `${n(run7.archives.total)} archives known, ${n(run7.archives.thisRun)} files unpacked in the last run.`
             ]
           : [];
       case 'a_sort':
         return o
           ? [
-              { n: n(cnt(o, 'new')), label: 'new' },
-              { n: n(cnt(o, 'identical') + cnt(o, 'duplicate')), label: 'already in the library' },
-              { n: n(cnt(o, 'better')), label: 'better copies' },
-              { n: n(cnt(o, 'held')), label: 'held' }
+              `The last run: ${n(cnt(o, 'new'))} new, ${n(cnt(o, 'identical') + cnt(o, 'duplicate'))} already in the library, ${n(cnt(o, 'better'))} better copies, ${n(cnt(o, 'held'))} held.`
             ]
           : [];
       case 'a_add':
         return r
           ? [
               r.mode === 'on'
-                ? { n: n(r.added), label: 'added in the last run' }
-                : { n: n(r.planned), label: 'would be added (Preview)' }
+                ? `${n(r.added)} added in the last run.`
+                : `${n(r.planned)} would be added (Preview).`
             ]
           : [];
-      case 'a_abs': {
-        const a = run7?.abs;
+      case 'a_abs':
         return a && run7?.mode === 'on' && a.before !== null && a.after !== null
           ? [
-              { n: n(a.before), label: 'items before the run' },
-              { n: n(a.after), label: 'items after it' },
-              { n: n(a.found), label: 'new books it shows' },
-              { n: n(a.missing), label: 'new books it does not show' }
+              `Audiobookshelf: ${n(a.before)} items before the run, ${n(a.after)} after it; it shows ${n(a.found)} of the new books and does not show ${n(a.missing)}.`
             ]
           : [];
-      }
       case 'a_chg': {
         const ch = r?.changes;
-        return ch
-          ? [
-              { n: n(ch.ledger), label: 'books in the library' },
-              { n: n(ch.candidates), label: 'differ from their details now' },
-              {
-                n: n(ch.counts.changes),
-                label: ch.mode === 'on' ? 'changes made' : 'changes listed (Preview)'
-              }
-            ]
-          : [];
+        return [
+          ...(ch
+            ? [
+                `${n(ch.counts.changes)} ${ch.mode === 'on' ? 'changes made' : 'changes listed (Preview)'} in the last run.`
+              ]
+            : []),
+          'A rename or move waits while someone is listening to the book. A waiting one shows “Rename now” or “Move now” in the list of changes.'
+        ];
       }
       default:
         return [];
@@ -473,28 +527,102 @@
     const row = rows[key];
     if (row) {
       const v = views[row.stage];
-      return [...v.lines, ...v.found, hint(row)].filter(Boolean);
+      return [
+        v.summary ?? '',
+        ...v.lines,
+        ...v.found,
+        ...(key === 'a3' && p3?.gate
+          ? [...gateLines(p3.gate), ...p3.gate.misses.slice(0, 10).map(missLine)]
+          : []),
+        ...(key === 'a4' && p4?.gate
+          ? [...onlineGateLines(p4.gate), ...p4.gate.misses.slice(0, 10).map(onlineMissLine)]
+          : []),
+        ...(key === 'a5' && p5?.gate
+          ? [...metaGateLines(p5.gate).map(L), ...p5.gate.misses.slice(0, 10).map(metaMissLine)]
+          : []),
+        ...(key === 'a5' && s5 && row.mode !== 'off' ? [spendLine(s5) ?? ''] : []),
+        hint(row)
+      ].filter(Boolean);
     }
     switch (key) {
       case 'a_arch':
-        return starting('Archives:');
+        return [...runFigures(key), ...starting('Archives:')];
       case 'a_sort':
-        return starting('Recordings:', 'To look at');
+        return [...runFigures(key), ...starting('Recordings:', 'To look at')];
       case 'a_add':
-        return starting('Plan:');
+        return [...runFigures(key), ...starting('Plan:')];
       case 'a_abs':
         return [
+          ...runFigures(key),
           ...(run7 && run7.mode === 'on' ? [absLine(run7.abs)] : []),
           ...starting('Audiobookshelf reads')
         ];
       case 'a_chg':
-        return [...changesLines(s7?.report?.changes).map(L), ...starting('Existing books whose')];
+        return [
+          ...runFigures(key),
+          ...changesLines(s7?.report?.changes).map(L),
+          ...starting('Existing books whose')
+        ];
       case 'built':
-        return stage6 ? [...views[6].lines, hint(stage6)].filter(Boolean) : [];
+        return stage6
+          ? [
+              ...views[6].lines,
+              ...(p6?.check ? [...checkLines(p6).map(L), ...labelDiffLines(p6).slice(0, 20)] : []),
+              hint(stage6)
+            ].filter(Boolean)
+          : [];
       default:
         return [];
     }
   };
+
+  /** The rows of "Title, authors, narrators, series"'s check: one per field, against its bar. */
+  $: metaGateRows = Object.entries(p5?.gate?.fields ?? {}).map(([f, g]) => ({
+    label: FIELD_LABELS[f] ?? f,
+    right: g.percent === null ? 'not measured' : `${g.percent.toFixed(1)} % of ${n(g.auto)}`,
+    bar: metaBar === null ? '' : `${metaBar} %`,
+    ok: g.percent === null ? null : g.passed
+  }));
+  /** The bar a field must reach on the labeled books (a setting); null until it is read. */
+  let metaBar: number | null = null;
+  let barAsked = false;
+  $: if (keys.includes('a5') && !barAsked) {
+    barAsked = true;
+    void api
+      .settings()
+      .then((got) => (metaBar = got.settings.gate.audiobookMetaPercent ?? null))
+      .catch(() => (metaBar = null));
+  }
+
+  /** The library is built and switched to: its record is shown, without the build's controls. */
+  $: finished = status?.switch?.state === 'switched' || status?.switch?.state === 'deleted';
+  /** Nothing that the page would tell is wrong right now. */
+  $: allWell =
+    !!status &&
+    status.roots.ok &&
+    !(
+      (status.stage6?.sidecar && !status.stage6.sidecar.online) ||
+      status.stage7?.sidecarReady === false
+    ) &&
+    !diskBusy(status.lock);
+
+  const PROGRESS_PAGE = 20;
+  let progressAt = 0;
+  $: progressRows = snapshot?.progress.slice(progressAt, progressAt + PROGRESS_PAGE) ?? [];
+  $: snapshotStats = latest
+    ? [
+        { n: n(latest.summary.libraries), label: 'Audiobookshelf libraries' },
+        ...(latest.summary.perLibrary ?? []).map((l) => ({
+          n: l.items === null ? '–' : n(l.items),
+          label: l.name ?? 'a library without a name'
+        })),
+        { n: n(latest.summary.progress), label: 'books with listening progress' },
+        {
+          n: `${n(latest.summary.finished)} · ${n(latest.summary.inProgress)}`,
+          label: 'finished · started'
+        }
+      ]
+    : [];
 
   function pickMode(key: string, value: string) {
     const stage = key === 'built' ? stage6 : rows[key];
@@ -771,6 +899,15 @@
   }
 
   async function takeSnapshot() {
+    const ok = await confirmDestructive({
+      title: 'Take a snapshot?',
+      message: [
+        'Reads Audiobookshelf’s libraries and everyone’s listening progress now. Nothing in Audiobookshelf changes.'
+      ],
+      confirmLabel: 'Take a snapshot',
+      irreversible: false
+    });
+    if (!ok) return;
     actionError = '';
     try {
       status = await api.takeAbsSnapshot();
@@ -808,6 +945,14 @@
   }
 
   async function resumeSite(site: string) {
+    const name = SITE_LABELS[site] ?? site;
+    const ok = await confirmDestructive({
+      title: `Resume ${name}?`,
+      message: [`The cleanup asks ${name} again, at its usual pace.`],
+      confirmLabel: 'Resume',
+      irreversible: false
+    });
+    if (!ok) return;
     actionError = '';
     try {
       await api.resumeSite(site);
@@ -818,6 +963,16 @@
   }
 
   async function retrySite(site: string) {
+    const name = SITE_LABELS[site] ?? site;
+    const ok = await confirmDestructive({
+      title: 'Ask the given-up ones again?',
+      message: [
+        `The questions ${name} never answered are asked once more. An answer already stored is not asked again.`
+      ],
+      confirmLabel: 'Ask them again',
+      irreversible: false
+    });
+    if (!ok) return;
     actionError = '';
     try {
       await api.retryAudioSite(site);
@@ -831,68 +986,53 @@
 {#if error && !status}
   <p class="c-notice" role="alert">{error}</p>
 {:else if !status}
-  <p class="c-rule-text text-sm text-c-muted">Loading…</p>
+  <StepHint>Loading…</StepHint>
 {:else}
-  <div class="flex flex-col gap-4" data-testid="audio-status">
+  <div data-testid="audio-status">
     {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
-    {#if actionError}<p class="c-notice font-bold" role="alert">{actionError}</p>{/if}
+    {#if actionError}<p class="c-notice" role="alert">{actionError}</p>{/if}
 
     {#each keys as key (key)}
-      {#if !only}<h3 class="mt-4 font-mincho text-lg font-bold">{titleOf(key)}</h3>{/if}
+      {#if !only}<h3 class="ab-h">{titleOf(key)}</h3>{/if}
 
       {#if rowOf(key)}
         <!-- A step with a switch of its own (the server's stages 1-5). -->
-        <div class="flex flex-col gap-4" data-testid="audio-stage-{rowOf(key)?.stage}">
+        <div data-testid="audio-stage-{rowOf(key)?.stage}">
           {#if rowOf(key)?.pauseReason}
             <StepNote text={rowOf(key)?.pauseDetail ?? rowOf(key)?.pauseReason ?? ''} />
           {/if}
           {#if key === 'a4' && s4 && rowOf(key)?.mode !== 'off'}
             {#if s4.fetcher && !s4.fetcher.online}
-              <p class="c-notice text-sm" role="alert" data-testid="audio-fetcher-offline">
-                The program that asks the stores is not running: nothing is asked until it is back.
-              </p>
+              <StepNote
+                title="The stores can’t be asked"
+                text="The program that asks the stores is not running: nothing is asked until it is back."
+                testid="audio-fetcher-offline"
+              />
             {/if}
             {#each s4.sites.filter((x) => x.pausedReason) as site (site.site)}
               <StepNote text={siteLine(site)} testid="audio-site-problem-{site.site}">
-                <button class="c-btn c-btn-primary c-btn-sm" on:click={() => resumeSite(site.site)}
-                  >Resume</button
+                <button
+                  class="c-btn c-btn-secondary c-btn-sm"
+                  on:click={() => resumeSite(site.site)}>Resume</button
                 >
               </StepNote>
             {/each}
           {/if}
-          {#if held[key]}
-            <StepNote
-              kind="held"
-              text="Its check on the labeled {key === 'a3'
-                ? 'pairs'
-                : 'books'} does not pass, so the daily run stops at this step. Nothing to press here: it goes on when the check passes."
+          {#if held[key]}<StepNote kind="held" text={heldWhy[key] ?? ''} />{/if}
+
+          {#if rowOf(key)?.mode !== 'off' && !viewOf(key).done}
+            <StepWork
+              bars={viewOf(key).bars}
+              text={!rowOf(key)?.pauseReason ? (viewOf(key).waiting ?? '') : ''}
+              testid="audio-progress-{rowOf(key)?.stage}"
             />
           {/if}
 
-          {#if rowOf(key)?.mode !== 'off' && !viewOf(key).done && (viewOf(key).bars.length || (!rowOf(key)?.pauseReason && viewOf(key).waiting))}
-            <StepBlock title="Where it stands">
-              {#each viewOf(key).bars as bar (bar.label)}
-                <div class="flex flex-col gap-1" data-testid="audio-progress-{rowOf(key)?.stage}">
-                  <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-                    <span>{bar.label}</span>
-                    <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-                  </div>
-                  <div
-                    class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-                    role="progressbar"
-                    aria-label={bar.label}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.floor(bar.fraction * 100)}
-                  >
-                    <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-                  </div>
-                </div>
-              {/each}
-              {#if !rowOf(key)?.pauseReason && viewOf(key).waiting}
-                <p class="text-sm text-c-muted" data-testid="audio-waiting-{rowOf(key)?.stage}">
-                  {viewOf(key).waiting}
-                </p>
+          {#if runLine}
+            <StepBlock title={runTitle}>
+              <p class="ab-big">{runLine}</p>
+              {#if runFraction !== null}
+                <div class="ab-bar"><i style="width: {runFraction * 100}%" /></div>
               {/if}
             </StepBlock>
           {/if}
@@ -903,94 +1043,131 @@
             </StepBlock>
           {/if}
 
-          {#if key === 'a5' && s5 && rowOf(key)?.mode !== 'off'}
-            <StepBlock title="What it costs">
-              <p class="text-sm" data-testid="audio-spend">{spendLine(s5)}</p>
-            </StepBlock>
-          {/if}
-
           {#if key === 'a3' && openDups(status, dupsOpen) > 0}
             <StepBlock title="Waiting on you">
               <StepList
                 name={AUDIO_NEEDS.a3.title}
                 count={openDups(status, dupsOpen)}
                 need={AUDIO_NEEDS.a3.until}
-                sub="Two recordings look like the same book but could not be proven identical. A choice you made can be changed here."
+                sub="{n(openDups(status, dupsOpen))} to decide · {AUDIO_NEEDS.a3
+                  .until} · from the step “{AUDIO_STEP.a3.n}”"
                 testid="audio-dups-review"
                 on:close={() => void loadCounts()}
               >
-                <CleanupAudioDups {api} analysis={analysis3} only="review" />
+                <CleanupAudioDups {api} {library} analysis={analysis3} ask />
               </StepList>
             </StepBlock>
           {/if}
 
           <StepBlock title="Its lists">
-            {#each STEP_LISTS[key] ?? [] as l (l.kind + l.id)}
+            {#each mainLists(key) as l (l.kind + l.id)}
               <StepList
                 name={l.name}
                 count={totals[`${l.kind}:${l.id}`] ?? null}
-                sub={l.sub ?? ''}
+                step={AUDIO_STEP[key].n}
                 testid="audio-list-{l.kind}-{l.id}"
               >
                 {#if l.kind === 'files' || l.kind === 'books'}
                   <CleanupAudioFiles
                     {api}
+                    {library}
                     kind={l.kind}
                     list={l.id}
                     analysis={lastAnalyses ?? ''}
                   />
                 {:else if l.kind === 'dups'}
-                  <CleanupAudioDups {api} analysis={analysis3} only={l.id} />
+                  <CleanupAudioDups
+                    {api}
+                    {library}
+                    analysis={analysis3}
+                    only={l.id}
+                    gate={p3?.gate ?? null}
+                  />
                 {:else if l.kind === 'online'}
                   <CleanupAudioOnline
                     {api}
+                    {library}
                     analysis={analysis4}
                     only={l.id}
                     filters={l.filters ?? []}
+                    gate={p4?.gate ?? null}
                   />
                 {:else}
+                  {#if l.id === 'labeled' && metaGateRows.length}
+                    <GateTable rows={metaGateRows} testid="audio-meta-gate-table" />
+                  {/if}
                   <CleanupAudioMeta
                     {api}
+                    {library}
                     analysis={analysis5}
                     only={l.id}
                     filters={l.filters ?? []}
                   />
                 {/if}
               </StepList>
-            {/each}
-            {#if key === 'a4' && s4}
-              <StepList
-                name="The stores, one by one"
-                count={s4.sites.length}
-                sub="Each store the cleanup asks, how many answers it holds, and whether it is working."
-                testid="audio-sites"
-              >
-                {#each s4.sites as site (site.site)}
-                  <StepTool title={SITE_LABELS[site.site] ?? site.site}>
-                    <p
-                      slot="more"
-                      class="text-sm text-c-muted"
-                      data-testid="audio-site-{site.site}"
+              {#if key === 'a4' && l.id === 'none_expected' && s4}
+                <StepList
+                  name="The stores, one by one"
+                  count={null}
+                  sub="{n(s4.sites.length)} stores · from the step “{AUDIO_STEP.a4.n}”"
+                  testid="audio-sites"
+                >
+                  <StepHint>
+                    Each store the cleanup asks, how many answers it holds, and whether it is
+                    working. An answer is stored for good and never asked or paid for twice.
+                  </StepHint>
+                  {#each s4.sites as site (site.site)}
+                    <StepTool
+                      title={SITE_LABELS[site.site] ?? site.site}
+                      what={siteLine(site).replace(/^[^:]*: /, '')}
+                      testid="audio-site-{site.site}"
                     >
-                      {siteLine(site)}
-                    </p>
-                    {#if site.pausedReason}
-                      <button
-                        class="c-btn c-btn-primary c-btn-sm"
-                        on:click={() => resumeSite(site.site)}>Resume</button
-                      >
+                      {#if site.pausedReason}
+                        <button
+                          class="c-btn c-btn-secondary c-btn-sm"
+                          on:click={() => resumeSite(site.site)}>Resume</button
+                        >
+                      {/if}
+                      {#if site.failed > 0}
+                        <button
+                          class="c-btn c-btn-secondary c-btn-sm"
+                          on:click={() => retrySite(site.site)}
+                          data-testid="audio-site-retry-{site.site}"
+                          >Ask the given-up ones again</button
+                        >
+                      {/if}
+                    </StepTool>
+                  {/each}
+                </StepList>
+              {/if}
+            {/each}
+            {#if moreLists(key).length}
+              <StepMore count={moreLists(key).length}>
+                {#each moreLists(key) as l (l.kind + l.id)}
+                  <StepList
+                    name={l.name}
+                    count={totals[`${l.kind}:${l.id}`] ?? null}
+                    step={AUDIO_STEP[key].n}
+                    testid="audio-list-{l.kind}-{l.id}"
+                  >
+                    {#if l.kind === 'files' || l.kind === 'books'}
+                      <CleanupAudioFiles
+                        {api}
+                        {library}
+                        kind={l.kind}
+                        list={l.id}
+                        analysis={lastAnalyses ?? ''}
+                      />
+                    {:else if l.kind === 'dups'}
+                      <CleanupAudioDups {api} {library} analysis={analysis3} only={l.id} />
+                    {:else if l.kind === 'online'}
+                      <CleanupAudioOnline {api} {library} analysis={analysis4} only={l.id} />
+                    {:else}
+                      <CleanupAudioMeta {api} {library} analysis={analysis5} only={l.id} />
                     {/if}
-                    {#if site.failed > 0}
-                      <button
-                        class="c-btn c-btn-secondary c-btn-sm"
-                        on:click={() => retrySite(site.site)}
-                        data-testid="audio-site-retry-{site.site}"
-                        >Ask the given-up ones again</button
-                      >
-                    {/if}
-                  </StepTool>
+                  </StepList>
                 {/each}
-              </StepList>
+              </StepMore>
             {/if}
           </StepBlock>
 
@@ -1013,93 +1190,57 @@
               ]}
               on:pick={(e) => pickMode(key, e.detail)}
             />
-            <p class="text-sm text-c-muted">
+            <StepHint>
               There is no “On” here because this step never changes anything itself: it records what
               it finds, and “{AUDIO_STEP.a_add.n}” acts on it.
-            </p>
+            </StepHint>
           </StepBlock>
 
-          {#if rowOf(key)?.mode !== 'off'}
-            <StepBlock title="Run it again">
-              <StepTool
-                title={AUDIO_STEP[key].again?.[0] ?? 'Run again'}
-                what="{AUDIO_STEP[key].again?.[1] ??
-                  ''} New audiobooks never need this: the daily run does it for them."
-              >
-                <button
-                  class="c-btn c-btn-secondary c-btn-sm"
-                  disabled={analysing[rowOf(key)?.stage ?? 0] || rowOf(key)?.state === 'analysing'}
-                  title={rowOf(key)?.state === 'analysing'
-                    ? 'The step is working; switch it Off first to start over'
-                    : null}
-                  on:click={() => againOf(key)}
-                  data-testid="audio-analyse-again-{rowOf(key)?.stage}"
-                  >{analysing[rowOf(key)?.stage ?? 0] ? 'Starting…' : 'Run again'}</button
-                >
-              </StepTool>
-            </StepBlock>
-          {/if}
-
-          <details class="text-sm" data-testid="audio-details-{rowOf(key)?.stage}">
-            <summary class="cursor-pointer"
-              >Every number of this step ({n(
-                numbersOf(key).length + (viewOf(key).summary ? 1 : 0)
-              )})</summary
+          <StepBlock title="Run it again">
+            <StepTool
+              title={AUDIO_STEP[key].again?.[0] ?? 'Run it again'}
+              what="{AUDIO_STEP[key].again?.[1] ??
+                ''} New books never need this: the daily run does it for them.{rowOf(key)?.mode ===
+              'off'
+                ? ' The step is Off: switch it to Preview first.'
+                : ''}"
             >
-            {#if viewOf(key).summary}
-              <p class="mt-1" data-testid="audio-summary-{rowOf(key)?.stage}">
-                {viewOf(key).summary}
-              </p>
-            {/if}
-            {#each numbersOf(key) as line}
-              <p class="mt-1" data-testid="audio-found-{rowOf(key)?.stage}">{line}</p>
-            {/each}
-            {#if key === 'a3' && p3?.gate}
-              <div class="mt-2 flex flex-col gap-1" data-testid="audio-gate">
-                {#each gateLines(p3.gate) as line}<p>{line}</p>{/each}
-                {#each p3.gate.misses.slice(0, 10) as m (m.n)}
-                  <p class="font-bold">{missLine(m)}</p>
-                {/each}
-                {#if p3.gate.misses.length > 10}
-                  <p class="text-c-muted">
-                    And {n(p3.gate.misses.length - 10)} more (the list “Checked on the labeled pairs”).
-                  </p>
-                {/if}
-              </div>
-            {/if}
-            {#if key === 'a4' && p4?.gate}
-              <div class="mt-2 flex flex-col gap-1" data-testid="audio-online-gate-card">
-                {#each onlineGateLines(p4.gate) as line}<p>{line}</p>{/each}
-                {#each p4.gate.misses.slice(0, 10) as m (m.id)}
-                  <p class="font-bold">{onlineMissLine(m)}</p>
-                {/each}
-              </div>
-            {/if}
-            {#if key === 'a5' && p5?.gate}
-              <div class="mt-2 flex flex-col gap-1" data-testid="audio-meta-gate-card">
-                {#each metaGateLines(p5.gate) as line}<p>{L(line)}</p>{/each}
-                {#each p5.gate.misses.slice(0, 10) as m (`${m.id}:${m.field}`)}
-                  <p class="font-bold">{metaMissLine(m)}</p>
-                {/each}
-              </div>
-            {/if}
-          </details>
+              <button
+                class="c-btn c-btn-secondary c-btn-sm"
+                disabled={rowOf(key)?.mode === 'off' ||
+                  analysing[rowOf(key)?.stage ?? 0] ||
+                  rowOf(key)?.state === 'analysing'}
+                on:click={() => againOf(key)}
+                data-testid="audio-analyse-again-{rowOf(key)?.stage}"
+                >{analysing[rowOf(key)?.stage ?? 0] || rowOf(key)?.state === 'analysing'
+                  ? 'Working…'
+                  : (AUDIO_STEP[key].again?.[0] ?? 'Run it again')}</button
+              >
+            </StepTool>
+          </StepBlock>
+
+          <StepTech lines={numbersOf(key)} testid="audio-details-{rowOf(key)?.stage}" />
         </div>
       {:else if key === 'a8'}
         {#if stage8 && status.stage8?.available}
           <CleanupAudioEbooks
             {api}
             {status}
+            {library}
             stage={stage8}
             pass={pass8}
+            {runTitle}
+            {runLine}
+            {runFraction}
+            heldWhy={heldWhy.a8 ?? ''}
             onStatus={(next) => (status = next)}
           />
         {:else}
-          <p class="text-sm text-c-muted">This library has no such step.</p>
+          <StepHint>This library has no such step.</StepHint>
         {/if}
       {:else if key === 'a_arch' || key === 'a_sort' || key === 'a_add' || key === 'a_abs' || key === 'a_chg'}
         <!-- A step of the daily run without a switch of its own. -->
-        <div class="flex flex-col gap-4" data-testid="audio-step-{key}">
+        <div data-testid="audio-step-{key}">
           {#if stage7 && status.stage7?.available && runRow === key}
             <CleanupAudioArrivals
               {api}
@@ -1107,9 +1248,18 @@
               {status}
               stage={stage7}
               stageBars={stage7Bars}
-              pieces={['stands']}
+              pieces={['pause', 'stands']}
               onStatus={(next) => (status = next)}
             />
+          {/if}
+
+          {#if runLine}
+            <StepBlock title={runTitle}>
+              <p class="ab-big">{runLine}</p>
+              {#if runFraction !== null}
+                <div class="ab-bar"><i style="width: {runFraction * 100}%" /></div>
+              {/if}
+            </StepBlock>
           {/if}
 
           {#if statsOf(key).length}
@@ -1124,11 +1274,12 @@
                 name={AUDIO_NEEDS.a_sort.title}
                 count={openArrivals(status)}
                 need={AUDIO_NEEDS.a_sort.until}
-                sub="Each of these is something the run could not decide by itself."
+                sub="{n(openArrivals(status))} to decide · {AUDIO_NEEDS.a_sort
+                  .until} · from the step “{AUDIO_STEP.a_sort.n}”"
                 testid="audio-arrivals-review"
                 on:close={() => void refresh()}
               >
-                <CleanupAudioArrivalsLists {api} run={analysis7} only="review" />
+                <CleanupAudioArrivalsLists {api} {library} run={analysis7} ask="arrivals" />
               </StepList>
             </StepBlock>
           {/if}
@@ -1138,11 +1289,12 @@
                 name={AUDIO_NEEDS.a_chg.title}
                 count={totals['arrivals:library_review'] ?? 0}
                 need={AUDIO_NEEDS.a_chg.until}
-                sub="A value you edited in Audiobookshelf differs from what the cleanup decides now. Your choice is used by the next run."
+                sub="{n(totals['arrivals:library_review'] ?? 0)} to decide · {AUDIO_NEEDS.a_chg
+                  .until} · from the step “{AUDIO_STEP.a_chg.n}”"
                 testid="audio-library-review"
                 on:close={() => void loadCounts()}
               >
-                <CleanupAudioArrivalsLists {api} run={analysis7} only="library_review" />
+                <CleanupAudioArrivalsLists {api} {library} run={analysis7} ask="changes" />
               </StepList>
             </StepBlock>
           {/if}
@@ -1153,14 +1305,25 @@
                 <StepList
                   name={l.name}
                   count={totals[`${l.kind}:${l.id}`] ?? null}
-                  sub={l.sub ?? ''}
+                  step={AUDIO_STEP[key].n}
                   testid="audio-list-{l.kind}-{l.id}"
                   on:close={() => void loadCounts()}
                 >
-                  <CleanupAudioArrivalsLists {api} run={analysis7} only={l.id} />
+                  <CleanupAudioArrivalsLists {api} {library} run={analysis7} only={l.id} />
                 </StepList>
               {/each}
             </StepBlock>
+          {/if}
+
+          {#if key === 'a_chg' && status.stage7?.available && status.stage7.libraryChanges}
+            <p class="ab-set" data-testid="audio-library-changes-mode">
+              <b>{MODE_WORD[status.stage7.libraryChanges]}</b> · “Changes to books already in the{english
+                ? ' English'
+                : ''} library” is a setting, in Settings › Daily run: audiobooks.
+              <a class="c-link" href="{pagePath}/cleanup?tab=settings#cleanup-set-audiobooks"
+                >Open Settings</a
+              >
+            </p>
           {/if}
 
           {#if key === 'a_add' && stage7 && status.stage7?.available}
@@ -1174,30 +1337,11 @@
             />
           {/if}
 
-          {#if key === 'a_chg' && status.stage7?.available && status.stage7.libraryChanges}
-            <StepBlock title="Its switch">
-              <p class="text-sm" data-testid="audio-library-changes-mode">
-                <b>{MODE_WORD[status.stage7.libraryChanges]}</b> · “Changes to books already in the{english
-                  ? ' English'
-                  : ''} library” is a setting.
-                <a class="c-link" href="{pagePath}/cleanup?tab=settings#cleanup-set-audiobooks"
-                  >Open Settings</a
-                >
-              </p>
-            </StepBlock>
-          {/if}
-
-          {#if numbersOf(key).length}
-            <details class="text-sm">
-              <summary class="cursor-pointer"
-                >Every number of this step ({n(numbersOf(key).length)})</summary
-              >
-              {#each numbersOf(key) as line}<p class="mt-1 break-words">{line}</p>{/each}
-            </details>
-          {:else if !(STEP_LISTS[key] ?? []).length}
-            <p class="text-sm text-c-muted">
+          <StepTech lines={numbersOf(key)} />
+          {#if !numbersOf(key).length && !(STEP_LISTS[key] ?? []).length}
+            <StepHint>
               This step has no list and no switch of its own: it is part of the daily run.
-            </p>
+            </StepHint>
           {/if}
         </div>
       {:else if key === 'switch'}
@@ -1210,15 +1354,11 @@
             pieces={['pause', 'switch']}
             onStatus={(next) => (status = next)}
           />
+        {:else}
+          <StepHint>This library has no daily run yet.</StepHint>
         {/if}
-      {:else if key === 'lists'}
-        {#each lists as id (id)}
-          <StepBlock title={ARRIVAL_NAMES[id] ?? id}>
-            <CleanupAudioArrivalsLists {api} run={analysis7} only={id} />
-          </StepBlock>
-        {/each}
       {:else if key === 'aruns'}
-        <CleanupAudioArrivalsLists {api} run={analysis7} only="runs" />
+        <CleanupAudioRuns {api} run={analysis7} />
         {#if stage7 && status.stage7?.available}
           <CleanupAudioArrivals
             {api}
@@ -1230,81 +1370,139 @@
           />
         {/if}
       {:else if key === 'a_safe'}
-        <div class="flex flex-col gap-4" data-testid="audio-safe">
-          <p class="max-w-prose text-sm">
-            The library is made of links to your download files. A run only adds folders and links;
-            it never changes, moves or deletes a download. While it changes folders, the reader’s
-            audiobooks are on hold.
-          </p>
-          {#if status.available && !status.roots.ok}
-            <p class="c-notice text-sm" role="alert" data-testid="audio-roots">
-              {status.roots.problem}
+        <div data-testid="audio-safe">
+          <StepBlock>
+            <p>
+              The library is made of links to the files in your download folder: one file on the
+              disk, two names. The cleanup only adds and renames folders and links in the library.
+              It never edits, moves or deletes a download file.
             </p>
-          {/if}
-          {#if (status.stage6?.sidecar && !status.stage6.sidecar.online) || status.stage7?.sidecarReady === false}
-            <p class="c-notice text-sm" role="alert" data-testid="audio-sidecar-offline">
-              The helper that makes the folders and links is not running{status.stage6?.sidecar
-                ?.problem
-                ? `: ${status.stage6.sidecar.problem}`
-                : ''}. Nothing is added or changed until it is back.
+            <p class="ab-p">
+              While a run changes folders, the reader’s audiobooks are on hold until it finishes, so
+              a book is never played from a folder that is moving.
             </p>
-          {/if}
-          {#if diskBusy(status.lock)}
-            <p class="text-sm" data-testid="audio-disk">{diskLine(status.lock)}</p>
-          {/if}
-        </div>
-      {:else if key === 'snapshot'}
-        <div class="flex flex-col gap-4" data-testid="audio-stage-0">
-          {#if snapshotError}
-            <p class="c-notice text-sm" role="alert" data-testid="audio-snapshot-error">
-              The last snapshot failed: {snapshotError}
-            </p>
-          {/if}
-          <StepBlock title="Where it stands">
-            <p class="font-bold" data-testid="audio-snapshot-when">
-              {latest ? `Taken ${formatWhen(latest.summary.takenAt)}.` : 'No snapshot yet.'}
-            </p>
-            {#if latest}
-              <p class="text-sm" data-testid="audio-snapshot-summary">
-                {snapshotLine(latest.summary)}
-              </p>
+          </StepBlock>
+          <StepBlock title="What the page tells you if something is wrong">
+            <StepFile
+              name="The audiobook folders are not as expected"
+              lines={['shown in red at the top of this page; nothing runs until it is fixed']}
+            />
+            <StepFile
+              name="The helper that makes the links is offline"
+              lines={['shown on the step that needs it; that step waits']}
+            />
+            <StepFile
+              name="The disk is busy with the book cleanup"
+              lines={['shown on the daily run; audiobook work gives way and continues after']}
+            />
+            {#if allWell}
+              <StepHint>None of these is showing now.</StepHint>
+            {/if}
+            {#if status.available && !status.roots.ok}
+              <StepNote
+                title="The audiobook folders are not as expected"
+                text={status.roots.problem ?? ''}
+                testid="audio-roots"
+              />
+            {/if}
+            {#if (status.stage6?.sidecar && !status.stage6.sidecar.online) || status.stage7?.sidecarReady === false}
+              <StepNote
+                title="The helper that makes the links is offline"
+                text="Nothing is added or changed until it is back{status.stage6?.sidecar?.problem
+                  ? `: ${status.stage6.sidecar.problem}`
+                  : '.'}"
+                testid="audio-sidecar-offline"
+              />
+            {/if}
+            {#if diskBusy(status.lock)}
+              <StepNote
+                kind="held"
+                title="The disk is busy with the book cleanup"
+                text={diskLine(status.lock)}
+                testid="audio-disk"
+              />
             {/if}
           </StepBlock>
+        </div>
+      {:else if key === 'snapshot'}
+        <div data-testid="audio-stage-0">
+          {#if snapshotError}
+            <StepNote
+              title="The last snapshot failed"
+              text={snapshotError}
+              testid="audio-snapshot-error"
+            />
+          {/if}
+          <StepBlock>
+            <p>
+              A copy of what Audiobookshelf knows: its libraries, how many books each has, and
+              everyone’s listening progress. If Audiobookshelf ever loses its data, your progress
+              can be read from here.
+            </p>
+            {#if latest}
+              <div class="ab-p" data-testid="audio-snapshot-summary">
+                <StepStats items={snapshotStats} />
+              </div>
+            {:else}
+              <p class="ab-p" data-testid="audio-snapshot-when"><b>No snapshot yet.</b></p>
+            {/if}
+            <StepHint>
+              One snapshot covers every audiobook library, so the Japanese and the English page show
+              the same one.
+            </StepHint>
+          </StepBlock>
 
-          {#if snapshot && snapshot.progress.length}
-            <StepBlock title="Its lists">
-              <StepList
-                name="Listening progress"
-                count={snapshot.progress.length}
-                sub="Everyone’s listening progress as Audiobookshelf held it when the snapshot was taken."
-                testid="audio-progress"
+          <StepTool title="Take a snapshot" what="Reads Audiobookshelf now. Changes nothing there.">
+            <p slot="more" data-testid="audio-snapshot-needs">
+              {#if !status.stage0.absUrlSet || !status.stage0.keySet}
+                Fill in Audiobookshelf’s address and API key first.
+                <a class="c-link" href="{pagePath}/cleanup?tab=settings#cleanup-set-audiobooks"
+                  >Open Settings</a
+                >
+              {/if}
+            </p>
+            <button
+              class="c-btn c-btn-secondary c-btn-sm"
+              disabled={status.stage0.snapshotting ||
+                !status.stage0.absUrlSet ||
+                !status.stage0.keySet}
+              on:click={takeSnapshot}
+              data-testid="audio-snapshot-take"
+            >
+              {status.stage0.snapshotting ? 'Working…' : 'Take a snapshot'}
+            </button>
+          </StepTool>
+
+          {#if snapshot}
+            <StepBlock title="Listening progress" testid="audio-progress">
+              <StepListView
+                total={snapshot.progress.length}
+                offset={progressAt}
+                pageSize={PROGRESS_PAGE}
+                emptyText="Nobody had started a book when the snapshot was taken."
+                testid="audio-progress-list"
+                on:page={(e) => (progressAt = e.detail)}
               >
-                <ul class="flex flex-col text-sm" data-testid="audio-progress-list">
-                  {#each snapshot.progress as row, i (i)}
-                    <li
-                      class="flex flex-col gap-0.5 border-b py-2"
-                      style="border-color: var(--c-line)"
-                    >
-                      <span class="font-medium">
-                        {row.title ?? '(no title)'}
-                        {#if !row.inAbs}<span class="text-c-muted">
-                            · no longer in Audiobookshelf</span
-                          >{/if}
-                      </span>
-                      <span class="text-c-muted">
-                        {row.user} ·
-                        {row.isFinished
-                          ? 'Finished'
-                          : `${row.progressPercent} % · at ${position(row.currentTime)} of ${position(row.duration)}`}
-                        {#if row.lastUpdate}
-                          · {formatWhen(row.lastUpdate)}{/if}
-                      </span>
-                      {#if row.relPath}<span class="break-all text-c-muted">{row.relPath}</span
-                        >{/if}
-                    </li>
-                  {/each}
-                </ul>
-              </StepList>
+                {#each progressRows as row, i (progressAt + i)}
+                  <StepBook
+                    card
+                    title={row.title ?? '(no title)'}
+                    lines={[
+                      `${row.user} · ${
+                        row.isFinished
+                          ? 'finished'
+                          : `${row.progressPercent} % · at ${position(row.currentTime)} of ${position(row.duration)}`
+                      }${row.lastUpdate ? ` · last listened ${formatWhen(row.lastUpdate)}` : ''}${
+                        row.inAbs ? '' : ' · no longer in Audiobookshelf'
+                      }`,
+                      row.relPath ?? ''
+                    ]}
+                    audio={row.relPath && row.inAbs
+                      ? { library, folder: `${library}/${row.relPath}` }
+                      : null}
+                  />
+                {/each}
+              </StepListView>
             </StepBlock>
           {/if}
 
@@ -1312,7 +1510,7 @@
             <StepBlock title="Downloads">
               <StepTool
                 title="Listening progress (CSV)"
-                what="One row per book someone has started."
+                what="The {n(latest.summary.progress)} rows of the list above, as a file."
               >
                 <button
                   class="c-btn c-btn-secondary c-btn-sm"
@@ -1321,8 +1519,8 @@
                 >
               </StepTool>
               <StepTool
-                title="Everything (JSON)"
-                what="The libraries, their counts, the users and all listening progress."
+                title="The whole snapshot (JSON)"
+                what="Everything the snapshot holds: libraries, settings, users, progress."
               >
                 <button
                   class="c-btn c-btn-secondary c-btn-sm"
@@ -1332,231 +1530,296 @@
               </StepTool>
             </StepBlock>
           {/if}
-
-          <StepBlock title="Take a new one">
-            <StepTool
-              title="Take a snapshot"
-              what="Reads Audiobookshelf’s libraries, counts and listening progress. Nothing in Audiobookshelf is changed."
-            >
-              <p slot="more" class="text-sm text-c-muted" data-testid="audio-snapshot-needs">
-                {#if !status.stage0.absUrlSet || !status.stage0.keySet}
-                  Fill in Audiobookshelf’s address and API key first.
-                  <a class="c-link" href="{pagePath}/cleanup?tab=settings#cleanup-set-audiobooks"
-                    >Open Settings</a
-                  >
-                {/if}
-              </p>
-              <button
-                class="c-btn c-btn-secondary c-btn-sm"
-                disabled={status.stage0.snapshotting ||
-                  !status.stage0.absUrlSet ||
-                  !status.stage0.keySet}
-                on:click={takeSnapshot}
-                data-testid="audio-snapshot-take"
-              >
-                {status.stage0.snapshotting ? 'Taking a snapshot…' : 'Take a snapshot'}
-              </button>
-            </StepTool>
-          </StepBlock>
         </div>
       {:else if key === 'built' && stage6}
-        <div class="flex flex-col gap-4" data-testid="audio-stage-6">
+        <div data-testid="audio-stage-6">
           {#if stage6.pauseReason}
             <StepNote text={L(stage6.pauseDetail ?? stage6.pauseReason)} />
           {/if}
-          {#if stage6.mode === 'analyse' && p6?.phase === 'planned' && s6?.onRefusals?.length}
-            <p class="c-notice text-sm" data-testid="audio-build-refusals">
-              <b>Can’t build yet:</b>
-              {L(s6.onRefusals.join('; '))}
+          {#if !finished && stage6.mode === 'analyse' && p6?.phase === 'planned' && s6?.onRefusals?.length}
+            <StepNote
+              kind="held"
+              title="Can’t build yet"
+              text={L(s6.onRefusals.join('; '))}
+              testid="audio-build-refusals"
+            />
+          {/if}
+
+          <StepBlock>
+            <p>
+              {#if finished}
+                Before the daily run existed, the whole library was rebuilt once from your
+                downloads: new folders by author and series, every file a link to its download. It
+                was checked, then switched to. This is its record.
+              {:else}
+                The whole library is rebuilt once from your downloads: new folders by author and
+                series, every file a link to its download. It is built next to the library in use,
+                checked, and then switched to.
+              {/if}
             </p>
-          {/if}
+            {#if p6?.counts}
+              <div class="ab-p">
+                <StepStats
+                  items={[
+                    { n: n(p6.counts.books.main), label: finished ? 'books built' : 'books' },
+                    ...(english || !p6.counts.books.ai
+                      ? []
+                      : [
+                          {
+                            n: n(p6.counts.books.ai),
+                            label: 'AI-read books, in their own library'
+                          }
+                        ]),
+                    {
+                      n: n(p6.counts.links + p6.counts.pdfLinks),
+                      label: finished ? 'links made' : 'links'
+                    },
+                    ...(p6.check
+                      ? [
+                          {
+                            n: p6.check.passed ? '✓' : '✗',
+                            label: p6.check.passed
+                              ? `the check passed: ${n(p6.build.done)} of ${n(p6.build.total)} steps done`
+                              : 'the check did not pass: every number below says what differs'
+                          }
+                        ]
+                      : [])
+                  ]}
+                />
+              </div>
+            {/if}
+            {#if !finished && views[6].summary}
+              <p class="ab-p" data-testid="audio-summary-6"><b>{views[6].summary}</b></p>
+            {/if}
+          </StepBlock>
 
-          {#if stage6.mode !== 'off'}
-            <StepBlock title="Where it stands">
-              {#if !views[6].done}
-                {#each views[6].bars as bar (bar.label)}
-                  <div class="flex flex-col gap-1" data-testid="audio-progress-6">
-                    <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-                      <span>{bar.label}</span>
-                      <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span
-                      >
-                    </div>
-                    <div
-                      class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-                      role="progressbar"
-                      aria-label={bar.label}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={Math.floor(bar.fraction * 100)}
-                    >
-                      <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-                    </div>
-                  </div>
-                {/each}
-                {#if !stage6.pauseReason && views[6].waiting}
-                  <p class="text-sm text-c-muted" data-testid="audio-waiting-6">
-                    {views[6].waiting}
-                  </p>
-                {/if}
-              {/if}
-              {#if views[6].summary}
-                <p class="font-bold" data-testid="audio-summary-6">{views[6].summary}</p>
-              {/if}
-              {#if s6?.waiting && views[6].done && !stage6.pauseReason}
-                <p class="text-sm text-c-muted" data-testid="audio-waiting-6-done">
-                  {L(s6.waiting)}
-                </p>
-              {/if}
-            </StepBlock>
-          {/if}
-
-          {#if p6?.counts}
-            <StepBlock title="What was built">
-              <StepStats
-                items={[
-                  { n: n(p6.counts.books.main), label: 'books' },
-                  { n: n(p6.counts.books.ai), label: 'AI-read books' },
-                  { n: n(p6.counts.links + p6.counts.pdfLinks), label: 'links made' }
-                ]}
+          {#if !finished && stage6.mode !== 'off'}
+            {#if !views[6].done}
+              <StepWork
+                bars={views[6].bars}
+                text={!stage6.pauseReason ? (views[6].waiting ?? '') : ''}
+                testid="audio-progress-6"
               />
-            </StepBlock>
+            {:else if s6?.waiting && !stage6.pauseReason}
+              <StepHint>{L(s6.waiting)}</StepHint>
+            {/if}
           {/if}
 
-          {#if sample.length}
+          {#if !finished && sample.length}
             <StepBlock title="Its lists">
               <StepList
                 name="Random books of the plan"
                 count={sample.length}
-                sub="Each book’s folder, its details, and where its first files come from."
+                sub="{n(
+                  sample.length
+                )} entries · each book’s folder, its details, and where its first files come from"
                 testid="audio-build-sample"
               >
                 {#each sample as b (b.id)}
-                  <div
-                    class="flex flex-col gap-0.5 border-b pb-2 text-sm"
-                    style="border-color: var(--c-line)"
-                  >
-                    <span class="break-all font-medium">{bookLine(b)}</span>
-                    <span class="break-all text-c-muted">{metadataLine(b.metadata)}</span>
-                    {#each b.files.slice(0, 5) as f (f.to)}
-                      <span class="break-all text-xs text-c-muted">{f.from} → {f.to}</span>
-                    {/each}
-                  </div>
+                  <StepBook
+                    card
+                    title={b.title}
+                    lines={[
+                      bookLine(b),
+                      metadataLine(b.metadata),
+                      ...b.files.slice(0, 5).map((f) => `${f.from} → ${f.to}`)
+                    ]}
+                  />
                 {/each}
               </StepList>
             </StepBlock>
           {/if}
 
-          {#if p6?.check}
-            <StepBlock title="Can it be trusted?">
-              <div data-testid="audio-build-check">
-                <StepCheck
-                  ok={p6.check.passed}
-                  text={p6.check.passed
-                    ? `The check of the built library passed: ${n(p6.build.done)} of ${n(p6.build.total)} steps done.`
-                    : 'The check of the built library did not pass. Every number below says what differs.'}
+          {#if finished}
+            <StepBlock title="Still useful">
+              {#if status.switch?.available}
+                <CleanupAudioSwitch
+                  {api}
+                  {library}
+                  sw={status.switch}
+                  onStatus={(next) => (status = next)}
                 />
-              </div>
-            </StepBlock>
-          {/if}
-
-          {#if status.switch?.available && (p6?.phase === 'done' || (status.switch.state ?? 'none') !== 'none')}
-            <CleanupAudioSwitch
-              {api}
-              {library}
-              sw={status.switch}
-              onStatus={(next) => (status = next)}
-            />
-          {/if}
-
-          {#if p6}
-            <StepBlock title="Downloads">
-              <div class="flex flex-col gap-2" data-testid="audio-build-downloads">
-                <StepTool
-                  title="The move list (CSV)"
-                  what="Where every file of the old library went."
-                >
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    on:click={() => downloadBuild('moves.csv')}>Download</button
+              {/if}
+              {#if p6}
+                <div data-testid="audio-build-downloads">
+                  <StepTool
+                    title="The move list (CSV)"
+                    what="Where every file of the old library went."
                   >
-                </StepTool>
-                <StepTool title="The build plan (CSV)" what="Every folder and link of the plan.">
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    on:click={() => downloadBuild('plan.csv')}>Download</button
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      on:click={() => downloadBuild('moves.csv')}>Download</button
+                    >
+                  </StepTool>
+                  <StepTool
+                    title="The build plan (CSV)"
+                    what="Every folder and link the build made."
                   >
-                </StepTool>
-              </div>
-            </StepBlock>
-          {/if}
-
-          <StepBlock title="Its switch">
-            <StepSwitch
-              label="Building the library"
-              value={stage6.mode}
-              testid="audio-stage-6"
-              options={[
-                { value: 'off', label: 'Off', what: 'Builds nothing.' },
-                {
-                  value: 'analyse',
-                  label: 'Preview',
-                  what: 'Plans the library’s folders and checks every download file it would link. Writes nothing.'
-                },
-                {
-                  value: 'on',
-                  label: 'On',
-                  what: 'Builds the new library next to the one in use: new folders and links to your download files. Nothing else is changed; switching to it is a separate step.'
-                }
-              ]}
-              on:pick={(e) => pickMode('built', e.detail)}
-            />
-          </StepBlock>
-
-          {#if stage6.mode !== 'off'}
-            <StepBlock title="Run it again">
-              <StepTool title="Plan again" what="Plans the library again from the steps before it.">
-                <button
-                  class="c-btn c-btn-secondary c-btn-sm"
-                  disabled={analysing[6] || stage6.state === 'analysing'}
-                  title={stage6.state === 'analysing'
-                    ? 'The step is working; switch it Off first to start over'
-                    : null}
-                  on:click={() => stage6 && analyseAgain(stage6)}
-                  data-testid="audio-analyse-again-6"
-                  >{analysing[6] ? 'Starting…' : 'Plan again'}</button
-                >
-              </StepTool>
-              {#if p6?.phase === 'done' && stage6.mode !== 'on'}
-                <StepTool
-                  title="Check again"
-                  what="Checks the built library against the plan once more."
-                >
-                  <button
-                    class="c-btn c-btn-secondary c-btn-sm"
-                    on:click={checkAgain}
-                    data-testid="audio-build-check-again">Check again</button
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      on:click={() => downloadBuild('plan.csv')}>Download</button
+                    >
+                  </StepTool>
+                </div>
+              {/if}
+              {#if sample.length}
+                <StepMore count={1}>
+                  <StepList
+                    name="Random books of the plan"
+                    count={sample.length}
+                    sub="{n(
+                      sample.length
+                    )} entries · each book’s folder, its details, and where its first files come from"
+                    testid="audio-build-sample"
                   >
-                </StepTool>
+                    {#each sample as b (b.id)}
+                      <StepBook
+                        card
+                        title={b.title}
+                        lines={[
+                          bookLine(b),
+                          metadataLine(b.metadata),
+                          ...b.files.slice(0, 5).map((f) => `${f.from} → ${f.to}`)
+                        ]}
+                        audio={{ library, folder: b.folder }}
+                      />
+                    {/each}
+                  </StepList>
+                </StepMore>
               {/if}
             </StepBlock>
+          {:else}
+            {#if status.switch?.available && (p6?.phase === 'done' || (status.switch.state ?? 'none') !== 'none')}
+              <StepBlock title="The switch to the new library">
+                <CleanupAudioSwitch
+                  {api}
+                  {library}
+                  sw={status.switch}
+                  onStatus={(next) => (status = next)}
+                />
+              </StepBlock>
+            {/if}
+
+            <StepBlock title="Its switch">
+              <StepSwitch
+                label="Building the library"
+                value={stage6.mode}
+                testid="audio-stage-6"
+                options={[
+                  { value: 'off', label: 'Off', what: 'Builds nothing.' },
+                  {
+                    value: 'analyse',
+                    label: 'Preview',
+                    what: 'Plans the library’s folders and checks every download file it would link. Writes nothing.'
+                  },
+                  {
+                    value: 'on',
+                    label: 'On',
+                    what: 'Builds the new library next to the one in use: new folders and links to your download files. Nothing else is changed; switching to it is a separate step.'
+                  }
+                ]}
+                on:pick={(e) => pickMode('built', e.detail)}
+              />
+            </StepBlock>
+
+            {#if stage6.mode !== 'off'}
+              <StepBlock title="Run it again">
+                <StepTool
+                  title="Plan again"
+                  what="Plans the library again from the steps before it."
+                >
+                  <button
+                    class="c-btn c-btn-secondary c-btn-sm"
+                    disabled={analysing[6] || stage6.state === 'analysing'}
+                    on:click={() => stage6 && analyseAgain(stage6)}
+                    data-testid="audio-analyse-again-6"
+                    >{analysing[6] || stage6.state === 'analysing'
+                      ? 'Working…'
+                      : 'Plan again'}</button
+                  >
+                </StepTool>
+                {#if p6?.phase === 'done' && stage6.mode !== 'on'}
+                  <StepTool
+                    title="Check again"
+                    what="Compares the library on the disk with the build plan once more."
+                  >
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      on:click={checkAgain}
+                      data-testid="audio-build-check-again">Check again</button
+                    >
+                  </StepTool>
+                {/if}
+              </StepBlock>
+            {/if}
+
+            {#if p6}
+              <StepBlock title="Downloads">
+                <div data-testid="audio-build-downloads">
+                  <StepTool
+                    title="The move list (CSV)"
+                    what="Where every file of the old library goes."
+                  >
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      on:click={() => downloadBuild('moves.csv')}>Download</button
+                    >
+                  </StepTool>
+                  <StepTool title="The build plan (CSV)" what="Every folder and link of the plan.">
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      on:click={() => downloadBuild('plan.csv')}>Download</button
+                    >
+                  </StepTool>
+                </div>
+              </StepBlock>
+            {/if}
           {/if}
 
-          <details class="text-sm" data-testid="audio-details-6">
-            <summary class="cursor-pointer"
-              >Every number of this record ({n(numbersOf('built').length)})</summary
-            >
-            {#each numbersOf('built') as line}<p class="mt-1 break-words">{line}</p>{/each}
-            {#if p6?.check}
-              <div class="mt-2 flex flex-col gap-1" data-testid="audio-build-check-card">
-                {#each checkLines(p6) as line}<p>{L(line)}</p>{/each}
-                {#each labelDiffLines(p6).slice(0, 20) as line}
-                  <p class="text-c-muted">{line}</p>
-                {/each}
-              </div>
-            {/if}
-          </details>
+          <StepTech
+            lines={numbersOf('built')}
+            label="Every number of this record"
+            testid="audio-details-6"
+          />
         </div>
+      {:else if key === 'built'}
+        <StepHint>This library has no build of its own.</StepHint>
       {/if}
     {/each}
   </div>
 {/if}
+
+<style>
+  .ab-h {
+    margin: 22px 0 10px;
+    font-size: 17px;
+    font-weight: 700;
+  }
+  .ab-big {
+    margin: 0;
+    font-size: 17px;
+  }
+  .ab-bar {
+    margin-top: 10px;
+    border-radius: 99px;
+    height: 8px;
+    overflow: hidden;
+    background: var(--c-track);
+  }
+  .ab-bar i {
+    display: block;
+    border-radius: 99px;
+    height: 100%;
+    background: var(--c-fill);
+  }
+  .ab-p {
+    margin-top: 10px;
+  }
+  .ab-set {
+    margin-bottom: 22px;
+    border: var(--c-border-width) solid var(--c-line);
+    border-radius: 10px;
+    padding: 12px;
+    font-size: 14px;
+  }
+</style>

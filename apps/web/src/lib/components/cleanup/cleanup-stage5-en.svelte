@@ -6,72 +6,140 @@
    */
 
   /**
-   * English books part F: an English library's stage 5 on /cleanup (genres and tags), as the body
-   * of its step panel. The paused fields, the run's and the writing's progress, the totals, the
-   * check on the labeled books (held-out half), its switch (On waits for the Preview to finish),
-   * Run again and every other number.
+   * English books part F: an English library's "Genres and tags" on /cleanup (the redesign of
+   * 2026-12-27), drawn as the prototype's `stepPage`: where it stands while it works, the
+   * totals, its lists (each book's change, written or listed; the check on the held-out half of
+   * the labeled books), the check in one sentence, its switch (On waits for the Preview to
+   * finish), Run it again and every other number. What stops or holds the step is drawn by the
+   * page above this body.
    */
-  import { createEventDispatcher } from 'svelte';
-  import type { CleanupApi, CleanupStage, StageMode } from '$lib/cleanup/cleanup-api';
-  import { n, pauseTitle } from '$lib/cleanup/cleanup-text';
+  import { onMount } from 'svelte';
+  import type {
+    CleanupApi,
+    CleanupStage,
+    Stage5Proposal,
+    StageMode
+  } from '$lib/cleanup/cleanup-api';
+  import { n, type ProgressBar } from '$lib/cleanup/cleanup-text';
+  import {
+    AGAIN_NEW_BOOKS,
+    NEW_BOOKS_EITHER_WAY,
+    STEP,
+    STEP_AGAIN,
+    STEP_SWITCH
+  } from '$lib/cleanup/run-steps';
   import { writeBar, writtenLine } from '$lib/cleanup/stage4-text';
   import {
     en5Bar,
+    en5CheckText,
     en5CountLines,
-    en5GateRows,
-    en5PauseLine,
+    en5GateTable,
     type En5Status
   } from '$lib/cleanup/stage5-en-text';
+  import {
+    stage5BarsOf,
+    stage5ListName,
+    stage5ListedLabel,
+    tagChangeText,
+    type Stage5Bars
+  } from '$lib/cleanup/stage5-text';
+  import GateTable from './cleanup-gate-table.svelte';
+  import StepWork from './cleanup-step-work.svelte';
   import StepBlock from './step/step-block.svelte';
+  import StepChange from './step/step-change.svelte';
   import StepCheck from './step/step-check.svelte';
+  import StepEmpty from './step/step-empty.svelte';
+  import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
-  import StepNote from './step/step-note.svelte';
+  import StepListView from './step/step-list-view.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
+  import StepTech from './step/step-tech.svelte';
   import StepTool from './step/step-tool.svelte';
 
-  /** For Resume; a page that does not pass it shows the pause without the button. */
+  /** For the lists; a page that does not pass it shows them without their books. */
   export let api: CleanupApi | null = null;
   export let stage: CleanupStage;
   export let status: En5Status | null;
   export let setMode: (stage: CleanupStage, mode: StageMode) => void;
   export let analyseAgain: (stage: number) => void;
 
+  const PAGE = 20;
+  const STEP_NAME = STEP.s5.n;
+  const WORDS = STEP_SWITCH.s5;
+  const AGAIN = STEP_AGAIN.s5;
+
   $: p = status?.progress ?? null;
   $: done = p?.phase === 'done' && !p.error;
-  $: bar = en5Bar(p);
-  $: lines = done ? en5CountLines(p?.counts ?? null) : [];
-  $: gate = en5GateRows(p?.gate ?? null);
+  $: working = stage.mode !== 'off' && !!p && p.phase !== 'done' && !p.error;
   $: writeProgress = writeBar(status?.write, stage.mode);
+  $: bars = [en5Bar(p), writeProgress].filter((b): b is ProgressBar => b !== null);
   $: written = writtenLine(status?.write, stage.mode);
+  // What it waits for (a failed run says so in its own notice, not here too).
+  $: standing =
+    stage.mode === 'off'
+      ? ''
+      : [status?.waiting && !p?.error ? status.waiting : '', p?.wait ?? '']
+          .filter(Boolean)
+          .join(' ');
 
-  const dispatch = createEventDispatcher<{ changed: void }>();
   /** What the step does that its switch does not say. */
   const FACTS = [
     'The models read each book’s store pages and its own subjects. What can be kept is a genre, a subject or a story tag, added to the book’s tags under its English name.'
   ];
 
-  // The step's own pause (a batch that needs a look, Calibre changed under the next books).
-  let resuming = false;
-  let resumeError = '';
-  async function resumeStage() {
+  // The lists of changes: one book's change per row, written or listed.
+  const STATES = ['applied', 'proposed'];
+  interface ListState {
+    /** null: not counted yet, or the count could not be had. */
+    total: number | null;
+    rows: Stage5Proposal[];
+    offset: number;
+    error: string;
+  }
+  let lists: Record<string, ListState> = Object.fromEntries(
+    STATES.map((s) => [s, { total: null, rows: [], offset: 0, error: '' }])
+  );
+  let asked: Record<string, number> = {};
+
+  async function load(state: string, offset = 0) {
     if (!api) return;
-    resuming = true;
-    resumeError = '';
+    const mine = (asked[state] = (asked[state] ?? 0) + 1);
+    lists[state] = { ...lists[state], offset, error: '' };
     try {
-      await api.resumeStage(5);
-      dispatch('changed');
+      const r = await api.stage5Proposals({ state, offset, limit: PAGE });
+      if (mine !== asked[state]) return;
+      lists[state] = { ...lists[state], rows: r.rows, total: r.total };
     } catch (err) {
-      resumeError = (err as Error).message;
-    } finally {
-      resuming = false;
+      if (mine === asked[state])
+        lists[state] = { ...lists[state], rows: [], total: null, error: (err as Error).message };
     }
   }
 
-  const asMode = (v: string) => v as StageMode;
-  // A pause its check lifts by itself; any other pause is a plain line.
-  const byCheck = (reason: string) => reason === 'gate' || reason === 'no_labels';
+  /** The bars of the check on the labeled books (the server's settings). */
+  let gateBars: Stage5Bars | null = null;
+  onMount(() => {
+    // A row says how many its list holds, so each list is asked for once the panel shows.
+    for (const s of STATES) void load(s);
+    void (async () => {
+      try {
+        if (api) gateBars = stage5BarsOf((await api.settings()).settings.gate, 'stage5En');
+      } catch {
+        // The table then shows no bar.
+      }
+    })();
+  });
 
+  const asMode = (v: string) => v as StageMode;
+
+  $: gate = p?.gate ?? null;
+  $: below = gate?.below ?? [];
+  $: held = below.length > 0 || (status?.fieldPauses ?? []).length > 0;
+  $: shownStates = api
+    ? STATES.filter(
+        (s) => s !== 'proposed' || stage.mode !== 'on' || (lists.proposed.total ?? 0) > 0
+      )
+    : [];
   $: w = status?.write ?? null;
   $: stats = [
     ...(w
@@ -87,218 +155,117 @@
         ]
       : []),
     ...(done && p?.counts
-      ? [
-          {
-            n: n(p.counts.books),
-            label: stage.mode === 'on' ? 'books still to change' : 'books listed, not written'
-          }
-        ]
+      ? [{ n: n(p.counts.books), label: stage5ListedLabel(stage.mode, held) }]
       : [])
   ];
-  $: below = p?.gate?.below ?? [];
-  $: otherPauses = (status?.fieldPauses ?? []).filter((f) => !byCheck(f.reason));
-  // A failed run says so in its own notice: not a second time as what the step waits for.
-  $: showWaiting = !!status?.waiting && !p?.error;
-  // Every status line that is not in a block above.
+  // Every figure that is not in a block above.
   $: tech = [
-    ...lines.map((text) => ({ text, testid: 'cleanup-stage-5-count-line' })),
-    ...(typeof p?.costUsd === 'number'
-      ? [{ text: `AI cost: $${p.costUsd.toFixed(2)}`, testid: '' }]
-      : []),
-    ...(written && !writeProgress ? [{ text: written, testid: 'cleanup-stage-5-written' }] : [])
-  ];
+    ...FACTS,
+    ...(done ? en5CountLines(p?.counts ?? null) : []),
+    typeof p?.costUsd === 'number' ? `AI cost: $${p.costUsd.toFixed(2)}` : '',
+    written ?? ''
+  ].filter(Boolean);
 </script>
 
-<div class="flex flex-col gap-4" data-testid="cleanup-stage-5">
-  {#if stage.mode !== 'off' && stage.pauseReason}
-    <StepNote
-      text="{pauseTitle(stage.pauseReason)}. {stage.pauseDetail ?? ''}"
-      testid="cleanup-paused-5"
-    >
-      {#if api}
-        <button class="c-btn c-btn-primary c-btn-sm" disabled={resuming} on:click={resumeStage}>
-          Resume
-        </button>
-      {/if}
-    </StepNote>
-    {#if resumeError}<p class="c-notice text-sm" role="alert">{resumeError}</p>{/if}
+<div data-testid="cleanup-stage-5">
+  {#if p?.error && stage.mode !== 'off'}
+    <p class="c-notice" role="alert">Genres and tags failed: {p.error}</p>
   {/if}
-  {#if stage.mode !== 'off' && status}
-    {#if p?.error}
-      <p class="c-notice text-sm" role="alert">Genres and tags failed: {p.error}</p>
-    {/if}
-    {#each status.fieldPauses.filter((f) => byCheck(f.reason)) as pause (pause.field)}
-      <StepNote
-        kind="held"
-        text={en5PauseLine(pause)}
-        testid="cleanup-stage-5-pause-{pause.field}"
-      />
-    {/each}
 
-    {#if showWaiting || p?.wait || bar || writeProgress || otherPauses.length}
-      <StepBlock title="Where it stands">
-        {#if showWaiting}
-          <p class="text-sm text-c-muted" data-testid="cleanup-waiting-5">{status.waiting}</p>
-        {/if}
-        {#if p?.wait}
-          <p class="text-sm text-c-muted">{p.wait}</p>
-        {/if}
-        {#each otherPauses as pause (pause.field)}
-          <p class="text-sm" data-testid="cleanup-stage-5-pause-{pause.field}">
-            {en5PauseLine(pause)}
-          </p>
-        {/each}
-        {#if bar}
-          <div class="flex flex-col gap-1" data-testid="cleanup-stage-5-progress">
-            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-              <span>{bar.label}</span>
-              <span>{Math.floor(bar.fraction * 100)} %</span>
-            </div>
-            <div
-              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-              role="progressbar"
-              aria-label={bar.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.floor(bar.fraction * 100)}
-            >
-              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-            </div>
-          </div>
-        {/if}
-        {#if writeProgress}
-          <div class="flex flex-col gap-1" data-testid="cleanup-stage-5-write">
-            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-              <span>{writeProgress.label}</span>
-              <span
-                >{Math.floor(writeProgress.fraction * 100)} %{writeProgress.eta
-                  ? ` · ${writeProgress.eta}`
-                  : ''}</span
-              >
-            </div>
-            <div
-              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-              role="progressbar"
-              aria-label={writeProgress.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.floor(writeProgress.fraction * 100)}
-            >
-              <div class="h-full bg-c-fill" style="width: {writeProgress.fraction * 100}%" />
-            </div>
-          </div>
-        {/if}
-      </StepBlock>
-    {/if}
+  <StepWork {bars} text={standing} testid="cleanup-stage-5-progress" />
 
-    {#if stats.length}
-      <StepBlock title="All your books so far">
-        <StepStats items={stats} />
-      </StepBlock>
-    {/if}
+  {#if stats.length}
+    <StepBlock title="All your books so far">
+      <StepStats items={stats} />
+    </StepBlock>
+  {/if}
 
-    {#if gate.length}
-      <StepBlock title="Its lists">
-        <StepList
-          name="Checked on the labeled books"
-          sub="The held-out half of the labeled books."
-          testid="cleanup-stage-5-gate-list"
+  <StepBlock title="Its lists">
+    {#each shownStates as s (s)}
+      <StepList
+        name={stage5ListName(s, stage.mode, held)}
+        count={lists[s].total}
+        step={STEP_NAME}
+        testid="cleanup-stage-5-list-{s}"
+        on:open={() => void load(s)}
+      >
+        <StepListView
+          total={lists[s].error ? null : lists[s].total}
+          offset={lists[s].offset}
+          pageSize={PAGE}
+          error={lists[s].error}
+          on:page={(e) => void load(s, e.detail)}
         >
-          <table class="text-sm">
-            <thead
-              ><tr
-                ><th class="pr-4 text-left">Field</th><th class="pr-4">Right</th><th class="pr-4"
-                  >Found</th
-                ><th>Books</th></tr
-              ></thead
-            >
-            <tbody>
-              {#each gate as r (r.field)}
-                <tr>
-                  <td class="pr-4">{r.name}{r.paused ? ' · paused' : ''}</td>
-                  <td class="pr-4 text-right">{r.right}</td>
-                  <td class="pr-4 text-right">{r.found}</td>
-                  <td class="text-right">{n(r.books)}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          {#each below as line}
-            <p class="text-sm">{line}</p>
+          {#each lists[s].rows as row (row.id)}
+            <StepChange
+              book={{
+                title: row.title || `Calibre book ${row.calibreId}`,
+                lines: [row.series ?? ''],
+                library: api?.libraryId ?? null,
+                calibreId: row.calibreId
+              }}
+              field="Tags"
+              text={tagChangeText(row.change)}
+              source={row.reason ?? ''}
+            />
           {/each}
-        </StepList>
-      </StepBlock>
-
-      <StepBlock title="Can it be trusted?">
-        <StepCheck
-          ok={below.length === 0}
-          text={below.length
-            ? `On the labeled books: ${below.join('; ')}`
-            : `On the labeled books: ${gate
-                .map((r) => `${r.name.toLowerCase()} ${r.right} right`)
-                .join(', ')}.`}
+        </StepListView>
+      </StepList>
+    {/each}
+    <StepList
+      name="Checked on the labeled books"
+      step={STEP_NAME}
+      testid="cleanup-stage-5-gate-list"
+    >
+      {#if gate}
+        <GateTable
+          rows={en5GateTable(gate, gateBars)}
+          heads={['What is checked', 'Right', 'Needs at least', 'Books']}
+          hint="Labeled books are books whose right answers were checked by hand. Before this step may write a field, it must get that field right on them at least as often as the bar says. The figures are of the half of the labeled books the rules were not made from."
         />
-      </StepBlock>
-    {/if}
+      {:else}
+        <StepEmpty title="Nothing yet" text="The labeled books have not been checked yet." />
+      {/if}
+    </StepList>
+  </StepBlock>
+
+  {#if gate}
+    <StepBlock title="Can it be trusted?">
+      <StepCheck ok={below.length === 0} text={en5CheckText(gate)} />
+    </StepBlock>
   {/if}
 
   <StepBlock title="Its switch">
     <StepSwitch
-      label="Genres and tags"
+      label={STEP_NAME}
       value={stage.mode}
       testid="cleanup-stage-5"
       options={[
-        {
-          value: 'off',
-          label: 'Off',
-          what: 'Does nothing, and the daily run waits at this step.'
-        },
-        {
-          value: 'analyse',
-          label: 'Preview',
-          what: 'Among the books you already had: lists the genres and tags it would add or take off. Writes none of it.'
-        },
+        { value: 'off', label: 'Off', what: WORDS[0] },
+        { value: 'analyse', label: 'Preview', what: WORDS[1] ?? '' },
         {
           value: 'on',
           label: 'On',
-          what: 'Among the books you already had: writes them too, a batch at a time. Each batch can be undone.',
+          what: WORDS[2] ?? '',
           disabled: !done,
           why: 'Waits for the Preview to finish.'
         }
       ]}
       on:pick={(e) => setMode(stage, asMode(e.detail))}
     />
-    <p class="text-sm text-c-muted">
-      New books in the daily run get their changes either way: for them Preview and On are the same.
-    </p>
+    <StepHint>{NEW_BOOKS_EITHER_WAY}</StepHint>
   </StepBlock>
 
-  {#if stage.mode !== 'off' && status}
-    {#if done}
-      <StepBlock title="Run it again">
-        <StepTool
-          title="Run again over every book"
-          what="Decides every book again. Only books with no stored answer are sent to the models. New books never need this: the daily run does it for them."
-        >
-          <button class="c-btn c-btn-secondary c-btn-sm" on:click={() => analyseAgain(5)}>
-            Decide again
-          </button>
-        </StepTool>
-      </StepBlock>
-    {/if}
-  {/if}
+  <StepBlock title="Run it again">
+    <StepTool title={AGAIN[0]} what="{AGAIN[1]} {AGAIN_NEW_BOOKS}">
+      <button
+        class="c-btn c-btn-secondary c-btn-sm"
+        data-testid="cleanup-analyse-again-5"
+        disabled={working}
+        on:click={() => analyseAgain(5)}>{working ? 'Working…' : AGAIN[0]}</button
+      >
+    </StepTool>
+  </StepBlock>
 
-  <details class="text-sm">
-    <summary class="cursor-pointer"
-      >Every number of this step{#if stage.mode !== 'off' && status && tech.length > 0}{' '}({n(
-          tech.length
-        )}){/if}</summary
-    >
-    {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
-    {#if stage.mode !== 'off' && status}
-      {#each tech as line (line.text)}
-        <p class="mt-1" data-testid={line.testid || undefined}>{line.text}</p>
-      {/each}
-    {/if}
-  </details>
+  <StepTech lines={tech} testid="cleanup-details-5" />
 </div>

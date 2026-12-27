@@ -540,6 +540,73 @@ export function arrivalsList(
 }
 
 /**
+ * The reader's book of every row of a page that names a Calibre book (the cleanup pages'
+ * redesign, 2026-12-27: "Open in the library" on the daily run's rows): `reader_book_id` on a row
+ * with a Calibre id (the book a better copy became, `added_as`, before the one it was compared
+ * with, as the page's row shows that book), and `readerBookId` on each kept book of a run's
+ * report (the list "runs"). null: the book is not in the reader, or is missing. Reading only:
+ * `lookup` is asked once per library on the page (one library, unless a row is a copy of another
+ * library's book), with every id of the page at once.
+ */
+export function withReaderBookIds<T>(
+  items: T[],
+  /** The library of a row that names none: the one the list was asked for. */
+  libraryId: string | null,
+  lookup: (libraryId: string, calibreIds: number[]) => Record<string, string | null>,
+): T[] {
+  type Row = Record<string, unknown>;
+  type Kept = { calibreId?: unknown };
+  const idOf = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : 0);
+  const rowLib = (r: Row) =>
+    typeof r.calibre_library_id === 'string' && r.calibre_library_id
+      ? r.calibre_library_id
+      : // A run's row is of the run's own library; the page asks for one library's runs.
+        libraryId;
+  const rowId = (r: Row) => idOf(r.added_as) || idOf(r.calibre_id);
+  const keptOf = (r: Row): Kept[] => {
+    const books = (r.report as { keptChanged?: { books?: unknown } } | null | undefined)
+      ?.keptChanged?.books;
+    return Array.isArray(books) ? (books as Kept[]) : [];
+  };
+  const wanted = new Map<string, Set<number>>();
+  const want = (lib: string | null, id: number) => {
+    if (!lib || !id) return;
+    if (!wanted.has(lib)) wanted.set(lib, new Set());
+    wanted.get(lib)!.add(id);
+  };
+  for (const it of items) {
+    if (!it || typeof it !== 'object') continue;
+    const r = it as Row;
+    want(rowLib(r), rowId(r));
+    for (const b of keptOf(r)) want(libraryId, idOf(b.calibreId));
+  }
+  if (wanted.size === 0) return items;
+  const found = new Map<string, Record<string, string | null>>();
+  for (const [lib, ids] of wanted) found.set(lib, lookup(lib, [...ids]));
+  const bookOf = (lib: string | null, id: number) =>
+    (lib && id ? found.get(lib)?.[String(id)] : null) ?? null;
+  return items.map((it) => {
+    if (!it || typeof it !== 'object') return it;
+    const r = it as Row;
+    const kept = keptOf(r);
+    if (!rowId(r) && kept.length === 0) return it;
+    const out: Row = { ...r };
+    if (rowId(r)) out.reader_book_id = bookOf(rowLib(r), rowId(r));
+    if (kept.length) {
+      const report = r.report as { keptChanged: { books: Kept[] } };
+      out.report = {
+        ...report,
+        keptChanged: {
+          ...report.keptChanged,
+          books: kept.map((b) => ({ ...b, readerBookId: bookOf(libraryId, idOf(b.calibreId)) })),
+        },
+      };
+    }
+    return out as T;
+  });
+}
+
+/**
  * Manga part C: a folder's picture books by where they are (planned, waiting to settle, being
  * converted, converted and checked, held for you, not books, failed) and how many would be added.
  */

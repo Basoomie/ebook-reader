@@ -11,6 +11,7 @@
  */
 import type { FieldPause, Stage4Write } from './cleanup-api';
 import { n, type ProgressBar } from './cleanup-text';
+import { belowSentence, type Stage5Bars } from './stage5-text';
 
 export interface En5SetScore {
   books: number;
@@ -162,4 +163,32 @@ export function en5PauseLine(p: FieldPause): string {
   const why =
     p.reason === 'gate' ? 'paused by the check on the labeled books' : `paused (${p.reason})`;
   return `${name}: ${why}${p.detail ? ` (${p.detail})` : ''}. A change that adds one waits.`;
+}
+
+const EN_SET_NAMES: Record<string, string> = { genres: 'Genres and subjects', tags: 'Story tags' };
+
+/** "Can it be trusted?" in one sentence ('' before the labeled books were checked). */
+export function en5CheckText(g: En5Gate | null): string {
+  if (!g) return '';
+  if (g.below.length) return g.below.map((b) => belowSentence(b, EN_SET_NAMES)).join(' ');
+  return `On the labeled books: genres ${pct(g.held.genres.rightPercent)} right, story tags ${pct(g.held.tags.rightPercent)} right.`;
+}
+
+/** The rows of "Checked on the labeled books" (the held-out half), with each bar. */
+export function en5GateTable(
+  g: En5Gate | null,
+  bars: Stage5Bars | null = null
+): { label: string; right: string; bar: string; ok: boolean | null; more: string[] }[] {
+  return en5GateRows(g).map((r) => ({
+    label: r.name,
+    right: `${r.right} right · ${r.found} found`,
+    bar:
+      !bars || r.field === 'subjects'
+        ? ''
+        : r.field === 'tags'
+          ? `${bars.tagsRight} % right${bars.tagsFound ? ` · ${bars.tagsFound} % found` : ''}`
+          : `${bars.genresRight} % right${bars.genresFound ? ` · ${bars.genresFound} % found` : ''}`,
+    ok: r.field === 'subjects' ? null : !r.paused,
+    more: [n(r.books)]
+  }));
 }

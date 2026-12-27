@@ -6,110 +6,105 @@
    */
 
   /**
-   * Series under two names on /cleanup (tier 4, Part 3): Off / Preview / On (On asks first),
-   * the step with its bar and time left, what was found, and the list of pairs by view (to
-   * decide, merged, kept separate, your choices), paged, with Merge / Keep separate / Forget my
-   * choice on each pair.
+   * "Series under two names". As a job's panel (the prototype's `stepPage` for a job outside the
+   * run): a stop said at the top, where it stands, its totals so far, the question under "Waiting
+   * on you", its lists (Merged, Kept separate, Your choices), its switch (every choice asks
+   * first) and every number. With `question` it is only the question's own panel (the prototype's
+   * `decidePanel`): the hint, "To decide / Your choices", and one card per pair.
    */
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
+  import { n } from '$lib/cleanup/cleanup-text';
+  import { STOPPED } from '$lib/cleanup/daily-ids-text';
   import {
-    SERIES_PAIRS_PHASES,
+    askSwitch,
+    emptyPage,
+    finishedLine,
+    switchOptions,
+    type ListPage
+  } from '$lib/cleanup/link-steps';
+  import { STEP } from '$lib/cleanup/run-steps';
+  import {
+    PAIRS_CHIPS,
+    PAIRS_HINT,
+    PAIRS_TITLE,
+    PAIRS_UNTIL,
     seriesPairsBar,
     seriesPairsLines,
+    seriesPairsState,
     type SeriesPair,
     type SeriesPairChoice,
     type SeriesPairsMode,
     type SeriesPairsStatus,
     type SeriesPairsView
   } from '$lib/cleanup/series-pairs-text';
-  import { n } from '$lib/cleanup/cleanup-text';
-  import { formatWhen } from '$lib/notes/notes-format';
-  import { STOPPED } from '$lib/cleanup/daily-ids-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { seriesPairsOnCopy } from '$lib/confirm/confirm-copy';
-  import { STEP } from '$lib/cleanup/run-steps';
+  import LinkSwitch from './cleanup-link-switch.svelte';
   import SeriesPairRow from './cleanup-series-pair-row.svelte';
+  import StepWork from './cleanup-step-work.svelte';
   import StepBlock from './step/step-block.svelte';
+  import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
+  import StepListView from './step/step-list-view.svelte';
+  import StepNote from './step/step-note.svelte';
   import StepStats from './step/step-stats.svelte';
-  import StepSwitch from './step/step-switch.svelte';
+  import StepTech from './step/step-tech.svelte';
 
   export let api: CleanupApi;
+  /** Only the question's panel body (opened straight from "Needs you"). */
+  export let question = false;
 
-  const asMode = (v: string) => v as SeriesPairsMode;
-  /** The step this one waits for, by the name its panel has. */
-  const STORES = STEP.s4.n;
-  const WAITS = `Opens when “${STORES}” has finished.`;
-  /** The server counts what starting over loses under this name; the shared list of names lacks it. */
   const POLL_MS = 5000;
   const PAGE = 20;
+  const library = api.libraryId;
+  const NAME = STEP.sp?.n ?? PAIRS_TITLE;
+  /** The step this one waits for, by the name its panel has. */
+  const WAITS = `Opens when “${STEP.s4.n}” has finished.`;
+  const LISTS: { view: SeriesPairsView; name: string }[] = [
+    { view: 'merge', name: 'Merged' },
+    { view: 'separate', name: 'Kept separate' },
+    { view: 'decided', name: 'Your choices' }
+  ];
+  const asView = (v: string) => v as SeriesPairsView;
 
   let status: SeriesPairsStatus | null = null;
   let error = '';
-  /** A list that could not be read says so itself: `error` is cleared by the next status. */
-  let listError = '';
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
-  let view: SeriesPairsView = 'review';
-  let list: { total: number; pairs: SeriesPair[]; offset: number } | null = null;
-  /** The list whose panel is open: its row stays while it is, whatever its count becomes. */
-  let opened: SeriesPairsView | null = null;
+  let pages: Record<string, ListPage<SeriesPair>> = {};
+  /** The question's view: to decide, or the choices made. */
+  let asked = ['review'];
+  /** How many pairs the user decided (null: not counted yet). */
+  let chosen: number | null = null;
+  let chosenAsked = false;
+  /** The question's panel is open: its row stays while it is, whatever its count becomes. */
+  let asking = false;
 
   $: bar = seriesPairsBar(status);
   $: lines = seriesPairsLines(status);
   $: stopped = lines.filter((l) => l.startsWith(STOPPED));
-  $: numbers = lines.filter((l) => !l.startsWith(STOPPED));
   $: counts = status?.progress.counts ?? { merge: 0, separate: 0, review: 0 };
   $: hasPairs = (status?.progress.pairs ?? 0) > 0;
-  $: groups = (
-    hasPairs
-      ? [
-          {
-            title: 'Waiting on you',
-            rows:
-              counts.review > 0 || opened === 'review'
-                ? [
-                    {
-                      view: 'review' as SeriesPairsView,
-                      name: 'Series under two names',
-                      count: counts.review as number | null,
-                      need: 'Until you decide, they stay two series.',
-                      sub: 'One series may be stored under two names. The stores do not settle it.'
-                    }
-                  ]
-                : []
-          },
-          {
-            title: 'Its lists',
-            rows: [
-              {
-                view: 'merge' as SeriesPairsView,
-                name: 'Merged',
-                count: counts.merge as number | null,
-                need: '',
-                sub: ''
-              },
-              {
-                view: 'separate' as SeriesPairsView,
-                name: 'Kept separate',
-                count: counts.separate as number | null,
-                need: '',
-                sub: ''
-              },
-              {
-                view: 'decided' as SeriesPairsView,
-                name: 'Your choices',
-                count: null as number | null,
-                need: '',
-                sub: 'The pairs you decided yourself.'
-              }
-            ]
-          }
-        ]
-      : []
-  ).filter((g) => g.rows.length > 0);
+  $: phase = status?.progress.phase ?? 'done';
+  $: waiting =
+    status && phase === 'write' && status.mode === 'on' ? status.progress.write.waiting : null;
+  $: tech = status
+    ? [
+        ...lines.filter((l) => !l.startsWith(STOPPED)),
+        finishedLine(phase, status.progress.finishedAt)
+      ].filter(Boolean)
+    : [];
+  $: options = status
+    ? switchOptions('sp').map((o) =>
+        o.value === 'off' || status?.stage4Done ? o : { ...o, disabled: true, why: WAITS }
+      )
+    : [];
+  $: if (hasPairs && !chosenAsked) {
+    chosenAsked = true;
+    void countChosen();
+  }
 
   async function refresh() {
     clearTimeout(timer);
@@ -126,24 +121,35 @@
       );
   }
 
-  onMount(() => void refresh());
+  onMount(() => {
+    if (question) void load('review');
+    else void refresh();
+  });
   onDestroy(() => {
     destroyed = true;
     clearTimeout(timer);
   });
 
+  async function countChosen() {
+    try {
+      chosen = (await api.seriesPairList('decided', 0, 1)).total;
+    } catch {
+      chosen = null;
+    }
+  }
+
   async function setMode(mode: SeriesPairsMode) {
     if (!status || status.mode === mode || busy) return;
-    if (
-      mode === 'on' &&
-      !(await confirmDestructive(
-        seriesPairsOnCopy(
-          (status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0),
-          status.progress.counts.merge
-        )
-      ))
-    )
-      return;
+    const ok =
+      mode === 'on'
+        ? await confirmDestructive(
+            seriesPairsOnCopy(
+              (status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0),
+              status.progress.counts.merge
+            )
+          )
+        : await askSwitch('sp', mode);
+    if (!ok) return;
     error = '';
     busy = true;
     try {
@@ -155,35 +161,41 @@
     }
   }
 
-  async function load(offset = 0) {
-    listError = '';
+  async function load(view: string, offset = 0) {
     try {
-      const r = await api.seriesPairList(view, offset, PAGE);
-      list = { ...r, offset };
+      const r = await api.seriesPairList(asView(view), offset, PAGE);
+      pages = { ...pages, [view]: { total: r.total, items: r.pairs, offset, error: '' } };
     } catch (err) {
-      error = listError = (err as Error).message;
+      pages = {
+        ...pages,
+        [view]: { ...(pages[view] ?? emptyPage()), error: (err as Error).message }
+      };
     }
   }
 
-  function pickView(v: SeriesPairsView) {
-    view = v;
-    void load(0);
-  }
-
-  /** A list's panel opens: its own rows, never the list shown before. */
-  function openView(v: SeriesPairsView) {
-    opened = v;
-    list = null;
-    pickView(v);
-  }
-
-  async function decide(e: CustomEvent<{ pair: SeriesPair; choice: SeriesPairChoice }>) {
+  /**
+   * A choice, or taking one back. The card stays where it is and shows the choice (the list is
+   * not read again, so nothing jumps); the counts follow.
+   */
+  async function decide(
+    view: string,
+    e: CustomEvent<{ pair: SeriesPair; choice: SeriesPairChoice }>
+  ) {
+    if (busy) return;
     error = '';
     busy = true;
     try {
-      await api.decideSeriesPair(e.detail.pair.id, e.detail.choice);
-      await load(list?.offset ?? 0);
-      void refresh();
+      const next = await api.decideSeriesPair(e.detail.pair.id, e.detail.choice);
+      const page = pages[view];
+      if (page)
+        pages = {
+          ...pages,
+          [view]: { ...page, items: page.items.map((p) => (p.id === next.id ? next : p)) }
+        };
+      if (!question) {
+        void refresh();
+        void countChosen();
+      }
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -192,151 +204,124 @@
   }
 </script>
 
-<div class="flex flex-col gap-4" data-testid="series-pairs-card">
-  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
-  {#if status}
-    {#each stopped as line}
-      <p class="c-notice text-sm" role="alert" data-testid="series-pairs-line">{line}</p>
-    {/each}
+{#if question}
+  <div data-testid="series-pairs-question">
+    <StepHint>{PAIRS_HINT}</StepHint>
+    {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
+    <StepListView
+      chips={[PAIRS_CHIPS]}
+      bind:picked={asked}
+      total={pages[asked[0]]?.total ?? null}
+      offset={pages[asked[0]]?.offset ?? 0}
+      pageSize={PAGE}
+      error={pages[asked[0]]?.error ?? ''}
+      on:pick={(e) => void load(e.detail.id)}
+      on:page={(e) => void load(asked[0], e.detail)}
+    >
+      {#each pages[asked[0]]?.items ?? [] as pair (pair.id)}
+        <SeriesPairRow {pair} {library} {busy} on:decide={(e) => decide(asked[0], e)} />
+      {/each}
+    </StepListView>
+  </div>
+{:else}
+  <div data-testid="series-pairs-card">
+    {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
+    {#if status}
+      {#each stopped as line}
+        <StepNote text={line} testid="series-pairs-line" />
+      {/each}
 
-    {#if bar || status.mode !== 'off'}
-      <StepBlock title="Where it stands">
-        {#if bar}
-          <div class="flex flex-col gap-1" data-testid="series-pairs-progress">
-            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-              <span>{bar.label}</span>
-              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-            </div>
-            <div
-              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-              role="progressbar"
-              aria-label={bar.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.floor(bar.fraction * 100)}
+      {#if bar}
+        <StepWork bars={[bar]} text={waiting ?? ''} testid="series-pairs-progress" />
+      {:else}
+        <StepBlock title="Where it stands">
+          <p class="sp-big" data-testid="series-pairs-phase">{seriesPairsState(status)}</p>
+          {#if waiting}<StepHint>{waiting}</StepHint>{/if}
+        </StepBlock>
+      {/if}
+
+      {#if hasPairs}
+        <StepBlock title="So far">
+          <StepStats
+            items={[
+              { n: n(counts.merge), label: 'left to merge' },
+              { n: n(counts.separate), label: 'kept separate' },
+              { n: n(counts.review), label: 'for you to decide' }
+            ]}
+          />
+        </StepBlock>
+
+        {#if counts.review > 0 || asking}
+          <StepBlock title="Waiting on you">
+            <StepList
+              name={PAIRS_TITLE}
+              count={counts.review}
+              need={PAIRS_UNTIL}
+              sub="{n(counts.review)} to decide · {PAIRS_UNTIL} · from the step “{NAME}”"
+              testid="series-pairs-view-review"
+              bind:open={asking}
+              on:close={() => {
+                void refresh();
+                void countChosen();
+              }}
             >
-              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-            </div>
-          </div>
-        {:else}
-          <p class="font-bold" data-testid="series-pairs-phase">
-            {status.mode === 'analyse' && status.progress.phase === 'write'
-              ? 'Done: the merges wait for On'
-              : SERIES_PAIRS_PHASES[status.progress.phase]}
-          </p>
+              <svelte:self {api} question />
+            </StepList>
+          </StepBlock>
         {/if}
-        {#if status.progress.phase === 'done' && status.progress.finishedAt}
-          <p class="text-sm text-c-muted" data-testid="series-pairs-finished">
-            This look over every book finished {formatWhen(status.progress.finishedAt)}.
-          </p>
-        {/if}
-        {#if status.progress.write.waiting && status.progress.phase === 'write' && status.mode === 'on'}
-          <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
-        {/if}
-      </StepBlock>
-    {/if}
 
-    {#if hasPairs}
-      <StepBlock title="All your books so far">
-        <StepStats
-          items={[
-            { n: n(counts.merge), label: 'pairs to merge' },
-            { n: n(counts.separate), label: 'kept separate' },
-            { n: n(counts.review), label: 'for you to decide' }
-          ]}
-        />
-      </StepBlock>
-    {/if}
-
-    {#each groups as group (group.title)}
-      <StepBlock title={group.title}>
-        {#each group.rows as row (row.view)}
-          <StepList
-            name={row.name}
-            count={row.count}
-            need={row.need}
-            sub={row.sub}
-            testid="series-pairs-view-{row.view}"
-            on:open={() => openView(row.view)}
-            on:close={() => (opened = null)}
-          >
-            {#if list && view === row.view}
-              <ul class="flex flex-col gap-2" data-testid="series-pairs-list">
-                {#each list.pairs as pair (pair.id)}
-                  <SeriesPairRow {pair} {busy} on:decide={decide} />
-                {:else}
-                  <li class="text-sm text-c-muted">Nothing here.</li>
+        <StepBlock title="Its lists">
+          {#each LISTS as l (l.view)}
+            <StepList
+              name={l.name}
+              count={l.view === 'decided'
+                ? chosen
+                : counts[l.view === 'merge' ? 'merge' : 'separate']}
+              step={NAME}
+              testid="series-pairs-view-{l.view}"
+              on:open={() => void load(l.view)}
+            >
+              <StepListView
+                total={pages[l.view]?.total ?? null}
+                offset={pages[l.view]?.offset ?? 0}
+                pageSize={PAGE}
+                error={pages[l.view]?.error ?? ''}
+                testid="series-pairs-list"
+                on:page={(e) => void load(l.view, e.detail)}
+              >
+                {#each pages[l.view]?.items ?? [] as pair (pair.id)}
+                  <SeriesPairRow {pair} {library} {busy} on:decide={(e) => decide(l.view, e)} />
                 {/each}
-              </ul>
-              {#if list.total > PAGE}
-                <div class="flex items-center gap-2 text-sm">
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={list.offset === 0}
-                    on:click={() => load(Math.max(0, (list?.offset ?? 0) - PAGE))}>Previous</button
-                  >
-                  <span
-                    >{n(list.offset + 1)}-{n(Math.min(list.total, list.offset + PAGE))} of {n(
-                      list.total
-                    )}</span
-                  >
-                  <button
-                    class="c-btn c-btn-ghost c-btn-sm"
-                    disabled={list.offset + PAGE >= list.total}
-                    on:click={() => load((list?.offset ?? 0) + PAGE)}>Next</button
-                  >
-                </div>
-              {/if}
-            {:else}
-              {#if listError}
-                <p class="c-notice text-sm" role="alert">{listError}</p>
-              {:else}
-                <p class="text-sm text-c-muted">Loading…</p>
-              {/if}
-            {/if}
-          </StepList>
-        {/each}
-      </StepBlock>
-    {/each}
+              </StepListView>
+            </StepList>
+          {/each}
+        </StepBlock>
+      {/if}
 
-    <StepBlock title="Its switch">
-      <StepSwitch
-        label="Series under two names"
-        value={status.mode}
+      <LinkSwitch
+        step="sp"
+        mode={status.mode}
+        {options}
         {busy}
-        testid="series-pairs-mode"
-        options={[
-          {
-            value: 'off',
-            label: 'Off',
-            what: 'Nothing runs.'
-          },
-          {
-            value: 'analyse',
-            label: 'Preview',
-            what: 'Finds the pairs and lists the merges. Changes nothing in Calibre.',
-            disabled: !status.stage4Done,
-            why: WAITS
-          },
-          {
-            value: 'on',
-            label: 'On',
-            what: 'Writes the merges. Each batch can be undone.',
-            disabled: !status.stage4Done,
-            why: WAITS
-          }
-        ]}
-        on:pick={(e) => setMode(asMode(e.detail))}
+        again={false}
+        testid="series-pairs"
+        on:pick={(e) => setMode(e.detail)}
       />
-    </StepBlock>
 
-    {#if numbers.length > 0}
-      <details class="text-sm">
-        <summary class="cursor-pointer">Every number of this step ({n(numbers.length)})</summary>
-        {#each numbers as line}<p class="mt-1" data-testid="series-pairs-line">{line}</p>{/each}
-      </details>
+      <StepTech lines={tech} testid="series-pairs-tech" />
+    {:else if !error}
+      <p class="ls-wait">Loading…</p>
     {/if}
-  {:else if !error}
-    <p class="text-sm text-c-muted">Loading…</p>
-  {/if}
-</div>
+  </div>
+{/if}
+
+<style>
+  .ls-wait {
+    color: var(--c-muted);
+    font-size: 14px;
+  }
+  .sp-big {
+    margin: 0;
+    font-size: 17px;
+  }
+</style>

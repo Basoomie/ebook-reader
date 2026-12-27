@@ -11,6 +11,15 @@
 import { n } from './cleanup-text';
 import type { DailyIds, IdRules } from './daily-ids-text';
 import { waitingLookLine } from './empty-look-text';
+import {
+  NONE,
+  dots,
+  rowBook,
+  seriesLine,
+  type ChangeRow,
+  type RowBook,
+  type RowLink
+} from './link-steps';
 
 export type WvMode = 'off' | 'analyse' | 'on';
 export type WvPhase = 'select' | 'ask' | 'decide' | 'propose' | 'spot' | 'write' | 'done';
@@ -293,4 +302,111 @@ export function wvSpotLine(s: WvStatus | null): string {
     return `${base} A wrong one was found: On stays off (the rules are looked at again).`;
   if (s.spot.open > 0) return `${base} On needs every one marked and none wrong.`;
   return s.mode === 'on' ? `${base} Passed.` : `${base} Passed: On can be switched on.`;
+}
+
+/** The two lists of the step, as the page names them; `wrong` is what the server's list is asked for. */
+export const WV_LISTS: { id: string; wrong: boolean; label: string; chip: string }[] = [
+  {
+    id: 'wrong',
+    wrong: true,
+    label: 'Books with an id of another book',
+    chip: 'Ids of another book'
+  },
+  {
+    id: 'unknown',
+    wrong: false,
+    label: 'ISBNs that cannot be told, left as they are',
+    chip: 'ISBNs that cannot be told'
+  }
+];
+
+/** What the step reads and does that its switch does not say (lines of "Every number of this step"). */
+export const WV_FACTS = [
+  'What it reads: openBD’s record of each ISBN (the publisher’s registration) and the Amazon and Natively pages already stored.',
+  'It also finds a BOOK☆WALKER id of another author’s book with the same title, and a 読書メーター listing of the same work’s other form (the novel’s on a manga, the manga’s on a novel) with the store ids that listing’s store list gave.',
+  'On puts in two things only: the ISBN RanobeDB lists for a book whose title prints no number, in place of the wrong one, and the book’s own 読書メーター listing where the saved answers prove it. The other ids come back through “Store links in a series”.'
+];
+
+const label = (k: string) => KEY_LABELS[k] ?? k;
+const pageOf = (k: string, id: string): RowLink[] => {
+  const url = idUrl(k, id);
+  return url ? [{ label: `${label(k)} ${id}`, url }] : [];
+};
+
+/** The book of a row: its title, its series and number, its Calibre id. */
+export function wvBook(b: WvRemoval, library: string | null): RowBook {
+  // A book judged by its kind of edition only has no series or number (stored as '' and 0).
+  return rowBook(b, library, b.calibreId, b.title, [
+    dots([seriesLine(b.series, b.bookNumber || null), `Calibre #${b.calibreId}`])
+  ]);
+}
+
+/** The records a book's ids were judged by: its ISBN's, its Amazon, Natively, BOOK☆WALKER and 読書メーター ids'. */
+function wvRecords(b: WvRemoval): string {
+  const parts: string[] = [];
+  if (b.isbn && wvRecordLine(b)) parts.push(wvRecordLine(b));
+  for (const k of ['amazon_jp', 'natively', 'bookwalker', 'bookmeter']) {
+    const r = idRecord(b, k);
+    if (r) parts.push(r);
+  }
+  if (!parts.length && b.why) parts.push(b.why);
+  return parts.join(' · ');
+}
+
+const OUTCOME_WORDS: Record<string, string> = {
+  applied: 'written',
+  undone: 'undone',
+  skipped: 'set aside',
+  proposed: 'to write',
+  queued: 'to write'
+};
+
+/** A book losing ids as a change row: the ids taken off, what is put in their place, and the records that say so. */
+export function wvChange(b: WvRemoval, library: string | null): ChangeRow {
+  const off = Object.entries(b.removals);
+  const on = Object.entries(b.adds ?? {});
+  const one = off.length === 1 && on.every(([k]) => k === off[0][0]);
+  const show = ([k, id]: [string, string]) => (one ? id : `${label(k)} ${id}`);
+  return {
+    book: wvBook(b, library),
+    field: one ? label(off[0][0]) : 'Store ids',
+    old: off.length ? off.map(show).join(', ') : null,
+    now: on.length ? on.map(show).join(', ') : NONE,
+    text: '',
+    source: dots([
+      wvRecords(b),
+      ...on.map(([k]) => `${label(k)} put in: ${PUT_IN_WHY[k] ?? 'this book’s own'}`),
+      b.outcome ? (OUTCOME_WORDS[b.outcome] ?? '') : ''
+    ]),
+    links: [...off, ...on].flatMap(([k, id]) => pageOf(k, id))
+  };
+}
+
+/** A book whose ISBN can't be told: its lines under the title. */
+export function wvUnknownBook(b: WvRemoval, library: string | null): RowBook {
+  const book = wvBook(b, library);
+  return { ...book, lines: [...book.lines, dots([b.isbn ? `ISBN ${b.isbn}` : '', wvRecords(b)])] };
+}
+
+/** One id of the user's check: what the step decided about it, the record it was checked against, its page. */
+export function wvSpotRow(m: WvSpotItem, library: string | null): ChangeRow {
+  const b = m.book;
+  const id = wvSpotValue(b, m.key);
+  const put = m.key === 'bookmeter' && b.adds?.bookmeter;
+  return {
+    book: wvBook(b, library),
+    field: '',
+    old: null,
+    now: null,
+    text:
+      m.key === 'restore'
+        ? `ISBN ${id} is this book’s own, and is put back`
+        : `${label(m.key)} ${id} is another book’s, and is taken off` +
+          (put ? `; 読書メーター ${put} is this book’s own listing, and is put in` : ''),
+    source:
+      m.key === 'bookmeter'
+        ? (idRecord(b, 'bookmeter') ?? wvRecordLine(b))
+        : wvSpotRecordLine(b, m.key),
+    links: [...pageOf(m.key, id), ...(put ? pageOf('bookmeter', put) : [])]
+  };
 }

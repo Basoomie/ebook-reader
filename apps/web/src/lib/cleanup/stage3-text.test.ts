@@ -108,12 +108,12 @@ describe('stage 3 wording', () => {
       'Read 12 new books since the whole library was read (2 couldn’t be read), 3 of them picture books; 40 pairs share text.'
     );
     expect(lines[1]).toMatch(
-      /^13 copies to remove\. Same text: 12 pairs · one holds the other: 3 · for review: 6/
+      /^13 copies to remove\. Same text: 12 pairs · one holds the other: 3 · for you to decide: 6/
     );
     expect(lines[2]).toMatch(/1 omnibus files found by their text/);
-    expect(lines[3]).toBe('The analysis took 30 s (0.26 s per book read).');
+    expect(lines[3]).toBe('Reading every book took 30 s (0.26 s per book read).');
     expect(stage3Lines(stage('analyse'), status(progress({ error: 'boom' })))).toEqual([
-      'The analysis stopped: boom'
+      'The look over every book stopped: boom'
     ]);
   });
 
@@ -182,7 +182,7 @@ describe('stage 3 wording', () => {
       'Labeled books: 11 of 11 previews, bonus stories and omnibus files recognized; 21 of 21 picture books.',
       'Text length equal to the reader’s count: 790 of 790 labeled books.'
     ]);
-    expect(stage3PauseTitle('not_identical')).toBe('A copy’s file changed since the analysis');
+    expect(stage3PauseTitle('not_identical')).toBe('A copy’s file changed since this step read it');
     expect(durationText(3_725_000)).toBe('1 h 2 min');
   });
 
@@ -291,5 +291,85 @@ describe('manga D1: picture pairs in words', () => {
       pictures: { ...pair.pictures!, present: measure({ unmatchedCountA: 1 }) }
     } as Stage3Pair;
     expect(overlapLine(lacking)).toMatch(/the left has 1 page the right lacks, the right 0 pages/);
+  });
+});
+
+describe('the step’s panel: its lists and a pair as a card', () => {
+  it('names the lists as the approved prototype does, in its order', async () => {
+    const t = await import('./stage3-text');
+    expect(t.copyLists(false).map((c) => c.name)).toEqual([
+      'Copies removed',
+      'Left to remove',
+      'Brought back by Undo',
+      'Skipped'
+    ]);
+    expect(t.copyLists(true)[1].name).toBe('Listed, not removed (the step is on Preview)');
+    const lists = t.pairLists(false);
+    expect(lists.filter((d) => !d.more).map((d) => d.name)).toEqual([
+      'Same text',
+      'Both stay',
+      'Never the same book',
+      'Different books'
+    ]);
+    expect(lists.filter((d) => d.more).map((d) => d.name)).toEqual([
+      'One holds the other',
+      'Picture books with the same pages',
+      'Extra text inside the chapters',
+      'Could not be compared'
+    ]);
+    expect(t.pairLists(true)[0].name).toBe('Same pictures');
+    expect(t.BOOK_LISTS.map((b) => b.name)).toEqual([
+      'Omnibus files',
+      'Picture books',
+      'Could not be read'
+    ]);
+    expect(t.pairQuestion(false).title).toBe('Same text: which copy stays?');
+    expect(t.pairQuestion(true).title).toBe('Same pictures: which copy stays?');
+    expect(t.PAIR_CHOICES.map((c) => c.label)).toEqual([
+      'Keep both',
+      'Remove the left copy',
+      'Remove the right copy'
+    ]);
+  });
+
+  it('draws a pair as Left and Right with what the comparison found', async () => {
+    const t = await import('./stage3-text');
+    const book = (calibreId: number, title: string) => ({
+      calibreId,
+      title,
+      author: '川原礫',
+      tags: [],
+      formats: ['EPUB'],
+      addedAt: null,
+      chars: 1000
+    });
+    const pair = {
+      id: 1,
+      source: 'index',
+      class: 'duplicate',
+      rule: null,
+      reason: null,
+      container: null,
+      aInB: 0.982,
+      bInA: 1,
+      estAInB: null,
+      estBInA: null,
+      keepId: 8,
+      error: null,
+      spread: null,
+      best: null,
+      decision: null,
+      a: book(7, 'SAO 1'),
+      b: book(8, 'SAO 1')
+    } as unknown as Stage3Pair;
+    const sides = t.pairSides(pair, 'japanese-library');
+    expect(sides.map((s) => s.side)).toEqual(['Left', 'Right · stays']);
+    expect(sides[0]).toMatchObject({ title: 'SAO 1', library: 'japanese-library', calibreId: 7 });
+    expect(sides[0].lines).toEqual(['川原礫', 'EPUB · 1,000 characters', 'no tags of yours']);
+    const why = t.pairWhy(pair);
+    expect(why).toContain('98.2 % of the left copy’s text is in the right one');
+    expect(why.endsWith('The right copy stays.')).toBe(true);
+    // A question's card leaves out which copy stays: that is what is asked.
+    expect(t.pairWhy({ ...pair, keepId: null }, false)).not.toContain('waiting for your decision');
   });
 });

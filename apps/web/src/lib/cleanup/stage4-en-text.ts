@@ -201,17 +201,19 @@ export function en4WriteLines(w: En4Write | null | undefined): string[] {
         .join(', ')}.`
     );
   else lines.push('Nothing to write: no change is sure.');
-  if (sum(p.review) > 0) lines.push(`${n(sum(p.review))} changes wait in Review.`);
+  if (sum(p.review) > 0)
+    lines.push(`${n(sum(p.review))} changes wait in “Best guesses you can check”.`);
   const h = p.held;
   const held: string[] = [];
-  if (h.elsewhere) held.push(`${n(h.elsewhere)} another book holds (to Review)`);
-  if (h.twice) held.push(`${n(h.twice)} found for two books (to Review)`);
+  if (h.elsewhere)
+    held.push(`${n(h.elsewhere)} another book holds (to “Best guesses you can check”)`);
+  if (h.twice) held.push(`${n(h.twice)} found for two books (to “Best guesses you can check”)`);
   if (h.paused) held.push(`${n(h.paused)} of a paused kind (left out)`);
   if (h.undone) held.push(`${n(h.undone)} an Undo took back (left out)`);
   if (held.length) lines.push(`Store ids held back: ${held.join(', ')}.`);
   if (h.series)
     lines.push(
-      `${n(h.series)} series ${h.series === 1 ? 'goes' : 'go'} to Review: Amazon names or numbers ${h.series === 1 ? 'it' : 'them'} otherwise.`
+      `${n(h.series)} series ${h.series === 1 ? 'goes' : 'go'} to “Best guesses you can check”: Amazon names or numbers ${h.series === 1 ? 'it' : 'them'} otherwise.`
     );
   if (h.yours)
     lines.push(
@@ -231,6 +233,35 @@ export function en4SpotLine(w: En4Write | null | undefined): string | null {
   if (s.open > 0)
     return `Your check: ${n(s.right)} of ${n(s.size)} store ids marked right. Open each link and mark it; On needs every one right.`;
   return `Your check passed: all ${n(s.size)} store ids right.`;
+}
+
+/** "Can it be trusted?" in one sentence: your check of the store ids, then the labeled books. */
+export function en4TrustLine(
+  w: En4Write | null | undefined,
+  heldBack: string[] | null
+): { ok: boolean; text: string } | null {
+  const parts: string[] = [];
+  let ok = true;
+  if (w?.progress && w.spot.size > 0) {
+    const s = w.spot;
+    ok = w.spotPassed;
+    parts.push(
+      s.wrong > 0
+        ? `Your check: ${n(s.wrong)} of ${n(s.size)} store ids marked wrong. On stays closed until the cause is fixed and the changes are listed again.`
+        : s.open > 0
+          ? `Your check: ${n(s.right)} of ${n(s.size)} store ids marked right so far. On opens when every one is marked right.`
+          : `Your check: all ${n(s.size)} store ids marked right.`
+    );
+  }
+  if (heldBack) {
+    if (heldBack.length) ok = false;
+    parts.push(
+      heldBack.length
+        ? `Held back on the labeled books: ${heldBack.join(', ')}. Every other field passes.`
+        : 'On the labeled books every field is at or above its bar.'
+    );
+  }
+  return parts.length ? { ok, text: parts.join(' ') } : null;
 }
 
 /** Whether a stage-4 status is an English library's. */
@@ -256,14 +287,18 @@ export function en4Bar(s: En4Status): ProgressBar | null {
   };
 }
 
-/** A site's line: answered, left, and why it waits (a refusal waits with the back-off). */
-export function en4SiteLine(s: En4Site, now = Date.now()): string {
+/**
+ * A site's line: answered, left, and why it waits (a refusal waits with the back-off). `bare`
+ * leaves the store's name and "paused (…)" out, for a row that has both beside the line.
+ */
+export function en4SiteLine(s: En4Site, now = Date.now(), bare = false): string {
   const name = EN4_SITE_NAMES[s.site] ?? s.site;
-  const parts = [`${name}: ${n(s.answered)} answered`];
-  if (s.open > 0) parts.push(`${n(s.open)} waiting`);
+  const parts = [bare ? `${n(s.answered)} answered` : `${name}: ${n(s.answered)} answered`];
+  if (s.open > 0) parts.push(`${n(s.open)} ${bare ? 'to ask' : 'waiting'}`);
   if (s.failed > 0) parts.push(`${n(s.failed)} given up`);
-  if (s.paused) parts.push(`paused (${s.paused})`);
-  else if (s.waitingUntil && s.waitingUntil > now)
+  if (s.paused) {
+    if (!bare) parts.push(`paused (${s.paused})`);
+  } else if (s.waitingUntil && s.waitingUntil > now)
     parts.push(
       `refused: waiting ${Math.max(1, Math.round((s.waitingUntil - now) / 60_000))} min${s.waitingReason ? ` (${s.waitingReason})` : ''}`
     );

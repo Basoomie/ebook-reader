@@ -29,7 +29,7 @@ export const STEP: Record<string, StepText> = {
   },
   convert: {
     n: 'Turn picture books into EPUBs',
-    w: 'Folders of pictures and picture archives become EPUBs the reader can open. Before one is added, the stores are asked which volume it is.'
+    w: 'Folders of pictures, picture archives and PDFs become EPUBs the reader can open. Before one is added, the stores are asked which volume it is.'
   },
   identify: {
     n: 'Read the new files',
@@ -76,11 +76,11 @@ export const STEP: Record<string, StepText> = {
     w: 'Two AI models read each book; a genre or tag is kept only when both give it. Your own tags stay.'
   },
   mv: {
-    n: 'Move manga to the manga library',
+    n: 'Move manga to manga-library',
     w: 'Books tagged マンガ or 画像のみ move to the manga library with every detail and your reading data.'
   },
   lm: {
-    n: 'Move English books to the English library',
+    n: 'Move English books to english-library',
     w: 'Reads each book’s text; a book in English moves to the English library with every detail and your reading data.'
   },
   wv: {
@@ -128,6 +128,103 @@ export const STEP: Record<string, StepText> = {
     w: 'Reads the text off the pages of manga and picture books on the PC, so they can be searched and looked up while reading.'
   }
 };
+
+/** Under a switch of a step of the daily run (the prototype's NEWBOOKS15). */
+export const NEW_BOOKS_EITHER_WAY =
+  'New books in the daily run get their changes either way: for them Preview and On are the same.';
+
+/**
+ * What each choice of a step's switch does: [Off, Preview, On] (null: the step has no such
+ * choice). The approved prototype's sentences (`STEP[id].m` in its data.js).
+ */
+export const STEP_SWITCH: Record<string, [string, string | null, string | null]> = {
+  s1: [
+    'Does nothing, and the daily run waits at this step.',
+    'Among the books you already had: finds the copies and lists them. Removes none of them.',
+    'Among the books you already had: removes the copies too, a batch at a time. Each batch can be undone.'
+  ],
+  s3: [
+    'Does nothing, and the daily run waits at this step.',
+    'Among the books you already had: reads every book’s text and lists the copies and which one would stay. Removes none of them.',
+    'Among the books you already had: removes the worse copy too, a batch at a time. Each batch can be undone.'
+  ],
+  inherit: [
+    'Replaced books are not looked at.',
+    'Lists the values each new copy lacks. Writes nothing.',
+    'Writes the listed values to the new copies. Each batch can be undone.'
+  ],
+  s2: [
+    'Does nothing, and the daily run waits at this step.',
+    'Among the books you already had: reads each file and lists what it would change. Writes none of it.',
+    'Among the books you already had: writes those changes too, a batch at a time. Each batch can be undone.'
+  ],
+  s4: [
+    'Does nothing, and the daily run waits at this step.',
+    'Among the books you already had: looks every book up and lists what it would change, with where each value came from. Writes none of it.',
+    'Among the books you already had: writes the confirmed values too. Best guesses wait in “Best guesses you can check”.'
+  ],
+  s5: [
+    'Does nothing, and the daily run waits at this step.',
+    'Among the books you already had: lists the genres and tags it would add or take off. Writes none of it.',
+    'Among the books you already had: writes them too, a batch at a time. Each batch can be undone.'
+  ],
+  mv: [
+    'Nothing runs.',
+    'Finds the books, holds the ones that look like text, and draws 30 for you to check. Moves nothing.',
+    'Moves the books a batch at a time: each is added there, checked, then removed here. Each batch can be undone.'
+  ],
+  lm: [
+    'Nothing runs.',
+    'Reads every book, lists the ones in English and draws some for you to check. Moves nothing.',
+    'Moves the books a batch at a time: each is added there, checked, then removed here. Each batch can be undone.'
+  ],
+  fm: [
+    'Nothing runs.',
+    'Converts each book in a side folder, checks every EPUB, and draws 30 for you to check. Writes nothing to Calibre.',
+    'Adds each checked EPUB to its book (the original file stays). Each batch can be undone.'
+  ],
+  ocr: [
+    'Nothing is read.',
+    null,
+    'Reads the books one at a time on the PC, only while it has no other work.'
+  ]
+};
+
+/** "Run it again": the tool's title (also its button) and what it costs (`STEP[id].again`). */
+export const STEP_AGAIN: Record<string, [string, string]> = {
+  s1: ['Run again over every book', 'Reads the size of every file and compares again.'],
+  s3: [
+    'Run again over every book',
+    'Reads the text of every book again. The library stays usable.'
+  ],
+  s2: ['Run again over every book', 'Reads every book’s file again.'],
+  s4: [
+    'Run again over every book',
+    'Decides every book again from the answers already stored. Nothing is asked twice and nothing is paid twice.'
+  ],
+  s5: [
+    'Run again over every book',
+    'Decides every book again. Only books with no stored answer are sent to the models.'
+  ],
+  mv: [
+    'Run again over every book',
+    'Finds the books again from their tags. Asks first: it clears the check marks you made.'
+  ],
+  lm: [
+    'Run again over every book',
+    'Reads the text of every book again. Asks first: it clears the check marks you made.'
+  ],
+  fm: [
+    'Run again over every book',
+    'Finds and converts again from the start. Asks first: it clears the check marks you made.'
+  ]
+};
+
+/** The sentence that ends every "Run it again" tool. */
+export const AGAIN_NEW_BOOKS = 'New books never need this: the daily run does it for them.';
+
+/** The words of a switch's choices on the page. */
+export const MODE_WORD: Record<string, string> = { off: 'Off', analyse: 'Preview', on: 'On' };
 
 export interface RunStage {
   /** The stage's name. */

@@ -6,23 +6,41 @@
    */
 
   /**
-   * The batches the sidecar applied (WP20a), newest first, each with its items on request
-   * and an Undo (asks first). Undo makes an undo batch the sidecar works through.
+   * The batches of changes written to Calibre (the prototype's `SAFE.changes`), newest first:
+   * each with what it did, its state, "Show them" (its entries, in a panel of their own that
+   * names where the batch's safety copy is) and Undo (asks first; a batch that is waiting or
+   * being written has none yet). Undo makes an undo batch the helper works through.
    * The list is a page of all batches (`total`, from `offset`); the parent loads the page asked
-   * for with `page`. An opened batch shows 200 of its items at a time.
+   * for with `page`. An opened batch shows 200 of its entries at a time.
    */
   import { createEventDispatcher } from 'svelte';
   import type { CleanupApi, CleanupBatch, Proposal } from '$lib/cleanup/cleanup-api';
   import {
-    batchCountsText,
-    batchKindText,
-    batchStateText,
     canUndo,
-    listsFields,
-    n,
-    rowKind,
+    copyEvidence,
+    handoffText,
+    restoreText,
+    rowTitle,
+    ruleText,
+    tagsMoving,
+    tagsText,
     writesFields
   } from '$lib/cleanup/cleanup-text';
+  import {
+    batchDid,
+    batchDone,
+    batchEntryState,
+    batchItemKind,
+    batchItemsSubtitle,
+    batchName,
+    batchState,
+    batchWorking,
+    type MoveNames
+  } from '$lib/cleanup/safety-text';
+  import { fieldLabel, proposalTitle, sourceText, valueText } from '$lib/cleanup/stage2-text';
+  import { classText, pct } from '$lib/cleanup/stage3-text';
+  import { sourceName } from '$lib/cleanup/stage4-text';
+  import { dayTime } from '$lib/cleanup/run-view';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import {
     undoCleanupBatchCopy,
@@ -32,60 +50,39 @@
     undoMoveBatchCopy,
     undoFormatsBatchCopy
   } from '$lib/confirm/confirm-copy';
-  import { formatWhen } from '$lib/notes/notes-format';
-  import CopyRow from './cleanup-copy-row.svelte';
-  import FieldRow from './cleanup-field-row.svelte';
+  import { formatDate } from '$lib/notes/notes-format';
+  import StepBook from './step/step-book.svelte';
+  import StepChange from './step/step-change.svelte';
+  import StepEmpty from './step/step-empty.svelte';
+  import StepPager from './step/step-pager.svelte';
+  import StepPair from './step/step-pair.svelte';
+  import StepPanel from './step/step-panel.svelte';
+  import StepPill from './step/step-pill.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
-
-  /** Manga part A: a move item's title (its evidence) and state, as the move card names them. */
-  function moveItemTitle(item: Proposal): string {
-    const ev = item.evidence as { title?: string } | null;
-    return ev?.title ?? `Calibre #${item.calibre_id}`;
-  }
-  const MOVE_ITEM_STATES: Record<string, string> = {
-    pending: 'Waiting',
-    verified: 'Checked',
-    exported: 'Saved to the quarantine',
-    tagged: 'Added to the manga library and checked',
-    removed: 'Moved',
-    restored: 'Moved back',
-    skipped: 'Skipped',
-    failed: 'Failed'
-  };
-  const moveItemState = (s: string) => MOVE_ITEM_STATES[s] ?? s;
-  // Books without an EPUB (stage 12): an EPUB added to its book, or a copy folded into its twin.
-  const FORMAT_ITEM_STATES: Record<string, string> = {
-    pending: 'Waiting',
-    verified: 'Checked',
-    exported: 'Copy saved to the quarantine',
-    tagged: 'Its file and tags given to the EPUB book',
-    written: 'EPUB added',
-    removed: 'Copy folded into its EPUB book',
-    restored: 'Taken back',
-    skipped: 'Skipped',
-    failed: 'Failed'
-  };
-  const itemState = (stage: number, s: string) =>
-    stage === 12 ? (FORMAT_ITEM_STATES[s] ?? s) : moveItemState(s);
   export let batches: CleanupBatch[] = [];
   /** How many batches there are in all, and where the shown page starts. */
   export let total: number | null = null;
   export let offset = 0;
   /** The newest batches when another page is shown: an unfinished batch there holds every Undo. */
   export let newest: CleanupBatch[] | null = null;
+  /** How many batches the parent loads per page. */
+  export let pageSize = 100;
+  /** The names of the libraries books are moved to, for a move's batch. */
+  export let names: MoveNames = {};
 
-  const PAGE = 100;
   const ITEMS_PAGE = 200;
 
   const dispatch = createEventDispatcher<{ changed: void; page: number }>();
 
+  type Entry = Proposal & { state: string };
+
   $: all = total ?? batches.length;
   $: busyList = newest ? [...newest, ...batches] : batches;
 
-  let open: string | null = null;
-  let items: (Proposal & { state: string })[] = [];
-  let openStage = 1;
+  let open: CleanupBatch | null = null;
+  let items: Entry[] = [];
   let itemsOffset = 0;
   let itemsLoading = false;
   let itemsError = '';
@@ -95,27 +92,22 @@
     itemsLoading = true;
     itemsError = '';
     try {
-      const got = (await api.batch(batch.id, from)).items as (Proposal & { state: string })[];
-      if (open !== batch.id) return;
+      const got = (await api.batch(batch.id, from)).items as Entry[];
+      if (open?.id !== batch.id) return;
       items = got;
       itemsOffset = from;
     } catch (err) {
-      if (open === batch.id) itemsError = (err as Error).message;
+      if (open?.id === batch.id) itemsError = (err as Error).message;
     } finally {
-      if (open === batch.id) itemsLoading = false;
+      if (open?.id === batch.id) itemsLoading = false;
     }
   }
 
-  async function toggle(batch: CleanupBatch) {
-    if (open === batch.id) {
-      open = null;
-      return;
-    }
-    open = batch.id;
-    openStage = batch.stage;
+  function show(batch: CleanupBatch) {
+    open = batch;
     items = [];
     itemsOffset = 0;
-    await loadItems(batch, 0);
+    void loadItems(batch, 0);
   }
 
   async function undo(batch: CleanupBatch) {
@@ -148,143 +140,240 @@
       undoError = (err as Error).message;
     }
   }
+
+  const when = (b: CleanupBatch) => dayTime(b.createdAt);
+  const line = (b: CleanupBatch) =>
+    [when(b), batchDid(b), b.error ?? ''].filter(Boolean).join(' · ');
+  /** A finished batch of changes that changed nothing: there is nothing to undo. */
+  const nothing = (b: CleanupBatch) =>
+    b.kind === 'apply' && !batchWorking(b) && b.state !== 'undone' && batchDone(b) === 0;
+
+  // ---- an opened batch's entries ----
+
+  const MOVE_STATES: Record<string, string> = {
+    pending: 'Waiting',
+    verified: 'Checked',
+    exported: 'Saved to the safety folder',
+    tagged: 'Added to the other library and checked',
+    removed: 'Moved',
+    restored: 'Moved back',
+    skipped: 'Skipped',
+    failed: 'Failed'
+  };
+  // Books without an EPUB: an EPUB added to its book, or a copy folded into its twin.
+  const FORMAT_STATES: Record<string, string> = {
+    pending: 'Waiting',
+    verified: 'Checked',
+    exported: 'Copy saved to the safety folder',
+    tagged: 'Its file and tags given to the EPUB book',
+    written: 'EPUB added',
+    removed: 'Copy folded into its EPUB book',
+    restored: 'Taken back',
+    skipped: 'Skipped',
+    failed: 'Failed'
+  };
+  const bookState = (stage: number, s: string) =>
+    (stage === 12 ? FORMAT_STATES[s] : MOVE_STATES[s]) ?? s;
+
+  function copyLines(c: { formats: string[]; addedAt: number | null; tags: string[] }): string[] {
+    return [
+      [
+        c.formats.join(', '),
+        c.addedAt ? `added ${formatDate(c.addedAt)}` : '',
+        c.tags.length ? `tags: ${tagsText(c.tags)}` : 'no tags'
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    ];
+  }
+
+  /** Why the copy went and the other stays, with what happened to its tags and reading data. */
+  function copyWhy(item: Entry): string {
+    const ev = copyEvidence(item);
+    if (!ev) return '';
+    const s3 = ev.rule === 'stage3' ? ev.stage3 : undefined;
+    const more = ev.setSize > 2 ? `${ev.setSize} copies in all` : '';
+    const parts: string[] = [];
+    if (s3) {
+      parts.push(
+        `${classText(s3.class, s3.basis ?? null)}: ${pct(s3.removedInKept)} of the removed copy’s ${s3.basis === 'pictures' ? 'pages are' : 'text is'} in the copy that stays, ${pct(s3.keptInRemoved)} the other way.`
+      );
+      const why = s3.byUser
+        ? 'You chose this copy to go.'
+        : s3.decidedBy === 'claude'
+          ? `Decided in the review: ${s3.decisionNote ?? ''}`
+          : (s3.best?.reason ?? '');
+      if (why) parts.push(why);
+      if (more) parts.push(`${more}.`);
+    } else parts.push(`Identical files (${[ruleText(item), more].filter(Boolean).join('; ')}).`);
+    if (ev.removed.extraFormats?.length)
+      parts.push(`Also has ${ev.removed.extraFormats.join(', ')}, kept in the safety folder.`);
+    const tags = tagsMoving(item);
+    if (tags.length)
+      parts.push(
+        `Your tags ${tags.join(', ')} ${item.state === 'restored' ? 'were taken off the copy that stays again' : 'go to the copy that stays'}.`
+      );
+    const handoff = handoffText(item);
+    if (handoff) parts.push(handoff);
+    const restore = restoreText(item.restore_method);
+    if (restore) parts.push(restore.replace('the quarantine', 'the safety folder'));
+    const state = batchEntryState(item.state);
+    if (item.detail) parts.push(item.detail);
+    else if (item.state === 'skipped' && item.review_reason)
+      parts.push(`Skipped: ${item.review_reason}.`);
+    else if (state) parts.push(`This one: ${state}.`);
+    return parts.join(' ');
+  }
+
+  function changeSource(item: Entry): string {
+    const from = item.source
+      ? sourceText(item.source) === item.source
+        ? sourceName(item.source)
+        : sourceText(item.source)
+      : '';
+    return [from, batchEntryState(item.state), item.detail ?? item.review_reason ?? '']
+      .filter(Boolean)
+      .join(' · ');
+  }
 </script>
 
 {#if undoError}<p class="c-notice font-bold" role="alert">{undoError}</p>{/if}
 {#if batches.length === 0}
-  <p class="text-sm text-c-muted">
-    {all > 0 ? 'No batches on this page.' : 'No batches yet.'}
-  </p>
+  <StepEmpty
+    title="None"
+    text={all > 0 ? 'No batches on this page.' : 'No batch has been written yet.'}
+    testid="cleanup-batches-empty"
+  />
   {#if offset > 0}
-    <div class="flex gap-2">
-      <button
-        class="c-btn c-btn-secondary"
-        data-testid="cleanup-batches-newer"
-        on:click={() => dispatch('page', Math.max(0, offset - PAGE))}>Newer</button
-      >
-    </div>
+    <StepPager total={all} {offset} {pageSize} on:page={(e) => dispatch('page', e.detail)} />
   {/if}
 {:else}
-  {#if all > batches.length}
-    <p class="text-sm text-c-muted" data-testid="cleanup-batches-range">
-      {n(offset + 1)}–{n(offset + batches.length)} of {n(all)}, newest first
-    </p>
-  {/if}
-  <ul class="flex flex-col gap-3" data-testid="cleanup-batches">
+  <div data-testid="cleanup-batches">
     {#each batches as batch (batch.id)}
-      <li class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-batch">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-col">
-            <span class="font-bold">{batchKindText(batch)} · {batchStateText(batch)}</span>
-            <span class="text-sm text-c-muted">
-              {formatWhen(batch.createdAt)} · {batchCountsText(batch)}
-              {#if batch.error}· {batch.error}{/if}
-            </span>
-            {#if batch.kind === 'apply'}
-              <details class="text-sm text-c-muted">
-                <summary class="cursor-pointer">Where its safety copy is</summary>
-                <span class="break-all">calibre-quarantine/{batch.id}/</span>
-              </details>
-            {/if}
-          </div>
-          <div class="flex flex-wrap gap-2">
+      <div data-testid="cleanup-batch">
+        <StepTool title={batchName(batch, names)} what={line(batch)}>
+          <StepPill tone={batchState(batch).tone}>{batchState(batch).text}</StepPill>
+          <button
+            class="c-btn c-btn-secondary c-btn-sm"
+            on:click={() => show(batch)}
+            data-testid="cleanup-batch-show">Show them</button
+          >
+          {#if batchWorking(batch)}
+            <!-- Nothing to undo yet. -->
+          {:else if canUndo(batch, busyList)}
             <button
-              class="c-btn c-btn-ghost"
-              on:click={() => toggle(batch)}
-              aria-expanded={open === batch.id}
+              class="c-btn c-btn-secondary c-btn-sm"
+              on:click={() => undo(batch)}
+              data-testid="cleanup-undo">Undo</button
             >
-              {open === batch.id ? 'Hide' : 'Show'}
-              {listsFields(batch)
-                ? 'changes'
-                : batch.stage === 11 || batch.stage === 12
-                  ? 'books'
-                  : 'copies'}
-            </button>
-            {#if canUndo(batch, busyList)}
-              <button
-                class="c-btn c-btn-secondary"
-                on:click={() => undo(batch)}
-                data-testid="cleanup-undo"
-              >
-                Undo
-              </button>
-            {/if}
-          </div>
-        </div>
-        {#if open === batch.id}
-          {#if itemsError}
-            <p class="c-notice" role="alert">{itemsError}</p>
-          {:else if items.length === 0}
-            <p class="text-sm text-c-muted" data-testid="cleanup-batch-empty">
-              {itemsLoading
-                ? 'Loading…'
-                : itemsOffset > 0
-                  ? 'Nothing on this page.'
-                  : 'This batch has nothing in it.'}
-            </p>
-          {:else}
-            {#if batch.itemCount > items.length || itemsOffset > 0}
-              <p class="text-sm text-c-muted" data-testid="cleanup-batch-range">
-                {n(itemsOffset + 1)}–{n(itemsOffset + items.length)} of {n(batch.itemCount)}
-              </p>
-            {/if}
-            <ul class="flex flex-col gap-2">
-              {#each items as item (item.id)}
-                {#if rowKind(item, openStage) === 'field'}
-                  <FieldRow {item} state={item.state} detail={item.detail ?? null} />
-                {:else if openStage === 11 || openStage === 12}
-                  <!-- Manga part A: a moved book (its title, the state, and why it failed). -->
-                  <li
-                    class="c-tile flex flex-col gap-1 rounded p-3 text-sm"
-                    data-testid="move-item"
-                  >
-                    <span class="font-bold">{moveItemTitle(item)}</span>
-                    <span class="text-c-muted"
-                      >Calibre #{item.calibre_id} · {itemState(openStage, item.state)}</span
-                    >
-                    {#if item.detail}<span>{item.detail}</span>{/if}
-                  </li>
-                {:else}
-                  <CopyRow {item} state={item.state} stage={openStage} />
-                {/if}
-              {/each}
-            </ul>
+          {:else if nothing(batch)}
+            <span class="bt-sub">nothing was changed</span>
           {/if}
-          {#if !itemsError && (itemsOffset > 0 || batch.itemCount > itemsOffset + items.length)}
-            <div class="flex gap-2">
-              <button
-                class="c-btn c-btn-secondary c-btn-sm"
-                disabled={itemsLoading || itemsOffset === 0}
-                on:click={() => loadItems(batch, Math.max(0, itemsOffset - ITEMS_PAGE))}
-                >Previous</button
-              >
-              <button
-                class="c-btn c-btn-secondary c-btn-sm"
-                disabled={itemsLoading ||
-                  items.length === 0 ||
-                  itemsOffset + items.length >= batch.itemCount}
-                on:click={() => loadItems(batch, itemsOffset + ITEMS_PAGE)}>Next</button
-              >
-            </div>
-          {/if}
-        {/if}
-      </li>
+        </StepTool>
+      </div>
     {/each}
-  </ul>
-  {#if all > batches.length}
-    <div class="flex gap-2">
-      <button
-        class="c-btn c-btn-secondary"
-        disabled={offset === 0}
-        data-testid="cleanup-batches-newer"
-        on:click={() => dispatch('page', Math.max(0, offset - PAGE))}>Newer</button
-      >
-      <button
-        class="c-btn c-btn-secondary"
-        disabled={offset + batches.length >= all}
-        data-testid="cleanup-batches-older"
-        on:click={() => dispatch('page', offset + PAGE)}>Older</button
-      >
-    </div>
-  {/if}
+  </div>
+  <StepPager
+    total={all}
+    {offset}
+    {pageSize}
+    testid="cleanup-batches-pager"
+    on:page={(e) => dispatch('page', e.detail)}
+  />
 {/if}
+
+{#if open}
+  <StepPanel
+    title="{batchName(open, names)} · {when(open)}"
+    subtitle={batchItemsSubtitle(open)}
+    testid="cleanup-batch-panel"
+    on:close={() => (open = null)}
+  >
+    {#if itemsError}
+      <p class="c-notice" role="alert">{itemsError}</p>
+    {:else if items.length === 0}
+      {#if itemsLoading}
+        <p class="bt-sub">Loading…</p>
+      {:else}
+        <StepEmpty
+          title="None"
+          text={itemsOffset > 0 ? 'Nothing on this page.' : 'This batch has nothing in it.'}
+          testid="cleanup-batch-empty"
+        />
+      {/if}
+    {:else}
+      {#each items as item (item.id)}
+        {#if batchItemKind(open) === 'changes' && item.field}
+          <StepChange
+            book={{
+              title: proposalTitle(item) || `Calibre #${item.calibre_id}`,
+              library: open.libraryId,
+              calibreId: item.calibre_id
+            }}
+            field={fieldLabel(item.field)}
+            old={valueText(item.field, item.old)}
+            now={valueText(item.field, item.new)}
+            source={changeSource(item)}
+            testid="cleanup-field-change"
+          />
+        {:else if copyEvidence(item)}
+          <StepPair
+            sides={[
+              {
+                side: 'Removed copy',
+                title: copyEvidence(item)?.removed.title ?? '',
+                lines: copyLines(
+                  copyEvidence(item)?.removed ?? { formats: [], addedAt: null, tags: [] }
+                ),
+                library: open.libraryId,
+                calibreId: copyEvidence(item)?.removed.calibreId ?? null
+              },
+              {
+                side: 'Stays',
+                title: copyEvidence(item)?.kept.title ?? '',
+                lines: copyLines(
+                  copyEvidence(item)?.kept ?? { formats: [], addedAt: null, tags: [] }
+                ),
+                library: open.libraryId,
+                calibreId: copyEvidence(item)?.kept.calibreId ?? null
+              }
+            ]}
+            why={copyWhy(item)}
+            testid="cleanup-copy"
+          />
+        {:else}
+          <StepBook
+            card
+            title={rowTitle(item)}
+            lines={[
+              batchItemKind(open) === 'books'
+                ? bookState(open.stage, item.state)
+                : batchEntryState(item.state),
+              item.detail ?? item.review_reason ?? ''
+            ]}
+            library={open.libraryId}
+            calibreId={item.calibre_id}
+            testid="cleanup-batch-book"
+          />
+        {/if}
+      {/each}
+    {/if}
+    {#if !itemsError && (itemsOffset > 0 || open.itemCount > ITEMS_PAGE)}
+      <StepPager
+        total={open.itemCount}
+        offset={itemsOffset}
+        pageSize={ITEMS_PAGE}
+        disabled={itemsLoading}
+        testid="cleanup-batch-pager"
+        on:page={(e) => open && loadItems(open, e.detail)}
+      />
+    {/if}
+  </StepPanel>
+{/if}
+
+<style>
+  .bt-sub {
+    color: var(--c-muted);
+    font-size: 13px;
+  }
+</style>

@@ -6,55 +6,78 @@
    */
 
   /**
-   * Books without an EPUB on /cleanup (non-epub-books.md): Off / Preview / On (On only after the
-   * spot check, and it asks first), a bar with the time left for each step (converted, checked,
-   * compared, written), what was found, the 30-book spot check (each EPUB can be downloaded and
-   * opened; Right / Wrong), the near copies to decide (Fold it / Its own book / Leave it), and the
-   * books listed and left (by reason, paged).
+   * "Books without an EPUB" on /cleanup (non-epub-books.md), a job outside the daily run, drawn
+   * as the approved prototype's `stepPage`: what stops it, where it stands, the totals, the
+   * question "Near copies of EPUB books", its lists (your check of 30 converted books last),
+   * whether it can be trusted, its switch (On only after the check, and it asks first), "Run it
+   * again" and every remaining number. With `question` it is that question alone (the
+   * prototype's `decidePanel` with `DEC.fold`), as "Needs you" opens it.
    */
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
     FORMATS_CHECK,
-    FORMATS_PHASES,
+    FORMATS_HELPER,
     barFraction,
     barLine,
     bookFacts,
-    bookLine,
+    bookRowLines,
     formatsLines,
+    formatsState,
+    listedLine,
+    nearCopyChoice,
+    nearCopyWhy,
     type FormatsBook,
     type FormatsList,
     type FormatsMode,
     type FormatsStatus
   } from '$lib/cleanup/formats-text';
   import { n } from '$lib/cleanup/cleanup-text';
-  import { SIDECAR_NOTICE, STOPPED } from '$lib/cleanup/daily-ids-text';
+  import { STOPPED } from '$lib/cleanup/daily-ids-text';
+  import { AGAIN_NEW_BOOKS, STEP, STEP_AGAIN, STEP_SWITCH } from '$lib/cleanup/run-steps';
+  import { askSwitch, askTool } from '$lib/cleanup/step-ask';
   import { formatWhen } from '$lib/notes/notes-format';
   import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { formatsOnCopy } from '$lib/confirm/confirm-copy';
   import StepBlock from './step/step-block.svelte';
+  import StepBook from './step/step-book.svelte';
+  import StepChange from './step/step-change.svelte';
   import StepCheck from './step/step-check.svelte';
+  import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
+  import StepListView from './step/step-list-view.svelte';
   import StepNote from './step/step-note.svelte';
+  import StepPair from './step/step-pair.svelte';
+  import StepQuestion from './step/step-question.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
+  import StepTech from './step/step-tech.svelte';
   import StepTool from './step/step-tool.svelte';
+  import type { BookSide, Choice } from './step/step-types';
 
   export let api: CleanupApi;
+  /** Only the question "Near copies of EPUB books" (opened straight from "Needs you"). */
+  export let question = false;
 
   const asMode = (v: string) => v as FormatsMode;
+  type Paged = 'convert' | 'fold' | 'listed' | 'review';
+  type Page = { total: number | null; books: FormatsBook[]; offset: number; error: string };
 
-  /** One list of the panel: your check, or one of the server's lists of books. */
-  type Row = {
-    which: FormatsList | 'spot';
-    name: string;
-    count: number | null;
-    need: string;
-    sub: string;
-    testid: string;
+  const UNTIL = 'Until you decide, both books stay.';
+  const QUESTION = 'Near copies of EPUB books';
+  const CHOICES: Record<'fold' | 'convert' | 'leave', string> = {
+    fold: 'Fold it into the EPUB book',
+    convert: 'Its own book',
+    leave: 'Leave it'
   };
-  /** What the step does that its switch does not say. */
+  /** The step's lists of books (lists6.js), in the prototype's order. */
+  const LISTS: { which: Paged; name: string }[] = [
+    { which: 'convert', name: 'EPUBs for their own book' },
+    { which: 'fold', name: 'Copies to fold' },
+    { which: 'listed', name: 'Listed and left' }
+  ];
+  /** What the step does that its switch does not say (kept with its numbers). */
   const FACTS = [
     'A copy of an EPUB book is found by comparing the two books’ text.',
     'On also folds each proven copy into its EPUB book: the copy’s file is kept there, and the copy is removed the way every copy is.',
@@ -62,19 +85,21 @@
   ];
   const POLL_MS = 5000;
   const PAGE = 20;
+  const NONE: Page = { total: null, books: [], offset: 0, error: '' };
 
   let status: FormatsStatus | null = null;
   let error = '';
-  /** A list that could not be read says so itself: `error` is cleared by the next status. */
-  let listError = '';
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
   let spot: FormatsBook[] | null = null;
-  let list: { which: FormatsList; total: number; books: FormatsBook[]; offset: number } | null =
-    null;
-  let reason: string | null = null;
+  let spotError = '';
+  let pages: Partial<Record<Paged, Page>> = {};
+  /** The pressed reason chip of "Listed and left" ('' = All). */
+  let reason = [''];
   let downloading: string | null = null;
+  /** Choices made or reopened here since the list was read (a change's id → its words; null: to decide). */
+  let made = new Map<number, string | null>();
 
   $: lines = formatsLines(status);
   $: spotOpen =
@@ -84,78 +109,43 @@
   $: reviewCount = Object.entries(status?.counts?.proposals ?? {})
     .filter(([k]) => k.startsWith('fold:review:proposed'))
     .reduce((a, [, v]) => a + v, 0);
-  // What stopped it and what must be rebuilt are said at the top; the check has its own block.
-  $: notices = lines.filter((l) => l.startsWith(STOPPED) || l.startsWith(SIDECAR_NOTICE));
-  $: rest = lines.filter((l) => !notices.includes(l) && !l.startsWith(FORMATS_CHECK));
+  // What stopped it and what must be updated are said at the top; the check has its own block.
+  $: stopped = lines.filter((l) => l.startsWith(STOPPED));
+  $: helper = lines.filter((l) => l.startsWith(FORMATS_HELPER));
+  $: rest = lines.filter(
+    (l) => !stopped.includes(l) && !helper.includes(l) && !l.startsWith(FORMATS_CHECK)
+  );
+  $: tech = status
+    ? [
+        ...FACTS,
+        ...rest,
+        listedLine(status),
+        status.progress.phase === 'done' && status.progress.finishedAt
+          ? `This look over every book finished ${formatWhen(status.progress.finishedAt)}.`
+          : ''
+      ].filter(Boolean)
+    : [];
   // The bars are for work under way: none while the step is Off or once it is done.
   $: bars = status && status.mode !== 'off' && status.progress.phase !== 'done' ? status.bars : [];
-  $: spotRow =
-    status && status.spot.total > 0
-      ? [
-          {
-            which: 'spot' as const,
-            name: `Your check of ${n(status.spot.total)} ${status.spot.total === 1 ? 'book' : 'books'}`,
-            count: status.spot.total,
-            need: '',
-            sub: 'Download each EPUB, open it, and mark it: Right when it reads as the book should (the whole text, or every page of a picture book, in order), Wrong when anything is missing or garbled.',
-            testid: 'formats-spot'
-          }
-        ]
-      : [];
-  $: groups = (
+  $: working = !!status && status.mode !== 'off' && status.progress.phase === 'write';
+  $: reasonChips = [
     [
-      {
-        title: 'Waiting on you',
-        rows:
-          status?.counts && reviewCount > 0
-            ? [
-                {
-                  which: 'review',
-                  name: 'Near copies of EPUB books',
-                  count: reviewCount,
-                  need: 'Until you decide, both books stay.',
-                  sub: 'Fold each into the EPUB book, make it its own book, or leave it.',
-                  testid: 'formats-show-review'
-                }
-              ]
-            : []
-      },
-      {
-        title: 'Its lists',
-        rows: [
-          ...spotRow,
-          ...(status?.counts
-            ? [
-                {
-                  which: 'convert',
-                  name: 'EPUBs for their own book',
-                  count: null,
-                  need: '',
-                  sub: '',
-                  testid: 'formats-show-convert'
-                },
-                {
-                  which: 'fold',
-                  name: 'Copies to fold',
-                  count: null,
-                  need: '',
-                  sub: '',
-                  testid: 'formats-show-fold'
-                },
-                {
-                  which: 'listed',
-                  name: 'Listed and left',
-                  count: listedTotal,
-                  need: '',
-                  sub: '',
-                  testid: 'formats-show-listed'
-                }
-              ]
-            : [])
-        ]
-      }
-    ] as { title: string; rows: Row[] }[]
-  ).filter((g) => g.rows.length);
+      { id: '', label: 'All' },
+      ...Object.keys(listed).map((r) => ({ id: r, label: status?.listedText[r] ?? r }))
+    ]
+  ];
+  $: pageOf = (which: Paged): Page => pages[which] ?? NONE;
+  $: countOf = (which: Paged): number | null =>
+    which === 'listed' ? listedTotal : pageOf(which).error ? null : pageOf(which).total;
+
+  // A row says how many its list holds, so the two lists without a count of their own are asked
+  // for once the step is shown.
+  let counted = false;
+  $: if (status?.counts && !counted && !question) {
+    counted = true;
+    void loadList('convert');
+    void loadList('fold');
+  }
 
   async function refresh() {
     clearTimeout(timer);
@@ -172,7 +162,10 @@
       );
   }
 
-  onMount(() => void refresh());
+  onMount(() => {
+    if (question) void loadList('review');
+    else void refresh();
+  });
   onDestroy(() => {
     destroyed = true;
     clearTimeout(timer);
@@ -185,12 +178,11 @@
 
   async function setMode(mode: FormatsMode) {
     if (!status || status.mode === mode || busy) return;
-    if (mode === 'on') {
-      const ok = await confirmDestructive(
-        formatsOnCopy(toWrite(status, 'epub'), toWrite(status, 'fold'))
-      );
-      if (!ok) return;
-    }
+    const ok =
+      mode === 'on'
+        ? await confirmDestructive(formatsOnCopy(toWrite(status, 'epub'), toWrite(status, 'fold')))
+        : await askSwitch('fm', mode);
+    if (!ok) return;
     await act(() => api.setFormatsMode(mode));
   }
 
@@ -206,31 +198,51 @@
     }
   }
 
+  async function resume() {
+    if (busy || !status) return;
+    if (!(await askTool('Resume', status.pausedDetail ?? status.pausedReason ?? ''))) return;
+    await act(() => api.formatsResume());
+  }
+
   async function startOver() {
-    if (busy) return;
-    await act(async () =>
-      (await confirmStartOver(api, 'formats', 'Look again from the start'))
-        ? api.formatsAgain()
-        : status!
-    );
+    if (busy || !status) return;
+    const now = status;
+    await act(async () => {
+      // With check marks or choices to lose, the question names them; else the plain one.
+      const loss = await api.startOverLoss('formats');
+      const ok =
+        loss.marks + loss.open + loss.choices > 0
+          ? await confirmStartOver(api, 'formats', STEP_AGAIN.fm[0])
+          : await askTool(STEP_AGAIN.fm[0], STEP_AGAIN.fm[1]);
+      return ok ? api.formatsAgain() : now;
+    });
+    counted = false;
   }
 
   async function loadSpot() {
-    listError = '';
+    spotError = '';
     try {
       spot = (await api.formatsSpot()).books;
     } catch (err) {
-      error = listError = (err as Error).message;
+      spotError = (err as Error).message;
     }
   }
 
-  async function loadList(which: FormatsList, offset = 0) {
-    listError = '';
+  async function loadList(which: Paged, offset = 0) {
     try {
-      const r = await api.formatsBooks(which, which === 'listed' ? reason : null, offset, PAGE);
-      list = { which, ...r, offset };
+      const r = await api.formatsBooks(
+        which,
+        which === 'listed' ? reason[0] || null : null,
+        offset,
+        PAGE
+      );
+      if (which === 'review') made = new Map();
+      pages = { ...pages, [which]: { total: r.total, books: r.books, offset, error: '' } };
     } catch (err) {
-      error = listError = (err as Error).message;
+      pages = {
+        ...pages,
+        [which]: { ...(pages[which] ?? NONE), books: [], offset, error: (err as Error).message }
+      };
     }
   }
 
@@ -239,22 +251,27 @@
     await loadSpot();
   }
 
-  async function choose(book: FormatsBook, choice: 'fold' | 'convert' | 'leave') {
-    if (!book.change) return;
-    await act(() => api.chooseFormats(book.change!.id, choice));
-    if (list) await loadList(list.which, list.offset);
+  /** A choice is sent at once; the row stays, saying what was chosen. */
+  async function choose(book: FormatsBook, choice: string) {
+    if (!book.change || !(choice in CHOICES)) return;
+    const id = book.change.id;
+    const c = choice as keyof typeof CHOICES;
+    error = '';
+    busy = true;
+    try {
+      const s = await api.chooseFormats(id, c);
+      if (!question) status = s;
+      made = new Map(made).set(id, CHOICES[c]);
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      busy = false;
+    }
   }
 
-  function pickReason(r: string | null) {
-    reason = r;
-    void loadList('listed', 0);
-  }
-
-  /** A list is asked for when its panel opens. */
-  function openRow(which: Row['which']) {
-    if (which === 'spot') void loadSpot();
-    else if (which === 'listed') pickReason(null);
-    else void loadList(which);
+  /** "Change my choice": the buttons come back; the earlier choice stands until another is pressed. */
+  function reopen(book: FormatsBook) {
+    if (book.change) made = new Map(made).set(book.change.id, null);
   }
 
   /** Downloads the checked EPUB (with the token), so it can be opened in a reader. */
@@ -276,308 +293,353 @@
       downloading = null;
     }
   }
+
+  const lib = () => api.libraryId;
+  /** A near copy's two books: the converted one, and the EPUB book it is near. */
+  function sidesOf(b: FormatsBook): BookSide[] {
+    const own: BookSide = {
+      side: b.twin ? 'Converted book' : '',
+      title: b.title,
+      lines: bookRowLines(b),
+      library: lib(),
+      calibreId: b.calibreId
+    };
+    return b.twin
+      ? [
+          own,
+          {
+            side: 'EPUB book you have',
+            title: b.twin.title,
+            lines: ['EPUB'],
+            library: lib(),
+            calibreId: b.twin.calibreId
+          }
+        ]
+      : [own];
+  }
+  /** A book of a list: what it is, why it was listed, and the EPUB book a copy belongs to. */
+  function rowLines(b: FormatsBook): string[] {
+    return [
+      ...bookRowLines(b),
+      b.detail && b.state === 'listed' ? b.detail : '',
+      b.twin ? [b.reason ?? '', `EPUB book: ${b.twin.title}`].filter(Boolean).join(' · ') : '',
+      b.change && b.change.reason && b.change.state !== 'applied' && b.change.reason !== b.reason
+        ? b.change.reason
+        : ''
+    ].filter(Boolean);
+  }
+  const choicesOf = (b: FormatsBook): Choice[] =>
+    (['fold', 'convert', 'leave'] as const)
+      .filter((c) => c !== 'convert' || b.hasEpub)
+      .map((c) => ({ id: c, label: CHOICES[c] }));
+  const open = (b: FormatsBook) =>
+    !!b.change && (b.change.state === 'proposed' || b.change.state === 'kept');
+  $: chosenOf = (b: FormatsBook): string | null =>
+    b.change && made.has(b.change.id) ? (made.get(b.change.id) ?? null) : nearCopyChoice(b);
+  $: review = pageOf('review');
 </script>
 
-<div class="flex flex-col gap-4" data-testid="formats-card">
-  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
-  {#if status}
-    {#each notices as line}
-      <p class="c-notice text-sm" role="alert" data-testid="formats-line">{line}</p>
-    {/each}
-    {#if status.pausedReason}
-      <StepNote text={status.pausedDetail ?? status.pausedReason}>
-        <button
-          class="c-btn c-btn-primary c-btn-sm"
-          disabled={busy}
-          on:click={() => act(() => api.formatsResume())}
-          data-testid="formats-resume">Resume</button
+{#if question}
+  {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
+  <StepHint>
+    A converted book is a near copy of an EPUB book you have. A choice is carried out by the next
+    run and can be changed until then.
+  </StepHint>
+  <StepListView
+    total={review.error ? null : review.total}
+    offset={review.offset}
+    pageSize={PAGE}
+    error={review.error}
+    emptyText="No near copy waits for you."
+    testid="formats-list"
+    on:page={(e) => void loadList('review', e.detail)}
+  >
+    {#each review.books as book (book.uuid)}
+      {#if open(book)}
+        <StepQuestion
+          sides={sidesOf(book)}
+          why={nearCopyWhy(book)}
+          choices={choicesOf(book)}
+          chosen={chosenOf(book)}
+          {busy}
+          testid="formats-book"
+          on:choose={(e) => choose(book, e.detail)}
+          on:change={() => reopen(book)}
         >
-      </StepNote>
-    {/if}
+          {#if book.hasEpub}
+            <button
+              class="c-btn c-btn-ghost c-btn-sm"
+              disabled={downloading === book.uuid}
+              on:click={() => download(book)}
+              data-testid="formats-download"
+              >{downloading === book.uuid ? 'Downloading…' : 'Download the EPUB'}</button
+            >
+          {/if}
+        </StepQuestion>
+      {:else}
+        <StepPair sides={sidesOf(book)} why={nearCopyWhy(book)} testid="formats-book" />
+      {/if}
+    {/each}
+  </StepListView>
+{:else}
+  <div data-testid="formats-card">
+    {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
+    {#if status}
+      {#each stopped as line}
+        <StepNote text={line.slice(STOPPED.length)} testid="formats-line" />
+      {/each}
+      {#each helper as line}
+        <StepNote
+          kind="held"
+          title="Nothing is being converted"
+          text={line}
+          testid="formats-line"
+        />
+      {/each}
+      {#if status.pausedReason}
+        <StepNote text={status.pausedDetail ?? status.pausedReason}>
+          <button
+            class="c-btn c-btn-primary c-btn-sm"
+            disabled={busy}
+            on:click={resume}
+            data-testid="formats-resume">Resume</button
+          >
+        </StepNote>
+      {/if}
 
-    {#if status.mode !== 'off'}
       <StepBlock title="Where it stands">
-        <p class="font-bold" data-testid="formats-phase">
-          {status.progress.phase === 'spot'
-            ? status.mode === 'analyse'
-              ? 'Done: the books wait for your check and On'
-              : 'Your check of the books'
-            : FORMATS_PHASES[status.progress.phase]}
-        </p>
-        {#if status.progress.phase === 'done' && status.progress.finishedAt}
-          <p class="text-sm text-c-muted" data-testid="formats-finished">
-            This look over every book finished {formatWhen(status.progress.finishedAt)}.
-          </p>
-        {/if}
+        <p class="fm-big" data-testid="formats-phase">{formatsState(status)}</p>
         {#each bars as bar (bar.phase)}
-          <div class="flex flex-col gap-1" data-testid="formats-bar-{bar.phase}">
-            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-              <span>{barLine(bar)}</span>
-              <span>{Math.floor(barFraction(bar) * 100)} %</span>
-            </div>
+          <div class="fm-work" data-testid="formats-bar-{bar.phase}">
+            <p>{barLine(bar)} · {Math.floor(barFraction(bar) * 100)} %</p>
             <div
-              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
+              class="fm-bar"
               role="progressbar"
               aria-label={bar.label}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.floor(barFraction(bar) * 100)}
             >
-              <div class="h-full bg-c-fill" style="width: {barFraction(bar) * 100}%" />
+              <i style="width: {barFraction(bar) * 100}%" />
             </div>
-            {#if bar.note}<span class="text-sm text-c-muted">{bar.note}</span>{/if}
+            {#if bar.note}<StepHint>{bar.note}</StepHint>{/if}
           </div>
         {/each}
       </StepBlock>
-    {/if}
 
-    {#if status.counts}
-      <StepBlock title="All your books so far">
-        <StepStats
-          items={[
-            { n: n(status.counts.written.convert), label: 'EPUBs added' },
-            { n: n(status.counts.written.fold), label: 'copies folded into their EPUB book' },
-            { n: n(listedTotal), label: 'listed and left' }
-          ]}
-        />
-      </StepBlock>
-    {/if}
+      {#if status.counts}
+        <StepBlock title="So far">
+          <StepStats
+            items={[
+              { n: n(status.counts.written.convert), label: 'EPUBs added' },
+              { n: n(status.counts.written.fold), label: 'copies folded into their EPUB book' },
+              { n: n(listedTotal), label: 'listed and left' }
+            ]}
+          />
+        </StepBlock>
 
-    {#each groups as group (group.title)}
-      <StepBlock title={group.title}>
-        {#each group.rows as row (row.which)}
-          <StepList
-            name={row.name}
-            count={row.count}
-            need={row.need}
-            sub={row.sub}
-            testid={row.testid}
-            on:open={() => openRow(row.which)}
-          >
-            {#if row.which === 'spot'}
-              {#if spot}
-                <ul class="flex flex-col gap-2">
-                  {#each spot as book (book.uuid)}
-                    <li
-                      class="c-tile flex flex-col gap-1 rounded p-2 text-sm"
-                      data-testid="formats-spot-book"
-                    >
-                      <span class="font-bold">{bookLine(book)}</span>
-                      <span class="text-c-muted">{bookFacts(book)}</span>
-                      <div class="flex flex-wrap gap-2">
-                        {#if book.hasEpub}
-                          <button
-                            class="c-btn c-btn-ghost c-btn-sm"
-                            disabled={downloading === book.uuid}
-                            on:click={() => download(book)}
-                            data-testid="formats-download"
-                            >{downloading === book.uuid
-                              ? 'Downloading…'
-                              : 'Download the EPUB'}</button
-                          >
-                        {/if}
-                        <button
-                          class="c-btn c-btn-secondary c-btn-sm"
-                          aria-pressed={book.mark === 'right'}
-                          disabled={busy || !spotOpen}
-                          on:click={() => mark(book, 'right')}
-                          data-testid="formats-right">Right</button
-                        >
-                        <button
-                          class="c-btn c-btn-secondary c-btn-sm"
-                          aria-pressed={book.mark === 'wrong'}
-                          disabled={busy || !spotOpen}
-                          on:click={() => mark(book, 'wrong')}
-                          data-testid="formats-wrong">Wrong</button
-                        >
-                      </div>
-                    </li>
+        {#if reviewCount > 0}
+          <StepBlock title="Waiting on you">
+            <StepList
+              name={QUESTION}
+              count={reviewCount}
+              need={UNTIL}
+              sub="{n(reviewCount)} to decide · {UNTIL} · from the step “{STEP.fm.n}”"
+              testid="formats-show-review"
+              on:close={() => void refresh()}
+            >
+              <svelte:self {api} question />
+            </StepList>
+          </StepBlock>
+        {/if}
+      {/if}
+
+      {#if status.counts || status.spot.total > 0}
+        <StepBlock title="Its lists">
+          {#if status.counts}
+            {#each LISTS as l (l.which)}
+              <StepList
+                name={l.name}
+                count={countOf(l.which)}
+                step={STEP.fm.n}
+                testid="formats-show-{l.which}"
+                on:open={() => {
+                  if (l.which === 'listed') reason = [''];
+                  void loadList(l.which);
+                }}
+              >
+                <StepListView
+                  chips={l.which === 'listed' ? reasonChips : []}
+                  bind:picked={reason}
+                  total={pageOf(l.which).error ? null : pageOf(l.which).total}
+                  offset={pageOf(l.which).offset}
+                  pageSize={PAGE}
+                  error={pageOf(l.which).error}
+                  testid="formats-list"
+                  on:pick={() => void loadList('listed')}
+                  on:page={(e) => void loadList(l.which, e.detail)}
+                >
+                  {#each pageOf(l.which).books as book (book.uuid)}
+                    <StepBook
+                      card
+                      title={book.title}
+                      lines={rowLines(book)}
+                      library={lib()}
+                      calibreId={book.calibreId}
+                      testid="formats-book"
+                    />
                   {/each}
-                </ul>
-              {:else}
-                {#if listError}
-                  <p class="c-notice text-sm" role="alert">{listError}</p>
-                {:else}
-                  <p class="text-sm text-c-muted">Loading…</p>
-                {/if}
-              {/if}
-            {:else if list && list.which === row.which}
-              <div class="flex flex-col gap-2" data-testid="formats-list">
-                {#if list.which === 'listed'}
-                  <div class="flex flex-wrap gap-2" role="group" aria-label="Reason">
+                </StepListView>
+              </StepList>
+            {/each}
+          {/if}
+          {#if status.spot.total > 0}
+            <StepList
+              name="Your check of {n(status.spot.total)} {status.spot.total === 1
+                ? 'book'
+                : 'books'}"
+              count={status.spot.total}
+              step={STEP.fm.n}
+              testid="formats-spot"
+              on:open={() => void loadSpot()}
+            >
+              <StepHint>
+                Download each EPUB, open it, and mark it: Right when it reads as the book should
+                (the whole text, or every page of a picture book, in order), Wrong when anything is
+                missing or garbled.
+              </StepHint>
+              <StepListView
+                total={spotError ? null : spot ? spot.length : null}
+                pageSize={Math.max(PAGE, spot?.length ?? 0)}
+                error={spotError}
+              >
+                {#each spot ?? [] as book (book.uuid)}
+                  <StepChange
+                    book={{
+                      title: book.title,
+                      lines: [book.authors.join(', ')],
+                      library: lib(),
+                      calibreId: book.calibreId
+                    }}
+                    field="What the step decided"
+                    text={bookFacts(book) || 'Converted to EPUB'}
+                    testid="formats-spot-book"
+                  >
                     <button
-                      class="c-chip c-chip-sm"
-                      aria-pressed={reason === null}
-                      on:click={() => pickReason(null)}>All</button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={book.mark === 'right'}
+                      disabled={busy || !spotOpen}
+                      on:click={() => mark(book, 'right')}
+                      data-testid="formats-right">Right</button
                     >
-                    {#each Object.entries(listed) as [r, count] (r)}
+                    <button
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={book.mark === 'wrong'}
+                      disabled={busy || !spotOpen}
+                      on:click={() => mark(book, 'wrong')}
+                      data-testid="formats-wrong">Wrong</button
+                    >
+                    {#if book.hasEpub}
                       <button
-                        class="c-chip c-chip-sm h-auto max-w-full whitespace-normal py-1 text-left"
-                        aria-pressed={reason === r}
-                        data-testid="formats-reason-{r}"
-                        on:click={() => pickReason(r)}
-                        >{status.listedText[r] ?? r} ({n(count)})</button
+                        class="c-btn c-btn-ghost c-btn-sm"
+                        disabled={downloading === book.uuid}
+                        on:click={() => download(book)}
+                        data-testid="formats-download"
+                        >{downloading === book.uuid ? 'Downloading…' : 'Download the EPUB'}</button
                       >
-                    {/each}
-                  </div>
-                {/if}
-                <ul class="flex flex-col gap-2">
-                  {#each list.books as book (book.uuid)}
-                    <li
-                      class="c-tile flex flex-col gap-1 rounded p-2 text-sm"
-                      data-testid="formats-book"
-                    >
-                      <span class="font-bold">{bookLine(book)}</span>
-                      <span class="text-c-muted"
-                        >{book.formats.join(', ') || 'no file'}{bookFacts(book)
-                          ? ` · ${bookFacts(book)}`
-                          : ''}</span
-                      >
-                      {#if book.detail && book.state === 'listed'}<span>{book.detail}</span>{/if}
-                      {#if book.twin}
-                        <span
-                          >{book.reason ?? ''} — EPUB book: {book.twin.title} (Calibre #{book.twin
-                            .calibreId})</span
-                        >
-                      {/if}
-                      {#if book.change && book.change.reason && book.change.state !== 'applied' && book.change.reason !== book.reason}
-                        <span class="text-c-muted">{book.change.reason}</span>
-                      {/if}
-                      {#if list.which === 'review' && book.change && (book.change.state === 'proposed' || book.change.state === 'kept')}
-                        <div class="flex flex-wrap gap-2">
-                          {#if book.hasEpub}
-                            <button
-                              class="c-btn c-btn-ghost c-btn-sm"
-                              disabled={downloading === book.uuid}
-                              on:click={() => download(book)}>Download the EPUB</button
-                            >
-                          {/if}
-                          <button
-                            class="c-btn c-btn-secondary c-btn-sm"
-                            aria-pressed={book.change.klass === 'auto' &&
-                              book.change.field === 'fold'}
-                            disabled={busy}
-                            on:click={() => choose(book, 'fold')}
-                            data-testid="formats-fold">Fold it into the EPUB book</button
-                          >
-                          {#if book.hasEpub}
-                            <button
-                              class="c-btn c-btn-secondary c-btn-sm"
-                              aria-pressed={book.change.field === 'epub'}
-                              disabled={busy}
-                              on:click={() => choose(book, 'convert')}
-                              data-testid="formats-own">Its own book</button
-                            >
-                          {/if}
-                          <button
-                            class="c-btn c-btn-secondary c-btn-sm"
-                            aria-pressed={book.change.state === 'kept'}
-                            disabled={busy}
-                            on:click={() => choose(book, 'leave')}
-                            data-testid="formats-leave">Leave it</button
-                          >
-                        </div>
-                      {/if}
-                    </li>
-                  {:else}
-                    <li class="text-sm text-c-muted">Nothing here.</li>
-                  {/each}
-                </ul>
-                {#if list.total > PAGE}
-                  <div class="flex items-center gap-2 text-sm">
-                    <button
-                      class="c-btn c-btn-ghost c-btn-sm"
-                      disabled={list.offset === 0}
-                      on:click={() => list && loadList(list.which, Math.max(0, list.offset - PAGE))}
-                      >Previous</button
-                    >
-                    <span
-                      >{n(list.offset + 1)}-{n(Math.min(list.total, list.offset + PAGE))} of {n(
-                        list.total
-                      )}</span
-                    >
-                    <button
-                      class="c-btn c-btn-ghost c-btn-sm"
-                      disabled={list.offset + PAGE >= list.total}
-                      on:click={() => list && loadList(list.which, list.offset + PAGE)}>Next</button
-                    >
-                  </div>
-                {/if}
-              </div>
-            {:else}
-              {#if listError}
-                <p class="c-notice text-sm" role="alert">{listError}</p>
-              {:else}
-                <p class="text-sm text-c-muted">Loading…</p>
-              {/if}
-            {/if}
-          </StepList>
-        {/each}
-      </StepBlock>
-    {/each}
+                    {/if}
+                  </StepChange>
+                {/each}
+              </StepListView>
+            </StepList>
+          {/if}
+        </StepBlock>
+      {/if}
 
-    {#if status.spot.total > 0}
-      <StepBlock title="Can it be trusted?">
-        <StepCheck
-          ok={status.spotPassed}
-          text={status.spot.wrong > 0
-            ? `Your check: ${n(status.spot.wrong)} of ${n(status.spot.total)} marked wrong. On stays closed until none is wrong.`
-            : status.spot.open > 0
-              ? `Your check: ${n(status.spot.total - status.spot.open)} of ${n(status.spot.total)} marked so far. On opens when every one is marked and none is wrong.`
-              : `Your check: ${n(status.spot.right)} of ${n(status.spot.total)} marked right.`}
+      {#if status.spot.total > 0}
+        <StepBlock title="Can it be trusted?">
+          <StepCheck
+            ok={status.spotPassed}
+            text={status.spot.wrong > 0
+              ? `Your check: ${n(status.spot.wrong)} of ${n(status.spot.total)} marked wrong. On stays closed until none is wrong.`
+              : status.spot.open > 0
+                ? `Your check: ${n(status.spot.total - status.spot.open)} of ${n(status.spot.total)} marked so far. On opens when every one is marked and none is wrong.`
+                : `Your check: ${n(status.spot.right)} of ${n(status.spot.total)} marked right.`}
+          />
+        </StepBlock>
+      {/if}
+
+      <StepBlock title="Its switch">
+        <StepSwitch
+          label={STEP.fm.n}
+          value={status.mode}
+          {busy}
+          testid="formats-mode"
+          options={[
+            { value: 'off', label: 'Off', what: STEP_SWITCH.fm[0] },
+            { value: 'analyse', label: 'Preview', what: STEP_SWITCH.fm[1] ?? '' },
+            {
+              value: 'on',
+              label: 'On',
+              what: STEP_SWITCH.fm[2] ?? '',
+              disabled: !status.spotPassed,
+              why: 'On opens when your check is done: every book marked, none wrong.'
+            }
+          ]}
+          on:pick={(e) => setMode(asMode(e.detail))}
         />
       </StepBlock>
-    {/if}
 
-    <StepBlock title="Its switch">
-      <StepSwitch
-        label="Books without an EPUB"
-        value={status.mode}
-        {busy}
-        testid="formats-mode"
-        options={[
-          { value: 'off', label: 'Off', what: 'Nothing runs.' },
-          {
-            value: 'analyse',
-            label: 'Preview',
-            what: 'Converts each book in a side folder, checks every EPUB, and draws 30 for you to check. Writes nothing to Calibre.'
-          },
-          {
-            value: 'on',
-            label: 'On',
-            what: 'Adds each checked EPUB to its book (the original file stays). Each batch can be undone.',
-            disabled: !status.spotPassed,
-            why: 'On opens when your check is done: every book marked, none wrong.'
-          }
-        ]}
-        on:pick={(e) => setMode(asMode(e.detail))}
-      />
-    </StepBlock>
-
-    {#if status.mode !== 'off' && status.progress.phase !== 'write'}
       <StepBlock title="Run it again">
-        <StepTool
-          title="Look again from the start"
-          what="Finds and converts again from the start. Asks first: it clears the check marks you made."
-        >
+        <StepTool title={STEP_AGAIN.fm[0]} what="{STEP_AGAIN.fm[1]} {AGAIN_NEW_BOOKS}">
           <button
             class="c-btn c-btn-secondary c-btn-sm"
-            disabled={busy}
+            disabled={busy || working}
             on:click={startOver}
-            data-testid="formats-again">Look again from the start</button
+            data-testid="formats-again">{working ? 'Working…' : STEP_AGAIN.fm[0]}</button
           >
         </StepTool>
       </StepBlock>
-    {/if}
 
-    <details class="text-sm">
-      <summary class="cursor-pointer"
-        >Every number of this step{#if rest.length > 0}{' '}({n(rest.length)}){/if}</summary
-      >
-      {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
-      {#each rest as line}<p class="mt-1" data-testid="formats-line">{line}</p>{/each}
-    </details>
-  {:else if !error}
-    <p class="text-sm text-c-muted">Loading…</p>
-  {/if}
-</div>
+      <StepTech lines={tech} testid="formats-tech" />
+    {:else if !error}
+      <p class="fm-wait">Loading…</p>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .fm-big {
+    margin: 0;
+    font-size: 17px;
+  }
+  .fm-work {
+    margin-top: 10px;
+  }
+  .fm-work p {
+    margin: 0 0 6px;
+    font-size: 14px;
+  }
+  .fm-bar {
+    border-radius: 99px;
+    height: 8px;
+    overflow: hidden;
+    background: var(--c-track);
+  }
+  .fm-bar i {
+    display: block;
+    border-radius: 99px;
+    height: 100%;
+    background: var(--c-fill);
+    transition: width 0.4s;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fm-bar i {
+      transition: none;
+    }
+  }
+  .fm-wait {
+    color: var(--c-muted);
+    font-size: 14px;
+  }
+</style>

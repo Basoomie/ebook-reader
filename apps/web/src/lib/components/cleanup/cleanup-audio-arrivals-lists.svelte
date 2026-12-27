@@ -6,272 +6,435 @@
    */
 
   /**
-   * Stage 7's lists (WP21f-1): the last run's recordings by outcome, the plan's folders, the
-   * archives, the items to look at (with their choices: only recorded; "Add anyway" is applied by
-   * the next run, a better copy by WP21f-2), and the runs. Reloads when `run` changes.
+   * The daily run's lists of one audiobook library, as a panel shows them (the prototype's
+   * `listPanel`, `decidePanel` and tile panels). One of:
+   *  - `only`: one list of the last run (the recordings by what happened to them, the plan's
+   *    folders, the archives, the changes to books already in the library);
+   *  - `tile` with `runId`: the books behind one of the page's four tiles, that run's own rows
+   *    (the tile's number is the total of these very lists);
+   *  - `ask`: a question of "Needs you". `arrivals`: the new audiobooks the run left for you;
+   *    `changes`: "Your edit or the cleanup's?". A choice is only recorded; the next run carries
+   *    it out.
+   * A book of the library shows its Audiobookshelf cover; a recording that is not in the library
+   * yet shows "No cover yet"; a single file or an archive shows none.
    */
-  import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
     ARCHIVE_STATE,
-    ARRIVAL_LISTS,
     LIBRARY_STATE,
-    REVIEW_CHOICES,
-    REVIEW_KIND,
-    changeLines,
-    fieldLabel
+    fieldLabel,
+    fieldValue
   } from '$lib/cleanup/audio-arrivals-text';
-  import type { LibraryChangeItem } from '$lib/cleanup/cleanup-api';
+  import {
+    ARRIVAL_CHIPS,
+    ASK_CARRIED,
+    ASK_HINT,
+    arrivalCard,
+    changeAsks,
+    changeNotes,
+    folderBook,
+    type ArrivalCard,
+    type ChangeAsk
+  } from '$lib/cleanup/audio-ask-text';
+  import { AUDIO_NEEDS, AUDIO_TILE_PANELS, type AudioTile } from '$lib/cleanup/audio-run';
+  import { pageAcross } from '$lib/cleanup/arrivals-text';
+  import type { CleanupApi, LibraryChangeItem } from '$lib/cleanup/cleanup-api';
   import { bytesText, n } from '$lib/cleanup/cleanup-text';
-  import { formatWhen } from '$lib/notes/notes-format';
-  import { tookText } from '$lib/cleanup/run-steps';
+  import StepBook from './step/step-book.svelte';
+  import StepFile from './step/step-file.svelte';
+  import StepHint from './step/step-hint.svelte';
+  import StepListView from './step/step-list-view.svelte';
+  import StepQuestion from './step/step-question.svelte';
 
   export let api: CleanupApi;
-  /** The run and its phase: the list reloads when it changes. */
-  export let run: string;
-
-  const PAGE = 50;
-  /** One list only, without the picker (a step's panel opens each list on its own). */
+  /** The audiobook library the rows are of (their covers are asked for there). */
+  export let library = 'japanese';
+  /** The run and its phase: the list is read again when it changes. */
+  export let run = '';
+  /** One list of the last run. */
   export let only: string | null = null;
-  /** With `only`: narrower lists of the same kind, offered as chips beside "All". */
-  export let filters: { id: string; label: string }[] = [];
-  let list = only ?? ARRIVAL_LISTS[0].id;
-  function pickList(id: string) {
-    list = id;
-    void load(0);
-  }
-  let data: { total: number; items: Record<string, unknown>[] } | null = null;
+  /** A tile's books, of the run `runId`. */
+  export let tile: AudioTile['key'] | null = null;
+  export let runId: number | null = null;
+  /** A question of "Needs you". */
+  export let ask: 'arrivals' | 'changes' | null = null;
+
+  const PAGE = 20;
+  type Row = Record<string, unknown>;
+
+  let picked: string[] = [];
+  $: list =
+    ask === 'arrivals'
+      ? (picked[0] ?? 'review')
+      : ask === 'changes'
+        ? 'library_review'
+        : (only ?? 'new');
+  $: chips = ask === 'arrivals' ? [ARRIVAL_CHIPS] : [];
+  $: def = tile ? AUDIO_TILE_PANELS[tile] : null;
+
+  let total: number | null = null;
+  let items: Row[] = [];
   let offset = 0;
   let error = '';
-  let loadedFor = '';
+  let busy = false;
+  let loadedFor: string | null = null;
+  let asked = 0;
 
-  $: if (run !== loadedFor) {
-    loadedFor = run;
+  $: key = `${run}|${tile ?? ''}|${runId ?? ''}`;
+  $: if (key !== loadedFor) {
+    loadedFor = key;
     void load(offset);
   }
 
-  async function load(at: number) {
+  async function load(at: number, which = list) {
+    const mine = ++asked;
     error = '';
     try {
-      data = await api.audioArrivals(list, at, PAGE);
+      const r = def
+        ? await pageAcross(def.lists, at, PAGE, (l, o, lim) =>
+            api.audioArrivals(l, o, lim, { run: runId })
+          )
+        : await api.audioArrivals(which, at, PAGE);
+      if (mine !== asked) return;
+      total = r.total;
+      items = r.items;
       offset = at;
     } catch (err) {
-      data = null;
-      error = (err as Error).message;
+      if (mine === asked) error = (err as Error).message;
     }
   }
-
-  async function decide(id: number, decision: string) {
-    error = '';
-    try {
-      await api.audioArrivalsDecide(id, decision);
-      await load(offset);
-    } catch (err) {
-      error = (err as Error).message;
-    }
-  }
-
-  /** WP21f-2: a review choice for a book of the library changes (applied at the next run). */
-  async function choose(bookId: number, field: string, choice: string) {
-    error = '';
-    try {
-      await api.audioLibraryChoice(bookId, field, choice);
-      await load(offset);
-    } catch (err) {
-      error = (err as Error).message;
-    }
-  }
-
-  const change = (it: Record<string, unknown>) => it as unknown as LibraryChangeItem;
 
   const s = (v: unknown) =>
     typeof v === 'string' ? v : v === null || v === undefined ? '' : String(v);
   const num = (v: unknown) => (typeof v === 'number' ? v : 0);
-  /** A review item's reason (from its details). */
-  function reasonOf(it: Record<string, unknown>): string {
-    const d = it.detail;
-    return d && typeof d === 'object' ? s((d as Record<string, unknown>).reason) : '';
+  /** The list a row belongs to (a tile reads several lists as one). */
+  const listOf = (it: Row) => (def ? s(it.list) : list);
+  const change = (it: Row) => it as unknown as LibraryChangeItem & { absItemId?: string | null };
+  /** The folder a changed book is in now: where it went once the change is made. */
+  const folderNow = (c: LibraryChangeItem) =>
+    c.state === 'applied' && c.folderTo ? c.folderTo : c.folderFrom;
+  const coverOf = (c: LibraryChangeItem & { absItemId?: string | null }) => ({
+    library,
+    absItemId: c.absItemId ?? null,
+    folder: folderNow(c)
+  });
+
+  /** One book's change as plain lines (the old and the new value of a field are drawn apart). */
+  function changeNotesOf(it: LibraryChangeItem): string[] {
+    const out: string[] = [];
+    if (it.skipped) out.push(it.skipped);
+    if (it.folderTo) out.push(`Moves to ${it.folderTo}`);
+    if (it.userFields.length)
+      out.push(`Yours in Audiobookshelf, kept: ${it.userFields.map(fieldLabel).join(', ')}`);
+    if (it.renames.length)
+      out.push(
+        `${it.renamesHeld ? 'Files not renamed yet' : 'Files renamed into story order'}: ${it.renames
+          .slice(0, 3)
+          .map((r) => `${r.from} → ${r.to}`)
+          .join('; ')}${it.renames.length > 3 ? `; and ${n(it.renames.length - 3)} more` : ''}`
+      );
+    for (const r of it.reviews ?? []) out.push(r.text);
+    return out;
   }
 
-  /** How long a finished run took ('' while it runs). */
-  function took(it: Record<string, unknown>): string {
-    return num(it.finished_at) && num(it.started_at)
-      ? tookText(num(it.finished_at) - num(it.started_at))
-      : '';
-  }
+  // ---- New audiobooks to look at
 
-  function report(v: unknown): string {
+  $: cards = ask === 'arrivals' || list.startsWith('review') ? items.map(arrivalCard) : [];
+  /** Choices made here, by item (the list of what still waits no longer has them). */
+  let made: Record<number, string> = {};
+  const chosenOf = (card: ArrivalCard) => made[card.id] ?? card.chosen;
+
+  async function decide(card: ArrivalCard, decision: string, label: string | null) {
+    busy = true;
+    error = '';
     try {
-      const r = JSON.parse(s(v)) as { added?: number; planned?: number; newReview?: number };
-      return `${n(r.added ?? 0)} added, ${n(r.planned ?? 0)} planned, ${n(r.newReview ?? 0)} new to look at`;
-    } catch {
-      return '';
+      await api.audioArrivalsDecide(card.id, decision);
+      const next = { ...made };
+      if (label === null) delete next[card.id];
+      else next[card.id] = label;
+      made = next;
+      // "Your choices" shows what is stored; the other lists keep the card with its choice.
+      if (list === 'reviewed') await load(offset);
+      else if (label === null)
+        items = items.map((x) => (x.id === card.id ? { ...x, decision: null } : x));
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  // ---- Your edit or the cleanup's?
+
+  /** Choices made here, by question. The server keeps each; it has no request that takes one back. */
+  let chose: Record<string, string> = {};
+  /** Questions whose buttons are shown again ("Change my choice"). */
+  let reopened: Record<string, boolean> = {};
+  async function choose(a: ChangeAsk, id: string, label: string) {
+    busy = true;
+    error = '';
+    try {
+      await api.audioLibraryChoice(a.bookId, a.field, id);
+      chose = { ...chose, [a.key]: label };
+      reopened = { ...reopened, [a.key]: false };
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      busy = false;
     }
   }
 </script>
 
-{#if only === null}
-  <label class="flex flex-col gap-1 text-sm">
-    <span class="font-medium">List</span>
-    <select
-      class="c-input"
-      bind:value={list}
-      on:change={() => load(0)}
-      data-testid="audio-arrivals-list"
-    >
-      {#each ARRIVAL_LISTS as l (l.id)}
-        <option value={l.id}>{l.label}</option>
-      {/each}
-    </select>
-  </label>
-{:else if filters.length}
-  <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
-    {#each [{ id: only, label: 'All' }, ...filters] as f (f.id)}
-      <button class="c-chip c-chip-sm" aria-pressed={list === f.id} on:click={() => pickList(f.id)}
-        >{f.label}</button
-      >
-    {/each}
-  </div>
+{#if def}
+  <StepHint>{def.what}</StepHint>
+{:else if ask}
+  <StepHint>{ASK_HINT[ask === 'arrivals' ? 'a_sort' : 'a_chg']} {ASK_CARRIED}</StepHint>
 {/if}
-{#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
-{#if data}
-  <p class="text-sm text-c-muted" data-testid="audio-arrivals-total">{n(data.total)}</p>
-  <ul class="flex flex-col text-sm" data-testid="audio-arrivals-items">
-    {#each data.items as it, i (i)}
-      <li class="flex flex-col gap-0.5 border-b py-2" style="border-color: var(--c-line)">
-        {#if list === 'archives'}
-          <span class="break-all font-medium">{s(it.rel)}</span>
-          <span class="text-c-muted">
-            {ARCHIVE_STATE[s(it.state)] ?? s(it.state)} · {bytesText(it.size)}{it.entries !== null
-              ? ` · ${n(it.entries)} entries, ${n(it.audio_entries)} audio (${bytesText(it.audio_bytes)})`
-              : ''}{it.encoding === 'cp932' ? ' · names read as CP932' : ''}
-          </span>
-          {#if it.detail}<span class="text-c-muted">{s(it.detail)}</span>{/if}
-        {:else if list === 'review' || list === 'reviewed'}
-          <span class="font-medium">{REVIEW_KIND[s(it.kind)] ?? s(it.kind)}: {s(it.title)}</span>
-          {#if reasonOf(it)}
-            <span class="text-c-muted">{reasonOf(it)}</span>
-          {/if}
-          <span class="flex flex-wrap gap-2">
-            {#each REVIEW_CHOICES[s(it.kind)] ?? [] as c (c.id)}
+<StepListView
+  {chips}
+  bind:picked
+  {total}
+  {offset}
+  pageSize={PAGE}
+  {error}
+  emptyText={def
+    ? def.empty
+    : list === 'reviewed'
+      ? 'No choice waits to be carried out.'
+      : ask
+        ? 'Nothing waits for you here.'
+        : 'This list is empty right now.'}
+  testid="audio-arrivals-items"
+  on:pick={(e) => {
+    total = null;
+    void load(0, e.detail.id);
+  }}
+  on:page={(e) => void load(e.detail)}
+>
+  {#if ask === 'changes'}
+    {#each items as it (it.id)}
+      <div class="aq" data-testid="audio-library-review">
+        <StepBook
+          title={folderBook(folderNow(change(it))).title}
+          lines={[folderBook(folderNow(change(it))).where]}
+          audio={coverOf(change(it))}
+        />
+        {#each changeAsks(change(it)) as a (a.key)}
+          <p class="aq-why"><b>{a.lead}</b> {a.why}</p>
+          <div class="aq-acts">
+            {#if chose[a.key] && !reopened[a.key]}
+              <span class="aq-chose" data-testid="library-choice-made"
+                >Your choice: {chose[a.key]}{#if a.changeable}
+                  ·
+                  <button
+                    type="button"
+                    class="c-link"
+                    disabled={busy}
+                    on:click={() => (reopened = { ...reopened, [a.key]: true })}
+                    >Change my choice</button
+                  >{/if}</span
+              >
+            {:else}
+              {#each a.choices as c (c.id)}
+                <button
+                  type="button"
+                  class="c-btn c-btn-secondary c-btn-sm"
+                  disabled={busy}
+                  on:click={() => choose(a, c.id, c.label)}
+                  data-testid="library-choice-{a.field === 'rename' || a.field === 'move'
+                    ? a.field
+                    : c.id}">{c.label}</button
+                >
+              {/each}
+            {/if}
+          </div>
+        {/each}
+        {#each changeNotes(change(it)) as note}<p class="aq-why">{note}</p>{/each}
+      </div>
+    {/each}
+  {:else if cards.length}
+    {#each cards as card (card.id)}
+      {#if card.path}
+        <StepFile path name={card.title} lines={[`${card.lead} ${card.why}`]} testid="audio-review">
+          {#if chosenOf(card) !== null}
+            <span class="aq-chose"
+              >Your choice: {chosenOf(card)} ·
               <button
-                class="c-btn {it.decision === c.id ? 'c-btn-primary' : 'c-btn-ghost'}"
-                on:click={() => decide(num(it.id), c.id)}
+                type="button"
+                class="c-link"
+                disabled={busy}
+                on:click={() => decide(card, 'clear', null)}>Change my choice</button
+              ></span
+            >
+          {:else}
+            {#each card.choices as c (c.id)}
+              <button
+                type="button"
+                class="c-btn c-btn-secondary c-btn-sm"
+                disabled={busy}
+                on:click={() => decide(card, c.id, c.label)}
                 data-testid="audio-arrivals-decide-{c.id}">{c.label}</button
               >
             {/each}
-            {#if it.decision}
-              <button class="c-btn c-btn-ghost" on:click={() => decide(num(it.id), 'clear')}
-                >Forget my choice</button
-              >
-            {/if}
-          </span>
-        {:else if list === 'library_changes' || list === 'library_review' || list === 'library_kept'}
-          <span class="break-all font-medium">{s(it.folderFrom)}</span>
-          <span class="text-c-muted">{LIBRARY_STATE[s(it.state)] ?? s(it.state)}</span>
-          {#each changeLines(change(it)) as line, j (j)}
-            <span class="break-all text-c-muted">{line}</span>
-          {/each}
-          {#if list === 'library_review'}
-            <span class="flex flex-wrap gap-2">
-              {#each change(it).conflicts as c (c.field)}
-                <button
-                  class="c-btn c-btn-ghost"
-                  on:click={() => choose(change(it).bookId, c.field, 'mine')}
-                  data-testid="library-choice-mine">Keep yours ({fieldLabel(c.field)})</button
-                >
-                <button
-                  class="c-btn c-btn-ghost"
-                  on:click={() => choose(change(it).bookId, c.field, 'ours')}
-                  data-testid="library-choice-ours"
-                  >Use the cleanup’s ({fieldLabel(c.field)})</button
-                >
-              {/each}
-              {#each change(it).absKept ?? [] as c (c.field)}
-                <button
-                  class="c-btn c-btn-ghost"
-                  on:click={() => choose(change(it).bookId, c.field, 'mine')}
-                  data-testid="library-choice-keep-abs"
-                  >Keep Audiobookshelf’s ({fieldLabel(c.field)})</button
-                >
-                <button
-                  class="c-btn c-btn-ghost"
-                  on:click={() => choose(change(it).bookId, c.field, 'ours')}
-                  data-testid="library-choice-ours-abs"
-                  >Use the cleanup’s ({fieldLabel(c.field)})</button
-                >
-              {/each}
-              {#if change(it).renamesHeld}
-                <button
-                  class="c-btn c-btn-ghost"
-                  on:click={() => choose(change(it).bookId, 'rename', 'now')}
-                  data-testid="library-choice-rename">Rename now (the place moves)</button
-                >
-              {/if}
-              {#if (change(it).reviews ?? []).some((r) => r.kind === 'ebook_series_listening')}
-                <button
-                  class="c-btn c-btn-ghost"
-                  on:click={() => choose(change(it).bookId, 'move', 'now')}
-                  data-testid="library-choice-move">Move now (into its series folder)</button
-                >
-              {/if}
-            </span>
           {/if}
-        {:else if list === 'library_reader'}
-          <span class="break-all font-medium">{s(it.rel)}</span>
-          <span class="break-all text-c-muted"
-            >→ torrents/…/{s(it.dst)} · {bytesText(it.size)} · {s(it.state) === 'done'
-              ? 'Done'
-              : 'Planned'}</span
-          >
-        {:else if list === 'library_links'}
-          <span class="break-all font-medium">{s(it.old_folder)}/{s(it.old_file)}</span>
-          <span class="break-all text-c-muted"
-            >→ {s(it.new_folder)}/{s(it.new_file)} · {s(it.status) === 'remapped'
-              ? 'Moved'
-              : 'Planned'}</span
-          >
-        {:else if list === 'plan'}
-          <span class="break-all font-medium">{s(it.folder)}</span>
-          <span class="text-c-muted">
-            {s(it.state) === 'built' ? 'Added' : 'Planned'} · {n(it.files)} files{num(it.pdfs)
-              ? ` · ${n(it.pdfs)} PDFs`
-              : ''} · setup {s(it.design)}{it.abs_item_id ? ' · in Audiobookshelf' : ''}
-          </span>
-        {:else if list === 'runs'}
-          <span class="font-medium"
-            >Run {n(it.id)} · {s(it.mode) === 'on' ? 'On' : 'Preview'} · {s(it.trigger) === 'now'
-              ? 'Run now'
-              : 'daily'} · {formatWhen(num(it.started_at))}</span
-          >
-          <span class="text-c-muted"
-            >{s(it.state)}{it.error ? `: ${s(it.error)}` : ''}{took(it)
-              ? ` · took ${took(it)}`
-              : ''}{it.report_json ? ` · ${report(it.report_json)}` : ''}</span
-          >
-        {:else}
-          <span class="break-all font-medium">{s(it.name)}</span>
-          <span class="text-c-muted"
-            >{s(it.reason)}{it.design ? ` · setup ${s(it.design)}` : ''}</span
-          >
-        {/if}
-      </li>
+        </StepFile>
+      {:else}
+        <StepQuestion
+          sides={[
+            {
+              side: card.side,
+              title: card.folder ? folderBook(card.folder).title : card.title,
+              lines: card.folder ? [folderBook(card.folder).where] : [],
+              audio: card.folder ? { library, folder: card.folder } : null
+            }
+          ]}
+          lead={card.lead}
+          why={card.why}
+          choices={card.choices}
+          chosen={chosenOf(card)}
+          {busy}
+          testid="audio-review"
+          on:choose={(e) =>
+            decide(card, e.detail, card.choices.find((c) => c.id === e.detail)?.label ?? e.detail)}
+          on:change={() => decide(card, 'clear', null)}
+        />
+      {/if}
     {/each}
-  </ul>
-  {#if data.total > PAGE}
-    <div class="flex flex-wrap items-center gap-2">
-      <button
-        class="c-btn c-btn-secondary"
-        disabled={offset === 0}
-        on:click={() => load(Math.max(0, offset - PAGE))}>Previous</button
-      >
-      <span class="text-sm"
-        >{n(offset + 1)}–{n(Math.min(data.total, offset + PAGE))} of {n(data.total)}</span
-      >
-      <button
-        class="c-btn c-btn-secondary"
-        disabled={offset + PAGE >= data.total}
-        on:click={() => load(offset + PAGE)}>Next</button
-      >
-    </div>
+  {:else}
+    {#each items as it, i (i)}
+      {#if listOf(it) === 'archives'}
+        <StepFile
+          path
+          name={s(it.rel)}
+          lines={[
+            `${ARCHIVE_STATE[s(it.state)] ?? s(it.state)} · ${bytesText(it.size)}${
+              it.entries !== null && it.entries !== undefined
+                ? ` · ${n(it.entries)} entries, ${n(it.audio_entries)} audio (${bytesText(it.audio_bytes)})`
+                : ''
+            }${it.encoding === 'cp932' ? ' · names read as Japanese (CP932)' : ''}`,
+            s(it.detail)
+          ]}
+        />
+      {:else if listOf(it) === 'library_changes' || listOf(it) === 'library_kept' || listOf(it) === 'library_review'}
+        <StepBook
+          card
+          title={folderBook(folderNow(change(it))).title}
+          lines={[
+            folderBook(folderNow(change(it))).where,
+            LIBRARY_STATE[s(it.state)] ?? s(it.state)
+          ]}
+          audio={coverOf(change(it))}
+          testid="audio-library-change"
+        >
+          <svelte:fragment slot="lines">
+            {#each change(it).fields as f (f.field)}
+              <small
+                >{fieldLabel(f.field)}: <s>{fieldValue(f.from)}</s> →
+                <b>{fieldValue(f.to)}</b></small
+              >
+            {/each}
+            {#each change(it).conflicts ?? [] as f (f.field)}
+              <small
+                >{fieldLabel(f.field)}: yours <b>{fieldValue(f.mine)}</b> · the cleanup’s {fieldValue(
+                  f.to
+                )}</small
+              >
+            {/each}
+            {#each change(it).absKept ?? [] as f (f.field)}
+              <small
+                >{fieldLabel(f.field)}: Audiobookshelf kept <b>{fieldValue(f.mine)}</b> · the
+                cleanup’s {fieldValue(f.to)}</small
+              >
+            {/each}
+            {#each changeNotesOf(change(it)) as line}<small>{line}</small>{/each}
+          </svelte:fragment>
+        </StepBook>
+      {:else if listOf(it) === 'library_reader'}
+        <StepFile
+          path
+          name={s(it.rel)}
+          lines={[
+            `Now ${s(it.dst)} in your downloads · ${bytesText(it.size)} · ${s(it.state) === 'done' ? 'Done' : 'Planned'}`
+          ]}
+        />
+      {:else if listOf(it) === 'library_links'}
+        <StepFile
+          path
+          name="{s(it.old_folder)}/{s(it.old_file)}"
+          lines={[
+            `→ ${s(it.new_folder)}/${s(it.new_file)}`,
+            s(it.status) === 'remapped' ? 'Moved' : 'Planned'
+          ]}
+        />
+      {:else if listOf(it) === 'plan'}
+        <StepBook
+          card
+          title={s(it.title) || folderBook(s(it.folder)).title}
+          lines={[
+            s(it.folder),
+            `${s(it.state) === 'built' ? 'Added' : 'Planned'} · ${n(it.files)} ${num(it.files) === 1 ? 'file' : 'files'}${
+              num(it.pdfs) ? ` · ${n(it.pdfs)} ${num(it.pdfs) === 1 ? 'PDF' : 'PDFs'}` : ''
+            }${it.abs_item_id ? ' · shown by Audiobookshelf' : ''}`
+          ]}
+          audio={{
+            library,
+            absItemId: s(it.abs_item_id) || null,
+            folder: s(it.state) === 'built' ? s(it.folder) || null : null,
+            unitKey: s(it.unit_key) || null
+          }}
+          testid="audio-plan-row"
+        />
+      {:else}
+        <StepBook
+          card
+          title={s(it.name)}
+          lines={[s(it.reason)]}
+          audio={listOf(it) === 'new' && it.unit_key ? { library, unitKey: s(it.unit_key) } : null}
+          testid="audio-arrival-row"
+        />
+      {/if}
+    {/each}
   {/if}
+</StepListView>
+{#if tile === 'better' && total}
+  <StepHint>Decide them under <b>Needs you</b>, in “{AUDIO_NEEDS.a_sort.title}”.</StepHint>
 {/if}
+
+<style>
+  .aq {
+    margin-bottom: 8px;
+    border: var(--c-border-width) solid var(--c-line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    background: var(--c-raised);
+  }
+  .aq-why {
+    margin-top: 10px;
+    font-size: 14px;
+  }
+  .aq-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .aq-chose {
+    color: var(--c-ok);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .aq-chose button {
+    font-weight: 400;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  small {
+    display: block;
+    color: var(--c-muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  small b {
+    color: var(--c-text, inherit);
+  }
+</style>

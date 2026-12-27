@@ -188,3 +188,135 @@ export function sourceText(s: { from: string[]; books: number }): string {
   const from = s.from.map((x) => SOURCE_NAMES[x] ?? x).join(', ');
   return s.books > 1 ? `${from} · ${n(s.books)} volumes` : from;
 }
+
+/** The bars a label set must reach (the server's settings `gate.stage5…`). */
+export interface Stage5Bars {
+  genresRight: number;
+  tagsRight: number;
+  genresFound: number;
+  tagsFound: number;
+}
+
+/** A list of the step by the state of its changes, as the panel names it. */
+export function stage5ListName(state: string, mode: StageMode, held = false): string {
+  if (state === 'applied') return 'What it changed';
+  if (state === 'skipped') return 'Not written';
+  if (state === 'undone') return 'Undone';
+  if (mode === 'on') return held ? 'Listed, held by the check' : 'Listed, still to write';
+  return 'Listed, not written (the step is on Preview)';
+}
+
+/** The third total: the books whose change is listed and not written, and why. */
+export function stage5ListedLabel(mode: StageMode, held: boolean): string {
+  if (mode !== 'on') return 'books listed, not written';
+  return held ? 'held by a check' : 'books to change';
+}
+
+/** One book's change in a sentence: "Adds: 恋愛 (both models) · Takes off: 小説". */
+export function tagChangeText(
+  change: { add: string[]; remove: string[] },
+  from: (label: string) => string = () => ''
+): string {
+  const parts: string[] = [];
+  if (change.add.length)
+    parts.push(
+      `Adds: ${change.add
+        .map((label) => {
+          const f = from(label);
+          return f ? `${label} (${f})` : label;
+        })
+        .join(', ')}`
+    );
+  if (change.remove.length) parts.push(`Takes off: ${change.remove.join(', ')}`);
+  return parts.join(' · ') || 'No change';
+}
+
+const SET_NAMES: Record<string, string> = { genres: 'Genres', tags: 'Tags' };
+
+/**
+ * A bar the check falls below, as a sentence: the server's "tags: 81.8 % right (bar 95 %)"
+ * becomes "Tags are 81.8 % right on the labeled books; the bar is 95 %." (`names` renames a
+ * set; a line in another shape is given as it is).
+ */
+export function belowSentence(line: string, names: Record<string, string> = SET_NAMES): string {
+  const m = /^(manga )?(\w+): ([\d.]+) % (right|found) \(bar ([\d.]+) %\)$/.exec(line.trim());
+  if (!m) return /[.!?]$/.test(line) ? line : `${line}.`;
+  const name = `${names[m[2]] ?? m[2]}${m[1] ? ' of manga' : ''}`;
+  return `${name} are ${m[3]} % ${m[4]} on the labeled books; the bar is ${m[5]} %.`;
+}
+
+/** "Can it be trusted?" in one sentence. */
+export function stage5CheckText(g: Stage5Gate | null | undefined): string | null {
+  if (!g) return null;
+  if (g.books.genres === 0 && g.books.tags === 0)
+    return 'No labeled books to check against: nothing is written.';
+  const below = [...g.below, ...(g.manga?.below ?? []).map((b) => `manga ${b}`)];
+  if (below.length) return below.map((b) => belowSentence(b)).join(' ');
+  return `On the labeled books: genres ${pct(g.final.genres.rightPercent)} right, tags ${pct(g.final.tags.rightPercent)} right.`;
+}
+
+const scoreText = (s: Stage5SetScore) =>
+  `${pct(s.rightPercent)} right · ${pct(s.foundPercent)} found`;
+const barText = (right: number | undefined, found: number | undefined) =>
+  right === undefined ? '' : `${right} % right${found ? ` · ${found} % found` : ''}`;
+
+/** The rows of "Checked on the labeled books": each label set as written, against its bar. */
+export function stage5GateRows(
+  g: Stage5Gate,
+  bars: { text: Stage5Bars | null; manga: Stage5Bars | null } = { text: null, manga: null }
+): { label: string; right: string; bar: string; ok: boolean | null }[] {
+  const rows = [
+    {
+      label: `Genres (${n(g.books.genres)} books)`,
+      right: scoreText(g.final.genres),
+      bar: barText(bars.text?.genresRight, bars.text?.genresFound),
+      ok: g.books.genres > 0 ? !g.held.genres : null
+    },
+    {
+      label: `Tags (${n(g.books.tags)} books)`,
+      right: scoreText(g.final.tags),
+      bar: barText(bars.text?.tagsRight, bars.text?.tagsFound),
+      ok: g.books.tags > 0 ? !g.held.tags : null
+    }
+  ];
+  const m = g.manga;
+  if (m && (m.books.genres > 0 || m.books.tags > 0))
+    rows.push(
+      {
+        label: `Genres, manga and image-only books (${n(m.books.genres)})`,
+        right: scoreText(m.final.genres),
+        bar: barText(bars.manga?.genresRight, bars.manga?.genresFound),
+        ok: m.books.genres > 0 ? !m.held.genres : null
+      },
+      {
+        label: `Tags, manga and image-only books (${n(m.books.tags)})`,
+        right: scoreText(m.final.tags),
+        bar: barText(bars.manga?.tagsRight, bars.manga?.tagsFound),
+        ok: m.books.tags > 0 ? !m.held.tags : null
+      }
+    );
+  return rows;
+}
+
+/** The check's other figures, as plain lines under its table. */
+export function stage5GateMore(g: Stage5Gate): string[] {
+  const out = stage5GateLines(g).flatMap((v) => v.lines.map((line) => `${v.title}. ${line}`));
+  if (g.notAsked) out.push(`${n(g.notAsked)} labeled books were not asked.`);
+  const wrong = [...g.final.genres.wrong, ...g.final.tags.wrong];
+  if (wrong.length)
+    out.push(`Outside the labels: ${wrong.map((x) => `${x.gid} ${x.id}`).join(', ')}`);
+  return out;
+}
+
+/** The bars of the check, from the server's settings (missing on an older server: null). */
+export function stage5BarsOf(gate: unknown, key: string): Stage5Bars | null {
+  const b = (gate as Record<string, Partial<Stage5Bars> | undefined> | null | undefined)?.[key];
+  return b && typeof b.genresRight === 'number' && typeof b.tagsRight === 'number'
+    ? {
+        genresRight: b.genresRight,
+        tagsRight: b.tagsRight,
+        genresFound: b.genresFound ?? 0,
+        tagsFound: b.tagsFound ?? 0
+      }
+    : null;
+}

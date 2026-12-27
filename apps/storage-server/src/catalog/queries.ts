@@ -295,6 +295,34 @@ export function calibreCoverUrls(
   return out;
 }
 
+/**
+ * The reader's book of each Calibre book of one library, by Calibre id (the cleanup pages'
+ * "Open in the library"): null when the book is not in the reader or is missing. Reading only.
+ * One look-up for all the ids, through the index book_sources_calibre_id (migration 52).
+ */
+export function calibreReaderBookIds(
+  db: Database.Database,
+  libraryId: string,
+  calibreIds: number[],
+): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  const ids = [...new Set(calibreIds)];
+  for (const id of ids) out[String(id)] = null;
+  // SQLite takes a limited number of values in one statement; a page never comes near it twice.
+  for (let at = 0; at < ids.length; at += 900) {
+    const part = ids.slice(at, at + 900);
+    const rows = db
+      .prepare(
+        `SELECT calibre_id, book_id FROM book_sources INDEXED BY book_sources_calibre_id
+         WHERE library_id = ? AND kind = 'calibre' AND calibre_id IN (${part.map(() => '?').join(', ')})
+           AND missing_at IS NULL`,
+      )
+      .all(libraryId, ...part) as { calibre_id: number; book_id: string }[];
+    for (const r of rows) out[String(r.calibre_id)] = r.book_id;
+  }
+  return out;
+}
+
 /** Checks the u/v/s parameters of a thumbnail URL made by thumbnailUrl(). */
 export function verifyThumbnailUrl(
   db: Database.Database,

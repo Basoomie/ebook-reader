@@ -6,10 +6,11 @@
    */
 
   /**
-   * The Audiobooks tab's stage 8 card (WP21g): the second pass from the Calibre ebooks. Off /
-   * Preview / On (asks first; refused by the server until the gate passed), Run now (stage 7's
-   * run), the pass's step with its bar and time left, the summary, and in Details what the pairs
-   * give, the Preview's counts, the gate per kind of recording and the pairs' CSV.
+   * The step "Genres, tags and series from your ebooks" in its panel (the prototype's
+   * `stepPage`): what stops it, where it stands while it works, the last run's line, the whole
+   * library's numbers, what waits on you, its lists (the ones for checking the cleanup's work
+   * folded), its check, its switch Off / Preview / On (On asks first; the server refuses it until
+   * the check passes), Run now (the daily run), the pairs' file, and every number folded.
    */
   import type {
     AudioStageMode,
@@ -30,12 +31,15 @@
   import { AUDIO_NEEDS, AUDIO_STEP } from '$lib/cleanup/audio-run';
   import { n } from '$lib/cleanup/cleanup-text';
   import CleanupAudioEbooksLists from './cleanup-audio-ebooks-lists.svelte';
+  import StepWork from './cleanup-step-work.svelte';
   import StepBlock from './step/step-block.svelte';
   import StepCheck from './step/step-check.svelte';
   import StepList from './step/step-list.svelte';
   import StepNote from './step/step-note.svelte';
   import StepStats from './step/step-stats.svelte';
+  import StepMore from './step/step-more.svelte';
   import StepSwitch from './step/step-switch.svelte';
+  import StepTech from './step/step-tech.svelte';
   import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
@@ -44,6 +48,14 @@
   /** The pass and its phase: the lists are read again when it changes. */
   export let pass = '';
   export let onStatus: (s: AudioStatus) => void;
+  /** The audiobook library shown (the rows' covers are asked for there). */
+  export let library = 'japanese';
+  /** The step's line of the run ("In this run" / "In the last run"), and the run's bar while it is on this step. */
+  export let runTitle = 'In the last run';
+  export let runLine = '';
+  export let runFraction: number | null = null;
+  /** Why a check holds the step ('' when none does). */
+  export let heldWhy = '';
 
   const asMode = (v: string) => v as AudioStageMode | 'on';
   const M = AUDIO_STEP.a8.m ?? ['', '', ''];
@@ -65,9 +77,12 @@
   $: running7 = status.stage7?.available ? !!status.stage7.running : false;
   $: now = status ? Date.now() : 0;
   $: bar = running7 ? stage8Bar(p, now) : null;
-  $: numbers = p
-    ? [stage8Summary(p), ...previewLines(p), ...valueLines(p), ...gateLines(p.gate)]
-    : [];
+  $: numbers = [
+    ...(p ? [stage8Summary(p), ...previewLines(p), ...valueLines(p), ...gateLines(p.gate)] : []),
+    STAGE8_HINTS[stage.mode === 'on' ? 'on' : stage.mode],
+    'The ebooks’ author readings, descriptions and covers are kept in the cleanup’s database only; Audiobookshelf keeps showing the audiobook’s own.'
+  ].filter(Boolean);
+  const step = AUDIO_STEP.a8.n;
 
   async function setMode(mode: AudioStageMode | 'on') {
     if (stage.mode === mode) return;
@@ -85,6 +100,15 @@
   }
 
   async function runNow() {
+    const ok = await confirmDestructive({
+      title: 'Run now?',
+      message: [
+        'Starts the daily run now: this step is one of its steps, so every step before it runs too.'
+      ],
+      confirmLabel: 'Run now',
+      irreversible: false
+    });
+    if (!ok) return;
     error = '';
     busy = true;
     try {
@@ -114,10 +138,10 @@
   }
 </script>
 
-<div class="flex flex-col gap-4" data-testid="audio-stage-8">
-  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
+<div data-testid="audio-stage-8">
+  {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
   {#if s8 && !s8.calibre}
-    <p class="c-notice text-sm" role="alert">
+    <p class="c-notice" role="alert">
       This step has no Calibre library to read: the reader library whose audiobook folder is this
       one, and its copy of Calibre’s list of books, are not set up.
     </p>
@@ -125,26 +149,19 @@
   {#if stage.pauseReason}
     <StepNote text={stage.pauseDetail ?? stage.pauseReason} testid="audio-ebooks-paused" />
   {/if}
-  {#if p?.error}<p class="c-notice text-sm" role="alert">Stopped: {p.error}</p>{/if}
+  {#if p?.error}<StepNote text="Stopped: {p.error}" />{/if}
+  {#if heldWhy}<StepNote kind="held" text={heldWhy} />{/if}
 
   {#if stage.mode !== 'off' && bar}
-    <StepBlock title="Where it stands">
-      <div class="flex flex-col gap-1" data-testid="audio-progress-8">
-        <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-          <span>{bar.label}</span>
-          <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-        </div>
-        <div
-          class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-          role="progressbar"
-          aria-label={bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.floor(bar.fraction * 100)}
-        >
-          <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-        </div>
-      </div>
+    <StepWork bars={[bar]} testid="audio-progress-8" />
+  {/if}
+
+  {#if runLine}
+    <StepBlock title={runTitle}>
+      <p class="ae-big">{runLine}</p>
+      {#if runFraction !== null}
+        <div class="ae-bar"><i style="width: {runFraction * 100}%" /></div>
+      {/if}
     </StepBlock>
   {/if}
 
@@ -166,10 +183,10 @@
             name={AUDIO_NEEDS.a8.title}
             count={p.counts.review}
             need={AUDIO_NEEDS.a8.until}
-            sub="The cleanup found more than one ebook this audiobook could be. Your choice is used by the next run."
+            sub="{n(p.counts.review)} to decide · {AUDIO_NEEDS.a8.until} · from the step “{step}”"
             testid="audio-ebooks-review"
           >
-            <CleanupAudioEbooksLists {api} {pass} only="review" />
+            <CleanupAudioEbooksLists {api} {pass} {library} ask only="review" />
           </StepList>
         {/if}
         {#if p.values.seriesReview > 0}
@@ -177,59 +194,73 @@
             name="Calibre’s series, or none?"
             count={p.values.seriesReview}
             need="Until you choose, it does not get Calibre’s series."
-            sub="Calibre has the ebook in a series the audiobook’s own details do not name. Your choice is used by the next run."
+            sub="{n(
+              p.values.seriesReview
+            )} to decide · Until you choose, it does not get Calibre’s series. · from the step “{step}”"
             testid="audio-ebooks-series-review"
           >
-            <CleanupAudioEbooksLists {api} {pass} only="series-review" />
+            <CleanupAudioEbooksLists {api} {pass} {library} ask only="series-review" />
           </StepList>
         {/if}
       </StepBlock>
     {/if}
 
     <StepBlock title="Its lists">
-      <StepList name="Paired" count={p.counts.auto} testid="audio-ebooks-auto">
-        <CleanupAudioEbooksLists {api} {pass} only="auto" />
+      <StepList name="Paired" count={p.counts.auto} {step} testid="audio-ebooks-auto">
+        <CleanupAudioEbooksLists {api} {pass} {library} only="auto" />
       </StepList>
-      <StepList name="Genres and tags each book gets" count={terms} testid="audio-ebooks-terms">
-        <CleanupAudioEbooksLists {api} {pass} only="terms" />
+      <StepList
+        name="Genres and tags each book gets"
+        count={terms}
+        {step}
+        testid="audio-ebooks-terms"
+      >
+        <CleanupAudioEbooksLists {api} {pass} {library} only="terms" />
       </StepList>
       <StepList
         name="Series taken from Calibre"
         count={p.values.series}
+        {step}
         testid="audio-ebooks-series-fill"
       >
-        <CleanupAudioEbooksLists {api} {pass} only="series-fill" />
+        <CleanupAudioEbooksLists {api} {pass} {library} only="series-fill" />
       </StepList>
       <StepList
-        name="Store series that differ from Calibre’s"
-        count={p.values.seriesDisagree}
-        testid="audio-ebooks-series-disagree"
+        name="Without their volume in Calibre"
+        count={p.counts.none}
+        {step}
+        testid="audio-ebooks-no"
       >
-        <CleanupAudioEbooksLists {api} {pass} only="series-disagree" />
+        <CleanupAudioEbooksLists {api} {pass} {library} only="none" />
       </StepList>
       {#if p.preview}
         <StepList
           name="What would change in the library"
           count={p.preview.changes}
+          {step}
           testid="audio-ebooks-preview"
         >
-          <CleanupAudioEbooksLists {api} {pass} only="preview" />
+          <CleanupAudioEbooksLists {api} {pass} {library} only="preview" />
         </StepList>
       {/if}
-      <StepList
-        name="Without their volume in Calibre"
-        count={p.counts.none}
-        testid="audio-ebooks-no"
-      >
-        <CleanupAudioEbooksLists {api} {pass} only="none" />
-      </StepList>
-      <StepList
-        name="Never paired: AI books, radio clips, drama CDs"
-        count={p.counts.excluded}
-        testid="audio-ebooks-excluded"
-      >
-        <CleanupAudioEbooksLists {api} {pass} only="excluded" />
-      </StepList>
+      <StepMore count={2}>
+        <StepList
+          name="Store series that differ from Calibre’s"
+          count={p.values.seriesDisagree}
+          {step}
+          testid="audio-ebooks-series-disagree"
+        >
+          <CleanupAudioEbooksLists {api} {pass} {library} only="series-disagree" />
+        </StepList>
+        <StepList
+          name="Never paired: AI books, radio clips, drama CDs"
+          count={p.counts.excluded}
+          {step}
+          testid="audio-ebooks-excluded"
+        >
+          <CleanupAudioEbooksLists {api} {pass} {library} only="excluded" />
+        </StepList>
+      </StepMore>
     </StepBlock>
 
     {#if p.gate}
@@ -246,19 +277,6 @@
         </div>
       </StepBlock>
     {/if}
-
-    <StepBlock title="Downloads">
-      <StepTool
-        title="The pairs (CSV)"
-        what="One row per audiobook: its ebook, series, genres and tags."
-      >
-        <button
-          class="c-btn c-btn-secondary c-btn-sm"
-          on:click={downloadPairs}
-          data-testid="audio-ebooks-csv">Download</button
-        >
-      </StepTool>
-    </StepBlock>
   {/if}
 
   <StepBlock title="Its switch">
@@ -285,28 +303,46 @@
           class="c-btn c-btn-secondary c-btn-sm"
           disabled={busy || running7}
           on:click={runNow}
-          data-testid="audio-ebooks-run-now">{running7 ? 'Running…' : 'Run now'}</button
+          data-testid="audio-ebooks-run-now">{running7 ? 'Working…' : 'Run now'}</button
         >
       </StepTool>
     </StepBlock>
   {/if}
 
-  <details class="text-sm" data-testid="audio-details-8">
-    <summary class="cursor-pointer">Every number of this step ({n(numbers.length + 2)})</summary>
-    {#if p}
-      <p class="mt-1" data-testid="audio-summary-8">{stage8Summary(p)}</p>
-      {#each previewLines(p) as line}<p class="mt-1" data-testid="audio-preview-8">{line}</p>{/each}
-      {#each valueLines(p) as line}<p class="mt-1" data-testid="audio-ebooks-values">
-          {line}
-        </p>{/each}
-      {#each gateLines(p.gate) as line}<p class="mt-1" data-testid="audio-ebooks-gate">
-          {line}
-        </p>{/each}
-    {/if}
-    <p class="mt-1 text-c-muted">{STAGE8_HINTS[stage.mode === 'on' ? 'on' : stage.mode]}</p>
-    <p class="mt-1 text-c-muted">
-      The ebooks’ author readings, descriptions and covers are kept in the cleanup’s database only;
-      Audiobookshelf keeps showing the audiobook’s own.
-    </p>
-  </details>
+  {#if p}
+    <StepBlock title="Downloads">
+      <StepTool
+        title="The pairs (CSV)"
+        what="One row per audiobook: its ebook, series, genres and tags."
+      >
+        <button
+          class="c-btn c-btn-secondary c-btn-sm"
+          on:click={downloadPairs}
+          data-testid="audio-ebooks-csv">Download</button
+        >
+      </StepTool>
+    </StepBlock>
+  {/if}
+
+  <StepTech lines={numbers} testid="audio-details-8" />
 </div>
+
+<style>
+  .ae-big {
+    margin: 0;
+    font-size: 17px;
+  }
+  .ae-bar {
+    margin-top: 10px;
+    border-radius: 99px;
+    height: 8px;
+    overflow: hidden;
+    background: var(--c-track);
+  }
+  .ae-bar i {
+    display: block;
+    border-radius: 99px;
+    height: 100%;
+    background: var(--c-fill);
+  }
+</style>

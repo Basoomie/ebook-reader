@@ -6,107 +6,109 @@
    */
 
   /**
-   * Books follow RanobeDB's series on /cleanup: Off / Preview / On (On only after the spot check
-   * passed, and it asks first), the step with its bar and time left, what was found, the spot
-   * check (each change with the RanobeDB entry its title matched, marked Right or Wrong), and the
-   * folded lists of the changes and of the books to look at or left alone.
+   * "Series from RanobeDB" as the prototype's `stepPage` draws a step: where it stands while it
+   * works over every book, its totals, its lists (one per kind of change, as change rows with
+   * covers: the series now and the one RanobeDB lists; the books only listed; the daily runs' own
+   * rows; the user's check with Right / Wrong), whether it can be trusted, its switch (On only
+   * after the check passed; every choice asks first), "Run it again" and every number of the step.
    */
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
+  import { n } from '$lib/cleanup/cleanup-text';
+  import { dailyIdsLines } from '$lib/cleanup/daily-ids-text';
   import {
-    RDB_OUTCOME_LABELS,
+    DAILY_LIST,
+    DAILY_OLD_SERVER,
+    ON_HINT,
+    askSwitch,
+    canRunAgain,
+    checkListName,
+    confirmRunAgain,
+    dailyTotal,
+    emptyPage,
+    finishedLine,
+    isWorking,
+    marksClosed,
+    yourCheck,
+    type ListPage
+  } from '$lib/cleanup/link-steps';
+  import { STEP } from '$lib/cleanup/run-steps';
+  import {
+    RDB_FACTS,
+    RDB_LISTS,
     RDB_PHASES,
-    ranobedbBookUrl,
-    ranobedbSeriesUrl,
     rdbBar,
+    rdbBook,
+    rdbChange,
     rdbLines,
-    rdbSeriesText,
+    rdbPages,
     rdbSpotLine,
+    rdbSpotRow,
     type RdbBook,
     type RdbMode,
     type RdbOutcome,
     type RdbSpotItem,
     type RdbStatus
   } from '$lib/cleanup/rdb-series-text';
-  import { n } from '$lib/cleanup/cleanup-text';
-  import { formatWhen } from '$lib/notes/notes-format';
-  import { dailyIdsLines, NEW_BOOKS, WAITS_FOR_STORES } from '$lib/cleanup/daily-ids-text';
-  import { confirmStartOver } from '$lib/cleanup/start-over';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { rdbSeriesOnCopy } from '$lib/confirm/confirm-copy';
-  import { STEP } from '$lib/cleanup/run-steps';
+  import LinkChange from './cleanup-link-change.svelte';
+  import LinkMarks from './cleanup-link-marks.svelte';
+  import LinkSwitch from './cleanup-link-switch.svelte';
+  import StepWork from './cleanup-step-work.svelte';
   import StepBlock from './step/step-block.svelte';
+  import StepBook from './step/step-book.svelte';
   import StepCheck from './step/step-check.svelte';
-  import StepDailyList from './step/step-daily-list.svelte';
   import StepList from './step/step-list.svelte';
+  import StepListView from './step/step-list-view.svelte';
   import StepStats from './step/step-stats.svelte';
-  import StepSwitch from './step/step-switch.svelte';
-  import StepTool from './step/step-tool.svelte';
+  import StepTech from './step/step-tech.svelte';
 
   export let api: CleanupApi;
 
-  const asMode = (v: string) => v as RdbMode;
-  /** A list's name where the approved wording differs from the helper's label. */
-  const LIST_NAMES: Partial<Record<RdbOutcome, string>> = {
-    onename: 'Books of one series under another spelling',
-    review: 'Books to look at: a number another book holds, never written',
-    leave: 'Books left in your own grouping'
-  };
-  const OUTCOMES: RdbOutcome[] = ['join', 'move', 'onename', 'edition', 'review', 'leave'];
-  /** What the step reads and does that its switch does not say. */
-  const FACTS = [
-    'Each book is matched by its own title to RanobeDB’s series lists, side stories and spin-offs included.',
-    'What On changes: a book with no series joins its series; fanbooks, short story collections and side stories go to their own series; one series under two spellings takes one spelling.'
-  ];
   const POLL_MS = 5000;
   const PAGE = 20;
+  const library = api.libraryId;
+  const NAME = STEP.rdb.n;
+  const DAILY_CHIPS = [RDB_LISTS.map((l) => ({ id: l.o as string, label: l.chip }))];
+  const asOutcome = (v: string) => v as RdbOutcome;
+  /** A book only listed (to look at, or left in the user's grouping) changes nothing: no change row. */
+  const writes = (o: string | null) => o !== 'review' && o !== 'leave';
 
   let status: RdbStatus | null = null;
   let error = '';
-  /** A list that could not be read says so itself: `error` is cleared by the next status. */
-  let listError = '';
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
   let spot: RdbSpotItem[] | null = null;
-  let shown: Partial<Record<RdbOutcome, { total: number; items: RdbBook[]; offset: number }>> = {};
+  let spotError = '';
+  let pages: Record<string, ListPage<RdbBook>> = {};
+  let daily: ListPage<RdbBook> = emptyPage();
+  let dailyPart = [RDB_LISTS[0].o as string];
+  let dailyCount: number | null = null;
+  let dailyOld = false;
+  let dailyAsked = false;
 
+  $: phase = status?.progress.phase ?? 'done';
   $: bar = rdbBar(status);
-  $: lines = rdbLines(status);
-  $: numbers = lines.filter((l) => l !== WAITS_FOR_STORES);
-  $: dailyLines = status ? dailyIdsLines(status.mode, status.rules, status.daily) : [];
-  $: newBooks = dailyLines.filter((l) => l.startsWith(NEW_BOOKS));
-  $: runLines = dailyLines.filter((l) => !l.startsWith(NEW_BOOKS));
-  $: spotText = rdbSpotLine(status);
+  $: working = !!status && isWorking(status.mode, phase, status.progress.write.waiting);
+  $: counts = status?.progress.outcomes ?? {};
   $: toWrite = status ? (status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0) : 0;
-  $: checkText = !status
-    ? ''
-    : status.spot.size === 0
-      ? spotText
-      : status.spot.wrong > 0
-        ? `Your check: ${n(status.spot.wrong)} of ${n(status.spot.size)} marked wrong. On stays closed, and the rules are looked at again.`
-        : status.spot.open > 0
-          ? `Your check: ${n(status.spot.size - status.spot.open)} of ${n(status.spot.size)} marked so far. On opens when every one is marked and none is wrong.`
-          : `Your check: ${n(status.spot.right)} of ${n(status.spot.size)} marked right.`;
-  /** "From the daily run": the same lists, read from the rows the daily runs' own look keeps. */
-  const DAILY_PARTS = OUTCOMES.map((o) => ({
-    id: o as string,
-    label: LIST_NAMES[o] ?? RDB_OUTCOME_LABELS[o]
-  }));
-  const loadDaily = (part: string, offset: number, limit: number) =>
-    api.rdbSeriesList(part as RdbOutcome, offset, limit, true);
-  const dailyKey = (b: RdbBook) => b.uuid;
-
-  $: sections = OUTCOMES.map((o) => ({
-    o,
-    label: LIST_NAMES[o] ?? RDB_OUTCOME_LABELS[o],
-    count: status?.progress.outcomes[o] ?? 0,
-    list: shown[o] ?? null
-  }));
-  /** The marks are final once the changes are being written or were written: the server takes no more. */
-  $: spotClosed = !!status && ['write', 'done'].includes(status.progress.phase);
-  $: canLookAgain =
-    !!status && status.mode !== 'off' && ['spot', 'done'].includes(status.progress.phase);
+  $: onReady = !!status && (status.spotPassed || !!status.emptyLook);
+  $: check = status ? yourCheck(status.spot, onReady, rdbSpotLine(status)) : null;
+  $: dailyLines = status ? dailyIdsLines(status.mode, status.rules, status.daily) : [];
+  $: tech = status
+    ? [
+        ...RDB_FACTS,
+        ...rdbLines(status),
+        ...dailyLines.slice(1),
+        finishedLine(phase, status.progress.finishedAt)
+      ].filter(Boolean)
+    : [];
+  $: if (status?.daily && !dailyAsked) {
+    dailyAsked = true;
+    void countDaily();
+  }
 
   async function refresh() {
     clearTimeout(timer);
@@ -131,13 +133,13 @@
 
   async function setMode(mode: RdbMode) {
     if (!status || status.mode === mode || busy) return;
-    if (
-      mode === 'on' &&
-      !(await confirmDestructive(
-        rdbSeriesOnCopy((status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0))
-      ))
-    )
-      return;
+    const ok =
+      mode === 'on'
+        ? await confirmDestructive(
+            rdbSeriesOnCopy((status.proposals.proposed ?? 0) + (status.proposals.queued ?? 0))
+          )
+        : await askSwitch('rdb', mode);
+    if (!ok) return;
     error = '';
     busy = true;
     try {
@@ -149,15 +151,16 @@
     }
   }
 
-  async function lookAgain() {
+  async function runAgain() {
     if (busy) return;
     error = '';
     busy = true;
     try {
-      if (!(await confirmStartOver(api, 'rdb-series', 'Look again from the start'))) return;
+      if (!(await confirmRunAgain(api, 'rdb-series'))) return;
       status = await api.rdbSeriesAgain();
       spot = null;
-      shown = {};
+      pages = {};
+      daily = emptyPage();
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -166,11 +169,11 @@
   }
 
   async function loadSpot() {
-    listError = '';
+    spotError = '';
     try {
       spot = (await api.rdbSeriesSpot()).items;
     } catch (err) {
-      error = listError = (err as Error).message;
+      spotError = (err as Error).message;
     }
   }
 
@@ -187,300 +190,198 @@
     }
   }
 
-  async function load(outcome: RdbOutcome, offset = 0) {
-    listError = '';
+  async function load(id: string, offset = 0) {
     try {
-      const r = await api.rdbSeriesList(outcome, offset, PAGE);
-      shown = { ...shown, [outcome]: { ...r, offset } };
+      const r = await api.rdbSeriesList(asOutcome(id), offset, PAGE);
+      pages = { ...pages, [id]: { total: r.total, items: r.items, offset, error: '' } };
     } catch (err) {
-      error = listError = (err as Error).message;
+      pages = { ...pages, [id]: { ...(pages[id] ?? emptyPage()), error: (err as Error).message } };
+    }
+  }
+
+  async function countDaily() {
+    try {
+      dailyCount = await dailyTotal(
+        RDB_LISTS.map((l) => l.o),
+        (part) => api.rdbSeriesList(asOutcome(part), 0, 1, true)
+      );
+      dailyOld = dailyCount === null;
+    } catch {
+      dailyCount = null;
+    }
+  }
+
+  async function loadDaily(part = dailyPart[0], offset = 0) {
+    try {
+      const r = await api.rdbSeriesList(asOutcome(part), offset, PAGE, true);
+      if (r.run !== 'new') {
+        dailyOld = true;
+        return;
+      }
+      daily = { total: r.total, items: r.items, offset, error: '' };
+    } catch (err) {
+      daily = { ...daily, error: (err as Error).message };
     }
   }
 </script>
 
-<div class="flex flex-col gap-4" data-testid="rdb-card">
-  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
+<div data-testid="rdb-card">
+  {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
   {#if status}
-    {#if bar || status.mode !== 'off'}
-      <StepBlock title="Where it stands">
-        {#if bar}
-          <div class="flex flex-col gap-1" data-testid="rdb-progress">
-            <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-              <span>{bar.label}</span>
-              <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-            </div>
-            <div
-              class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-              role="progressbar"
-              aria-label={bar.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.floor(bar.fraction * 100)}
-            >
-              <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-            </div>
-          </div>
-        {:else}
-          <p class="font-bold" data-testid="rdb-phase">
-            {status.progress.phase === 'spot'
-              ? 'Your check waits for you'
-              : RDB_PHASES[status.progress.phase]}
-          </p>
-        {/if}
-        {#if status.progress.phase === 'done' && status.progress.finishedAt}<p
-            class="text-sm text-c-muted"
-            data-testid="rdb-finished"
-          >
-            This look over every book finished {formatWhen(status.progress.finishedAt)}.
-          </p>{/if}
-        {#if !status.stage4Done && status.mode !== 'off'}
-          <p class="text-sm text-c-muted" data-testid="rdb-line">
-            Waits for “{STEP.s4.n}” to finish.
-          </p>
-        {/if}
-        {#if status.progress.write.waiting && status.progress.phase === 'write'}
-          <p class="text-sm text-c-muted">{status.progress.write.waiting}</p>
-        {/if}
-      </StepBlock>
+    {#if working}
+      <StepWork
+        bars={bar ? [bar] : []}
+        text={[bar ? '' : RDB_PHASES[phase], phase === 'write' ? status.progress.write.waiting : '']
+          .filter(Boolean)
+          .join(' · ')}
+        testid="rdb-progress"
+      />
     {/if}
 
     <StepBlock title="All your books so far">
       <StepStats
         items={[
-          { n: n(status.proposals.applied ?? 0), label: 'books written' },
+          { n: n(status.proposals.applied ?? 0), label: 'series written' },
           ...(toWrite > 0 ? [{ n: n(toWrite), label: 'left to write' }] : []),
-          { n: n(status.progress.outcomes.review ?? 0), label: 'listed, never written' },
-          { n: n(status.progress.outcomes.leave ?? 0), label: 'left in your own grouping' }
+          { n: n(counts.review ?? 0), label: 'listed, never written' },
+          { n: n(counts.leave ?? 0), label: 'left in your own grouping' }
         ]}
       />
     </StepBlock>
 
     <StepBlock title="Its lists">
-      {#each sections as sec (sec.o)}
+      {#each RDB_LISTS as l (l.o)}
         <StepList
-          name={sec.label}
-          count={sec.count}
-          testid="rdb-list-{sec.o}"
-          on:open={() => !shown[sec.o] && void load(sec.o)}
+          name={l.label}
+          count={counts[l.o] ?? 0}
+          step={NAME}
+          testid="rdb-list-{l.o}"
+          on:open={() => void load(l.o)}
         >
-          {#if sec.list}
-            <div class="flex flex-col">
-              {#each sec.list.items as b (b.uuid)}
-                <div class="c-row flex flex-col border-b border-c-line py-2 text-sm">
-                  <span class="font-bold">{b.title}</span>
-                  <span
-                    >{rdbSeriesText(b.series, b.index)}{b.name
-                      ? ` → ${rdbSeriesText(b.name, b.number)}`
-                      : ''}</span
-                  >
-                  {#if b.why}<span class="text-xs text-c-muted">{b.why}</span>{/if}
-                  {#if b.entry}
-                    <a
-                      class="text-xs text-c-muted underline"
-                      href={ranobedbBookUrl(b.entry.bid)}
-                      target="_blank"
-                      rel="noreferrer">RanobeDB: {b.entry.title}</a
-                    >
-                  {/if}
-                </div>
+          <StepListView
+            total={pages[l.o]?.total ?? null}
+            offset={pages[l.o]?.offset ?? 0}
+            pageSize={PAGE}
+            error={pages[l.o]?.error ?? ''}
+            on:page={(e) => void load(l.o, e.detail)}
+          >
+            {#each pages[l.o]?.items ?? [] as b (b.uuid)}
+              {#if writes(b.outcome)}
+                <LinkChange row={rdbChange(b, library)} testid="rdb-book" />
               {:else}
-                <p class="text-sm text-c-muted">Nothing here.</p>
-              {/each}
-            </div>
-            {#if sec.list.total > PAGE}
-              <div class="flex items-center gap-2 text-sm">
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  disabled={sec.list.offset === 0}
-                  on:click={() => load(sec.o, Math.max(0, (sec.list?.offset ?? 0) - PAGE))}
-                  >Previous</button
-                >
-                <span
-                  >{n(sec.list.offset + 1)}-{n(Math.min(sec.list.total, sec.list.offset + PAGE))} of
-                  {n(sec.list.total)}</span
-                >
-                <button
-                  class="c-btn c-btn-ghost c-btn-sm"
-                  disabled={sec.list.offset + PAGE >= sec.list.total}
-                  on:click={() => load(sec.o, (sec.list?.offset ?? 0) + PAGE)}>Next</button
-                >
-              </div>
-            {/if}
-          {:else}
-            {#if listError}
-              <p class="c-notice text-sm" role="alert">{listError}</p>
-            {:else}
-              <p class="text-sm text-c-muted">Loading…</p>
-            {/if}
-          {/if}
+                <StepBook card {...rdbBook(b, library, true)} testid="rdb-book">
+                  {#each rdbPages(b) as p (p.url)}
+                    <a class="c-link ls-a" href={p.url} target="_blank" rel="noopener noreferrer"
+                      >{p.label}</a
+                    >
+                  {/each}
+                </StepBook>
+              {/if}
+            {/each}
+          </StepListView>
         </StepList>
       {/each}
       {#if status.daily}
-        <StepDailyList
-          parts={DAILY_PARTS}
-          load={loadDaily}
-          keyOf={dailyKey}
+        <StepList
+          name={DAILY_LIST}
+          count={dailyCount}
+          step={NAME}
           testid="rdb-list-daily"
-          let:item
+          on:open={() => void loadDaily()}
         >
-          <div class="c-row flex flex-col border-b border-c-line py-2 text-sm">
-            <span class="font-bold">{item.title}</span>
-            <span
-              >{rdbSeriesText(item.series, item.index)}{item.name
-                ? ` → ${rdbSeriesText(item.name, item.number)}`
-                : ''}</span
+          {#if dailyOld}
+            <p class="c-notice" data-testid="rdb-list-daily-unknown">{DAILY_OLD_SERVER}</p>
+          {:else}
+            <StepListView
+              chips={DAILY_CHIPS}
+              bind:picked={dailyPart}
+              total={daily.total}
+              offset={daily.offset}
+              pageSize={PAGE}
+              error={daily.error}
+              on:pick={(e) => {
+                daily = emptyPage();
+                void loadDaily(e.detail.id);
+              }}
+              on:page={(e) => void loadDaily(dailyPart[0], e.detail)}
             >
-            {#if item.why}<span class="text-xs text-c-muted">{item.why}</span>{/if}
-            {#if item.entry}
-              <a
-                class="text-xs text-c-muted underline"
-                href={ranobedbBookUrl(item.entry.bid)}
-                target="_blank"
-                rel="noreferrer">RanobeDB: {item.entry.title}</a
-              >
-            {/if}
-          </div>
-        </StepDailyList>
+              {#each daily.items as b (b.uuid)}
+                {#if writes(b.outcome)}
+                  <LinkChange row={rdbChange(b, library)} testid="rdb-book" />
+                {:else}
+                  <StepBook card {...rdbBook(b, library, true)} testid="rdb-book">
+                    {#each rdbPages(b) as p (p.url)}
+                      <a class="c-link ls-a" href={p.url} target="_blank" rel="noopener noreferrer"
+                        >{p.label}</a
+                      >
+                    {/each}
+                  </StepBook>
+                {/if}
+              {/each}
+            </StepListView>
+          {/if}
+        </StepList>
       {/if}
       {#if status.spot.size > 0}
         <StepList
-          name="Your check of {n(status.spot.size)} {status.spot.size === 1 ? 'book' : 'books'}"
+          name={checkListName(status.spot.size, 'book', 'books')}
           count={status.spot.size}
-          sub="Right: the book is the RanobeDB book shown, and the new series and number are where it belongs. Wrong: it isn't, or you can't tell."
+          step={NAME}
           testid="rdb-spot"
           on:open={() => !spot && void loadSpot()}
         >
-          {#if spot}
-            <div class="flex flex-col">
-              {#each spot as m, i (m.uuid)}
-                <div
-                  class="c-row flex flex-col gap-1 border-b border-c-line py-2"
-                  data-testid="rdb-spot-item"
-                >
-                  <span class="text-xs text-c-muted">{i + 1}</span>
-                  {#if m.book}
-                    <span class="text-sm font-bold">{m.book.title}</span>
-                    <span class="text-sm"
-                      >{rdbSeriesText(m.book.series, m.book.index)} → {rdbSeriesText(
-                        m.book.name,
-                        m.book.number
-                      )}</span
-                    >
-                    {#if m.book.entry}
-                      <span class="text-xs text-c-muted"
-                        >RanobeDB: <a
-                          class="underline"
-                          href={ranobedbBookUrl(m.book.entry.bid)}
-                          target="_blank"
-                          rel="noreferrer">{m.book.entry.title}</a
-                        >
-                        in
-                        <a
-                          class="underline"
-                          href={ranobedbSeriesUrl(m.book.entry.sid)}
-                          target="_blank"
-                          rel="noreferrer">{m.book.entry.list}</a
-                        ></span
-                      >
-                    {/if}
-                  {/if}
-                  {#if spotClosed}<span class="text-sm text-c-muted" data-testid="rdb-marked"
-                      >{m.verdict === 'right'
-                        ? 'You marked it right.'
-                        : m.verdict === 'wrong'
-                          ? 'You marked it wrong.'
-                          : 'Not marked.'}</span
-                    >{:else}<div class="flex flex-wrap gap-2">
-                      <button
-                        class="c-btn c-btn-secondary c-btn-sm"
-                        aria-pressed={m.verdict === 'right'}
-                        on:click={() => mark(m, 'right')}
-                        data-testid="rdb-right">Right</button
-                      >
-                      <button
-                        class="c-btn c-btn-secondary c-btn-sm"
-                        aria-pressed={m.verdict === 'wrong'}
-                        on:click={() => mark(m, 'wrong')}
-                        data-testid="rdb-wrong">Wrong</button
-                      >
-                    </div>{/if}
-                </div>
-              {/each}
-            </div>
-          {:else}
-            {#if listError}
-              <p class="c-notice text-sm" role="alert">{listError}</p>
-            {:else}
-              <p class="text-sm text-c-muted">Loading…</p>
-            {/if}
-          {/if}
+          <StepListView
+            total={spot ? spot.length : null}
+            pageSize={Math.max(PAGE, spot?.length ?? 0)}
+            error={spotError}
+          >
+            {#each spot ?? [] as m (m.uuid)}
+              <LinkChange row={rdbSpotRow(m, library)} decided testid="rdb-spot-item">
+                <LinkMarks
+                  verdict={m.verdict}
+                  closed={marksClosed(phase)}
+                  testid="rdb"
+                  on:mark={(e) => mark(m, e.detail)}
+                />
+              </LinkChange>
+            {/each}
+          </StepListView>
         </StepList>
       {/if}
     </StepBlock>
 
-    {#if checkText}
-      <StepBlock title="Can it be trusted?">
-        <div data-testid="rdb-spot-line">
-          <StepCheck ok={status.spotPassed || !!status.emptyLook} text={checkText} />
-        </div>
+    {#if check}
+      <StepBlock title="Can it be trusted?" testid="rdb-spot-line">
+        <StepCheck ok={check.ok} text={check.text} />
       </StepBlock>
     {/if}
 
-    <StepBlock title="Its switch">
-      <StepSwitch
-        label="Series from RanobeDB"
-        value={status.mode}
-        {busy}
-        testid="rdb-mode"
-        options={[
-          { value: 'off', label: 'Off', what: 'Nothing is looked at.' },
-          {
-            value: 'analyse',
-            label: 'Preview',
-            what: 'Works out each book’s series. Writes nothing.'
-          },
-          {
-            value: 'on',
-            label: 'On',
-            what: 'Writes the series. Each batch can be undone.',
-            disabled: !status.spotPassed && !status.emptyLook,
-            why: 'On opens when your check is done: every book marked, none wrong.'
-          }
-        ]}
-        on:pick={(e) => setMode(asMode(e.detail))}
-      />
-      {#each newBooks as line}
-        <p class="text-sm text-c-muted" data-testid="rdb-daily">{line}</p>
-      {/each}
-    </StepBlock>
+    <LinkSwitch
+      step="rdb"
+      mode={status.mode}
+      {onReady}
+      {busy}
+      {working}
+      canAgain={canRunAgain(status.mode, phase)}
+      hints={[dailyLines[0] ?? '', ON_HINT]}
+      testid="rdb"
+      on:pick={(e) => setMode(e.detail)}
+      on:again={runAgain}
+    />
 
-    {#if canLookAgain}
-      <StepBlock title="Run it again">
-        <StepTool
-          title="Look again from the start"
-          what="Checks every book again from the start. Asks first: it clears the check marks you made. New books never need this: the daily run does it for them."
-        >
-          <button
-            class="c-btn c-btn-secondary c-btn-sm"
-            disabled={busy}
-            on:click={lookAgain}
-            data-testid="rdb-again">Look again from the start</button
-          >
-        </StepTool>
-      </StepBlock>
-    {/if}
-
-    <details class="text-sm">
-      <summary class="cursor-pointer"
-        >Every number of this step{#if numbers.length + runLines.length > 0}{' '}({n(
-            numbers.length + runLines.length
-          )}){/if}</summary
-      >
-      {#each FACTS as fact}<p class="mt-1">{fact}</p>{/each}
-      {#each numbers as line}<p class="mt-1" data-testid="rdb-line">{line}</p>{/each}
-      {#each runLines as line}<p class="mt-1" data-testid="rdb-daily">{line}</p>{/each}
-    </details>
+    <StepTech lines={tech} testid="rdb-tech" />
   {:else if !error}
-    <p class="text-sm text-c-muted">Loading…</p>
+    <p class="ls-wait">Loading…</p>
   {/if}
 </div>
+
+<style>
+  .ls-wait {
+    color: var(--c-muted);
+    font-size: 14px;
+  }
+  .ls-a {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+</style>

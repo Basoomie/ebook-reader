@@ -6,93 +6,99 @@
    */
 
   /**
-   * Titles shortened to fit Calibre's folder names (decided with the user 2026-11-22): every
-   * title the cleanup shortened or cut because the disk refuses names over 255 bytes, with the
-   * original and the title written, to correct by hand in Calibre. A later stage never replaces
-   * a title changed by hand.
+   * “Shortened titles” (the prototype's `SAFE.titles`): every title the cleanup shortened or cut
+   * because Calibre's folder names take at most 255 bytes, one row each: the book with its
+   * cover, how it was shortened, the title as it was, and which step wrote it. To correct one,
+   * edit it in Calibre: a later step never replaces a title changed by hand.
    */
   import { onMount } from 'svelte';
   import type { CleanupApi, TitleFit } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
-  import ListPager from '$lib/components/list-pager.svelte';
+  import StepChange from './step/step-change.svelte';
+  import StepHint from './step/step-hint.svelte';
+  import StepListView from './step/step-list-view.svelte';
 
   export let api: CleanupApi;
+  /** The line under the panel's title (read by the panel). */
+  export let subtitle = '';
 
   const PAGE = 20;
-  let page = 1;
-  let total = 0;
+  let offset = 0;
+  let total: number | null = null;
   let items: TitleFit[] = [];
-  let loading = false;
   let error = '';
-  $: pages = Math.max(1, Math.ceil(total / PAGE));
 
+  /** How the title was shortened, from the rules the server names (else the plain word). */
+  function how(t: TitleFit): string {
+    if (t.step === 'cut') return 'Cut with …';
+    const rules = (t.rules ?? []).join(' ').toLowerCase();
+    if (rules.includes('subtitle')) return 'Shortened: subtitle dropped';
+    if (rules.includes('label') || rules.includes('bracket')) return 'Shortened: label dropped';
+    return 'Shortened';
+  }
   const STAGE: Record<number, string> = {
-    0: 'New book from the source folders',
-    2: 'Title from the book’s file',
-    4: 'Title from the online sources',
-    5: 'Written with the genres and tags'
+    0: 'when the book was added',
+    2: 'by details from the book’s own file',
+    4: 'by details from the stores',
+    5: 'with the genres and tags'
   };
   const STATE: Record<string, string> = {
-    proposed: 'Not written yet',
-    queued: 'Being written',
-    applied: 'Written',
-    undone: 'Undone',
-    skipped: 'Not written',
-    kept: 'Kept as is',
-    new: 'Not added yet',
-    pending: 'Not added yet',
-    waiting: 'Not added yet',
-    added: 'Added'
+    proposed: 'not written yet',
+    queued: 'being written',
+    applied: '',
+    undone: 'undone',
+    skipped: 'not written',
+    kept: 'kept as is',
+    new: 'not added yet',
+    pending: 'not added yet',
+    waiting: 'not added yet',
+    added: ''
   };
+  const source = (t: TitleFit) =>
+    [
+      STAGE[t.stage] ?? '',
+      STATE[t.state] ?? t.state,
+      t.now && t.now !== t.written && t.state === 'applied' ? `now in Calibre: ${t.now}` : ''
+    ]
+      .filter(Boolean)
+      .join(' · ');
 
-  async function load() {
-    loading = true;
+  async function load(at = 0) {
     error = '';
     try {
-      const r = await api.titleFits((page - 1) * PAGE, PAGE);
+      const r = await api.titleFits(at, PAGE);
       items = r.items;
       total = r.total;
+      offset = at;
     } catch (err) {
       error = (err as Error).message;
-    } finally {
-      loading = false;
     }
   }
+  onMount(() => void load());
 
-  onMount(load);
+  $: subtitle = total === null ? '' : `${n(total)} ${total === 1 ? 'title' : 'titles'}`;
 </script>
 
-<p class="max-w-prose text-sm text-c-muted">
-  Calibre names each book’s folder and file after its title, and the disk takes at most 255 bytes
-  per name. These titles were too long, so the cleanup shortened them (dropped a subtitle or a
-  label) or, as a last resort, cut them with “…”. The volume number is always kept. Correct any of
-  them in Calibre; the cleanup never changes a title you edited.
-</p>
-{#if error}<p class="text-sm" role="alert">{error}</p>{/if}
-<p class="text-sm text-c-muted" data-testid="cleanup-title-fits-count">
-  {loading ? 'Loading…' : `${n(total)} titles`}
-</p>
-<ul class="flex flex-col gap-2 text-sm" data-testid="cleanup-title-fits-list">
+<StepHint>
+  Calibre names a book’s folder after its title, and a folder name may be 255 bytes at most. A
+  longer title had its subtitle or label dropped, or was cut with “…”. The full title is kept here.
+</StepHint>
+<StepListView
+  {total}
+  {offset}
+  pageSize={PAGE}
+  {error}
+  emptyTitle="None"
+  emptyText="No title of this library had to be shortened."
+  testid="cleanup-title-fits-list"
+  on:page={(e) => void load(e.detail)}
+>
   {#each items as t (t.id)}
-    <li class="flex min-w-0 flex-col gap-0.5 border-b py-2" style="border-color: var(--c-line)">
-      <span class="break-words font-medium">{t.written}</span>
-      <span class="break-words text-c-muted">Was: {t.original}</span>
-      <span class="text-c-muted">
-        {t.step === 'cut' ? 'Cut' : 'Shortened'} · {STAGE[t.stage] ?? `Stage ${t.stage}`} ·
-        {STATE[t.state] ?? t.state}{t.calibreId ? ` · Calibre ${t.calibreId}` : ''}
-      </span>
-      {#if t.now && t.now !== t.written && t.state === 'applied'}
-        <span class="break-words">Now in Calibre: {t.now}</span>
-      {/if}
-    </li>
+    <StepChange
+      book={{ title: t.written, library: api.libraryId, calibreId: t.calibreId }}
+      field={how(t)}
+      text="Was: {t.original}"
+      source={source(t)}
+    />
   {/each}
-</ul>
-{#if pages > 1}
-  <ListPager
-    {page}
-    {pages}
-    label="Shortened titles"
-    testid="cleanup-title-fits"
-    on:go={(e) => ((page = e.detail), load())}
-  />
-{/if}
+</StepListView>

@@ -10,7 +10,14 @@ import { batchKindText, writesFields } from './cleanup-text';
 import {
   formatCounts,
   removalCounts,
+  belowSentence,
   sourceText,
+  stage5BarsOf,
+  stage5CheckText,
+  stage5GateRows,
+  stage5ListName,
+  stage5ListedLabel,
+  tagChangeText,
   stage5Bar,
   stage5CountsLine,
   stage5GateLines,
@@ -159,5 +166,60 @@ describe('stage 5 on the page', () => {
       'Write genres and tags into the books in Calibre?'
     );
     expect(undoGenresTagsBatchCopy(1).title).toBe('Put back the old tags of 1 book in this batch?');
+  });
+
+  it('names the lists and totals of the panel by the switch', () => {
+    expect(stage5ListName('applied', 'on')).toBe('What it changed');
+    expect(stage5ListName('proposed', 'analyse')).toBe(
+      'Listed, not written (the step is on Preview)'
+    );
+    expect(stage5ListName('proposed', 'on', true)).toBe('Listed, held by the check');
+    expect(stage5ListName('skipped', 'on')).toBe('Not written');
+    expect(stage5ListName('undone', 'on')).toBe('Undone');
+    expect(stage5ListedLabel('analyse', false)).toBe('books listed, not written');
+    expect(stage5ListedLabel('on', true)).toBe('held by a check');
+  });
+
+  it('says one book’s change in a sentence', () => {
+    expect(
+      tagChangeText({ add: ['恋愛', '小説'], remove: ['needs-metadata'] }, (l) =>
+        l === '恋愛' ? 'both models' : ''
+      )
+    ).toBe('Adds: 恋愛 (both models), 小説 · Takes off: needs-metadata');
+  });
+
+  it('says the check in one sentence, and each bar it falls below', () => {
+    expect(stage5CheckText(gate())).toBe(
+      'On the labeled books: genres 99.3 % right, tags 99.0 % right.'
+    );
+    expect(stage5CheckText(gate({ below: ['tags: 81.8 % right (bar 95 %)'] }))).toBe(
+      'Tags are 81.8 % right on the labeled books; the bar is 95 %.'
+    );
+    expect(belowSentence('something else')).toBe('something else.');
+    expect(stage5CheckText(null)).toBeNull();
+  });
+
+  it('lists the check as rows with their bars', () => {
+    const bars = { genresRight: 95, tagsRight: 95, genresFound: 85, tagsFound: 68 };
+    const rows = stage5GateRows(gate({ held: { genres: false, tags: true } }), {
+      text: bars,
+      manga: null
+    });
+    expect(rows).toEqual([
+      {
+        label: 'Genres (80 books)',
+        right: '99.3 % right · 91.3 % found',
+        bar: '95 % right · 85 % found',
+        ok: true
+      },
+      {
+        label: 'Tags (63 books)',
+        right: '99.0 % right · 77.1 % found',
+        bar: '95 % right · 68 % found',
+        ok: false
+      }
+    ]);
+    expect(stage5BarsOf({ stage5: bars }, 'stage5')).toEqual(bars);
+    expect(stage5BarsOf({}, 'stage5')).toBeNull();
   });
 });

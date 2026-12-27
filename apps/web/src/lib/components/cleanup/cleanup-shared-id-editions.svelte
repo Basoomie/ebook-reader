@@ -6,44 +6,80 @@
    */
 
   /**
-   * Ids on several books: the list of two editions of one work (shared-ids/choices.ts). Each set
-   * shows its books with their lengths and every id with its own page; the user picks the book(s)
-   * each id is (or none), may paste the right edition's link, and writes the choices to Calibre.
+   * The question "Two editions sharing an id" (the prototype's `decidePanel` for the kind
+   * "edition"): the body of its panel. Each set is one work in two or more editions that share a
+   * store id: its books lettered A, B, C with their covers and lengths, each id with its page and
+   * the letters of the books it may be ("None of them" too), and a box to paste the right
+   * edition's link. Nothing is written until "Write your choices", which asks first.
+   *
+   * Opened from the step's own panel ("Waiting on you") and straight from the page's "Needs you";
+   * without `status` it reads the step's status itself.
    */
+  import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
+  import { n } from '$lib/cleanup/cleanup-text';
   import {
+    EDITIONS_ADD,
+    EDITIONS_HINT,
+    EDITIONS_WRITE_BUTTON,
+    EDITIONS_WRITE_TITLE,
+    EDITIONS_WRITE_WHAT,
     bookLetter,
-    choiceIdOrigin,
-    choiceStatusText,
     choiceWriteLine,
+    editionIdLines,
+    editionSide,
     idPageUrl,
     keyLabel,
-    sidSeriesText,
     type SidChoiceId,
     type SidChoiceSet,
     type SidStatus
   } from '$lib/cleanup/shared-ids-text';
-  import { n } from '$lib/cleanup/cleanup-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { sharedIdsChoicesCopy } from '$lib/confirm/confirm-copy';
-  import StepList from './step/step-list.svelte';
+  import StepEmpty from './step/step-empty.svelte';
+  import StepHint from './step/step-hint.svelte';
+  import StepPager from './step/step-pager.svelte';
+  import StepPair from './step/step-pair.svelte';
+  import StepTool from './step/step-tool.svelte';
 
   export let api: CleanupApi;
-  export let status: SidStatus;
-  /** The card's status after a write starts. */
-  export let onStatus: (s: SidStatus) => void;
+  /** The step's status, when the step's panel already has it. */
+  export let status: SidStatus | null = null;
+  /** The step's status after a write starts. */
+  export let onStatus: (s: SidStatus) => void = () => undefined;
 
-  const PAGE = 10;
+  const PAGE = 20;
+  const POLL_MS = 5000;
+  const library = api.libraryId;
+  /** Nobody passes the status in: this panel reads it. */
+  const own = status === null;
+
   let list: { total: number; items: SidChoiceSet[]; offset: number } | null = null;
   let error = '';
   let busy = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let destroyed = false;
   /** Per set (its first book's uuid): the pasted link and the book it is. */
   let paste: Record<string, { link: string; owner: string }> = {};
 
-  $: count = status.choices?.count ?? { chosen: 0, sets: 0 };
-  $: progress = status.choices?.progress;
+  $: count = status?.choices?.count ?? { chosen: 0, sets: 0 };
+  $: progress = status?.choices?.progress;
   $: writeLine = choiceWriteLine(progress);
   $: writing = progress?.phase === 'propose' || progress?.phase === 'write';
+
+  async function readStatus() {
+    clearTimeout(timer);
+    try {
+      status = await api.sharedIds();
+    } catch (err) {
+      error = (err as Error).message;
+    }
+    if (!destroyed)
+      timer = setTimeout(
+        () => void readStatus(),
+        document.visibilityState === 'hidden' ? POLL_MS * 6 : POLL_MS
+      );
+  }
 
   async function load(offset = list?.offset ?? 0) {
     try {
@@ -54,11 +90,21 @@
     }
   }
 
-  function opened() {
-    if (!list) void load(0);
-  }
+  onMount(() => {
+    if (own) void readStatus();
+    void load(0);
+  });
+  onDestroy(() => {
+    destroyed = true;
+    clearTimeout(timer);
+  });
 
   const booksOf = (s: SidChoiceSet) => s.books.map((b) => b.uuid);
+
+  async function afterChoice() {
+    await load();
+    if (own) status = await api.sharedIds();
+  }
 
   async function choose(s: SidChoiceSet, id: SidChoiceId, owners: string[] | null) {
     if (busy) return;
@@ -66,7 +112,7 @@
     error = '';
     try {
       await api.setSharedIdsChoice(id.key, id.value, booksOf(s), owners);
-      await load();
+      await afterChoice();
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -74,7 +120,7 @@
     }
   }
 
-  /** A book's button: adds it to the chosen books, or takes it out (none chosen = forget). */
+  /** A book's letter: adds it to the chosen books, or takes it out (none chosen = forget). */
   function toggleBook(s: SidChoiceSet, id: SidChoiceId, uuid: string) {
     const now = id.owners ?? [];
     const next = now.includes(uuid) ? now.filter((u) => u !== uuid) : [...now, uuid];
@@ -90,7 +136,7 @@
     try {
       await api.addSharedIdsChoice(p.link, booksOf(s), [p.owner]);
       paste = { ...paste, [k]: { link: '', owner: p.owner } };
-      await load();
+      await afterChoice();
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -109,7 +155,9 @@
     busy = true;
     error = '';
     try {
-      onStatus(await api.writeSharedIdsChoices());
+      const s = await api.writeSharedIdsChoices();
+      status = s;
+      onStatus(s);
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -118,55 +166,33 @@
   }
 </script>
 
-<StepList
-  name="Two editions sharing an id"
-  count={count.sets}
-  need="Until you choose, both books keep the id."
-  sub="These books are editions that split a work differently, or a collection and a work in it. They may share a series number but never a store id. Open each id’s page and choose the book it is. Nothing is written until you press Write my choices."
-  testid="sid-editions"
-  on:open={opened}
->
-  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
-  {#if list}
-    <div class="flex flex-col">
-      {#each list.items as s (booksOf(s).join(','))}
-        <div class="c-row flex flex-col gap-2 border-b border-c-line py-2" data-testid="sid-set">
-          <ul class="flex flex-col gap-0.5 text-sm">
-            {#each s.books as b, i (b.uuid)}
-              <li>
-                <b>{bookLetter(i)}</b> · {b.title ?? '(not in the library now)'}
-                {#if sidSeriesText(b)}<span class="text-c-muted"> · {sidSeriesText(b)}</span>{/if}
-                {#if b.chars !== null}<span class="text-c-muted">
-                    · {n(b.chars)} characters</span
-                  >{/if}
-                {#if b.calibreId !== null}<span class="text-c-muted">
-                    · Calibre {b.calibreId}</span
-                  >{/if}
-              </li>
-            {/each}
-          </ul>
+<div data-testid="sid-editions-body">
+  <StepHint>{EDITIONS_HINT}</StepHint>
+  {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
+  {#if !list}
+    {#if !error}<p class="ed-wait">Loading…</p>{/if}
+  {:else if list.total === 0}
+    <StepEmpty title="None" text="This list is empty right now." />
+  {:else}
+    {#each list.items as s (booksOf(s).join(','))}
+      <StepPair sides={s.books.map((b, i) => editionSide(b, i, library))} testid="sid-set">
+        <div class="ed-ids">
           {#each s.ids as id (id.key + id.value)}
-            <div class="flex flex-col gap-1 text-sm" data-testid="sid-choice">
-              <div>
-                <b>{keyLabel(id.key)}</b>
+            <div class="ed-id" data-testid="sid-choice">
+              <div class="ed-what">
                 {#if idPageUrl(id.key, id.value)}<a
-                    class="underline"
+                    class="c-link"
                     href={idPageUrl(id.key, id.value)}
                     target="_blank"
-                    rel="noreferrer noopener">{id.value}</a
-                  >{:else}{id.value}{/if}
-                <span class="text-c-muted"> · {choiceIdOrigin(id, s.books)}</span>
-                {#if choiceStatusText(id.status)}<span class="text-c-muted">
-                    · {choiceStatusText(id.status)}</span
-                  >{/if}
+                    rel="noopener noreferrer"><b>{keyLabel(id.key)} {id.value}</b></a
+                  >{:else}<b>{keyLabel(id.key)} {id.value}</b>{/if}
+                {#each editionIdLines(id, s.books) as line}<small>{line}</small>{/each}
               </div>
-              {#if id.record?.length}<div class="text-c-muted">
-                  Its page: {id.record.join(' / ')}
-                </div>{/if}
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-c-muted">It is:</span>
+              <div class="ed-pick" role="group" aria-label="It is">
+                <span>It is:</span>
                 {#each s.books as b, i (b.uuid)}
                   <button
+                    type="button"
                     class="c-btn c-btn-secondary c-btn-sm"
                     aria-pressed={!!id.owners?.includes(b.uuid)}
                     disabled={busy || writing}
@@ -175,6 +201,7 @@
                   >
                 {/each}
                 <button
+                  type="button"
                   class="c-btn c-btn-secondary c-btn-sm"
                   aria-pressed={!!id.owners && id.owners.length === 0}
                   disabled={busy || writing}
@@ -184,12 +211,12 @@
               </div>
             </div>
           {/each}
-          <div class="flex flex-wrap items-center gap-2 text-sm">
+          <div class="ed-id ed-add">
             <input
-              class="c-input min-w-0 flex-1"
+              class="c-input"
               type="text"
-              placeholder="Add an id: paste a link to the right edition's page"
-              aria-label="A link to the right edition's page"
+              placeholder={EDITIONS_ADD}
+              aria-label={EDITIONS_ADD}
               value={paste[s.books[0].uuid]?.link ?? ''}
               on:input={(e) => setPaste(s.books[0].uuid, 'link', e.currentTarget.value)}
               data-testid="sid-add-link"
@@ -205,6 +232,7 @@
               {#each s.books as b, i (b.uuid)}<option value={b.uuid}>{bookLetter(i)}</option>{/each}
             </select>
             <button
+              type="button"
               class="c-btn c-btn-secondary c-btn-sm"
               disabled={busy ||
                 writing ||
@@ -215,39 +243,79 @@
             >
           </div>
         </div>
-      {/each}
-    </div>
-    {#if list.total > PAGE}
-      <div class="flex items-center gap-2 text-sm">
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={list.offset === 0}
-          on:click={() => load(Math.max(0, (list?.offset ?? 0) - PAGE))}>Previous</button
-        >
-        <span
-          >{n(list.offset + 1)}-{n(Math.min(list.total, list.offset + PAGE))} of {n(
-            list.total
-          )}</span
-        >
-        <button
-          class="c-btn c-btn-ghost c-btn-sm"
-          disabled={list.offset + PAGE >= list.total}
-          on:click={() => load((list?.offset ?? 0) + PAGE)}>Next</button
-        >
-      </div>
-    {/if}
-  {:else if !error}
-    <p class="text-sm text-c-muted">Loading…</p>
+      </StepPair>
+    {/each}
   {/if}
-  <div class="flex flex-wrap items-center gap-2">
+
+  <StepTool title={EDITIONS_WRITE_TITLE} what={EDITIONS_WRITE_WHAT}>
+    <svelte:fragment slot="more">
+      {#if count.chosen}<p data-testid="sid-chosen">{n(count.chosen)} chosen</p>{/if}
+      {#if writeLine}<p data-testid="sid-choices-line">{writeLine}</p>{/if}
+    </svelte:fragment>
     <button
+      type="button"
       class="c-btn c-btn-primary c-btn-sm"
       disabled={busy || writing || count.chosen === 0}
       on:click={write}
-      data-testid="sid-write-choices">Write my choices</button
+      data-testid="sid-write-choices">{writing ? 'Working…' : EDITIONS_WRITE_BUTTON}</button
     >
-    {#if count.chosen}<span class="text-sm">{n(count.chosen)} chosen</span>{/if}
-  </div>
-  {#if writeLine}<p class="text-sm" data-testid="sid-choices-line">{writeLine}</p>{/if}
-</StepList>
-{#if writeLine}<p class="text-sm text-c-muted">{writeLine}</p>{/if}
+  </StepTool>
+  {#if list && list.total > 0}
+    <StepPager
+      total={list.total}
+      offset={list.offset}
+      pageSize={PAGE}
+      disabled={busy}
+      on:page={(e) => void load(e.detail)}
+    />
+  {/if}
+</div>
+
+<style>
+  .ed-wait {
+    color: var(--c-muted);
+    font-size: 14px;
+  }
+  .ed-ids {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .ed-id {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    border-top: var(--c-border-width) solid var(--c-line);
+    padding: 10px 0;
+  }
+  .ed-id:last-child {
+    padding-bottom: 0;
+  }
+  .ed-what {
+    flex: 1 1 220px;
+    min-width: 0;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .ed-what small {
+    display: block;
+    margin-top: 2px;
+    color: var(--c-muted);
+    font-size: 13px;
+  }
+  .ed-pick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .ed-pick span {
+    color: var(--c-muted);
+    font-size: 13px;
+  }
+  .ed-add input {
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+</style>

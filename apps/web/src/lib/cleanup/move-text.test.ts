@@ -5,7 +5,21 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { holdLine, moveBar, moveBookLine, moveLines, spotLine, type MoveStatus } from './move-text';
+import {
+  MOVE_HOLD_CHIPS,
+  checkText,
+  holdLine,
+  holdWhy,
+  moveBar,
+  moveBookLine,
+  moveBookLines,
+  moveChoice,
+  moveLines,
+  moveStops,
+  spotLine,
+  type MoveBook,
+  type MoveStatus
+} from './move-text';
 
 function status(over: Partial<MoveStatus> = {}): MoveStatus {
   return {
@@ -95,5 +109,64 @@ describe('the move card', () => {
     expect(moveBookLine(book)).toBe('画集 · 画家 · 6,200 characters · EPUB');
     expect(holdLine(book)).toBe('Its character count shows real text: 6,200 characters');
     expect(holdLine({ ...book, state: 'kept' })).toBe('Kept here (your choice)');
+  });
+});
+
+describe('the move step’s panel and its question', () => {
+  const book: MoveBook = {
+    changeId: 1,
+    calibreId: 2,
+    uuid: 'u',
+    title: '画集',
+    authors: ['画家', '二人目', '三人目'],
+    series: 'シリーズ',
+    tags: ['マンガ'],
+    matched: ['マンガ'],
+    formats: ['EPUB'],
+    chars: 212000,
+    hold: 'real_text',
+    holdText: 'Tagged マンガ, but the file holds text',
+    holdDetail: '212,000 characters',
+    readerBookId: null,
+    readerHasData: false,
+    state: 'proposed',
+    klass: 'review',
+    decidedBy: null
+  };
+
+  it('a held book’s lines, reason and choice', () => {
+    expect(moveBookLines(book)).toEqual(['画家, 二人目 · シリーズ', 'EPUB · 212,000 characters']);
+    expect(moveBookLines({ ...book, authors: [], series: null, chars: null, formats: [] })).toEqual(
+      []
+    );
+    expect(holdWhy(book)).toBe('Tagged マンガ, but the file holds text: 212,000 characters.');
+    expect(moveChoice(book)).toBeNull();
+    expect(moveChoice({ ...book, state: 'kept' })).toBe('Keep it here');
+    expect(moveChoice({ ...book, klass: 'auto', decidedBy: 'you' })).toBe('Move it');
+  });
+
+  it('the chips are every reason, All first', () => {
+    expect(MOVE_HOLD_CHIPS[0].map((c) => c.label)).toEqual([
+      'All',
+      'Real text',
+      'No EPUB',
+      'Not counted',
+      'File incomplete',
+      'Name too long',
+      'Not in the reader'
+    ]);
+  });
+
+  it('what stops it is told apart from the numbers, and the check in words', () => {
+    const s = status({ target: { folder: 'manga-library', missing: true } });
+    expect(moveStops(s)).toEqual(['The reader has no library in the folder "manga-library" yet.']);
+    expect(moveStops(status())).toEqual([]);
+    expect(checkText({ total: 30, right: 30, wrong: 0, open: 0 })).toBe(
+      'Your check: 30 of 30 marked right.'
+    );
+    expect(checkText({ total: 30, right: 10, wrong: 0, open: 20 })).toMatch(
+      /10 of 30 marked so far/
+    );
+    expect(checkText({ total: 30, right: 29, wrong: 1, open: 0 })).toMatch(/1 of 30 marked wrong/);
   });
 });

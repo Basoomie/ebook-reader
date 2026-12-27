@@ -6,22 +6,23 @@
    */
 
   /**
-   * Manga part B (2026-11-25): one Calibre library's cleanup, the Cleanup tab of /cleanup for the
-   * library its api names (the page shows it for the library picked, or one column per library).
-   * Before part B this was the page itself:
+   * One Calibre library's cleanup, one piece at a time: what a panel of /cleanup shows for the
+   * library its api names (the cleanup pages' redesign, 2026-12-27; the approved prototype's
+   * `stepPage`, `decidePanel` and safety panels).
    *
-   * The Calibre library cleanup (Phase 6, WP20a; stage 2 from WP20b; stage 3 from WP20c). Not linked from reading
-   * or catalogue views; reached from Settings > Data. Status of every stage (progress, measured
-   * accuracy, pauses), the safety checks, the settings (keys and the password are
-   * write-only), what stage 1 found, what stage 2 would change, the review queue, the batches
-   * with Undo, and an optional spot check. The page records decisions only; the apply sidecar does the
-   * writing in Calibre. Asks the server again every few seconds while open.
+   * `only` names the piece: a step ('s1'…'s5', 'inherit', 'mv', 'lm', 'fm', 'ocr', a link step),
+   * or 'checks', 'changes', 'review', 'titles', 'kept', 'once', 'ef'. The steps “Identical
+   * files”, “Same text in other files” and “Details from the book’s own file” are drawn here;
+   * every other piece is its own component. With `question` a step's panel is only its question
+   * (“Same text: which copy stays?” and the questions of the moves and conversions).
+   *
+   * Without `only` (a library whose language has no daily run) every piece the library has is
+   * shown in turn under its name, each drawn by this same component.
+   *
+   * The page records decisions only; the helper beside Calibre does the writing. It asks the
+   * server again every few seconds while open.
    */
-  import { onDestroy, onMount } from 'svelte';
-  import CleanupBatches from '$lib/components/cleanup/cleanup-batches.svelte';
-  import CleanupSection from '$lib/components/cleanup/cleanup-section.svelte';
-  import CopyRow from '$lib/components/cleanup/cleanup-copy-row.svelte';
-  import FieldRow from '$lib/components/cleanup/cleanup-field-row.svelte';
+  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import Stage3Lists from '$lib/components/cleanup/cleanup-stage3-lists.svelte';
   import Stage4Card from '$lib/components/cleanup/cleanup-stage4.svelte';
   import Stage4EnCard from '$lib/components/cleanup/cleanup-stage4-en.svelte';
@@ -47,32 +48,31 @@
   import SeriesLinksCard from '$lib/components/cleanup/cleanup-series-links.svelte';
   import WrongVolumeCard from '$lib/components/cleanup/cleanup-wrong-volume.svelte';
   import TitleFits from '$lib/components/cleanup/cleanup-title-fits.svelte';
-  import CleanupDetails from '$lib/components/cleanup/cleanup-details.svelte';
+  import Review from '$lib/components/cleanup/cleanup-review.svelte';
+  import SafetyChecks from '$lib/components/cleanup/cleanup-safety-checks.svelte';
+  import SafetyChanges from '$lib/components/cleanup/cleanup-safety-changes.svelte';
+  import ProposalList from '$lib/components/cleanup/cleanup-proposal-list.svelte';
+  import GateTable from '$lib/components/cleanup/cleanup-gate-table.svelte';
+  import StepWork from '$lib/components/cleanup/cleanup-step-work.svelte';
   import StepBlock from '$lib/components/cleanup/step/step-block.svelte';
   import StepCheck from '$lib/components/cleanup/step/step-check.svelte';
+  import StepHint from '$lib/components/cleanup/step/step-hint.svelte';
   import StepList from '$lib/components/cleanup/step/step-list.svelte';
+  import StepMore from '$lib/components/cleanup/step/step-more.svelte';
   import StepNote from '$lib/components/cleanup/step/step-note.svelte';
   import StepStats from '$lib/components/cleanup/step/step-stats.svelte';
   import StepSwitch from '$lib/components/cleanup/step/step-switch.svelte';
+  import StepTech from '$lib/components/cleanup/step/step-tech.svelte';
   import StepTool from '$lib/components/cleanup/step/step-tool.svelte';
   import { stage2GateSummary, stage3GateSummary } from '$lib/cleanup/cleanup-card-text';
-  import SettingsSection from '$lib/components/settings/settings-section.svelte';
   import {
     type CleanupApi,
-    type CleanupBatch,
-    type CleanupCheck,
     type CleanupStage,
     type CleanupStatus,
-    type FieldPause,
-    type Proposal,
     type StageMode
   } from '$lib/cleanup/cleanup-api';
   import {
-    FIELDS,
-    STAGE2_MODE_HINTS,
-    fieldLabel,
-    fieldPauseResumable,
-    fieldPauseTitle,
+    changeLists,
     gateRows,
     stage2ApplyProgress,
     stage2CountLines,
@@ -80,28 +80,30 @@
     stage2Progress
   } from '$lib/cleanup/stage2-text';
   import {
-    MODE_HINTS,
-    MODE_LABELS,
     n,
-    pauseNeedsAnalysis,
-    pauseTitle,
     precisionLine,
-    rowKind,
-    STAGE_NAMES,
     applyProgress,
-    countsLine,
     stage1Lines,
     stage1Progress,
     type ProgressBar
   } from '$lib/cleanup/cleanup-text';
   import {
-    STAGE3_MODE_HINTS,
+    copyLists,
     gateLines,
+    pairQuestion,
     stage3ApplyProgress,
     stage3Lines,
-    stage3PauseTitle,
     stage3Progress
   } from '$lib/cleanup/stage3-text';
+  import { heldOf, stopsOf, type StopNote } from '$lib/cleanup/page-notes';
+  import {
+    AGAIN_NEW_BOOKS,
+    NEW_BOOKS_EITHER_WAY,
+    STEP,
+    STEP_AGAIN,
+    STEP_SWITCH
+  } from '$lib/cleanup/run-steps';
+  import { askAgain, askSwitch } from '$lib/cleanup/step-ask';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import {
     turnOnContentDuplicatesCopy,
@@ -113,129 +115,100 @@
     turnOnGenresTagsEnCopy
   } from '$lib/confirm/confirm-copy';
   import { LibraryApiError } from '$lib/library/api';
-  import { formatWhen } from '$lib/notes/notes-format';
-  import { checkName, checkNote, plainChecks } from '$lib/cleanup/check-names';
+  import { plainChecks } from '$lib/cleanup/check-names';
 
   const POLL_MS = 5000;
-  const MODES: StageMode[] = ['off', 'analyse', 'on'];
 
   /** This library's client (CleanupApi.withLibrary). */
   export let api: CleanupApi;
-  /** The primary library (japanese-library): the move to the manga library is its card. */
+  /** The primary library (japanese-library): the moves and the safety folder are its pieces. */
   export let primary = true;
-  /**
-   * The redesigned page (2026-12-26) opens one piece at a time in a step's panel: 's1'…'s5', a
-   * card's key, 'checks', 'changes', 'review', 'titles'. null: everything, as before.
-   */
+  /** The piece to show (see above); null: every piece in turn. */
   export let only: string | null = null;
-  $: show = (key: string) => only === null || only === key;
+  /** Only the step's question (opened from "Needs you"). */
+  export let question = false;
+  /**
+   * The status, given by the same component one level up when it shows every piece in turn: a
+   * piece then asks the server nothing itself, and draws its own stop notes (alone in a panel,
+   * the page draws them above it).
+   */
+  export let feed: CleanupStatus | null | undefined = undefined;
+  /** The line under the panel's title, for the pieces that have one (read by the panel). */
+  export let subtitle = '';
 
-  /** The words of stages 1-3 in a step's panel (the approved redesign). */
-  const NEW_BOOKS_EITHER_WAY =
-    'New books in the daily run get their changes either way: for them Preview and On are the same.';
-  const STAGE_WORDS: Record<
-    1 | 2 | 3,
-    { name: string; m: [string, string, string]; again: string }
-  > = {
-    1: {
-      name: 'Identical files',
-      m: [
-        'Does nothing, and the daily run waits at this step.',
-        'Among the books you already had: finds the copies and lists them. Removes none of them.',
-        'Among the books you already had: removes the copies too, a batch at a time. Each batch can be undone.'
-      ],
-      again: 'Reads the size of every file and compares again.'
-    },
-    2: {
-      name: 'Details from the book’s own file',
-      m: [
-        'Does nothing, and the daily run waits at this step.',
-        'Among the books you already had: reads each file and lists what it would change. Writes none of it.',
-        'Among the books you already had: writes those changes too, a batch at a time. Each batch can be undone.'
-      ],
-      again: 'Reads every book’s file again.'
-    },
-    3: {
-      name: 'Same text in other files',
-      m: [
-        'Does nothing, and the daily run waits at this step.',
-        'Among the books you already had: reads every book’s text and lists the copies and which one would stay. Removes none of them.',
-        'Among the books you already had: removes the worse copy too, a batch at a time. Each batch can be undone.'
-      ],
-      again: 'Reads the text of every book again. The library stays usable meanwhile.'
-    }
-  };
+  const dispatch = createEventDispatcher<{ refresh: void }>();
   const asMode = (v: string) => v as StageMode;
+  const switchOptions = (step: string) => [
+    { value: 'off', label: 'Off', what: STEP_SWITCH[step][0] },
+    { value: 'analyse', label: 'Preview', what: STEP_SWITCH[step][1] ?? '' },
+    { value: 'on', label: 'On', what: STEP_SWITCH[step][2] ?? '' }
+  ];
+  const againWhat = (step: string) => `${STEP_AGAIN[step][1]} ${AGAIN_NEW_BOOKS}`;
+
   /**
    * A step's waiting line for its panel. The server's "Preview: nothing is changed in Calibre"
-   * is left out: the switch below says what Preview does, and for new books it is not true.
+   * is left out: the switch says what Preview does, and for new books it is not true.
    */
-  const standing = (w: string | null | undefined) =>
-    w && !w.startsWith('Preview') ? plainChecks(w, status?.checks ?? []) : '';
+  const standing = (w: string | null | undefined, stage: CleanupStage) =>
+    w && stage.mode !== 'off' && !stage.pauseReason && !w.startsWith('Preview')
+      ? plainChecks(w, status?.checks ?? [])
+      : '';
 
-  /** Stage 1's and 3's totals: copies removed, left to remove, brought back, skipped. */
-  function removalStats(counts: Record<string, number>): { n: string; label: string }[] {
+  /** The totals of the two steps that remove copies. */
+  function removalStats(
+    counts: Record<string, number>,
+    preview: boolean
+  ): { n: string; label: string }[] {
     const out = [
       { n: n(counts.applied ?? 0), label: 'copies removed' },
-      { n: n((counts.proposed ?? 0) + (counts.queued ?? 0)), label: 'left to remove' }
+      {
+        n: n((counts.proposed ?? 0) + (counts.queued ?? 0)),
+        label: preview ? 'listed, not removed' : 'left to remove'
+      }
     ];
-    if (counts.undone) out.push({ n: n(counts.undone), label: 'brought back' });
     if (counts.skipped) out.push({ n: n(counts.skipped), label: 'skipped' });
+    if (counts.undone) out.push({ n: n(counts.undone), label: 'brought back' });
     return out;
   }
 
-  /** Stage 2's totals: what was written, per field. */
-  function writtenStats(s: CleanupStatus['stage2']): { n: string; label: string }[] {
+  /** What “Details from the book’s own file” wrote, per field, and the files it couldn't read. */
+  function writtenStats(
+    s: CleanupStatus['stage2'],
+    stage: CleanupStage
+  ): { n: string; label: string }[] {
     const written = (field: string) =>
       (s?.counts ?? [])
         .filter((c) => c.field === field && c.state === 'applied')
         .reduce((a, c) => a + c.n, 0);
+    const unreadable = Number((stage.progress as { readErrors?: number })?.readErrors ?? 0);
     return [
       { n: written('title'), label: 'titles written' },
       { n: written('authors'), label: 'author lists written' },
-      { n: written('cover'), label: 'covers written' }
+      { n: written('cover'), label: 'covers written' },
+      { n: unreadable, label: unreadable === 1 ? 'file unreadable' : 'files unreadable' }
     ]
       .filter((x) => x.n > 0)
       .map((x) => ({ n: n(x.n), label: x.label }));
   }
-  $: if (only === 's1' || only === 's2' || only === 's3') spotStage = Number(only.slice(1));
+
   let status: CleanupStatus | null = null;
-  let batches: CleanupBatch[] = [];
-  /** Every batch of this library (the list shows a page of 100), and where the page starts. */
-  let batchTotal = 0;
-  let batchOffset = 0;
-  /** The newest page while an older one is shown: an unfinished batch there holds every Undo. */
-  let newestBatches: CleanupBatch[] | null = null;
   let loadError = '';
   let actionError = '';
   let destroyed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-
-  let found: { total: number; items: Proposal[] } | null = null;
-  let foundState = 'proposed';
-  let foundOffset = 0;
-  let review: { total: number; items: Proposal[] } | null = null;
-  let reviewOffset = 0;
-  /** Why Review's list could not be loaded ('' when it was). */
-  let reviewError = '';
-  let spot: Proposal[] | null = null;
-  let spotStage = 1;
-
-  // Stage 2: what it would change (or changed), by field and class.
-  let changes: { total: number; items: Proposal[] } | null = null;
-  let changesField = '';
-  let changesClass = 'auto';
-  let changesState = 'proposed';
-  let changesOffset = 0;
   /** The gate's bars, from the settings (for the table). */
   let gateBars: { title: number; margin: number; authors: number } | null = null;
+  /** Days a removed copy is kept in the safety folder (the server's setting); null: not known. */
+  let keepDays: number | null = null;
 
+  $: embedded = feed !== undefined;
+  $: if (feed) status = feed;
   $: stages = status?.stages ?? [];
   $: stage1 = stages.find((s) => s.stage === 1);
-  // English books part A: a library whose language has no rules shows stage 1 and the safety
-  // checks only (an older server sends no rules: every stage as before).
+  // A library whose language has no rules has “Identical files” and the safety pieces only (an
+  // older server sends no rules: every step as before).
   $: rules = status?.rules ?? null;
-  $: ruled = (n: number) => !rules || rules.stages.includes(n);
+  $: ruled = (k: number) => !rules || rules.stages.includes(k);
   $: stage2 = stages.find((s) => s.stage === 2 && s.built && ruled(2));
   $: stage3 = stages.find((s) => s.stage === 3 && s.built && ruled(3));
   $: stage4 = stages.find((s) => s.stage === 4 && s.built && ruled(4));
@@ -243,71 +216,89 @@
   $: stage4Japanese = isEn4Status(status?.stage4) ? null : (status?.stage4 ?? null);
   $: passes = !rules || rules.passes;
   $: arrivals = !rules || rules.arrivals;
-  $: bars3 = [
-    stage3 ? stage3Progress(stage3, status?.stage3, Date.now()) : null,
-    stage3 ? stage3ApplyProgress(status?.stage3, stage3, Date.now()) : null
-  ].filter((b): b is ProgressBar => b !== null);
-  $: gate3 = status?.stage3?.gate ?? null;
-  $: fieldPauses = status?.stage2?.fieldPauses ?? [];
-  $: gate = stage2 ? gateRows(stage2, gateBars) : [];
-  $: labelsError = (stage2?.precision as { labelsError?: string | null } | undefined)?.labelsError;
-  $: bars2 = [
-    stage2 ? stage2Progress(stage2, Date.now()) : null,
-    stage2 ? stage2ApplyProgress(stage2, status?.stage2, Date.now()) : null
-  ].filter((b): b is ProgressBar => b !== null);
-  $: toRemove = Number((stage1?.progress as { toRemove?: number } | undefined)?.toRemove ?? 0);
   // Recomputed on every poll (status is replaced), so the time left follows the pace.
-  $: bars = [
+  $: bars1 = [
     stage1 ? stage1Progress(stage1, Date.now()) : null,
     status && stage1?.mode === 'on'
       ? applyProgress(status.stage1.counts, status.stage1.pace, Date.now())
       : null
   ].filter((b): b is ProgressBar => b !== null);
+  $: bars2 = [
+    stage2 ? stage2Progress(stage2, Date.now()) : null,
+    stage2 ? stage2ApplyProgress(stage2, status?.stage2, Date.now()) : null
+  ].filter((b): b is ProgressBar => b !== null);
+  $: bars3 = [
+    stage3 ? stage3Progress(stage3, status?.stage3, Date.now()) : null,
+    stage3 ? stage3ApplyProgress(status?.stage3, stage3, Date.now()) : null
+  ].filter((b): b is ProgressBar => b !== null);
+  $: gate3 = status?.stage3?.gate ?? null;
+  $: gate = stage2 ? gateRows(stage2, gateBars) : [];
+  $: labelsError = (stage2?.precision as { labelsError?: string | null } | undefined)?.labelsError;
+  $: toRemove = Number((stage1?.progress as { toRemove?: number } | undefined)?.toRemove ?? 0);
+  // Most of the library's books are picture books: its copies are told by their pages.
+  $: p3 = status?.stage3?.progress ?? null;
+  $: pictures = !!p3 && p3.textDone > 0 && p3.imageOnly * 2 > p3.textDone;
+  $: tech3 = stage3
+    ? [
+        precisionLine(stage3)?.replace('pairs still identical', 'pairs’ files unchanged') ?? '',
+        ...stage3Lines(stage3, status?.stage3)
+      ].filter(Boolean)
+    : [];
+  $: tech2 = stage2 ? [...stage2Lines(stage2), ...stage2CountLines(status?.stage2)] : [];
+
+  // Every piece in turn: the pieces this library has, under their names.
+  const SAFE_NAMES: Record<string, string> = {
+    review: 'Best guesses you can check',
+    titles: 'Shortened titles',
+    kept: 'Removed books, kept for a while',
+    once: 'Finished one-time jobs',
+    checks: 'Safety checks',
+    changes: 'Changes made'
+  };
+  $: pieces = !status
+    ? []
+    : [
+        's1',
+        stage3 ? 's3' : '',
+        passes ? 'inherit' : '',
+        stage2 ? 's2' : '',
+        stage4 ? 's4' : '',
+        ...(stage4 && passes ? ['wv', 'sid', 'links', 'sl', 'rdb', 'bl', 'bm', 'sp'] : []),
+        stage5 ? 's5' : '',
+        primary && passes ? 'mv' : '',
+        primary && passes ? 'lm' : '',
+        passes ? 'fm' : '',
+        'ocr',
+        passes || primary ? 'kept' : '',
+        passes ? 'once' : '',
+        'review',
+        'titles',
+        'checks',
+        'changes'
+      ].filter(Boolean);
+
+  // Alone in a panel the page draws these above the piece; in turn, the piece draws its own.
+  $: stops = embedded && only ? stopsOf(status, null).filter((s) => s.step === only) : [];
+  $: held = embedded && only ? (heldOf(status)[only] ?? []) : [];
 
   onMount(async () => {
-    await refresh();
-    void loadFound();
-    void loadReview();
-    void loadChanges();
-    void loadGateBars();
+    // In turn with the other pieces, the status is given: nothing to ask for.
+    if (!embedded) await refresh();
+    if (only === 's1' || only === 's2' || only === 's3') void loadSettings();
   });
 
-  async function loadGateBars() {
-    if (!api) return;
+  async function loadSettings() {
     try {
-      const g = (await api.settings()).settings.gate;
+      const s = (await api.settings()).settings;
+      const g = s.gate;
       gateBars = {
         title: g.fieldPercent.title ?? g.defaultPercent,
         margin: g.marginPoints,
         authors: g.fieldPercent.authors ?? g.defaultPercent
       };
+      keepDays = s.disk?.quarantineKeepDays ?? null;
     } catch {
       gateBars = null;
-    }
-  }
-
-  async function loadChanges(offset = 0) {
-    if (!api || !status?.stages.some((s) => s.stage === 2 && s.built)) return;
-    actionError = '';
-    try {
-      changes = await api.proposals(2, changesState || null, offset, 50, {
-        field: changesField,
-        class: changesClass
-      });
-      changesOffset = offset;
-    } catch (err) {
-      actionError = describe(err);
-    }
-  }
-
-  async function resumeField(p: FieldPause) {
-    if (!api) return;
-    actionError = '';
-    try {
-      await api.resumeField(2, p.field);
-      await refresh();
-    } catch (err) {
-      actionError = describe(err);
     }
   }
 
@@ -325,23 +316,15 @@
 
   async function refresh() {
     if (!api || destroyed) return;
+    if (embedded) {
+      dispatch('refresh');
+      return;
+    }
     clearTimeout(timer);
     try {
-      const at = batchOffset;
-      const [s, b, older] = await Promise.all([
-        api.status(),
-        api.batches(),
-        at > 0 ? api.batches(at) : null
-      ]);
+      const s = await api.status();
       if (destroyed) return;
       status = s;
-      // Another page was asked for meanwhile: its own load shows it.
-      if (at === batchOffset) {
-        const page = older ?? b;
-        batches = s.available ? page.batches : [];
-        batchTotal = s.available ? (page.total ?? b.total ?? b.batches.length) : 0;
-        newestBatches = s.available && older ? b.batches : null;
-      }
       loadError = s.available ? '' : `The library cleanup is off on the server: ${s.error ?? ''}`;
     } catch (err) {
       if (!destroyed) loadError = describe(err);
@@ -353,15 +336,11 @@
     }
   }
 
-  /** Another page of the batches (100 a page, newest first). */
-  async function batchPage(offset: number) {
-    batchOffset = offset;
-    await refresh();
-  }
-
   async function setMode(stage: CleanupStage, mode: StageMode) {
     if (!api || stage.mode === mode) return;
     actionError = '';
+    // Off and Preview ask with the step's own sentence; On keeps its question with the numbers.
+    if (mode !== 'on' && !(await askSwitch(`s${stage.stage}`, mode))) return;
     if (stage.stage === 1 && mode === 'on') {
       // What is left to remove now, not what the last look over the library found.
       const c1 = status?.stage1?.counts;
@@ -467,20 +446,10 @@
     }
   }
 
-  async function resume(stage: CleanupStage) {
-    if (!api) return;
-    actionError = '';
-    try {
-      await api.resumeStage(stage.stage);
-      await refresh();
-    } catch (err) {
-      actionError = describe(err);
-    }
-  }
-
   async function analyseAgain(stage = 1) {
     if (!api) return;
     actionError = '';
+    if (!(await askAgain(`s${stage}`))) return;
     try {
       await api.analyseAgain(stage);
       await refresh();
@@ -489,1034 +458,96 @@
     }
   }
 
-  async function loadFound(offset = 0) {
-    if (!api) return;
+  /** "Resume" of a stop note this piece draws itself: asks first, like the page's own. */
+  async function resumeStop(stop: StopNote) {
+    const r = stop.resume;
+    if (!r) return;
+    const ok = await confirmDestructive({
+      title: `${stop.resumeLabel}?`,
+      message: [`${stop.title}.${stop.detail ? ` ${stop.detail}` : ''}`],
+      confirmLabel: stop.resumeLabel,
+      irreversible: false
+    });
+    if (!ok) return;
     actionError = '';
     try {
-      found = await api.proposals(1, foundState || null, offset, 50);
-      foundOffset = offset;
+      if (r.kind === 'stage') await api.resumeStage(r.stage);
+      else if (r.kind === 'field') await api.resumeField(r.stage, r.field);
+      else if (r.kind === 'sites') await Promise.all(r.sites.map((site) => api.resumeSite(site)));
+      await refresh();
     } catch (err) {
       actionError = describe(err);
     }
-  }
-
-  /** A page of Review (50 a page). A failed request keeps the error: it is not "nothing". */
-  async function loadReview(offset = reviewOffset) {
-    if (!api) return;
-    try {
-      let got = await api.review(offset);
-      // The page emptied (its last rows were answered): the page before it.
-      if (got.items.length === 0 && offset > 0 && got.total > 0) {
-        offset = Math.max(0, Math.floor((got.total - 1) / 50) * 50);
-        got = await api.review(offset);
-      }
-      review = got;
-      reviewOffset = offset;
-      reviewError = '';
-    } catch (err) {
-      review = null;
-      reviewError = describe(err);
-    }
-  }
-
-  async function decide(item: Proposal, decision: 'apply' | 'keep') {
-    if (!api) return;
-    actionError = '';
-    try {
-      await api.decide(item.id, decision);
-      await loadReview();
-    } catch (err) {
-      actionError = describe(err);
-    }
-  }
-
-  async function loadSpot() {
-    if (!api) return;
-    actionError = '';
-    try {
-      spot = (await api.spotCheck(spotStage)).items;
-    } catch (err) {
-      actionError = describe(err);
-    }
-  }
-
-  const FOUND_LABELS: Record<string, string> = {
-    proposed: 'To remove',
-    applied: 'Removed',
-    undone: 'Brought back',
-    skipped: 'Skipped',
-    '': 'All'
-  };
-  function foundLabel(state: string): string {
-    return FOUND_LABELS[state] ?? state;
-  }
-
-  function checkMark(ok: boolean, required: boolean): string {
-    if (ok) return '✓';
-    return required ? '✗' : '–';
-  }
-
-  /** How the checks stand, in one line. */
-  function checksHead(checks: CleanupCheck[]): string {
-    const failing = checks.filter((c) => !c.ok);
-    const needed = failing.filter((c) => c.required).length;
-    if (needed)
-      return `${n(needed)} of ${n(checks.length)} ${needed === 1 ? 'fails' : 'fail'}: nothing is written to Calibre until ${needed === 1 ? 'it passes' : 'they pass'}.`;
-    if (!failing.length) return `All ${n(checks.length)} pass.`;
-    return `${n(checks.length - failing.length)} of ${n(checks.length)} pass. ${n(failing.length)} optional ${failing.length === 1 ? 'check does' : 'checks do'} not, and nothing waits for ${failing.length === 1 ? 'it' : 'them'}.`;
   }
 </script>
 
 {#if loadError && !status}
   <p class="c-notice" role="alert">{loadError}</p>
 {:else if !status}
-  <p class="c-rule-text text-sm text-c-muted">Loading…</p>
+  <p class="cl-wait">Loading…</p>
+{:else if only === null}
+  <!-- Every piece in turn (a library without the daily run). -->
+  {#if loadError}<p class="c-notice" role="alert">{loadError}</p>{/if}
+  <div class="cl-all" data-testid="cleanup-status">
+    {#each pieces as key (key)}
+      <section class="cl-piece" data-testid="cleanup-piece-{key}">
+        <h3>{STEP[key]?.n ?? SAFE_NAMES[key] ?? key}</h3>
+        {#if STEP[key]?.w}<p class="cl-sub">{STEP[key].w}</p>{/if}
+        <svelte:self {api} {primary} only={key} feed={status} on:refresh={refresh} />
+      </section>
+    {/each}
+    {#if arrivals}<ArrivalsCard {api} />{/if}
+    {#if rules?.note}
+      <StepHint testid="cleanup-no-rules">{rules.note}.</StepHint>
+    {/if}
+  </div>
 {:else}
   {#if loadError}<p class="c-notice" role="alert">{loadError}</p>{/if}
-  {#if actionError}<p class="c-notice font-bold" role="alert">{actionError}</p>{/if}
-  <section class="{only ? '' : 'mt-6'} flex flex-col gap-4" data-testid="cleanup-status">
-    {#if !only}<SettingsSection jp="状況" title="Status" />{/if}
-    {#if stage1 && show('s1')}
-      {#if only}
-        {#if stage1.pauseReason}
-          <StepNote text="{pauseTitle(stage1.pauseReason)}. {stage1.pauseDetail ?? ''}">
-            {#if pauseNeedsAnalysis(stage1.pauseReason)}
-              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => analyseAgain(1)}
-                >Run again over every book</button
-              >
-            {:else}
-              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => stage1 && resume(stage1)}
-                >Resume</button
-              >
-            {/if}
-          </StepNote>
-        {/if}
-        {#if bars.length || (standing(status.waiting) && stage1.mode !== 'off')}
-          <StepBlock title="Where it stands">
-            {#each bars as bar (bar.label)}
-              <div class="flex flex-col gap-1" data-testid="cleanup-progress">
-                <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-                  <span>{bar.label}</span>
-                  <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-                </div>
-                <div
-                  class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-                  role="progressbar"
-                  aria-label={bar.label}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.floor(bar.fraction * 100)}
-                >
-                  <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-                </div>
-              </div>
-            {/each}
-            {#if !stage1.pauseReason && standing(status.waiting) && stage1.mode !== 'off'}
-              <p class="text-sm text-c-muted" data-testid="cleanup-waiting">
-                {standing(status.waiting)}
-              </p>
-            {/if}
-          </StepBlock>
-        {/if}
-        <StepBlock title="All your books so far" testid="cleanup-counts">
-          <StepStats items={removalStats(status.stage1.counts)} />
-        </StepBlock>
-      {:else}
-        <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-1">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="font-mincho font-bold">1 · {STAGE_NAMES[1]}</h3>
-            <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 1">
-              {#each MODES as mode (mode)}
-                <button
-                  class="c-btn {stage1.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-                  role="radio"
-                  aria-checked={stage1.mode === mode}
-                  on:click={() => stage1 && setMode(stage1, mode)}
-                  data-testid="cleanup-stage-1-{mode}"
-                >
-                  {MODE_LABELS[mode]}
-                </button>
-              {/each}
-            </div>
-          </div>
-          {#each bars as bar (bar.label)}
-            <div class="flex flex-col gap-1" data-testid="cleanup-progress">
-              <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-                <span>{bar.label}</span>
-                <span data-testid="cleanup-progress-eta"
-                  >{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span
-                >
-              </div>
-              <div
-                class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-                role="progressbar"
-                aria-label={bar.label}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.floor(bar.fraction * 100)}
-              >
-                <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-              </div>
-            </div>
-          {/each}
-          {#if stage1.pauseReason}
-            <div class="c-notice flex flex-wrap items-center justify-between gap-2" role="alert">
-              <span>
-                <b>Paused: {pauseTitle(stage1.pauseReason)}.</b>
-                {stage1.pauseDetail ?? ''}
-              </span>
-              {#if pauseNeedsAnalysis(stage1.pauseReason)}
-                <button class="c-btn c-btn-secondary" on:click={() => analyseAgain(1)}>
-                  Run the analysis again
-                </button>
-              {:else}
-                <button class="c-btn c-btn-secondary" on:click={() => stage1 && resume(stage1)}>
-                  Resume
-                </button>
-              {/if}
-            </div>
-          {:else if status.waiting && stage1.mode !== 'off'}
-            <p class="text-sm text-c-muted" data-testid="cleanup-waiting">
-              {standing(status.waiting)}
-            </p>
-          {/if}
-          {#if countsLine(status.stage1.counts)}
-            <p class="text-sm" data-testid="cleanup-counts">
-              {countsLine(status.stage1.counts)}
-            </p>
-          {/if}
-          <CleanupDetails id="stage-1" testid="cleanup-details-1">
-            <p class="text-c-muted">{MODE_HINTS[stage1.mode]}</p>
-            {#if stage1.mode !== 'off'}
-              <div>
-                <button
-                  class="c-btn c-btn-ghost"
-                  data-testid="cleanup-analyse-again"
-                  on:click={() => analyseAgain(1)}>Run the analysis again</button
-                >
-              </div>
-            {/if}
-            {#each stage1Lines(stage1) as line}
-              <p>{line}</p>
-            {/each}
-            {#if precisionLine(stage1)}<p>{precisionLine(stage1)}</p>{/if}
-          </CleanupDetails>
-        </div>
-      {/if}
-    {/if}
-    {#if stage2 && show('s2')}
-      {#if only}
-        {#if stage2.pauseReason}
-          <StepNote text="{pauseTitle(stage2.pauseReason)}. {stage2.pauseDetail ?? ''}">
-            {#if pauseNeedsAnalysis(stage2.pauseReason)}
-              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => analyseAgain(2)}
-                >Run again over every book</button
-              >
-            {:else}
-              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => stage2 && resume(stage2)}
-                >Resume</button
-              >
-            {/if}
-          </StepNote>
-        {/if}
-        {#each fieldPauses as p (p.field)}
-          {#if fieldPauseResumable(p)}
-            <StepNote
-              text="{fieldPauseTitle(p)}. {p.detail ?? ''}"
-              testid="cleanup-field-pause-{p.field}"
-            >
-              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => resumeField(p)}>
-                Resume {fieldLabel(p.field).toLowerCase()}
-              </button>
-            </StepNote>
-          {:else}
-            <StepNote
-              kind="held"
-              text="{fieldPauseTitle(p)}. {p.detail ??
-                ''} It resumes by itself when the labeled books pass again."
-              testid="cleanup-field-pause-{p.field}"
-            />
-          {/if}
-        {/each}
-        {#if bars2.length || (standing(status.stage2?.waiting) && stage2.mode !== 'off')}
-          <StepBlock title="Where it stands">
-            {#each bars2 as bar (bar.label)}
-              <div class="flex flex-col gap-1" data-testid="cleanup-progress-2">
-                <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-                  <span>{bar.label}</span>
-                  <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-                </div>
-                <div
-                  class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-                  role="progressbar"
-                  aria-label={bar.label}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.floor(bar.fraction * 100)}
-                >
-                  <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-                </div>
-              </div>
-            {/each}
-            {#if !stage2.pauseReason && standing(status.stage2?.waiting) && stage2.mode !== 'off'}
-              <p class="text-sm text-c-muted" data-testid="cleanup-waiting-2">
-                {standing(status.stage2?.waiting)}
-              </p>
-            {/if}
-          </StepBlock>
-        {/if}
-        {#if writtenStats(status.stage2).length}
-          <StepBlock title="All your books so far">
-            <StepStats items={writtenStats(status.stage2)} />
-          </StepBlock>
-        {/if}
-      {:else}
-        <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="font-mincho font-bold">2 · {STAGE_NAMES[2]}</h3>
-            <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 2">
-              {#each MODES as mode (mode)}
-                <button
-                  class="c-btn {stage2.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-                  role="radio"
-                  aria-checked={stage2.mode === mode}
-                  on:click={() => stage2 && setMode(stage2, mode)}
-                  data-testid="cleanup-stage-2-{mode}"
-                >
-                  {MODE_LABELS[mode]}
-                </button>
-              {/each}
-            </div>
-          </div>
-          {#each bars2 as bar (bar.label)}
-            <div class="flex flex-col gap-1" data-testid="cleanup-progress-2">
-              <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-                <span>{bar.label}</span>
-                <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-              </div>
-              <div
-                class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-                role="progressbar"
-                aria-label={bar.label}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.floor(bar.fraction * 100)}
-              >
-                <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-              </div>
-            </div>
-          {/each}
-          {#if stage2GateSummary(gate)}
-            <p class="text-sm" data-testid="cleanup-gate-summary-2">{stage2GateSummary(gate)}</p>
-          {:else if labelsError && stage2.mode !== 'off'}
-            <p class="text-sm" data-testid="cleanup-gate-missing">
-              The labeled books can’t be read ({labelsError}): titles and authors stay paused.
-            </p>
-          {/if}
-          {#each fieldPauses as p (p.field)}
-            <div
-              class="c-notice flex flex-wrap items-center justify-between gap-2"
-              role="alert"
-              data-testid="cleanup-field-pause-{p.field}"
-            >
-              <span><b>{fieldPauseTitle(p)}.</b> {p.detail ?? ''}</span>
-              {#if fieldPauseResumable(p)}
-                <button class="c-btn c-btn-secondary" on:click={() => resumeField(p)}>
-                  Resume {fieldLabel(p.field).toLowerCase()}
-                </button>
-              {:else}
-                <span class="text-sm text-c-muted"
-                  >Resumes by itself after an analysis that passes.</span
-                >
-              {/if}
-            </div>
-          {/each}
-          {#if stage2.pauseReason}
-            <div class="c-notice flex flex-wrap items-center justify-between gap-2" role="alert">
-              <span>
-                <b>Paused: {pauseTitle(stage2.pauseReason)}.</b>
-                {stage2.pauseDetail ?? ''}
-              </span>
-              {#if pauseNeedsAnalysis(stage2.pauseReason)}
-                <button class="c-btn c-btn-secondary" on:click={() => analyseAgain(2)}>
-                  Run the analysis again
-                </button>
-              {:else}
-                <button class="c-btn c-btn-secondary" on:click={() => stage2 && resume(stage2)}>
-                  Resume
-                </button>
-              {/if}
-            </div>
-          {:else if status.stage2?.waiting && stage2.mode !== 'off'}
-            <p class="text-sm text-c-muted" data-testid="cleanup-waiting-2">
-              {standing(status.stage2?.waiting)}
-            </p>
-          {/if}
-          <CleanupDetails id="stage-2" testid="cleanup-details-2">
-            <p class="text-c-muted">{STAGE2_MODE_HINTS[stage2.mode]}</p>
-            {#if stage2.mode !== 'off'}
-              <div>
-                <button
-                  class="c-btn c-btn-ghost"
-                  data-testid="cleanup-analyse-again-2"
-                  on:click={() => analyseAgain(2)}>Run the analysis again</button
-                >
-              </div>
-            {/if}
-            {#each stage2Lines(stage2) as line}
-              <p data-testid="cleanup-stage-2-line">{line}</p>
-            {/each}
-            {#each stage2CountLines(status.stage2) as line}
-              <p class="text-c-muted" data-testid="cleanup-counts-2">{line}</p>
-            {/each}
-            {#if gate.length}
-              <div class="flex flex-col gap-1" data-testid="cleanup-gate">
-                <p class="font-medium">Checked on the labeled books</p>
-                <ul class="flex flex-col">
-                  {#each gate as row (row.label)}
-                    <li
-                      class="flex flex-wrap justify-between gap-x-4 border-b py-1"
-                      style="border-color: var(--c-line)"
-                    >
-                      <span>{row.label}</span>
-                      <span>
-                        <b>{row.right}</b> right{row.calibre ? ` · Calibre now ${row.calibre}` : ''}
-                        {#if row.bar}<span class="text-c-muted"> · needs {row.bar}</span>{/if}
-                        {#if row.ok !== null}
-                          <span aria-label={row.ok ? 'passes' : 'fails'}>
-                            {row.ok ? '✓' : '✗'}</span
-                          >
-                        {/if}
-                      </span>
-                    </li>
-                  {/each}
-                </ul>
-              </div>
-            {/if}
-          </CleanupDetails>
-        </div>
-      {/if}
-    {/if}
-    {#if stage3 && show('s3')}
-      {#if only}
-        {#if stage3.pauseReason}
-          <StepNote text="{stage3PauseTitle(stage3.pauseReason)}. {stage3.pauseDetail ?? ''}">
-            {#if pauseNeedsAnalysis(stage3.pauseReason)}
-              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => analyseAgain(3)}
-                >Run again over every book</button
-              >
-            {:else}
-              <button class="c-btn c-btn-primary c-btn-sm" on:click={() => stage3 && resume(stage3)}
-                >Resume</button
-              >
-            {/if}
-          </StepNote>
-        {/if}
-        {#if bars3.length || (standing(status.stage3?.waiting) && stage3.mode !== 'off')}
-          <StepBlock title="Where it stands">
-            {#each bars3 as bar (bar.label)}
-              <div class="flex flex-col gap-1" data-testid="cleanup-progress-3">
-                <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-                  <span>{bar.label}</span>
-                  <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-                </div>
-                <div
-                  class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-                  role="progressbar"
-                  aria-label={bar.label}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.floor(bar.fraction * 100)}
-                >
-                  <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-                </div>
-              </div>
-            {/each}
-            {#if !stage3.pauseReason && standing(status.stage3?.waiting) && stage3.mode !== 'off'}
-              <p class="text-sm text-c-muted" data-testid="cleanup-waiting-3">
-                {standing(status.stage3?.waiting)}
-              </p>
-            {/if}
-          </StepBlock>
-        {/if}
-        {#if status.stage3}
-          <StepBlock title="All your books so far" testid="cleanup-counts-3">
-            <StepStats items={removalStats(status.stage3.counts)} />
-          </StepBlock>
-        {/if}
-      {:else}
-        <div class="c-tile flex flex-col gap-2 rounded p-3" data-testid="cleanup-stage-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="font-mincho font-bold">3 · {STAGE_NAMES[3]}</h3>
-            <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Stage 3">
-              {#each MODES as mode (mode)}
-                <button
-                  class="c-btn {stage3.mode === mode ? 'c-btn-primary' : 'c-btn-secondary'}"
-                  role="radio"
-                  aria-checked={stage3.mode === mode}
-                  on:click={() => stage3 && setMode(stage3, mode)}
-                  data-testid="cleanup-stage-3-{mode}"
-                >
-                  {MODE_LABELS[mode]}
-                </button>
-              {/each}
-            </div>
-          </div>
-          {#each bars3 as bar (bar.label)}
-            <div class="flex flex-col gap-1" data-testid="cleanup-progress-3">
-              <div class="flex flex-wrap justify-between gap-x-4 text-sm">
-                <span>{bar.label}</span>
-                <span>{Math.floor(bar.fraction * 100)} %{bar.eta ? ` · ${bar.eta}` : ''}</span>
-              </div>
-              <div
-                class="c-progress h-2 overflow-hidden rounded-full bg-c-track"
-                role="progressbar"
-                aria-label={bar.label}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.floor(bar.fraction * 100)}
-              >
-                <div class="h-full bg-c-fill" style="width: {bar.fraction * 100}%" />
-              </div>
-            </div>
-          {/each}
-          {#if stage3.pauseReason}
-            <div class="c-notice flex flex-wrap items-center justify-between gap-2" role="alert">
-              <span>
-                <b>Paused: {stage3PauseTitle(stage3.pauseReason)}.</b>
-                {stage3.pauseDetail ?? ''}
-              </span>
-              {#if pauseNeedsAnalysis(stage3.pauseReason)}
-                <button class="c-btn c-btn-secondary" on:click={() => analyseAgain(3)}>
-                  Run the analysis again
-                </button>
-              {:else}
-                <button class="c-btn c-btn-secondary" on:click={() => stage3 && resume(stage3)}>
-                  Resume
-                </button>
-              {/if}
-            </div>
-          {:else if status.stage3?.waiting && stage3.mode !== 'off'}
-            <p class="text-sm text-c-muted" data-testid="cleanup-waiting-3">
-              {standing(status.stage3?.waiting)}
-            </p>
-          {/if}
-          {#if status.stage3 && countsLine(status.stage3.counts)}
-            <p class="text-sm" data-testid="cleanup-counts-3">
-              {countsLine(status.stage3.counts)}
-            </p>
-          {/if}
-          {#if stage3GateSummary(gate3)}
-            <p class="text-sm" data-testid="cleanup-gate-summary-3">
-              {stage3GateSummary(gate3)}
-            </p>
-          {/if}
-          <CleanupDetails id="stage-3" testid="cleanup-stage-3-analysis">
-            <p class="text-c-muted">{STAGE3_MODE_HINTS[stage3.mode]}</p>
-            {#if stage3.mode !== 'off'}
-              <div>
-                <button
-                  class="c-btn c-btn-ghost"
-                  data-testid="cleanup-analyse-again-3"
-                  on:click={() => analyseAgain(3)}>Run the analysis again</button
-                >
-              </div>
-            {/if}
-            {#if precisionLine(stage3)}
-              <p>
-                {precisionLine(stage3)?.replace('pairs still identical', 'pairs’ files unchanged')}
-              </p>
-            {/if}
-            {#each stage3Lines(stage3, status.stage3) as line}
-              <p data-testid="cleanup-stage-3-line">{line}</p>
-            {/each}
-            {#if gate3}
-              <div class="flex flex-col gap-1" data-testid="cleanup-gate-3">
-                <p class="font-medium">
-                  Checked on the measured pairs and the labeled books:
-                  <span aria-label={gate3.passed ? 'passes' : 'fails'}
-                    >{gate3.passed ? '✓ passes' : '✗ not passed'}</span
-                  >
-                </p>
-                {#each gateLines(gate3) as line}
-                  <p>{line}</p>
-                {/each}
-                {#each gate3.problems as problem}
-                  <p class="font-bold">{problem}</p>
-                {/each}
-              </div>
-            {/if}
-          </CleanupDetails>
-        </div>
-      {/if}
-    {/if}
-    {#if !show('s4')}
-      <!-- another piece is shown -->
-    {:else if stage4 && api && isEn4Status(status.stage4)}
-      <!-- English books parts D-E: an English library's stage 4. -->
-      <Stage4EnCard
-        {api}
-        stage={stage4}
-        status={status.stage4}
-        {setMode}
-        {analyseAgain}
-        on:changed={refresh}
-      />
-    {:else if stage4 && api}
-      <Stage4Card
-        {api}
-        stage={stage4}
-        status={stage4Japanese}
-        {setMode}
-        {analyseAgain}
-        on:changed={refresh}
-      />
-    {/if}
-    {#if stage4 && api && passes}
-      {#if show('bm')}<BookmeterCard {api} />{/if}
-      {#if show('links')}<LinksCard {api} />{/if}
-      {#if show('bl')}<ListingsCard {api} />{/if}
-      {#if show('sp')}<SeriesPairsCard {api} />{/if}
-      {#if show('rdb')}<RdbSeriesCard {api} />{/if}
-      {#if show('sid')}<SharedIdsCard {api} />{/if}
-      {#if show('sl')}<SeriesLinksCard {api} />{/if}
-      {#if show('wv')}<WrongVolumeCard {api} />{/if}
-    {/if}
-    {#if !show('s5')}
-      <!-- another piece is shown -->
-    {:else if stage5 && api && isEn5Status(status.stage5)}
-      <!-- English books part F: an English library's stage 5. -->
-      <Stage5EnCard
-        {api}
-        stage={stage5}
-        status={status.stage5}
-        {setMode}
-        {analyseAgain}
-        on:changed={refresh}
-      />
-    {:else if stage5 && api}
-      <Stage5Card
-        {api}
-        stage={stage5}
-        status={status.stage5 ?? null}
-        {setMode}
-        {analyseAgain}
-        on:changed={refresh}
-      />
-    {/if}
-    <!-- Manga part B: the move goes from the primary library to the manga library: its card
-         is the primary library's. -->
-    {#if api && primary && passes && show('mv')}
-      <MoveCard {api} />
-    {/if}
-    <!-- Move books by language: from every library with the Japanese passes to the one English
-         library; one card, in the primary library's view. -->
-    {#if api && primary && passes && show('lm')}
-      <LangMoveCard {api} />
-    {/if}
-    <!-- Books without an EPUB: each library's own pass. -->
-    {#if api && passes && show('fm')}
-      <FormatsCard {api} />
-    {/if}
-    <!-- Calibre's trash, emptied at disk1's pace (each library's own trash). -->
-    {#if api && passes && show('kept')}
-      <TrashCard {api} />
-    {/if}
-    <!-- The cleanup quarantine (one for every library), trimmed at disk1's pace: its card is
-         the primary library's (quarantine-trim.md). -->
-    {#if api && primary && show('kept')}
-      <QuarantineCard {api} />
-    {/if}
-    <!-- Manga part E: text from the pages of this library's picture books. -->
-    {#if api && show('ocr')}
-      <OcrCard {api} />
-    {/if}
-    {#if api && arrivals && !only}
-      <ArrivalsCard {api} />
-    {/if}
-    <!-- Replaced books: what a new arrival kept over a library book takes over from it. -->
-    {#if api && passes && show('inherit')}
-      <InheritCard {api} />
-    {/if}
-    <!-- Converted books' placeholders: the values taken from calibre's placeholders put back. -->
-    {#if api && passes && (show('once') || only === 'ef')}
-      <PlaceholdersCard
-        {api}
-        part={only === 'ef' ? 'epub' : only === 'once' ? 'placeholders' : null}
-      />
-    {/if}
-    {#if rules?.note && !only}
-      <p class="max-w-prose text-sm text-c-muted" data-testid="cleanup-no-rules">{rules.note}.</p>
-    {/if}
-  </section>
-
-  {#if show('checks')}
-    <section class="{only ? '' : 'mt-10'} flex flex-col gap-3" data-testid="cleanup-checks">
-      {#if !only}<SettingsSection jp="安全確認" title="Safety checks" />{/if}
-      <p class="text-sm font-bold" data-testid="cleanup-checks-summary">
-        {checksHead(status.checks)}
-      </p>
-      <ul class="flex flex-col text-sm">
-        {#each status.checks as c (c.name)}
-          <li class="flex gap-3 border-b border-c-line py-2" data-testid="cleanup-check-{c.name}">
-            <span class="w-4 shrink-0 font-bold" aria-label={c.ok ? 'passes' : 'fails'}>
-              {checkMark(c.ok, c.required)}
-            </span>
-            <span class="flex min-w-0 flex-col">
-              <span>{checkName(c)}{c.required ? '' : ' (optional)'}</span>
-              {#if c.detail}<span class="break-words text-c-muted">{checkNote(c.detail)}</span>{/if}
-            </span>
-          </li>
-        {/each}
-      </ul>
-      {#if status.checks.some((c) => !c.required)}
-        <p class="text-sm text-c-muted">
-          An optional check only switches off the one thing it protects.
-        </p>
-      {/if}
-      <details class="text-sm" data-testid="cleanup-checks-details">
-        <summary class="cursor-pointer">The helper that writes to Calibre</summary>
-        <p class="mt-1 break-words text-c-muted">
-          {status.sidecar.online ? 'Running' : 'Not running'}
-          {#if status.sidecar.lastSeenAt}· last seen {formatWhen(status.sidecar.lastSeenAt)}{/if}
-          {#if status.sidecar.calibredb}· its Calibre program: {status.sidecar.calibredb}{/if}
-          {#if status.sidecar.serverVersion}· Calibre’s server: {status.sidecar.serverVersion}{/if}
-          {#if status.sidecar.problem}· {checkNote(status.sidecar.problem)}{/if}
-        </p>
-      </details>
-    </section>
-  {/if}
-
-  {#if only === 's1' || only === 's2' || only === 's3'}
-    <StepBlock title="Its lists" />
-  {/if}
-  {#if show('s1')}
-    <CleanupSection
-      always={!!only}
-      id="found"
-      jp="重複"
-      title={STAGE_NAMES[1]}
-      summary={found ? `${n(found.total)} ${foundLabel(foundState).toLowerCase()}` : ''}
-      testid="cleanup-found"
-    >
-      <div class="flex flex-wrap items-center gap-2">
-        <label class="flex items-center gap-2 text-sm">
-          Show
-          <select class="c-input" bind:value={foundState} on:change={() => loadFound(0)}>
-            <option value="proposed">To remove</option>
-            <option value="applied">Removed</option>
-            <option value="undone">Brought back</option>
-            <option value="skipped">Skipped</option>
-            <option value="">All</option>
-          </select>
-        </label>
-        <button class="c-btn c-btn-ghost" on:click={() => loadFound(foundOffset)}>Refresh</button>
-      </div>
-      {#if found}
-        {#if found.items.length === 0}
-          <p class="text-sm text-c-muted">None.</p>
-        {:else}
-          <p class="text-sm text-c-muted">
-            {n(foundOffset + 1)}–{n(foundOffset + found.items.length)} of {n(found.total)}
-          </p>
-          <ul class="flex flex-col gap-2">
-            {#each found.items as item (item.id)}
-              <CopyRow {item} />
-            {/each}
-          </ul>
-          <div class="flex gap-2">
-            <button
-              class="c-btn c-btn-secondary"
-              disabled={foundOffset === 0}
-              on:click={() => loadFound(Math.max(0, foundOffset - 50))}>Previous</button
-            >
-            <button
-              class="c-btn c-btn-secondary"
-              disabled={foundOffset + found.items.length >= found.total}
-              on:click={() => loadFound(foundOffset + 50)}>Next</button
-            >
-          </div>
-        {/if}
-      {/if}
-    </CleanupSection>
-  {/if}
-
-  {#if stage2 && show('s2')}
-    <CleanupSection
-      always={!!only}
-      id="changes"
-      jp="書誌"
-      title={STAGE_NAMES[2]}
-      summary={changes ? `${n(changes.total)} shown by the filter` : ''}
-      testid="cleanup-changes"
-    >
-      <div class="flex flex-wrap items-center gap-2">
-        <label class="flex items-center gap-2 text-sm">
-          Show
-          <select
-            class="c-input"
-            bind:value={changesState}
-            on:change={() => loadChanges(0)}
-            data-testid="cleanup-changes-state"
-          >
-            <option value="proposed">To write</option>
-            <option value="applied">Written</option>
-            <option value="undone">Put back</option>
-            <option value="skipped">Skipped</option>
-            <option value="">All</option>
-          </select>
-        </label>
-        <label class="flex items-center gap-2 text-sm">
-          Field
-          <select
-            class="c-input"
-            bind:value={changesField}
-            on:change={() => loadChanges(0)}
-            data-testid="cleanup-changes-field"
-          >
-            <option value="">All fields</option>
-            {#each FIELDS as f (f)}
-              <option value={f}>{fieldLabel(f)}</option>
-            {/each}
-          </select>
-        </label>
-        <label class="flex items-center gap-2 text-sm">
-          Kind
-          <select
-            class="c-input"
-            bind:value={changesClass}
-            on:change={() => loadChanges(0)}
-            data-testid="cleanup-changes-class"
-          >
-            <option value="auto">Written automatically</option>
-            <option value="review">For review</option>
-            <option value="">Both</option>
-          </select>
-        </label>
-        <button class="c-btn c-btn-ghost" on:click={() => loadChanges(changesOffset)}
-          >Refresh</button
+  {#if actionError}<p class="c-notice" role="alert">{actionError}</p>{/if}
+  {#each stops as stop (stop.key)}
+    <StepNote text="{stop.title}. {stop.detail}">
+      {#if stop.resume}
+        <button class="c-btn c-btn-primary c-btn-sm" on:click={() => resumeStop(stop)}
+          >{stop.resumeLabel}</button
         >
-      </div>
-      {#if changes}
-        {#if changes.items.length === 0}
-          <p class="text-sm text-c-muted">None.</p>
-        {:else}
-          <p class="text-sm text-c-muted">
-            {n(changesOffset + 1)}–{n(changesOffset + changes.items.length)} of {n(changes.total)}
-          </p>
-          <ul class="flex flex-col gap-2">
-            {#each changes.items as item (item.id)}
-              <FieldRow {item} />
-            {/each}
-          </ul>
-          <div class="flex gap-2">
-            <button
-              class="c-btn c-btn-secondary"
-              disabled={changesOffset === 0}
-              on:click={() => loadChanges(Math.max(0, changesOffset - 50))}>Previous</button
-            >
-            <button
-              class="c-btn c-btn-secondary"
-              disabled={changesOffset + changes.items.length >= changes.total}
-              on:click={() => loadChanges(changesOffset + 50)}>Next</button
-            >
-          </div>
-        {/if}
       {/if}
-    </CleanupSection>
+    </StepNote>
+  {/each}
+  {#if held.length}
+    <StepNote kind="held" title="Held by a check" text={held.join(' ')} />
   {/if}
 
-  {#if stage3 && api && show('s3')}
-    <CleanupSection
-      always={!!only}
-      id="stage3"
-      jp="本文重複"
-      title={STAGE_NAMES[3]}
-      summary={status.stage3?.progress?.phase === 'done'
-        ? `${n(status.stage3.progress.toRemove)} to remove · ${n(status.stage3.progress.review)} for review`
-        : ''}
-      testid="cleanup-stage3"
-    >
-      <Stage3Lists {api} on:changed={refresh} />
-    </CleanupSection>
-  {/if}
-
-  {#if api && show('titles')}
-    <CleanupSection
-      always={!!only}
-      alone
-      id="title-fits"
-      jp="題名の短縮"
-      title="Shortened titles"
-      testid="cleanup-title-fits"
-    >
-      <TitleFits {api} />
-    </CleanupSection>
-  {/if}
-
-  {#if show('review')}
-    <CleanupSection
-      always={!!only}
-      alone
-      id="review"
-      jp="確認待ち"
-      title="Review"
-      summary={reviewError
-        ? 'could not be loaded'
-        : !review
-          ? ''
-          : review.total > 0
-            ? `${n(review.total)} to look at`
-            : 'nothing to review'}
-      testid="cleanup-review"
-    >
-      {#if reviewError}
-        <p class="c-notice text-sm" role="alert" data-testid="cleanup-review-error">
-          The list could not be loaded: {reviewError}
-        </p>
-        <div>
-          <button class="c-btn c-btn-secondary" on:click={() => loadReview()}>Try again</button>
-        </div>
-      {:else if !review}
-        <p class="text-sm text-c-muted">Loading…</p>
-      {:else if review.total === 0}
-        <p class="text-sm text-c-muted" data-testid="cleanup-review-empty">
-          Nothing to review. A change a step was not sure of waits here for your answer; pairs of
-          copies with the same text are answered in the lists of “{STAGE_NAMES[3]}”.
-        </p>
-      {:else}
-        <p class="max-w-prose text-sm text-c-muted">
-          Optional: nothing waits for these. Apply does what the row proposes, in a later batch;
-          Keep as is leaves the book as it is.
-        </p>
-        <p class="text-sm text-c-muted" data-testid="cleanup-review-range">
-          {n(reviewOffset + 1)}–{n(reviewOffset + review.items.length)} of {n(review.total)}
-        </p>
-        <ul class="flex flex-col gap-2">
-          {#each review.items as item (item.id)}
-            <li class="flex flex-col gap-2">
-              {#if rowKind(item, item.stage) === 'field'}
-                <FieldRow {item} />
-              {:else}
-                <CopyRow {item} />
-              {/if}
-              <div class="flex gap-2">
-                <button class="c-btn c-btn-secondary" on:click={() => decide(item, 'apply')}
-                  >Apply</button
-                >
-                <button class="c-btn c-btn-secondary" on:click={() => decide(item, 'keep')}
-                  >Keep as is</button
-                >
-              </div>
-            </li>
-          {/each}
-        </ul>
-        {#if review.total > review.items.length}
-          <div class="flex gap-2">
-            <button
-              class="c-btn c-btn-secondary"
-              disabled={reviewOffset === 0}
-              data-testid="cleanup-review-previous"
-              on:click={() => loadReview(Math.max(0, reviewOffset - 50))}>Previous</button
-            >
-            <button
-              class="c-btn c-btn-secondary"
-              disabled={reviewOffset + review.items.length >= review.total}
-              data-testid="cleanup-review-next"
-              on:click={() => loadReview(reviewOffset + 50)}>Next</button
-            >
-          </div>
-        {/if}
-      {/if}
-    </CleanupSection>
-  {/if}
-
-  {#if show('changes')}
-    <CleanupSection
-      always={!!only}
-      alone
-      id="batches"
-      jp="一括処理"
-      title="Batches"
-      summary={batchTotal ? `${n(batchTotal)}` : 'none yet'}
-      testid="cleanup-batches-section"
-    >
-      {#if api}
-        <CleanupBatches
-          {api}
-          {batches}
-          total={batchTotal}
-          offset={batchOffset}
-          newest={newestBatches}
-          on:changed={refresh}
-          on:page={(e) => batchPage(e.detail)}
-        />
-      {/if}
-    </CleanupSection>
-  {/if}
-
-  {#if only === null || only === 's1' || only === 's2' || only === 's3'}
-    <CleanupSection
-      always={!!only}
-      id="spot"
-      jp="抜き取り検査"
-      title="Your check of a sample"
-      testid="cleanup-spot"
-    >
-      <p class="max-w-prose text-sm text-c-muted">
-        Optional: 30 random changes that were made, to look at by hand.
-      </p>
-      <div class="flex flex-wrap gap-2">
-        {#if stage2 && !only}
-          <label class="flex items-center gap-2 text-sm">
-            Stage
-            <select
-              class="c-input"
-              bind:value={spotStage}
-              on:change={() => (spot = null)}
-              data-testid="cleanup-spot-stage"
-            >
-              <option value={1}>1 · {STAGE_NAMES[1]}</option>
-              <option value={2}>2 · {STAGE_NAMES[2]}</option>
-              {#if stage3}<option value={3}>3 · {STAGE_NAMES[3]}</option>{/if}
-            </select>
-          </label>
-        {/if}
-        <button class="c-btn c-btn-secondary" on:click={loadSpot}
-          >{spot
-            ? 'Show 30 others'
-            : spotStage === 2
-              ? 'Show 30 random written changes'
-              : 'Show 30 random removed copies'}</button
-        >
-        {#if spot}
-          <button
-            class="c-btn c-btn-ghost"
-            data-testid="cleanup-spot-hide"
-            on:click={() => (spot = null)}>Hide</button
-          >
-        {/if}
-      </div>
-      {#if spot}
-        {#if spot.length === 0}
-          <p class="text-sm text-c-muted">
-            {spotStage === 2 ? 'Nothing written yet.' : 'Nothing removed yet.'}
-          </p>
-        {:else}
-          <ul class="flex flex-col gap-2">
-            {#each spot as item (item.id)}
-              {#if spotStage === 2}
-                <FieldRow {item} />
-              {:else}
-                <CopyRow {item} />
-              {/if}
-            {/each}
-          </ul>
-        {/if}
-      {/if}
-    </CleanupSection>
-  {/if}
   {#if only === 's1' && stage1}
+    <StepWork bars={bars1} text={standing(status.waiting, stage1)} testid="cleanup-progress" />
+    <StepBlock title="All your books so far" testid="cleanup-counts">
+      <StepStats items={removalStats(status.stage1.counts, stage1.mode === 'analyse')} />
+    </StepBlock>
+    <StepBlock title="Its lists" testid="cleanup-found">
+      {#each [copyLists(stage1.mode === 'analyse')[0], copyLists(stage1.mode === 'analyse')[1], copyLists(stage1.mode === 'analyse')[3], copyLists(stage1.mode === 'analyse')[2]] as c (c.state)}
+        <ProposalList
+          {api}
+          stage={1}
+          state={c.state}
+          name={c.name}
+          step={STEP.s1.n}
+          {keepDays}
+          testid="cleanup-found-{c.state}"
+        />
+      {/each}
+      {#if status.stage1.counts.applied}
+        <StepMore count={1}>
+          <ProposalList
+            {api}
+            stage={1}
+            spot
+            name="A random 30 of the removed copies, to check by eye"
+            step={STEP.s1.n}
+            {keepDays}
+            testid="cleanup-spot"
+          />
+        </StepMore>
+      {/if}
+    </StepBlock>
     {#if precisionLine(stage1)}
       <StepBlock title="Can it be trusted?">
         <StepCheck ok={true} text={precisionLine(stage1) ?? ''} />
@@ -1524,39 +555,74 @@
     {/if}
     <StepBlock title="Its switch">
       <StepSwitch
-        label={STAGE_WORDS[1].name}
+        label={STEP.s1.n}
         value={stage1.mode}
         testid="cleanup-stage-1"
-        options={[
-          { value: 'off', label: 'Off', what: STAGE_WORDS[1].m[0] },
-          { value: 'analyse', label: 'Preview', what: STAGE_WORDS[1].m[1] },
-          { value: 'on', label: 'On', what: STAGE_WORDS[1].m[2] }
-        ]}
+        options={switchOptions('s1')}
         on:pick={(e) => stage1 && setMode(stage1, asMode(e.detail))}
       />
-      <p class="text-sm text-c-muted">{NEW_BOOKS_EITHER_WAY}</p>
+      <StepHint>{NEW_BOOKS_EITHER_WAY}</StepHint>
     </StepBlock>
-    {#if stage1.mode !== 'off'}
-      <StepBlock title="Run it again">
-        <StepTool title="Run again over every book" what={STAGE_WORDS[1].again}>
-          <button
-            class="c-btn c-btn-secondary c-btn-sm"
-            data-testid="cleanup-analyse-again"
-            on:click={() => analyseAgain(1)}>Run again</button
-          >
-        </StepTool>
+    <StepBlock title="Run it again">
+      <StepTool title={STEP_AGAIN.s1[0]} what={againWhat('s1')}>
+        <button
+          class="c-btn c-btn-secondary c-btn-sm"
+          data-testid="cleanup-analyse-again"
+          disabled={bars1.length > 0}
+          on:click={() => analyseAgain(1)}>{bars1.length ? 'Working…' : STEP_AGAIN.s1[0]}</button
+        >
+      </StepTool>
+    </StepBlock>
+    {#if stage1Lines(stage1).length}
+      <StepTech lines={stage1Lines(stage1)} testid="cleanup-details-1" />
+    {/if}
+  {:else if only === 's2' && stage2}
+    <StepWork
+      bars={bars2}
+      text={standing(status.stage2?.waiting, stage2)}
+      testid="cleanup-progress-2"
+    />
+    {#if writtenStats(status.stage2, stage2).length}
+      <StepBlock title="All your books so far" testid="cleanup-counts-2">
+        <StepStats items={writtenStats(status.stage2, stage2)} />
       </StepBlock>
     {/if}
-    {#if stage1Lines(stage1).length}
-      <details class="text-sm" data-testid="cleanup-details-1">
-        <summary class="cursor-pointer"
-          >Every number of this step ({n(stage1Lines(stage1).length)})</summary
-        >
-        {#each stage1Lines(stage1) as line}<p class="mt-1">{line}</p>{/each}
-      </details>
-    {/if}
-  {/if}
-  {#if only === 's2' && stage2}
+    <StepBlock title="Its lists" testid="cleanup-changes">
+      {#each changeLists(stage2.mode === 'analyse') as c (c.state)}
+        <ProposalList
+          {api}
+          stage={2}
+          state={c.state}
+          name={c.name}
+          step={STEP.s2.n}
+          testid="cleanup-changes-{c.state}"
+        />
+      {/each}
+      {#if gate.length}
+        <StepList name="Checked on the labeled books" step={STEP.s2.n} testid="cleanup-gate">
+          <GateTable
+            heads={['What is checked', 'Right', 'Needs at least', 'Calibre now']}
+            rows={gate.map((row) => ({
+              label: row.label,
+              right: row.right,
+              bar: row.bar.replace(/^≥ /, ''),
+              ok: row.ok,
+              more: [row.calibre ?? '']
+            }))}
+          />
+        </StepList>
+      {/if}
+      <StepMore count={1}>
+        <ProposalList
+          {api}
+          stage={2}
+          spot
+          name="A random 30 of the written changes, to check by eye"
+          step={STEP.s2.n}
+          testid="cleanup-spot"
+        />
+      </StepMore>
+    </StepBlock>
     {#if stage2GateSummary(gate) || (labelsError && stage2.mode !== 'off')}
       <StepBlock title="Can it be trusted?">
         {#if stage2GateSummary(gate)}
@@ -1564,29 +630,6 @@
             ok={gate.every((row) => row.ok !== false)}
             text={stage2GateSummary(gate) ?? ''}
           />
-          <StepList name="Checked on the labeled books" testid="cleanup-gate">
-            <p class="text-sm text-c-muted">
-              Labeled books are books whose right answers were checked by hand. Before this step may
-              write a field, it must get that field right on them at least as often as the bar says.
-            </p>
-            <ul class="flex flex-col text-sm">
-              {#each gate as row (row.label)}
-                <li
-                  class="flex flex-wrap justify-between gap-x-4 border-b py-1"
-                  style="border-color: var(--c-line)"
-                >
-                  <span>{row.label}</span>
-                  <span>
-                    <b>{row.right}</b> right{row.calibre ? ` · Calibre now ${row.calibre}` : ''}
-                    {#if row.bar}<span class="text-c-muted"> · needs {row.bar}</span>{/if}
-                    {#if row.ok !== null}
-                      <span> {row.ok ? '✓ passes' : '✗ held back'}</span>
-                    {/if}
-                  </span>
-                </li>
-              {/each}
-            </ul>
-          </StepList>
         {:else}
           <StepCheck
             ok={false}
@@ -1597,101 +640,196 @@
     {/if}
     <StepBlock title="Its switch">
       <StepSwitch
-        label={STAGE_WORDS[2].name}
+        label={STEP.s2.n}
         value={stage2.mode}
         testid="cleanup-stage-2"
-        options={[
-          { value: 'off', label: 'Off', what: STAGE_WORDS[2].m[0] },
-          { value: 'analyse', label: 'Preview', what: STAGE_WORDS[2].m[1] },
-          { value: 'on', label: 'On', what: STAGE_WORDS[2].m[2] }
-        ]}
+        options={switchOptions('s2')}
         on:pick={(e) => stage2 && setMode(stage2, asMode(e.detail))}
       />
-      <p class="text-sm text-c-muted">{NEW_BOOKS_EITHER_WAY}</p>
+      <StepHint>{NEW_BOOKS_EITHER_WAY}</StepHint>
     </StepBlock>
-    {#if stage2.mode !== 'off'}
-      <StepBlock title="Run it again">
-        <StepTool title="Run again over every book" what={STAGE_WORDS[2].again}>
-          <button
-            class="c-btn c-btn-secondary c-btn-sm"
-            data-testid="cleanup-analyse-again-2"
-            on:click={() => analyseAgain(2)}>Run again</button
-          >
-        </StepTool>
+    <StepBlock title="Run it again">
+      <StepTool title={STEP_AGAIN.s2[0]} what={againWhat('s2')}>
+        <button
+          class="c-btn c-btn-secondary c-btn-sm"
+          data-testid="cleanup-analyse-again-2"
+          disabled={bars2.length > 0}
+          on:click={() => analyseAgain(2)}>{bars2.length ? 'Working…' : STEP_AGAIN.s2[0]}</button
+        >
+      </StepTool>
+    </StepBlock>
+    {#if tech2.length}
+      <StepTech lines={tech2} testid="cleanup-details-2" />
+    {/if}
+  {:else if only === 's3' && stage3 && question}
+    <Stage3Lists {api} {pictures} question on:changed={refresh} />
+  {:else if only === 's3' && stage3}
+    <StepWork
+      bars={bars3}
+      text={standing(status.stage3?.waiting, stage3)}
+      testid="cleanup-progress-3"
+    />
+    {#if status.stage3}
+      <StepBlock title="All your books so far" testid="cleanup-counts-3">
+        <StepStats items={removalStats(status.stage3.counts, stage3.mode === 'analyse')} />
       </StepBlock>
     {/if}
-    {#if stage2Lines(stage2).length + stage2CountLines(status.stage2).length}
-      <details class="text-sm" data-testid="cleanup-details-2">
-        <summary class="cursor-pointer"
-          >Every number of this step ({n(
-            stage2Lines(stage2).length + stage2CountLines(status.stage2).length
-          )})</summary
-        >
-        {#each stage2Lines(stage2) as line}
-          <p class="mt-1" data-testid="cleanup-stage-2-line">{line}</p>
-        {/each}
-        {#each stage2CountLines(status.stage2) as line}
-          <p class="mt-1" data-testid="cleanup-counts-2">{line}</p>
-        {/each}
-      </details>
-    {/if}
-  {/if}
-  {#if only === 's3' && stage3}
-    {#if gate3 || stage3GateSummary(gate3)}
-      <StepBlock title="Can it be trusted?">
-        <StepCheck
-          ok={gate3?.passed !== false}
-          text={stage3GateSummary(gate3) ??
-            (gate3?.passed
-              ? 'The measured pairs and the labeled books come out right.'
-              : 'Not passed.')}
-        />
+    <Stage3Lists
+      {api}
+      {pictures}
+      {keepDays}
+      preview={stage3.mode === 'analyse'}
+      moreCount={gate3 ? 1 : 0}
+      on:changed={refresh}
+    >
+      <svelte:fragment slot="more">
         {#if gate3}
           <StepList
             name="Checked on the measured pairs and the labeled books"
+            step={STEP.s3.n}
             testid="cleanup-gate-3"
           >
-            {#each gateLines(gate3) as line}<p class="text-sm">{line}</p>{/each}
-            {#each gate3.problems as problem}<p class="text-sm font-bold">{problem}</p>{/each}
+            <StepCheck
+              ok={gate3.passed}
+              text={gate3.passed ? 'Passes.' : 'Not passed: nothing is removed until it does.'}
+            />
+            {#each gateLines(gate3) as line}<p class="cl-line">{line}</p>{/each}
+            {#each gate3.problems as problem}<p class="cl-line"><b>{problem}</b></p>{/each}
           </StepList>
         {/if}
+      </svelte:fragment>
+    </Stage3Lists>
+    {#if stage3GateSummary(gate3)}
+      <StepBlock title="Can it be trusted?">
+        <StepCheck ok={gate3?.passed !== false} text={stage3GateSummary(gate3) ?? ''} />
       </StepBlock>
     {/if}
     <StepBlock title="Its switch">
       <StepSwitch
-        label={STAGE_WORDS[3].name}
+        label={STEP.s3.n}
         value={stage3.mode}
         testid="cleanup-stage-3"
-        options={[
-          { value: 'off', label: 'Off', what: STAGE_WORDS[3].m[0] },
-          { value: 'analyse', label: 'Preview', what: STAGE_WORDS[3].m[1] },
-          { value: 'on', label: 'On', what: STAGE_WORDS[3].m[2] }
-        ]}
+        options={switchOptions('s3')}
         on:pick={(e) => stage3 && setMode(stage3, asMode(e.detail))}
       />
-      <p class="text-sm text-c-muted">{NEW_BOOKS_EITHER_WAY}</p>
+      <StepHint>{NEW_BOOKS_EITHER_WAY}</StepHint>
     </StepBlock>
-    {#if stage3.mode !== 'off'}
-      <StepBlock title="Run it again">
-        <StepTool title="Run again over every book" what={STAGE_WORDS[3].again}>
-          <button
-            class="c-btn c-btn-secondary c-btn-sm"
-            data-testid="cleanup-analyse-again-3"
-            on:click={() => analyseAgain(3)}>Run again</button
-          >
-        </StepTool>
-      </StepBlock>
+    <StepBlock title="Run it again">
+      <StepTool title={STEP_AGAIN.s3[0]} what={againWhat('s3')}>
+        <button
+          class="c-btn c-btn-secondary c-btn-sm"
+          data-testid="cleanup-analyse-again-3"
+          disabled={bars3.length > 0}
+          on:click={() => analyseAgain(3)}>{bars3.length ? 'Working…' : STEP_AGAIN.s3[0]}</button
+        >
+      </StepTool>
+    </StepBlock>
+    {#if tech3.length}
+      <StepTech lines={tech3} testid="cleanup-stage-3-analysis" />
     {/if}
-    <details class="text-sm" data-testid="cleanup-stage-3-analysis">
-      <summary class="cursor-pointer">Every number of this step</summary>
-      {#if precisionLine(stage3)}
-        <p class="mt-1">
-          {precisionLine(stage3)?.replace('pairs still identical', 'pairs’ files unchanged')}
-        </p>
-      {/if}
-      {#each stage3Lines(stage3, status.stage3) as line}
-        <p class="mt-1" data-testid="cleanup-stage-3-line">{line}</p>
-      {/each}
-    </details>
+  {:else if only === 's4' && stage4 && isEn4Status(status.stage4)}
+    <!-- An English library's “Details from the stores”. -->
+    <Stage4EnCard
+      {api}
+      stage={stage4}
+      status={status.stage4}
+      {setMode}
+      {analyseAgain}
+      on:changed={refresh}
+    />
+  {:else if only === 's4' && stage4}
+    <Stage4Card
+      {api}
+      stage={stage4}
+      status={stage4Japanese}
+      {setMode}
+      {analyseAgain}
+      on:changed={refresh}
+    />
+  {:else if only === 's5' && stage5 && isEn5Status(status.stage5)}
+    <!-- An English library's “Genres and tags”. -->
+    <Stage5EnCard {api} stage={stage5} status={status.stage5} {setMode} {analyseAgain} />
+  {:else if only === 's5' && stage5}
+    <Stage5Card
+      {api}
+      stage={stage5}
+      status={status.stage5 ?? null}
+      {setMode}
+      {analyseAgain}
+      on:changed={refresh}
+    />
+  {:else if stage4 && passes && only === 'bm'}
+    <BookmeterCard {api} />
+  {:else if stage4 && passes && only === 'links'}
+    <LinksCard {api} />
+  {:else if stage4 && passes && only === 'bl'}
+    <ListingsCard {api} />
+  {:else if stage4 && passes && only === 'sp'}
+    <SeriesPairsCard {api} />
+  {:else if stage4 && passes && only === 'rdb'}
+    <RdbSeriesCard {api} />
+  {:else if stage4 && passes && only === 'sid'}
+    <SharedIdsCard {api} />
+  {:else if stage4 && passes && only === 'sl'}
+    <SeriesLinksCard {api} />
+  {:else if stage4 && passes && only === 'wv'}
+    <WrongVolumeCard {api} />
+  {:else if only === 'mv' && primary && passes}
+    <!-- The move goes from the primary library to the manga library: the primary's piece. -->
+    <MoveCard {api} {question} />
+  {:else if only === 'lm' && primary && passes}
+    <!-- From every library with the Japanese steps to the one English library: one piece, in
+         the primary library's view. -->
+    <LangMoveCard {api} {question} />
+  {:else if only === 'fm' && passes}
+    <FormatsCard {api} {question} />
+  {:else if only === 'kept'}
+    <!-- Calibre's trash is each library's own; the safety folder is one for every library, and
+         the primary library's piece. -->
+    {#if passes}<TrashCard {api} />{/if}
+    {#if primary}<QuarantineCard {api} />{/if}
+  {:else if only === 'ocr'}
+    <OcrCard {api} />
+  {:else if only === 'inherit' && passes}
+    <InheritCard {api} />
+  {:else if (only === 'once' || only === 'ef') && passes}
+    <PlaceholdersCard {api} part={only === 'ef' ? 'epub' : 'placeholders'} />
+  {:else if only === 'checks'}
+    <SafetyChecks {api} {status} bind:subtitle />
+  {:else if only === 'changes'}
+    <SafetyChanges {api} {arrivals} bind:subtitle />
+  {:else if only === 'titles'}
+    <TitleFits {api} bind:subtitle />
+  {:else if only === 'review'}
+    <Review {api} bind:subtitle />
   {/if}
 {/if}
+
+<style>
+  .cl-wait {
+    color: var(--c-muted);
+    font-size: 14px;
+  }
+  .cl-all {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  .cl-piece {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .cl-piece h3 {
+    font-size: 17px;
+    font-weight: 700;
+  }
+  .cl-sub,
+  .cl-line {
+    color: var(--c-muted);
+    font-size: 14px;
+  }
+  .cl-line {
+    color: inherit;
+  }
+</style>

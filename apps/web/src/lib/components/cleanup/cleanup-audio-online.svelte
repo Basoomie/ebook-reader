@@ -6,11 +6,11 @@
    */
 
   /**
-   * Stage 4 of the Audiobooks tab (WP21c): what the online lookups found for each recording.
-   * Every list shows the recording (its names, length, tags) next to the store record found,
-   * and for each store record looked at, the five checks (title, author, volume, length,
-   * narrator) with both sides' values, and the sample-audio score where editions were compared.
-   * Nothing is changed: choosing the values is a later step.
+   * One list of "Look it up in the stores", as the step's panel opens it (the prototype's
+   * `listPanel`): each recording with the store record found for it, and, folded, every store
+   * record looked at with its five checks (title, author, volume, length, narrator). `filters`
+   * are the list's chips; the list `gate` is the check on the labeled books, as a table and its
+   * rows. Read only. A recording that is a book of the library shows its Audiobookshelf cover.
    */
   import type {
     AudioOnlineGateBook,
@@ -19,32 +19,39 @@
     CleanupApi
   } from '$lib/cleanup/cleanup-api';
   import {
-    ONLINE_LISTS,
     REASON_LABELS,
     checkLine,
     clock,
     recordName,
     storeName
   } from '$lib/cleanup/audio-online-text';
+  import type { AudioOnlineGate } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
+  import GateTable from './cleanup-gate-table.svelte';
+  import StepBook from './step/step-book.svelte';
+  import StepFile from './step/step-file.svelte';
+  import StepListView from './step/step-list-view.svelte';
 
   export let api: CleanupApi;
   /** Changes when stage 4 finishes or starts again: the list is loaded again. */
   export let analysis = '';
 
-  const PAGE = 50;
+  const PAGE = 20;
   const CHECKS = ['title', 'author', 'volume', 'runtime', 'narrator'];
 
-  /** One list only, without the picker (a step's panel opens each list on its own). */
-  export let only: string | null = null;
-  /** With `only`: narrower lists of the same kind, offered as chips beside "All". */
+  /** The list shown. */
+  export let only = 'auto';
+  /** Narrower lists of the same kind, offered as chips after "All". */
   export let filters: { id: string; label: string }[] = [];
-  let list = only ?? ONLINE_LISTS[0].id;
-  function pickList(id: string) {
-    list = id;
-    void load(0);
-  }
-  let total = 0;
+  /** The audiobook library the rows are of (their covers are asked for there). */
+  export let library = 'japanese';
+  /** The step's check on the labeled books, for the list `gate`. */
+  export let gate: AudioOnlineGate | null = null;
+
+  $: chips = filters.length ? [[{ id: only, label: 'All' }, ...filters]] : [];
+  let picked: string[] = [];
+  $: list = picked[0] ?? only;
+  let total: number | null = null;
   let offset = 0;
   let items: AudioOnlineItem[] = [];
   let gateRows: AudioOnlineGateBook[] = [];
@@ -56,14 +63,14 @@
     void load(0);
   }
 
-  async function load(at: number) {
+  async function load(at: number, which = list) {
     error = '';
     try {
-      const r = await api.audioOnline(list, at, PAGE);
-      total = r.total;
+      const r = await api.audioOnline(which, at, PAGE);
       offset = at;
-      items = list === 'gate' ? [] : (r.items as AudioOnlineItem[]);
-      gateRows = list === 'gate' ? (r.items as AudioOnlineGateBook[]) : [];
+      items = which === 'gate' ? [] : (r.items as AudioOnlineItem[]);
+      gateRows = which === 'gate' ? (r.items as AudioOnlineGateBook[]) : [];
+      total = r.total;
     } catch (err) {
       error = (err as Error).message;
     }
@@ -72,7 +79,7 @@
   function headline(it: AudioOnlineItem): string {
     if (it.class === 'auto') return `Matched: ${recordName(it.source, it.storeId)}`;
     if (it.class === 'review')
-      return `To review (${REASON_LABELS[it.reason ?? ''] ?? it.reason ?? '?'})${it.source ? `: best ${recordName(it.source, it.storeId)}` : ''}`;
+      return `Matched with a difference (${REASON_LABELS[it.reason ?? ''] ?? it.reason ?? '?'})${it.source ? `: ${recordName(it.source, it.storeId)}` : ''}`;
     if (it.class === 'unknown')
       return `Not found${it.reason && it.reason !== 'not found' ? ` (${it.reason})` : ''}`;
     if (it.class === 'none_expected')
@@ -129,108 +136,103 @@
   function checkLines(c: AudioOnlineItem['candidates'][number]): string[] {
     return CHECKS.filter((k) => c.checks[k]).map((k) => checkLine(k, c.checks[k]));
   }
+
+  /** The recording's key, when the server sends it: its book's cover is found by it. */
+  const unitOf = (it: AudioOnlineItem) => {
+    const row = it as unknown as { unitKey?: string | null; unit_key?: string | null };
+    return row.unitKey ?? row.unit_key ?? null;
+  };
 </script>
 
-<div class="flex flex-col gap-3" data-testid="audio-online">
-  {#if only === null}
-    <label class="flex flex-col gap-1 text-sm">
-      <span class="font-medium">List</span>
-      <select
-        class="c-input"
-        bind:value={list}
-        on:change={() => load(0)}
-        data-testid="audio-online-list"
-      >
-        {#each ONLINE_LISTS as l (l.id)}
-          <option value={l.id}>{l.label}</option>
-        {/each}
-      </select>
-    </label>
-  {:else if filters.length}
-    <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
-      {#each [{ id: only, label: 'All' }, ...filters] as f (f.id)}
-        <button
-          class="c-chip c-chip-sm"
-          aria-pressed={list === f.id}
-          on:click={() => pickList(f.id)}>{f.label}</button
-        >
-      {/each}
-    </div>
-  {/if}
-  {#if error}<p class="c-notice text-sm" role="alert">{error}</p>{/if}
-  <p class="text-sm text-c-muted" data-testid="audio-online-total">{n(total)} recordings</p>
+{#if list === 'gate' && gate && !gate.error}
+  <GateTable
+    rows={[
+      {
+        label: 'The store record of each labeled book',
+        right: `${n(gate.checked - gate.misses.filter((m) => !m.ok).length)} of ${n(gate.checked)}`,
+        bar: 'every book',
+        ok: gate.passed
+      }
+    ]}
+    testid="audio-online-gate-table"
+  />
+{/if}
+<StepListView
+  {chips}
+  bind:picked
+  {total}
+  {offset}
+  pageSize={PAGE}
+  {error}
+  testid="audio-online"
+  on:pick={(e) => {
+    total = null;
+    void load(0, e.detail.id);
+  }}
+  on:page={(e) => void load(e.detail)}
+>
+  {#each gateRows as g (g.id)}
+    <StepFile
+      name="{g.ok ? '✓' : '✗'} {g.id} {g.title ?? ''}"
+      lines={[`Labeled ${g.expected} · found ${g.got}`, g.note ?? '']}
+    />
+  {/each}
+  {#each items as it (it.id)}
+    <StepBook
+      card
+      title="{it.name}{it.labeled ? ' · labeled' : ''}"
+      lines={[
+        headline(it),
+        fileLine(it),
+        ...it.file.paths.slice(0, 2),
+        it.record ? `${it.record.title} · ${recordLine(it.record)}` : '',
+        it.detail ?? ''
+      ]}
+      audio={unitOf(it) ? { library, unitKey: unitOf(it) } : null}
+      testid="audio-online-item"
+    >
+      <svelte:fragment slot="lines">
+        {#if it.candidates.length}
+          <details class="ao">
+            <summary
+              >{n(it.candidates.length)}
+              {it.candidates.length === 1 ? 'store record' : 'store records'} looked at</summary
+            >
+            {#each it.candidates as c (`${c.source}:${c.storeId}`)}
+              <p data-testid="audio-online-candidate">
+                <b
+                  >{storeName(c.source)}
+                  {c.storeId} · {c.verdict === 'pass' ? 'every check agrees' : 'not a match'} · from
+                  {viaText(c.via)}{c.sampleScore !== null
+                    ? ` · sample audio ${c.sampleScore}`
+                    : ''}</b
+                >
+                {#if c.record}<span>{c.record.title}</span>{/if}
+                {#each checkLines(c) as line}<span>{line}</span>{/each}
+              </p>
+            {/each}
+          </details>
+        {/if}
+      </svelte:fragment>
+    </StepBook>
+  {/each}
+</StepListView>
 
-  {#if list === 'gate'}
-    <ul class="flex flex-col text-sm" data-testid="audio-online-gate">
-      {#each gateRows as g (g.id)}
-        <li class="flex flex-col gap-0.5 border-b py-2" style="border-color: var(--c-line)">
-          <span class="font-medium {g.ok ? '' : 'font-bold'}">
-            {g.ok ? '✓' : '✗'}
-            {g.id}
-            {g.title ?? ''}
-          </span>
-          <span class="text-c-muted">Labeled {g.expected} · found {g.got}</span>
-          {#if g.note}<span class="text-c-muted">{g.note}</span>{/if}
-        </li>
-      {/each}
-    </ul>
-  {:else}
-    <ul class="flex flex-col text-sm">
-      {#each items as it (it.id)}
-        <li
-          class="flex flex-col gap-1 border-b py-3"
-          style="border-color: var(--c-line)"
-          data-testid="audio-online-item"
-        >
-          <span class="break-all font-medium">{it.name}{it.labeled ? ' · labeled' : ''}</span>
-          <span class="font-medium" data-testid="audio-online-headline">{headline(it)}</span>
-          <span class="text-c-muted">{fileLine(it)}</span>
-          {#each it.file.paths.slice(0, 2) as p}<span class="break-all text-c-muted">{p}</span
-            >{/each}
-          {#if it.record}
-            <span>{it.record.title}</span>
-            <span class="text-c-muted">{recordLine(it.record)}</span>
-          {/if}
-          {#if it.detail}<span class="text-c-muted">{it.detail}</span>{/if}
-          {#if it.candidates.length}
-            <details>
-              <summary class="cursor-pointer">
-                {n(it.candidates.length)} store records looked at
-              </summary>
-              <ul class="mt-1 flex flex-col gap-2 pl-3">
-                {#each it.candidates as c (`${c.source}:${c.storeId}`)}
-                  <li class="flex flex-col gap-0.5" data-testid="audio-online-candidate">
-                    <span class="font-medium">
-                      {storeName(c.source)}
-                      {c.storeId} · {c.verdict === 'pass' ? 'every check agrees' : 'not a match'} · from
-                      {viaText(c.via)}{c.sampleScore !== null
-                        ? ` · sample audio ${c.sampleScore}`
-                        : ''}
-                    </span>
-                    {#if c.record}<span>{c.record.title}</span>{/if}
-                    {#each checkLines(c) as line}<span class="text-c-muted">{line}</span>{/each}
-                  </li>
-                {/each}
-              </ul>
-            </details>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-  {/if}
-  {#if total > PAGE}
-    <div class="flex flex-wrap items-center gap-2">
-      <button
-        class="c-btn c-btn-secondary"
-        disabled={offset === 0}
-        on:click={() => load(Math.max(0, offset - PAGE))}>Previous</button
-      >
-      <span class="text-sm">{n(offset + 1)}–{n(Math.min(total, offset + PAGE))} of {n(total)}</span>
-      <button
-        class="c-btn c-btn-secondary"
-        disabled={offset + PAGE >= total}
-        on:click={() => load(offset + PAGE)}>Next</button
-      >
-    </div>
-  {/if}
-</div>
+<style>
+  .ao {
+    margin-top: 4px;
+    color: var(--c-muted);
+    font-size: 12px;
+  }
+  .ao summary {
+    cursor: pointer;
+  }
+  .ao p {
+    margin-top: 6px;
+  }
+  .ao b,
+  .ao span {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+</style>

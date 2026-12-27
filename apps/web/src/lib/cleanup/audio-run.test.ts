@@ -8,7 +8,10 @@ import { describe, expect, it } from 'vitest';
 import {
   AUDIO_RUN_STEPS,
   AUDIO_STEP,
+  AUDIO_TILE_PANELS,
   audioHeld,
+  audioHeldWhy,
+  audioRunProgress,
   audioNeeds,
   countsOpenDups,
   openDups,
@@ -198,6 +201,41 @@ describe('the daily run block', () => {
       stage: 'stage 3 of 5: Work out its details',
       step: 'Step 1 of 3: Look it up in the stores'
     });
+    // 3 of the run's 14 steps are behind it; no count, no time and no earlier run were given.
+    expect(v.fraction).toBeCloseTo(3 / 14);
+    expect(v.progress).toBe('');
+    expect(v.sub).toBe('');
+    expect(v.before).toBe('');
+  });
+
+  it('says how far the working step is, the time left and the run before', () => {
+    const s = status({}, { phase: 'build', finishedAt: null });
+    s.stage7!.running = true;
+    s.stage7!.run!.build = {
+      ...s.stage7!.run!.build,
+      total: 1300,
+      done: 650,
+      startedAt: NOW - 9 * 60_000
+    };
+    expect(audioRunProgress(s, NOW)).toEqual({
+      progress: '650 of 1,300',
+      left: 'about 9 min left in this step'
+    });
+    const v = audioRunView(s, stages, NOW, 'en-US', {
+      id: 61,
+      startedAt: START - 86_400_000,
+      finishedAt: START - 86_400_000 + 120_000
+    });
+    expect(v.sub).toBe('650 of 1,300 · about 9 min left in this step');
+    expect(v.before).toBe('The run before: yesterday at 6:00 AM, took 2 min (run 61).');
+    // A finished run has none of these.
+    expect(audioRunProgress(status(), NOW)).toEqual({ progress: '', left: '' });
+    expect(audioRunView(status(), stages, NOW).fraction).toBeNull();
+  });
+
+  it('opens each tile on the lists its number counts', () => {
+    const v = audioRunView(status(), stages, NOW);
+    for (const t of v.tiles) expect(AUDIO_TILE_PANELS[t.key].lists).toEqual(t.lists);
   });
 
   it('gives each stage and step its result', () => {
@@ -222,14 +260,14 @@ describe('what waits and what is stopped', () => {
   it('lists the questions, with the page’s own count where it read the list', () => {
     const s = status();
     expect(audioNeeds(s).map((x) => [x.step, x.count])).toEqual([
-      ['a_sort', 4],
       ['a3', 76],
       ['a8', 178],
+      ['a_sort', 4],
       ['a_chg', 35]
     ]);
     expect(audioNeeds(s, 0, 2).map((x) => [x.step, x.count])).toEqual([
-      ['a_sort', 4],
       ['a8', 178],
+      ['a_sort', 4],
       ['a_chg', 2]
     ]);
   });
@@ -246,8 +284,8 @@ describe('what waits and what is stopped', () => {
     expect(countsOpenDups(open(5))).toBe(true);
     expect(audioNeeds(open(5)).find((x) => x.step === 'a3')?.count).toBe(5);
     // Every group decided: the question is gone, though the groups stay listed.
-    expect(audioNeeds(open(0)).map((x) => x.step)).toEqual(['a_sort', 'a8', 'a_chg']);
-    expect(audioNeeds(open(0), 3).map((x) => x.step)).toEqual(['a_sort', 'a8', 'a_chg']);
+    expect(audioNeeds(open(0)).map((x) => x.step)).toEqual(['a8', 'a_sort', 'a_chg']);
+    expect(audioNeeds(open(0), 3).map((x) => x.step)).toEqual(['a8', 'a_sort', 'a_chg']);
   });
 
   it('names what is stopped and what a check holds', () => {
@@ -268,6 +306,9 @@ describe('what waits and what is stopped', () => {
       ['a4', 'Not asking Audible', 'sites']
     ]);
     expect(stops[2].detail).toBe('Refused 8 times. Until you resume, 4 lookups wait.');
+    expect(stops.map((x) => x.resumeLabel)).toEqual(['Resume the run', '', 'Resume']);
     expect(audioHeld(s)).toEqual({ a3: true });
+    expect(Object.keys(audioHeldWhy(s))).toEqual(['a3']);
+    expect(audioHeldWhy(s).a3).toContain('goes on by itself when the check passes');
   });
 });
