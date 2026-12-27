@@ -14,6 +14,22 @@ import type { Readiness, SetupFeature, SetupKeyStatus, SetupMissing } from './se
  * them.
  */
 
+/** Setup's three views, as tabs. */
+export type SetupView = 'todo' | 'features' | 'keys';
+
+/**
+ * The view of Setup itself that a link or address opens (`#keys`, `#s-setup-features`), or null
+ * when it goes somewhere else: to another Settings tab, another page or no exact place.
+ */
+export function setupViewOf(href: string): SetupView | null {
+  const at = href.indexOf('#');
+  if (at < 0) return null;
+  const query = href.slice(0, at).split('?')[1];
+  if (query && new URLSearchParams(query).get('tab') !== 'setup') return null;
+  const match = /^(?:s-setup-(todo|features|keys)|(keys))$/.exec(href.slice(at + 1));
+  return ((match?.[1] ?? match?.[2]) as SetupView | undefined) ?? null;
+}
+
 /** One thing to do: a missing item of one or more features in use, listed once. */
 export interface SetupStep {
   item: SetupMissing;

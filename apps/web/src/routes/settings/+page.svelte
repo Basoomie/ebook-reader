@@ -122,10 +122,10 @@
   /** Opens the result's tab, scrolls to it and points at it for a moment. */
   /**
    * Panels above the target may still be loading when it is scrolled to (their content pushes
-   * it down, off the screen). For a few seconds, scroll it back into view whenever it leaves;
-   * stop at once when the person scrolls, taps or presses a key.
+   * it down, sometimes only partly off the screen). For a few seconds, scroll to it again
+   * whenever its place on the page moves or it leaves the screen; stop at once when the person scrolls, taps or presses a key.
    */
-  function keepInView(target: HTMLElement, block: ScrollLogicalPosition) {
+  function keepInView(target: HTMLElement, block: () => ScrollLogicalPosition) {
     const stopOn = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
     let timer = 0;
     const stop = () => {
@@ -134,10 +134,17 @@
     };
     for (const e of stopOn) window.addEventListener(e, stop, { capture: true, passive: true });
     const started = performance.now();
+    const place = () => target.getBoundingClientRect().top + window.scrollY;
+    let at = place();
+    let side = block();
     timer = window.setInterval(() => {
       if (!target.isConnected || performance.now() - started > 4000) return stop();
       const r = target.getBoundingClientRect();
-      if (r.bottom < 0 || r.top > window.innerHeight) target.scrollIntoView({ block });
+      const moved = Math.abs(place() - at) > 4 || block() !== side;
+      if (!moved && r.bottom >= 0 && r.top <= window.innerHeight) return;
+      at = place();
+      side = block();
+      target.scrollIntoView({ block: side });
     }, 200);
   }
 
@@ -170,8 +177,12 @@
       d.open = true;
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
     const isSection = target.id === sectionDomId(result.section.id);
-    const block = isSection ? 'start' : 'center';
-    target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block });
+    // A row too tall to fit is shown from its title, not from its middle (asked again while it
+    // loads: it can grow).
+    const row = target;
+    const block = () =>
+      isSection || row.offsetHeight > window.innerHeight - 250 ? 'start' : 'center';
+    target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: block() });
     keepInView(target, block);
     const flashEl = isSection
       ? (target.querySelector<HTMLElement>('.s-group-head') ?? target)
@@ -251,6 +262,10 @@
 
   afterNavigate((navigation) => {
     const { from, to } = navigation;
+    // Back or Forward to another tab of Settings (a link inside Settings adds a history entry):
+    // show the tab the address names.
+    if (navigation.type === 'popstate' && to && from?.url.pathname === to.url.pathname)
+      activeSettings = tabFromQuery(to.url.searchParams.get('tab'));
     // A link inside Settings to another tab's row (Setup's links): open it there.
     if (from && to && from.url.pathname === to.url.pathname && to.url.hash) jumpToHash(to.url.hash);
     // A tab change is a navigation to this same page: Back still goes where it went.

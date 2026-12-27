@@ -1419,6 +1419,7 @@ export interface LibraryChangesProgress {
 /** One book's change in a run's lists. */
 export interface LibraryChangeItem {
   id: number;
+  absItemUrl?: string | null;
   bookId: number;
   state: 'planned' | 'applied' | 'failed' | 'skipped' | 'review';
   folderFrom: string;
@@ -1797,6 +1798,7 @@ export interface AudioMetaField {
 
 export interface AudioMetaItem {
   unitKey: string;
+  absItemUrl?: string | null;
   name: string;
   labeled: boolean;
   kind: 'record' | 'no_record' | 'ai' | 'radio';
@@ -1973,6 +1975,7 @@ export interface AudioOnlineItem {
   id: number;
   /** The recording's key (its library book's cover is asked for with it). */
   unitKey?: string;
+  absItemUrl?: string | null;
   name: string;
   seconds: number | null;
   labeled: boolean;
@@ -2075,6 +2078,10 @@ export interface AudioDupCopy {
   kind: 'file' | 'parts' | 'library_only';
   name: string;
   paths: string[];
+  /** The library book made of this copy (its cover), or null: it is only in the downloads. */
+  absFolder?: string | null;
+  /** That book's page in Audiobookshelf (only a better copy's library recording has it). */
+  absItemUrl?: string | null;
   files: number;
   seconds: number | null;
   codec: string | null;
@@ -2168,6 +2175,9 @@ export interface AudioBookRow {
   total_seconds: number | null;
   multi_class: string | null;
   class_reason: string | null;
+  /** The library book made of these files, or null. */
+  absFolder?: string | null;
+  absItemUrl?: string | null;
   files: {
     rel_path: string;
     size: number;

@@ -895,6 +895,7 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
       return;
     }
     const audio = audioOr503(options, req);
+    audio.warmLinks();
     res.json({
       available: true,
       // WP22a: the libraries the page can show (the Japanese one always).
@@ -978,14 +979,19 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
     }
   });
 
-  router.get('/cleanup/audio/books', (req, res) => {
-    const audio = audioOr503(options, req);
-    try {
-      res.json(audio.books(String(req.query.list ?? ''), page(req)));
-    } catch (err) {
-      throw new ApiError(400, 'bad_request', (err as Error).message);
-    }
-  });
+  router.get(
+    '/cleanup/audio/books',
+    asyncHandler(async (req, res) => {
+      const audio = audioOr503(options, req);
+      let rows: ReturnType<typeof audio.books>;
+      try {
+        rows = audio.books(String(req.query.list ?? ''), page(req));
+      } catch (err) {
+        throw new ApiError(400, 'bad_request', (err as Error).message);
+      }
+      res.json(await audio.withLinks(rows, (r) => ({ folder: r.absFolder as string | null })));
+    }),
+  );
 
   // Stage 3 (WP21b): duplicate groups and review items, the user's choices, short clips.
   router.get('/cleanup/audio/dups', (req, res) => {
@@ -1035,14 +1041,19 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // Stage 4 (WP21c): the online lookups' lists and "Ask again" for a site. A paused site is
   // resumed through the Calibre cleanup's existing route (the queue is shared).
-  router.get('/cleanup/audio/online', (req, res) => {
-    const audio = audioOr503(options, req);
-    try {
-      res.json(audio.online(String(req.query.list ?? ''), page(req)));
-    } catch (err) {
-      throw new ApiError(400, 'bad_request', (err as Error).message);
-    }
-  });
+  router.get(
+    '/cleanup/audio/online',
+    asyncHandler(async (req, res) => {
+      const audio = audioOr503(options, req);
+      let rows: ReturnType<typeof audio.online>;
+      try {
+        rows = audio.online(String(req.query.list ?? ''), page(req));
+      } catch (err) {
+        throw new ApiError(400, 'bad_request', (err as Error).message);
+      }
+      res.json(await audio.withLinks(rows, (r) => ({ unitKey: r.unitKey as string })));
+    }),
+  );
 
   router.post('/cleanup/audio/online/sites/:site/retry', (req, res) => {
     const audio = audioOr503(options, req);
@@ -1054,14 +1065,19 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
   });
 
   // Stage 5 (WP21d): the metadata lists (read only: no editing in WP21d).
-  router.get('/cleanup/audio/meta', (req, res) => {
-    const audio = audioOr503(options, req);
-    try {
-      res.json(audio.meta(String(req.query.list ?? ''), page(req)));
-    } catch (err) {
-      throw new ApiError(400, 'bad_request', (err as Error).message);
-    }
-  });
+  router.get(
+    '/cleanup/audio/meta',
+    asyncHandler(async (req, res) => {
+      const audio = audioOr503(options, req);
+      let rows: ReturnType<typeof audio.meta>;
+      try {
+        rows = audio.meta(String(req.query.list ?? ''), page(req));
+      } catch (err) {
+        throw new ApiError(400, 'bad_request', (err as Error).message);
+      }
+      res.json(await audio.withLinks(rows, (r) => ({ unitKey: r.unitKey as string })));
+    }),
+  );
 
   // Stage 6 (WP21e-1): the build's lists, the move list and the plan as CSV, "Check again".
   router.get('/cleanup/audio/build', (req, res) => {
@@ -1094,15 +1110,18 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // Stage 7 (WP21f-1): the new arrivals' lists, review choices, Resume and the plan as CSV.
   // Run now is POST /cleanup/audio/stages/7/analyse.
-  router.get('/cleanup/audio/arrivals', (req, res) => {
-    const audio = audioOr503(options, req);
-    // run=<run id>: that run's rows (default: the current run's, else the last one's).
-    const raw = req.query.run;
-    const run = typeof raw === 'string' && raw !== '' ? Number(raw) : null;
-    if (run !== null && (!Number.isSafeInteger(run) || run <= 0))
-      throw new ApiError(400, 'bad_run', 'run must be a run id');
-    res.json(audio.arrivals(String(req.query.list ?? 'new'), { ...page(req), run }));
-  });
+  router.get(
+    '/cleanup/audio/arrivals',
+    asyncHandler(async (req, res) => {
+      const audio = audioOr503(options, req);
+      // run=<run id>: that run's rows (default: the current run's, else the last one's).
+      const raw = req.query.run;
+      const run = typeof raw === 'string' && raw !== '' ? Number(raw) : null;
+      if (run !== null && (!Number.isSafeInteger(run) || run <= 0))
+        throw new ApiError(400, 'bad_run', 'run must be a run id');
+      res.json(await audio.arrivalsLinked(String(req.query.list ?? 'new'), { ...page(req), run }));
+    }),
+  );
 
   // A list row's cover, fetched from Audiobookshelf by the server (GET only; the key stays here).
   // item=<ABS item id> | folder=<the book's folder in the library> | unit=<the recording's key>:
@@ -1182,14 +1201,24 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
 
   // Stage 8 (WP21g): the pairs with the Calibre ebooks (lists, CSV) and your review choices:
   // field 'pair' (a Calibre id, or null for "no ebook") or 'series' ('calibre' | 'none').
-  router.get('/cleanup/audio/ebooks', (req, res) => {
-    const audio = audioOr503(options, req);
-    try {
-      res.json(audio.ebooks(String(req.query.list ?? 'auto'), page(req)));
-    } catch (err) {
-      throw new ApiError(400, 'bad_request', (err as Error).message);
-    }
-  });
+  router.get(
+    '/cleanup/audio/ebooks',
+    asyncHandler(async (req, res) => {
+      const audio = audioOr503(options, req);
+      let rows: ReturnType<typeof audio.ebooks>;
+      try {
+        rows = audio.ebooks(String(req.query.list ?? 'auto'), page(req));
+      } catch (err) {
+        throw new ApiError(400, 'bad_request', (err as Error).message);
+      }
+      res.json(
+        await audio.withLinks(rows, (r) => ({
+          folder: r.folderFrom as string | undefined,
+          unitKey: r.unitKey as string | undefined,
+        })),
+      );
+    }),
+  );
 
   router.get('/cleanup/audio/ebooks/pairs.csv', (req, res) => {
     const audio = audioOr503(options, req);
