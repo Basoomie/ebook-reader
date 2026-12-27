@@ -449,15 +449,16 @@ export class BookReviews {
 
   /**
    * A Goodreads `/book/show/` page the store ratings read (null: gone). A page of another
-   * edition (a redirect) is left alone, as the rating leaves it. Never breaks their read.
+   * edition (a redirect) is left alone, as the rating leaves it (`merged`: the saved id merged
+   * into that edition, read). Never breaks their read.
    */
-  goodreadsPage(id: string, html: string | null, at: number): void {
+  goodreadsPage(id: string, html: string | null, at: number, merged = false): void {
     try {
       if (html === null) {
         writeSet(this.db, 'goodreads', id, { state: 'gone' }, at, []);
         return;
       }
-      const parsed = parseGoodreadsReviews(html, id).set;
+      const parsed = parseGoodreadsReviews(html, id, merged).set;
       if (parsed.kind === 'ok') this.saveWhole('goodreads', id, parsed, at);
     } catch (err) {
       this.lastError = `Goodreads ${id}: ${(err as Error).message}`;

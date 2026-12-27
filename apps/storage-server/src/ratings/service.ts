@@ -45,7 +45,7 @@ import {
   parseGoodreadsRating,
   type ParsedRating,
 } from './parse';
-import { GoodreadsPages, indexedPageFits } from './goodreads-pages';
+import { goodreadsMergedTitle, GoodreadsPages, indexedPageFits } from './goodreads-pages';
 import { readRatingSettings, type RatingSettings } from './settings';
 import {
   ENGLISH_SITES,
@@ -111,7 +111,12 @@ export function pageUrl(site: FetchedSite, id: string): string {
   }
 }
 
-export function parsePage(site: FetchedSite, id: string, html: string): ParsedRating {
+export function parsePage(
+  site: FetchedSite,
+  id: string,
+  html: string,
+  merged = false,
+): ParsedRating {
   switch (site) {
     case 'amazon_jp':
       return parseAmazonRating(html);
@@ -120,7 +125,7 @@ export function parsePage(site: FetchedSite, id: string, html: string): ParsedRa
     case 'bookmeter':
       return parseBookmeterCounts(html);
     case 'goodreads':
-      return parseGoodreadsRating(html, id);
+      return parseGoodreadsRating(html, id, merged);
     case 'amazon':
       return parseAmazonUsRating(html);
   }
@@ -774,6 +779,27 @@ export class StoreRatings {
     }
   }
 
+  /**
+   * Whether a page Goodreads answered a saved id with is that id merged into another of the same
+   * book: every English book carrying the id has the page's title (the index's own rule).
+   */
+  private mergedFits(id: string, html: string): boolean {
+    const title = goodreadsMergedTitle(html, id);
+    if (!title) return false;
+    const titles = this.db
+      .prepare(
+        `SELECT b.title FROM book_identifiers bi
+           JOIN books b ON b.id = bi.book_id AND ${groupWhere('en', 'b.library_id')}
+          WHERE bi.type = 'goodreads' AND bi.value = ?`,
+      )
+      .pluck()
+      .all(id) as (string | null)[];
+    return (
+      titles.length > 0 &&
+      titles.every((t) => !!t && indexedPageFits({ id, work: null, title }, [], [t]))
+    );
+  }
+
   /** Saves every answered request we wait on and deletes its cached file. */
   private collectWith(q: FetchQueue): number {
     const waiting = this.db
@@ -787,11 +813,12 @@ export class StoreRatings {
       if (state === 'done') {
         const body = q.readAnswer(w.request_id);
         const html = body ? body.toString('utf8') : null;
+        const merged = w.site === 'goodreads' && !!html && this.mergedFits(w.site_id, html);
         const parsed = html
-          ? parsePage(w.site, w.site_id, html)
+          ? parsePage(w.site, w.site_id, html, merged)
           : ({ kind: 'unreadable' } as const);
         saveRating(this.db, w.site, w.site_id, parsed, now);
-        if (html) this.pageRead(w.site, w.site_id, html, now);
+        if (html) this.pageRead(w.site, w.site_id, html, now, merged);
       } else if (state === 'gone') {
         saveRating(this.db, w.site, w.site_id, { kind: 'gone' }, now);
         this.pageRead(w.site, w.site_id, null, now);
@@ -962,11 +989,19 @@ export class StoreRatings {
   }
 
   /** Book reviews (2026-12-02): each store page read (null: gone), for its reviews. */
-  onPage: ((site: FetchedSite, id: string, html: string | null, at: number) => void) | null = null;
+  onPage:
+    | ((site: FetchedSite, id: string, html: string | null, at: number, merged: boolean) => void)
+    | null = null;
 
-  private pageRead(site: FetchedSite, id: string, html: string | null, at: number): void {
+  private pageRead(
+    site: FetchedSite,
+    id: string,
+    html: string | null,
+    at: number,
+    merged = false,
+  ): void {
     try {
-      this.onPage?.(site, id, html, at);
+      this.onPage?.(site, id, html, at, merged);
     } catch (err) {
       console.error(`Store ratings: ${site} ${id}: the reviews weren't saved:`, err);
     }

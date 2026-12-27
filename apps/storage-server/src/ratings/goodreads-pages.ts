@@ -73,6 +73,30 @@ export function goodreadsPageFacts(html: string): GoodreadsPageFacts | null {
   return { id, work, title };
 }
 
+/**
+ * The title on a page Goodreads answered a saved id with when it has merged that id into another
+ * (its `getBookByLegacyId` query names the saved id, the book carries another): 35011549 is
+ * 36294636 today. Null: not such a page. The caller checks the title against the book's own.
+ */
+export function goodreadsMergedTitle(html: string, savedId: string): string | null {
+  if (goodreadsPageBookId(html) !== savedId) return null;
+  const data = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+  if (!data) return null;
+  try {
+    const state = (JSON.parse(data[1]) as { props?: { pageProps?: { apolloState?: unknown } } })
+      .props?.pageProps?.apolloState;
+    const root = isObj(state) && isObj(state.ROOT_QUERY) ? state.ROOT_QUERY : null;
+    const key = root && Object.keys(root).find((k) => k.startsWith('getBookByLegacyId'));
+    const ref = root && key && isObj(root[key]) ? root[key].__ref : undefined;
+    const book = isObj(state) && typeof ref === 'string' ? state[ref] : undefined;
+    if (!isObj(book) || book.legacyId == null || String(book.legacyId) === savedId) return null;
+    const title = book.titleComplete ?? book.title;
+    return typeof title === 'string' ? title : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Words that make a title another edition of the text (a rewrite, an abridgement…). */
 const EDITION_WORDS =
   /\b(updated|revised|edition|abridged|unabridged|adapted|condensed|young readers?)\b/;

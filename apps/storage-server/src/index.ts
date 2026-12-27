@@ -442,9 +442,9 @@ if (database.ok && process.env.BOOK_REVIEWS !== '0') {
 if (reviews) {
   const r = reviews;
   if (ratings)
-    ratings.onPage = (site, id, html, at) => {
+    ratings.onPage = (site, id, html, at, merged) => {
       if (site === 'amazon_jp') r.amazonPage(id, html, at);
-      else if (site === 'goodreads') r.goodreadsPage(id, html, at);
+      else if (site === 'goodreads') r.goodreadsPage(id, html, at, merged);
       else if (site === 'amazon') r.amazonUsPage(id, html, at);
       if (site === 'goodreads') editions?.goodreadsPage(id, html, at);
     };

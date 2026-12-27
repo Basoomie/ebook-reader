@@ -355,9 +355,9 @@ function setup(e: IndexerEnv, q: FetchQueue | null, cacheDir: string | null) {
     ratings,
     log: () => {},
   });
-  ratings.onPage = (site, sid, html, at) => {
+  ratings.onPage = (site, sid, html, at, merged) => {
     if (site === 'amazon_jp') reviews.amazonPage(sid, html, at);
-    else if (site === 'goodreads') reviews.goodreadsPage(sid, html, at);
+    else if (site === 'goodreads') reviews.goodreadsPage(sid, html, at, merged);
     else if (site === 'amazon') reviews.amazonUsPage(sid, html, at);
   };
   closers.push(() => {
@@ -446,6 +446,53 @@ describe('English books', () => {
     expect(e.db.prepare("SELECT count FROM store_ratings WHERE site = 'goodreads'").get()).toEqual({
       count: expect.any(Number),
     });
+  });
+
+  it("reads the page of an id Goodreads merged into another entry of the same book, never another book's", async () => {
+    // Live 2026-12-27: asked for 35011549 (Why We Sleep) Goodreads answers with 36294636.
+    const page = (asked: string) =>
+      fixture('goodreads-reviews.html')
+        .replace(
+          `getBookByLegacyId({\\"legacyId\\":\\"${GR}`,
+          `getBookByLegacyId({\\"legacyId\\":\\"${asked}`,
+        )
+        .replace(`"legacyId":${GR}`, '"legacyId":36294636');
+    const read = async (title: string, html: string) => {
+      const { e, id, link } = await env();
+      link('Fox', 'goodreads', '35011549');
+      e.db.prepare('UPDATE books SET title = ? WHERE id = ?').run(title, id('Fox'));
+      const { q } = fetchQueue();
+      const { reviews, ratings } = setup(e, q, null);
+      saveRatingSettings(e.db, { refresh: true, refreshEnglish: true });
+      const book = e.db
+        .prepare('SELECT id FROM books WHERE title = ?')
+        .pluck()
+        .get(title) as string;
+      reviews.forBook(book, true);
+      const [r] = q.claim(Date.now(), 0, ENGLISH_BOOK_SITES_VERSION).requests;
+      q.report(r.id, r.leaseToken, {
+        status: 200,
+        ms: 10,
+        error: null,
+        body: brotliCompressSync(Buffer.from(html)),
+        encoding: 'br' as const,
+      });
+      await (ratings as unknown as { collect(): Promise<void> }).collect();
+      return {
+        reviews: reviews.forBook(book, false)!.sources.goodreads?.reviews.length ?? 0,
+        rating: e.db
+          .prepare("SELECT state, count FROM store_ratings WHERE site = 'goodreads'")
+          .get(),
+      };
+    };
+    expect(await read('Grit', page('35011549'))).toEqual({
+      reviews: 4,
+      rating: { state: 'ok', count: 149665 },
+    });
+    const refused = { reviews: 0, rating: { state: 'error', count: null } };
+    expect(await read('Another Book', page('35011549'))).toEqual(refused);
+    // A page asked for another id: not Goodreads' answer for this one.
+    expect(await read('Grit', page('777'))).toEqual(refused);
   });
 
   it("finds a saved id's page asked by another ISBN, as its rating does, on open and read ahead", async () => {

@@ -368,11 +368,16 @@ export interface GoodreadsRead {
 /**
  * The reviews on a Goodreads `/book/show/<id>` page (`__NEXT_DATA__`'s Apollo state,
  * `getReviews`: 30 of the work's reviews in Goodreads' own order). `savedId` is the book's saved
- * Goodreads id: a page of another edition (a redirect) is unreadable, as for the rating. Only
+ * Goodreads id: a page of another edition (a redirect) is unreadable, as for the rating, unless
+ * Goodreads merged the id into it (`merged`, decided by the store ratings). Only
  * English reviews are kept (lang.ts); a review the writer marks as a spoiler is `flag`, one whose
  * words announce spoilers `self`. `total`: Goodreads' count of the work's text reviews.
  */
-export function parseGoodreadsReviews(html: string, savedId: string): GoodreadsRead {
+export function parseGoodreadsReviews(
+  html: string,
+  savedId: string,
+  merged = false,
+): GoodreadsRead {
   const bad = (why: string): GoodreadsRead => ({ set: { kind: 'unreadable', why }, onPage: 0 });
   const data = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html);
   if (!data) return bad('no page data');
@@ -392,7 +397,7 @@ export function parseGoodreadsReviews(html: string, savedId: string): GoodreadsR
   };
   const bookKey = Object.keys(root).find((k) => k.startsWith('getBookByLegacyId'));
   const book = bookKey ? ref(root[bookKey]) : undefined;
-  if (!book || String(book.legacyId) !== savedId) return bad('another book');
+  if (!book || (!merged && String(book.legacyId) !== savedId)) return bad('another book');
   const stats = ref(book.work)?.stats;
   const textReviews = isGrObj(stats) ? Number(stats.textReviewsCount) : NaN;
   const total = Number.isSafeInteger(textReviews) && textReviews >= 0 ? textReviews : null;

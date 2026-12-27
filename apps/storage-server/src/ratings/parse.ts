@@ -115,9 +115,10 @@ export function parseBookmeterCounts(html: string): ParsedRating {
 
 /**
  * `savedId` is the saved Goodreads id. A page whose book is another edition (a redirect) is
- * unreadable: its id is not the one the book carries.
+ * unreadable: its id is not the one the book carries. `merged`: the caller found that Goodreads
+ * merged the saved id into the page's book (`goodreadsMergedTitle`, its title the book's).
  */
-export function parseGoodreadsRating(html: string, savedId: string): ParsedRating {
+export function parseGoodreadsRating(html: string, savedId: string, merged = false): ParsedRating {
   const data = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html);
   if (!data) return { kind: 'unreadable' };
   let state: unknown;
@@ -132,7 +133,7 @@ export function parseGoodreadsRating(html: string, savedId: string): ParsedRatin
   const key = Object.keys(root).find((k) => k.startsWith('getBookByLegacyId'));
   const ref = key && isObj(root[key]) ? (root[key] as Obj).__ref : undefined;
   const book = typeof ref === 'string' ? state[ref] : undefined;
-  if (!isObj(book) || String(book.legacyId) !== savedId) return { kind: 'unreadable' };
+  if (!isObj(book) || (!merged && String(book.legacyId) !== savedId)) return { kind: 'unreadable' };
   const workRef = isObj(book.work) ? book.work.__ref : undefined;
   const work = typeof workRef === 'string' ? state[workRef] : undefined;
   const stats = isObj(work) ? work.stats : undefined;
