@@ -38,6 +38,8 @@
     running: boolean;
     bad: boolean;
     canStop: boolean;
+    /** Asked to stop and still finishing: what it finishes first (the button reads "Stopping…"). */
+    stopping?: string;
     canRunNow: boolean;
     head: string;
     sub: string;
@@ -220,7 +222,11 @@
               data-testid="{t}-run-switch">Adds new {run.noun}: {run.modeWord}</button
             >
             {#if run.running}
-              {#if run.canStop}
+              {#if run.stopping}
+                <button class="c-btn c-btn-secondary" disabled data-testid="{t}-run-stop"
+                  >Stopping…</button
+                >
+              {:else if run.canStop}
                 <button
                   class="c-btn c-btn-secondary"
                   disabled={busy}
@@ -255,6 +261,11 @@
                   >
                     <i style="width: {run.fraction * 100}%" />
                   </div>
+                {/if}
+                {#if run.stopping}
+                  <span class="cb-sub cb-runline" role="status" data-testid="{t}-run-stopping"
+                    >{run.stopping}</span
+                  >
                 {/if}
                 {#if run.before}<span class="cb-sub">{run.before}</span>{/if}
               {:else}

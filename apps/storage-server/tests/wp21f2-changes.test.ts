@@ -39,7 +39,10 @@ import { AudioScanService } from '../src/audio/scan-service';
 import { DEFAULT_AUDIO } from '../src/config';
 import { updateLibrary } from '../src/calibre/libraries';
 import { listUsers } from '../src/db/users';
-import { updateSettings } from '../src/cleanup/settings';
+import { getSettings, updateSettings } from '../src/cleanup/settings';
+import { DEFAULT_AI_SETTINGS } from '../src/ai/settings';
+import { getAudioStage, setAudioStageMode } from '../src/cleanup/audio/audio-stages';
+import { AudioStage7 } from '../src/cleanup/audio/stage7-arrivals';
 import { LinkWorker } from '../../cleanup-link/src/worker';
 import { makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
@@ -1341,6 +1344,7 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
       reader,
       uid,
       calls,
+      fetchImpl,
       items,
       scan,
       patched,
@@ -1482,6 +1486,110 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
     expect(
       t.env.db.prepare(`SELECT folder_rel_path FROM audio_links WHERE book_id = 'book-a'`).get(),
     ).toEqual({ folder_rel_path: 'japanese/作者/シリーズ/Vol 3 - 本A' });
+  });
+
+  it('"Stop the run" in the library changes: none is made, or all are finished; the reader is let go', async () => {
+    const start = async () => {
+      const t = await setup();
+      const stage7 = new AudioStage7({
+        db: t.db,
+        aiSettings: () => structuredClone(DEFAULT_AI_SETTINGS),
+        roots: t.roots,
+        lock: new DiskLock(5),
+        reanalyse: () => undefined,
+        abs: () => ({ baseUrl: 'http://abs.test', apiKey: 'k', timeoutMs: 3_600_000 }),
+        fetchImpl: t.fetchImpl,
+        timeZone: 'UTC',
+      });
+      stage7.attachReader(t.reader);
+      updateSettings(t.db, { audiobooks: { ...getSettings(t.db).audiobooks, buildBatchOps: 1 } });
+      t.db
+        .prepare(
+          `INSERT OR REPLACE INTO link_sidecar_status (id, sidecar_id, version, last_seen_at) VALUES (1, 's', '1.7.0', ?)`,
+        )
+        .run(Date.now() + 3_600_000);
+      setAudioStageMode(t.db, 7, 'on');
+      stage7.requestRun();
+      const p = stage7.maybeStart()!;
+      t.db
+        .prepare('UPDATE audio_arrival_runs SET phase = ?, progress_json = ? WHERE id = ?')
+        .run('changes', JSON.stringify({ ...p, phase: 'changes' }), p.runId);
+      return { ...t, stage7 };
+    };
+    const drive7 = async (t: Awaited<ReturnType<typeof start>>, at: number | null) => {
+      for (let i = 0; i < 300; i++) {
+        if (i === at) t.stage7.requestStop('page');
+        const b = t.stage7.claim();
+        if (b) t.stage7.report(b.id, (await t.worker.process(b as never)) as never);
+        if ((await t.stage7.step(() => false)) === 'done') return i;
+      }
+      throw new Error('not done');
+    };
+    const link = (t: Awaited<ReturnType<typeof start>>) =>
+      (
+        t.env.db
+          .prepare(`SELECT folder_rel_path AS f FROM audio_links WHERE book_id = 'book-a'`)
+          .get() as {
+          f: string;
+        }
+      ).f;
+    const list = (o: Record<string, string>) => Object.keys(o).sort();
+    const whole = await start();
+    const steps = await drive7(whole, null);
+    expect(whole.stage7.lastRun()!.progress.error).toBeNull();
+    const full = list(tree(whole.roots.media));
+    await close!();
+    let made = 0;
+    let left = 0;
+    for (let at = 0; at <= steps; at += 2) {
+      const t = await start();
+      const before = tree(t.roots.media);
+      await drive7(t, at);
+      const p = t.stage7.lastRun()!.progress;
+      const where = `step ${at}, in ${p.changes?.phase}`;
+      if (p.stopped) {
+        left++;
+        expect(tree(t.roots.media), where).toEqual(before);
+        expect(link(t), where).toBe('japanese/作者/シリーズ/Vol 3 - 本A');
+        expect(
+          t.calls.some((c) => c.startsWith('POST')),
+          where,
+        ).toBe(false);
+      } else {
+        made++;
+        expect(p.error, where).toBeNull();
+        expect(p.changes?.phase, where).toBe('done');
+        expect(list(tree(t.roots.media)), where).toEqual(full);
+        expect(link(t), where).toBe('japanese/作者/本A');
+      }
+      expect(t.reader.held('switch'), where).toBe(false);
+      await close!();
+    }
+    close = null;
+    expect(made).toBeGreaterThan(2);
+    expect(left).toBeGreaterThan(2);
+  }, 3_600_000);
+
+  it('after a stopped run the later stages wait for the next one, over a restart; "run again" lifts it', async () => {
+    const t = await setup();
+    const audio = t.env.audio!;
+    const id3 = () => (getAudioStage(t.db, 3).progress as { analysisId?: string }).analysisId;
+    const put = (stage: number, p: Record<string, unknown>) =>
+      t.db
+        .prepare('UPDATE audio_stages SET progress_json = ? WHERE stage = ?')
+        .run(JSON.stringify(p), stage);
+    setAudioStageMode(t.db, 7, 'off');
+    for (const s of [1, 2, 3]) setAudioStageMode(t.db, s, 'analyse');
+    put(1, { analysisId: 'n1', phase: 'done' });
+    put(2, { analysisId: 'n2', phase: 'done' });
+    put(3, { analysisId: 'o3', phase: 'done', stage1Id: 'o1', stage2Id: 'o2', counts: {} });
+    put(7, { currentRun: null, lastRun: 1, heldFrom: 3 });
+    await audio.tick();
+    expect(id3()).toBe('o3');
+    audio.reanalyse(3);
+    await audio.tick();
+    expect(id3()).not.toBe('o3');
+    expect((getAudioStage(t.db, 7).progress as { heldFrom?: number | null }).heldFrom).toBeNull();
   });
 
   it('Preview plans every change and writes nothing; On makes them, remaps the link, and ABS keeps the items', async () => {

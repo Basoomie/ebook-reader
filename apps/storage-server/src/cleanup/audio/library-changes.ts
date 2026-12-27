@@ -240,6 +240,18 @@ const emptyCounts = (): ChangesProgress['counts'] => ({
   absKept: 0,
 });
 
+/** The phases before the first change is made (`apply` until the sidecar is given one). */
+const BEFORE_CHANGES = new Set<ChangesPhase>([
+  'sync',
+  'seen',
+  'plan',
+  'read',
+  'preflight',
+  'hold',
+  'snapshot',
+  'apply',
+]);
+
 export class LibraryChanges {
   private readonly db: Database.Database;
   private readonly now: () => number;
@@ -1621,6 +1633,35 @@ export class LibraryChanges {
     );
   }
 
+  /**
+   * A run asked to stop leaves these changes out while none was made: the sidecar was never given
+   * one (its preflight only reads). Once one was, or a stopped run is being put back, they finish.
+   */
+  canLeaveOut(runId: number, c: ChangesProgress): boolean {
+    if (c.undone || !BEFORE_CHANGES.has(c.phase)) return false;
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM audio_library_batches WHERE run_id = ? AND kind = 'library' LIMIT 1`,
+        )
+        .get(runId) === undefined
+    );
+  }
+
+  /** Left out: the reader is let go when these changes had asked it to wait. */
+  leaveOut(c: ChangesProgress): void {
+    this.giveBack();
+    if (c.phase === 'hold' || c.phase === 'snapshot' || c.phase === 'apply') this.letReaderGo();
+  }
+
+  private letReaderGo(): void {
+    const reader = this.deps.reader();
+    if (!reader?.held('switch')) return;
+    reader.setHold('switch', false);
+    reader.wakeScan();
+    reader.resumeMerges();
+  }
+
   private inFlight(now = this.now()): boolean {
     return (
       this.db
@@ -1790,12 +1831,7 @@ export class LibraryChanges {
   }
 
   private releaseStep(runId: number, c: ChangesProgress): 'more' {
-    const reader = this.deps.reader();
-    if (reader?.held('switch')) {
-      reader.setHold('switch', false);
-      reader.wakeScan();
-      reader.resumeMerges();
-    }
+    this.letReaderGo();
     this.updateLedger(runId);
     this.setPhase(c, 'abs_scan');
     return 'more';

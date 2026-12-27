@@ -40,12 +40,13 @@
     keyChip,
     nasCommand,
     setupCards,
+    setupViewOf,
     type FeatureState,
-    type SetupCard
+    type SetupCard,
+    type SetupView
   } from '$lib/setup/setup-view';
 
-  type View = 'todo' | 'features' | 'keys';
-  const VIEWS: { id: View; label: string }[] = [
+  const VIEWS: { id: SetupView; label: string }[] = [
     { id: 'todo', label: 'To do' },
     { id: 'features', label: 'Features' },
     { id: 'keys', label: 'Keys and passwords' }
@@ -57,7 +58,9 @@
   let loadError = '';
   let loading = false;
   let checkedAt = 0;
-  let view: View = 'todo';
+  let view: SetupView = 'todo';
+  /** The view a link to another view was opened from: the browser's Back returns to it. */
+  let cameFrom: SetupView | null = null;
   let checking: Record<string, boolean> = {};
   let checkError: Record<string, string> = {};
   /** Steps, helpers and features whose details are open. */
@@ -66,7 +69,7 @@
   let featureFilter: FeatureState | 'all' = 'all';
 
   const link = (href: string) => `${pagePath}${href}`;
-  const tabId = (v: View) => sectionDomId(`setup-${v}`);
+  const tabId = (v: SetupView) => sectionDomId(`setup-${v}`);
 
   $: cards = (data ? setupCards(data) : []).map((card) => ({
     card,
@@ -98,7 +101,7 @@
     todo: cards.length,
     features: data?.features.length ?? 0,
     keys: data?.keys.length ?? 0
-  } as Record<View, number>;
+  } as Record<SetupView, number>;
   $: heading = !data
     ? ''
     : cards.length
@@ -126,14 +129,45 @@
   }
 
   onMount(async () => {
-    const hash = decodeURIComponent(location.hash.replace(/^#/, ''));
-    if (hash === 'keys') view = 'keys';
-    for (const v of VIEWS) if (hash === tabId(v.id)) view = v.id;
+    view = setupViewOf(location.hash) ?? view;
     await load();
     // A link to #keys (or a row of this tab) is shown once the lists are on the page.
     await tick();
     revealHash();
   });
+
+  /**
+   * Shows one of Setup's own views and the place in it. The keyboard and screen readers go on
+   * from that place, because the link that was clicked is gone from the page.
+   */
+  async function showView(next: SetupView, hash: string) {
+    if (view !== next) cameFrom = view;
+    view = next;
+    await tick();
+    revealHash(document, hash);
+    document.getElementById(hash.slice(1))?.focus({ preventScroll: true });
+  }
+
+  /**
+   * A link to another view of Setup ("Check the … key": #keys) stays on this page, so nothing
+   * loads again to read the address, and a second click on it changes no address at all: the
+   * click itself opens the view. Other links, and a click for a new browser tab, are left alone.
+   */
+  function onLink(e: MouseEvent, href: string) {
+    if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const next = setupViewOf(href);
+    if (next) void showView(next, href.slice(href.indexOf('#')));
+  }
+
+  /** The browser's Back and Forward between Setup's views. */
+  function onHashChange() {
+    const next = setupViewOf(location.hash);
+    if (next) {
+      if (next !== view) void showView(next, location.hash);
+    } else if (!location.hash && cameFrom) {
+      view = cameFrom;
+    }
+  }
 
   async function check(name: string) {
     if (!api) return;
@@ -188,6 +222,8 @@
     };
   }
 </script>
+
+<svelte:window on:hashchange={onHashChange} />
 
 <div class="setup flex flex-col gap-6" data-testid="settings-section-setup">
   {#if connected === false}
@@ -297,7 +333,10 @@
                           <li class="setup-req" data-testid="setup-missing-{m.id}">
                             <span class="text-needs" aria-hidden="true">○</span>
                             <span class="flex-1">{m.text}</span>
-                            {#if m.href}<a class="c-link underline" href={link(m.href)}>Open</a
+                            {#if m.href}<a
+                                class="c-link underline"
+                                href={link(m.href)}
+                                on:click={(e) => onLink(e, m.href ?? '')}>Open</a
                               >{/if}
                           </li>
                         {/each}
@@ -343,8 +382,10 @@
                     {/if}
                     <div class="mt-1 flex flex-wrap gap-2">
                       {#if main && 'href' in main}
-                        <a class="c-btn c-btn-primary c-btn-sm" href={link(main.href)}
-                          >{main.label}</a
+                        <a
+                          class="c-btn c-btn-primary c-btn-sm"
+                          href={link(main.href)}
+                          on:click={(e) => onLink(e, main.href)}>{main.label}</a
                         >
                       {:else if main}
                         <button
@@ -441,7 +482,11 @@
                         <li class="setup-req">
                           <span class="text-needs" aria-hidden="true">○</span>
                           <span class="flex-1">{m.text}</span>
-                          {#if m.href}<a class="c-link underline" href={link(m.href)}>Open</a>{/if}
+                          {#if m.href}<a
+                              class="c-link underline"
+                              href={link(m.href)}
+                              on:click={(e) => onLink(e, m.href ?? '')}>Open</a
+                            >{/if}
                           {#if m.command}<code class="w-full">{nasCommand(m.command)}</code>{/if}
                         </li>
                       {/each}
@@ -458,14 +503,20 @@
                         <li class="setup-req">
                           <span class="text-c-muted" aria-hidden="true">–</span>
                           <span class="flex-1">{m.text}</span>
-                          {#if m.href}<a class="c-link underline" href={link(m.href)}>Open</a>{/if}
+                          {#if m.href}<a
+                              class="c-link underline"
+                              href={link(m.href)}
+                              on:click={(e) => onLink(e, m.href ?? '')}>Open</a
+                            >{/if}
                           {#if m.command}<code class="w-full">{nasCommand(m.command)}</code>{/if}
                         </li>
                       {/each}
                     </ul>
                   {/if}
-                  <a class="c-link self-start text-sm underline" href={link(f.href)}
-                    >Go to {f.name}</a
+                  <a
+                    class="c-link self-start text-sm underline"
+                    href={link(f.href)}
+                    on:click={(e) => onLink(e, f.href)}>Go to {f.name}</a
                   >
                 </div>
               {/if}
@@ -475,7 +526,7 @@
           {/each}
         </ul>
       {:else if view === 'keys'}
-        <p class="text-c-muted" id="keys">
+        <p class="setup-place text-c-muted" id="keys" tabindex="-1">
           An API key or password lets the reader sign in to a service for you. Each is kept
           encrypted on the server and never shown again. <b class="text-c-ink">Check</b> only asks the
           service whether it accepts the key: nothing is sent, saved or changed.
@@ -572,6 +623,19 @@
     --setup-needs: #000;
     --setup-ready: #000;
     --setup-tint: #fff;
+  }
+  /* A link to the keys stops below the fixed header, with Setup's own tabs still in view, so
+     it shows which view it opened. Focus is only a place to go on from: it is already marked. */
+  .setup-place {
+    scroll-margin-top: 13.5rem;
+  }
+  .setup-place:focus:not([data-setup-target]) {
+    outline: none;
+  }
+  @media (min-width: 1024px) {
+    .setup-place {
+      scroll-margin-top: 8.5rem;
+    }
   }
   .setup-card {
     background-color: var(--c-raised);

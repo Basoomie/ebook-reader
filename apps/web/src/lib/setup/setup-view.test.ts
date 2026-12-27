@@ -6,7 +6,14 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Readiness, SetupFeature } from './setup-api';
-import { featureCounts, keyChip, nasCommand, setupCards, setupSteps } from './setup-view';
+import {
+  featureCounts,
+  keyChip,
+  nasCommand,
+  setupCards,
+  setupSteps,
+  setupViewOf
+} from './setup-view';
 
 const feature = (f: Partial<SetupFeature> & { id: string }): SetupFeature => ({
   name: f.id,
@@ -147,6 +154,16 @@ describe('Settings › Setup views', () => {
     expect(nasCommand('docker exec ttsu-storage node dist/cli.js token worker "PC"')).toBe(
       'docker exec ttsu-storage node dist/cli.js token worker "PC"'
     );
+  });
+
+  it('knows which links open one of Setup’s own views', () => {
+    expect(setupViewOf('/settings?tab=setup#keys')).toBe('keys');
+    expect(setupViewOf('#keys')).toBe('keys');
+    expect(setupViewOf('#s-setup-features')).toBe('features');
+    expect(setupViewOf('/settings?tab=library#setting-hardcover-sync')).toBeNull();
+    expect(setupViewOf('/settings?tab=library#keys')).toBeNull();
+    expect(setupViewOf('/settings?tab=setup')).toBeNull();
+    expect(setupViewOf('')).toBeNull();
   });
 
   it('names a key’s state in a word or two', () => {

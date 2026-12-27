@@ -466,6 +466,17 @@ export interface AudioRunBefore {
   finishedAt: number | null;
 }
 
+/** Where a stopped run ended. */
+export interface AudioRunCut {
+  /** The stage and the row it stopped at; everything before them was done. */
+  stage: number;
+  row: number;
+  /** It stopped at that row itself; false: it had finished adding, and left the last stage out. */
+  here: boolean;
+  /** What it left and what the next run does. */
+  text: string;
+}
+
 export interface AudioRunView {
   /** The daily run can't work yet, and why ('' when it can). */
   blocked: string;
@@ -485,6 +496,10 @@ export interface AudioRunView {
   runId: number | null;
   /** The last run ended badly. */
   bad: boolean;
+  /** While running: asked to stop, and what it finishes first ('' otherwise). */
+  stopping: string;
+  /** The last run was stopped: where, and what that means ('null' for any other run). */
+  cut: AudioRunCut | null;
 }
 
 function tilesOf(
@@ -577,6 +592,30 @@ export function audioRunProgress(
   return { progress, left: bar.eta ? `${bar.eta} in this step` : '' };
 }
 
+/** What a run that was asked to stop finishes first. */
+function stoppingText(phase: string): string {
+  if (['build', 'walk_after', 'check'].includes(phase))
+    return 'Stopping: it finishes and checks the audiobooks it is adding first.';
+  if (phase === 'changes') return 'Stopping: it finishes the folders it is changing first.';
+  return 'Stopping: it finishes the step it is on first.';
+}
+
+function cutOf(
+  stages: RunStage[],
+  stopped: { phase: string; stage?: number; added: number } | null | undefined
+): AudioRunCut | null {
+  if (!stopped) return null;
+  const at = audioPosition(stages, stopped.phase, stopped.stage ?? 0);
+  return {
+    stage: at.stage,
+    row: at.row,
+    here: !stopped.added,
+    text: stopped.added
+      ? 'Audiobooks it already added are in the library. The next run picks up the rest.'
+      : 'It was stopped before it added anything. The next run starts again from the beginning.'
+  };
+}
+
 export function audioRunView(
   s: AudioStatus,
   stages: RunStage[],
@@ -616,15 +655,21 @@ export function audioRunView(
         run.mode === 'on' ? 'new, being added' : 'new, would be added (Preview)'
       ),
       runId: run.runId,
-      bad: false
+      bad: false,
+      stopping: s7.stopping ? stoppingText(run.phase) : '',
+      cut: null
     };
   }
   let head = 'No run yet.';
   let bad = false;
+  const cut = cutOf(stages, run?.stopped);
   if (run) {
     const when = `Ran ${dayAt(run.startedAt, now, locale)}`;
     const failed = failedOf(s);
-    if (run.error) {
+    if (cut) {
+      head = `${when} and was stopped.`;
+      bad = true;
+    } else if (run.error) {
       head = `${when} and stopped: ${run.error}`;
       bad = true;
     } else if (!r) head = `${when}.`;
@@ -658,7 +703,9 @@ export function audioRunView(
       !r || r.mode === 'on' ? 'added to the library' : 'would be added (Preview)'
     ),
     runId: run?.runId ?? null,
-    bad
+    bad,
+    stopping: '',
+    cut
   };
 }
 

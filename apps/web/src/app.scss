@@ -2256,6 +2256,13 @@ html.eink .c-modal-body::-webkit-scrollbar-thumb {
   scroll-margin-top: 5rem;
 }
 
+/* Below 1024 px Settings has its tabs and sections fixed under the header too. */
+@media (max-width: 1023px) {
+  [data-testid='settings-page'] [id^='setting-'] {
+    scroll-margin-top: 10rem;
+  }
+}
+
 /* Settings › Setup: how many features you switched on aren't ready (the Setup tab). */
 .c-nav-badge {
   display: inline-flex;

@@ -15,7 +15,8 @@
    *  - `ask`: a question of "Needs you". `arrivals`: the new audiobooks the run left for you;
    *    `changes`: "Your edit or the cleanup's?". A choice is only recorded; the next run carries
    *    it out.
-   * A book of the library shows its Audiobookshelf cover; a recording that is not in the library
+   * A book of the library shows its Audiobookshelf cover and "Open in Audiobookshelf" (the list
+   * answers carry the book's address there); a recording that is not in the library
    * yet shows "No cover yet"; a single file or an archive shows none.
    */
   import {
@@ -28,10 +29,12 @@
     ARRIVAL_CHIPS,
     ASK_CARRIED,
     ASK_HINT,
+    absLink,
     arrivalCard,
     changeAsks,
     changeNotes,
     folderBook,
+    recordingLine,
     type ArrivalCard,
     type ChangeAsk
   } from '$lib/cleanup/audio-ask-text';
@@ -145,6 +148,32 @@
   /** Choices made here, by item (the list of what still waits no longer has them). */
   let made: Record<number, string> = {};
   const chosenOf = (card: ArrivalCard) => made[card.id] ?? card.chosen;
+  /** The card's books: the item itself, and for a better copy the library's recording beside it. */
+  const sidesOf = (card: ArrivalCard) => [
+    {
+      side: card.side,
+      title: card.folder ? folderBook(card.folder).title : card.title,
+      lines: card.folder ? [folderBook(card.folder).where] : card.recordings.new.map(recordingLine),
+      audio: card.folder ? { library, folder: card.folder } : null
+    },
+    ...card.recordings.have.map((c) => ({
+      side: 'The book you have',
+      title: folderBook(c.absFolder ?? '').title,
+      lines: [folderBook(c.absFolder ?? '').where, recordingLine(c)],
+      audio: { library, folder: c.absFolder },
+      ...absLink(c)
+    }))
+  ];
+
+  /** A row of a step's list about a copy: the library's book it is a copy of has the cover. */
+  const copyRow = (it: Row) =>
+    only !== null && ['identical', 'duplicate', 'better'].includes(listOf(it));
+  const rowAudio = (it: Row) =>
+    listOf(it) === 'new' && it.unit_key
+      ? { library, unitKey: s(it.unit_key) }
+      : copyRow(it) && it.absFolder
+        ? { library, folder: s(it.absFolder) }
+        : null;
 
   async function decide(card: ArrivalCard, decision: string, label: string | null) {
     busy = true;
@@ -225,6 +254,7 @@
           title={folderBook(folderNow(change(it))).title}
           lines={[folderBook(folderNow(change(it))).where]}
           audio={coverOf(change(it))}
+          {...absLink(it)}
         />
         {#each changeAsks(change(it)) as a (a.key)}
           <p class="aq-why"><b>{a.lead}</b> {a.why}</p>
@@ -286,14 +316,7 @@
         </StepFile>
       {:else}
         <StepQuestion
-          sides={[
-            {
-              side: card.side,
-              title: card.folder ? folderBook(card.folder).title : card.title,
-              lines: card.folder ? [folderBook(card.folder).where] : [],
-              audio: card.folder ? { library, folder: card.folder } : null
-            }
-          ]}
+          sides={sidesOf(card)}
           lead={card.lead}
           why={card.why}
           choices={card.choices}
@@ -330,6 +353,7 @@
             LIBRARY_STATE[s(it.state)] ?? s(it.state)
           ]}
           audio={coverOf(change(it))}
+          {...absLink(it)}
           testid="audio-library-change"
         >
           <svelte:fragment slot="lines">
@@ -388,6 +412,7 @@
             folder: s(it.state) === 'built' ? s(it.folder) || null : null,
             unitKey: s(it.unit_key) || null
           }}
+          {...absLink(it)}
           testid="audio-plan-row"
         />
       {:else}
@@ -395,7 +420,8 @@
           card
           title={s(it.name)}
           lines={[plainWords(s(it.reason))]}
-          audio={listOf(it) === 'new' && it.unit_key ? { library, unitKey: s(it.unit_key) } : null}
+          audio={rowAudio(it)}
+          {...rowAudio(it) ? absLink(it) : {}}
           testid="audio-arrival-row"
         />
       {/if}

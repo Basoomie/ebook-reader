@@ -244,20 +244,33 @@ export class ListSearch {
  * A list's route. Without `?q=` the handler runs as it always did. With one it is run until every
  * statement of its list has the worker's answer, and the answer says which search it is (`q`), so
  * a page never takes a whole list (an older server's) for the books it found. The handler must be
- * synchronous and answer with `res.json`.
+ * synchronous and answer with `res.json`; what needs waiting for (the rows' Audiobookshelf links)
+ * goes in `finish`, run once over the page of rows the answer will show.
  */
 export function listRoute(
   search: () => ListSearch | null,
   handler: (req: Request, res: Response) => void,
+  finish?: (body: any, req: Request) => Promise<object>,
 ): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {
     const words = searchWords(req.query.q);
     const runner = words.length ? search() : null;
+    const send = res.json;
     if (!runner) {
-      handler(req, res);
+      if (finish)
+        res.json = (body: unknown) => {
+          res.json = send;
+          finish(body, req).then((b) => res.json(b), next);
+          return res;
+        };
+      try {
+        handler(req, res);
+      } finally {
+        // A refusal is answered as it is, never "finished".
+        res.json = send;
+      }
       return;
     }
-    const send = res.json;
     void (async () => {
       const answers = new Map<string, unknown>();
       for (let i = 0; i < MAX_STATEMENTS; i++) {
@@ -282,8 +295,10 @@ export function listRoute(
         const ask = mine.pending as CurrentSearch['pending'];
         if (!ask) {
           if (failed) throw failed.err;
-          if (answer)
-            res.json({ ...((answer as { body: unknown }).body as object), q: req.query.q });
+          if (answer) {
+            const found = (answer as { body: unknown }).body as object;
+            res.json({ ...(finish ? await finish(found, req) : found), q: req.query.q });
+          }
           return;
         }
         res.status(200);

@@ -114,3 +114,40 @@ test('a link from Setup highlights the setting it opens', async ({ page }) => {
   // A Settings row flashes as a search result does (other pages mark the control they open).
   await expect(page.locator(`[id="${id}"]`)).toHaveClass(/s-flash/);
 });
+
+// Given Setup is open with a key saved but never checked, when the person clicks its Open, then
+// the keys show; Back returns to the list, and Open works again however often it is clicked.
+test('Open on a To do card shows the keys, every time it is clicked', async ({ page }) => {
+  await connect(page);
+  await page.route('**/api/v1/readiness', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const feature = body.features[0];
+    feature.inUse = true;
+    feature.ready = false;
+    feature.needed = [
+      { id: 'abs-check', text: 'Check the key.', href: '/settings?tab=setup#keys' },
+      ...feature.needed
+    ];
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto('/settings?tab=setup');
+  const link = page.getByTestId('setup-todo').locator('a[href$="tab=setup#keys"]').first();
+  await link.click();
+  await expect(page.getByTestId('setup-keys')).toBeInViewport();
+  await page.goBack();
+  await expect(page.getByTestId('setup-todo')).toBeVisible();
+  await link.click();
+  await expect(page.getByTestId('setup-keys')).toBeInViewport();
+  // The address already names the keys: the same link must still open them.
+  await page.getByTestId('setup-tab-todo').click();
+  await link.click();
+  await expect(page.getByTestId('setup-keys')).toBeInViewport();
+  // Back from a link to another Settings tab shows Setup again.
+  await page.goto('/settings?tab=setup');
+  await page.getByTestId('setup-tab-keys').click();
+  await page.getByTestId('setup-key-discordWebhookUrl').getByRole('link').first().click();
+  await expect(page.getByTestId('settings-section-setup')).toBeHidden();
+  await page.goBack();
+  await expect(page.getByTestId('settings-section-setup')).toBeVisible();
+});

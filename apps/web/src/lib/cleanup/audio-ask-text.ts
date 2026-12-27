@@ -12,13 +12,19 @@
  */
 import { fieldLabel, fieldValue } from './audio-arrivals-text';
 import { copyFacts, damageLine } from './audio-dup-text';
-import { plainWords, wherePlain } from './audio-text';
+import { durationText, plainWords, wherePlain } from './audio-text';
 import type { AudioDupCopy, AudioDupGroup, LibraryChangeItem } from './cleanup-api';
 import { n } from './cleanup-text';
 
 type Row = Record<string, unknown>;
 const str = (v: unknown) =>
   typeof v === 'string' ? v : v === null || v === undefined ? '' : `${v}`;
+
+/** A row's "Open in Audiobookshelf", when the server found its book there (`absItemUrl`). */
+export const absLink = (row: unknown): { href: string | null; linkLabel: string } => ({
+  href: str((row as Row | null | undefined)?.absItemUrl) || null,
+  linkLabel: 'Open in Audiobookshelf'
+});
 
 export interface AskChoice {
   id: string;
@@ -82,6 +88,16 @@ export interface ArrivalCard {
   choices: AskChoice[];
   /** The choice already made, in the button's words (null: none). */
   chosen: string | null;
+  /** A better copy's recordings: the new one and the library's (empty when not known). */
+  recordings: { new: AudioDupCopy[]; have: AudioDupCopy[] };
+}
+
+/** A recording's facts in one line: "m4b · 8 h 12 min · with chapters". */
+export function recordingLine(c: AudioDupCopy): string {
+  const ext = /\.([a-z0-9]{2,4})$/i.exec(c.paths[0] ?? '')?.[1].toLowerCase() ?? c.codec ?? '';
+  return [ext, durationText(c.seconds), c.chapters ? 'with chapters' : 'no chapters']
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** One item of "New audiobooks to look at" as its card. */
@@ -92,6 +108,7 @@ export function arrivalCard(item: Row): ArrivalCard {
   const reason = str(detail.reason) || str(detail.detail);
   const choices = ARRIVAL_CHOICES[kind] ?? [];
   const decision = str(item.decision);
+  const recordings = item.recordings as Partial<ArrivalCard['recordings']> | undefined;
   return {
     id: Number(item.id) || 0,
     kind,
@@ -107,7 +124,8 @@ export function arrivalCard(item: Row): ArrivalCard {
     lead,
     why: [why, plainWords(reason)].filter(Boolean).join(' '),
     choices,
-    chosen: decision ? (choices.find((c) => c.id === decision)?.label ?? decision) : null
+    chosen: decision ? (choices.find((c) => c.id === decision)?.label ?? decision) : null,
+    recordings: { new: recordings?.new ?? [], have: recordings?.have ?? [] }
   };
 }
 
@@ -294,6 +312,9 @@ export function runDid(row: Row): string {
   const state = str(row.state);
   if (state === 'running') return 'running';
   const r = runReport(row);
+  // Stopped on the page or by switching it Off, not by a fault: Books' words.
+  const cut = state === 'stopped' ? 'was stopped' : '';
+  if (!r && cut) return cut;
   if (!r) return row.error ? `stopped: ${str(row.error)}` : state === 'done' ? 'no report' : state;
   const o = r.outcomes ?? {};
   const copies = (o.identical ?? 0) + (o.duplicate ?? 0);
@@ -313,6 +334,7 @@ export function runDid(row: Row): string {
       : ''
   ].filter(Boolean);
   const did = parts.join(' · ') || 'nothing new';
+  if (cut) return `${did} · ${cut}`;
   return row.error ? `${did} · stopped: ${str(row.error)}` : did;
 }
 

@@ -14,6 +14,7 @@ import type { SecretStore } from '../secrets';
 import { getSettings } from '../settings';
 import { AbsClient, absKeyRefusal } from './abs-client';
 import { AbsCovers, type AudioCover, type AudioCoverRef } from './abs-covers';
+import { LibraryFolders, UNIT_FILES_SQL } from './library-folders';
 import {
   getSnapshot,
   listSnapshots,
@@ -86,6 +87,8 @@ export class AudioBusyError extends Error {}
 export type DupDecision = 'keep_all' | `keep:${string}` | 'clear';
 
 const TICK_MS = 5000;
+/** A stage the stopped daily run did not get to: its lists stay as they were. */
+const HELD_TEXT = 'Waits for the next daily run';
 const ROOTS_CHECK_MS = 60_000;
 
 export interface AudioCleanupOptions {
@@ -406,6 +409,9 @@ export class AudioCleanupService {
         ? new AudioStage7({
             library,
             otherRun: () => this.opts.otherStage7?.() ?? null,
+            stuck: (n) =>
+              n === 4 &&
+              (this.opts.fetcherStatus?.() as { online?: boolean } | undefined)?.online === false,
             stage8: this.stage8,
             db: opts.db,
             aiSettings: () => opts.aiRunner.settings(),
@@ -575,6 +581,12 @@ export class AudioCleanupService {
     await this.ai.sweepBatchData().catch((err: Error) => this.logError('AI: batch data:', err));
   }
 
+  /** Whether a stage may not start by itself: the daily run was stopped before it, or is not there yet. */
+  private held(stage: number): boolean {
+    const from = this.stage7?.heldFrom() ?? null;
+    return from !== null && stage >= from;
+  }
+
   private round1(): void {
     const st = getAudioStage(this.db, this.r(1));
     if (st.mode === 'off' || !this.stage1) {
@@ -588,6 +600,10 @@ export class AudioCleanupService {
     const p = this.stage1.progress() ?? this.stage1.restart();
     if (p.phase === 'done') {
       this.waiting1 = p.error ? `The analysis failed: ${p.error}` : 'Preview: nothing is changed';
+      return;
+    }
+    if (this.held(1)) {
+      this.waiting1 = HELD_TEXT;
       return;
     }
     this.waiting1 = this.waiting1Text(p);
@@ -616,7 +632,8 @@ export class AudioCleanupService {
 
   private run1(): void {
     const stage = this.stage1!;
-    const stop = () => this.stopped || getAudioStage(this.db, this.r(1)).mode === 'off';
+    const stop = () =>
+      this.stopped || getAudioStage(this.db, this.r(1)).mode === 'off' || this.held(1);
     this.running1 = (async () => {
       try {
         for (;;) {
@@ -713,6 +730,10 @@ export class AudioCleanupService {
     };
     if (s1.phase !== 'done' || s2.phase !== 'done') {
       this.waiting3 = 'Waiting for stages 1 and 2 to finish (stage 3 compares what they found)';
+      return;
+    }
+    if (this.held(3)) {
+      this.waiting3 = HELD_TEXT;
       return;
     }
     let p = this.stage3.progress();
@@ -815,6 +836,10 @@ export class AudioCleanupService {
     const s3 = this.stage3?.progress();
     if (!s3 || s3.phase !== 'done' || s3.error) {
       this.waiting4 = 'Waiting for stage 3 to finish (stage 4 looks up the recordings it found)';
+      return;
+    }
+    if (this.held(4)) {
+      this.waiting4 = HELD_TEXT;
       return;
     }
     let p = this.stage4.progress();
@@ -920,6 +945,10 @@ export class AudioCleanupService {
     };
     if (!s4?.analysisId || s4.phase !== 'done' || s4.error) {
       this.waiting5 = 'Waiting for stage 4 to finish (stage 5 decides from the records it found)';
+      return;
+    }
+    if (this.held(5)) {
+      this.waiting5 = HELD_TEXT;
       return;
     }
     const s4Rules = s4.rulesKey ?? null;
@@ -1143,13 +1172,14 @@ export class AudioCleanupService {
 
   /**
    * Stage 7 (WP21f-1): starts the daily run when it is due (or Run now) and runs its phases while
-   * it isn't paused. Off stops a run (setMode).
+   * it isn't paused. A run asked to stop goes on to its next safe point, also when the stage was
+   * switched Off (setMode asks it to stop).
    */
   private round7(): void {
     const s7 = this.stage7;
     if (!s7 || this.running7) return;
     const st = getAudioStage(this.db, this.r(7));
-    if (st.mode === 'off' || st.pauseReason) {
+    if ((st.mode === 'off' && !s7.stopping()) || st.pauseReason) {
       s7.giveBack();
       return;
     }
@@ -1158,7 +1188,7 @@ export class AudioCleanupService {
     const stop = () => {
       if (this.stopped) return true;
       const x = getAudioStage(this.db, this.r(7));
-      return x.mode === 'off' || x.pauseReason !== null;
+      return (x.mode === 'off' && !s7.stopping()) || x.pauseReason !== null;
     };
     this.running7 = (async () => {
       // Set before the first step (it calls tick() through reanalyse()).
@@ -1340,7 +1370,11 @@ export class AudioCleanupService {
    * book has none, or the recording is no library book. Throws AbsError when ABS can't be asked.
    */
   cover(ref: AudioCoverRef): Promise<AudioCover | null> {
-    this.absCovers ??= new AbsCovers({
+    return this.absItems().cover(ref);
+  }
+
+  private absItems(): AbsCovers {
+    return (this.absCovers ??= new AbsCovers({
       db: this.db,
       lib: this.library,
       abs: () => {
@@ -1351,14 +1385,124 @@ export class AudioCleanupService {
           : null;
       },
       mediaFolder: () => getSettings(this.db).audiobooks.absMediaFolder,
+      unitFolder: (unitKey) => this.unitFolder(unitKey),
       fetchImpl: this.opts.fetchImpl,
-    });
-    return this.absCovers.cover(ref);
+    }));
   }
 
-  /** Stage 7's lists, review choices, Resume and the plan's CSV. */
+  /** The library book made of a recording's files (stage 4's unit → stage 3's copies → files). */
+  private unitFolder(unitKey: string): string | null {
+    const analysis = (n: number) =>
+      (getAudioStage(this.db, this.r(n)).progress as { analysisId?: string }).analysisId;
+    const [copies, units] = [analysis(3), analysis(4)];
+    if (!copies || !units) return null;
+    const files = this.db.prepare(UNIT_FILES_SQL).all(copies, units, unitKey) as {
+      file_ids: string;
+    }[];
+    return new LibraryFolders(this.db, this.library).ofAny(
+      files.map((c) => JSON.parse(c.file_ids) as number[]),
+    );
+  }
+
+  /** The Audiobooks page was opened: Audiobookshelf's item list is read ahead of its lists. */
+  warmLinks(): void {
+    this.absItems().warm();
+  }
+
+  /**
+   * A list's rows with `absItemUrl`: the page in Audiobookshelf of the row's library book
+   * ("Open in Audiobookshelf"), null for a row that is no library book. Reading only.
+   */
+  async withLinks<T extends { items: unknown[] }>(
+    page: T,
+    refOf: (row: Record<string, unknown>) => AudioCoverRef | null,
+  ): Promise<T> {
+    const rows = page.items as Record<string, unknown>[];
+    const urls = await this.absItems().itemUrls(rows.map(refOf));
+    return { ...page, items: rows.map((r, i) => ({ ...r, absItemUrl: urls[i] })) };
+  }
+
+  /**
+   * Stage 7's lists, with what their rows show of the library: a proven copy's row names the
+   * library's book (`absFolder`), a better copy both recordings (`recordings`).
+   */
   arrivals(list: string, opts: { offset?: number; limit?: number; run?: number | null } = {}) {
-    return this.stage7?.list(list, opts) ?? { total: 0, items: [] };
+    const page: { total: number; items: unknown[] } = this.stage7?.list(list, opts) ?? {
+      total: 0,
+      items: [],
+    };
+    const rows = page.items as Record<string, unknown>[];
+    if (!rows.length) return page;
+    if (list === 'identical' || list === 'duplicate' || list === 'better') {
+      const at = this.copiesByKey();
+      return {
+        ...page,
+        items: rows.map((r) => {
+          const d = JSON.parse(String(r.detail_json ?? '{}')) as { linked?: string[] };
+          return { ...r, absFolder: at(d.linked).find((c) => c.absFolder)?.absFolder ?? null };
+        }),
+      };
+    }
+    if (list.startsWith('review') && rows.some((r) => r.kind === 'better_copy')) {
+      const at = this.copiesByKey();
+      return {
+        ...page,
+        items: rows.map((r) => {
+          if (r.kind !== 'better_copy') return r;
+          const d = r.detail as { arrivals?: string[]; linked?: string[] };
+          return {
+            ...r,
+            recordings: { new: at(d.arrivals), have: at(d.linked).filter((c) => c.absFolder) },
+          };
+        }),
+      };
+    }
+    return page;
+  }
+
+  /** Stage 3's copies by their keys, as its lists show them (a key it no longer has is left out). */
+  private copiesByKey() {
+    const p = this.stage3?.progress();
+    const copies = this.stage3 && p ? this.stage3.loadCopies(p.analysisId) : null;
+    const idOf = this.db.prepare(
+      'SELECT id FROM audio_dup_copies WHERE analysis_id = ? AND copy_key = ?',
+    );
+    const folders = new LibraryFolders(this.db, this.library);
+    return (keys: string[] | undefined) =>
+      (keys ?? []).flatMap((k) => {
+        const r = p ? (idOf.get(p.analysisId, k) as { id: number } | undefined) : undefined;
+        const c = r && copies?.get(r.id);
+        return c ? [this.copyView(c, folders)] : [];
+      });
+  }
+
+  /** A page of `arrivals` with the rows' links; a better copy's are on the library's recording. */
+  async linkArrivals(list: string, page: { total: number; items: unknown[] }) {
+    const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null);
+    if (list.startsWith('review')) {
+      type Have = { absFolder: string | null; absItemUrl?: string | null };
+      const have = (page.items as { recordings?: { have: Have[] } }[]).flatMap(
+        (r) => r.recordings?.have ?? [],
+      );
+      const urls = await this.absItems().itemUrls(have.map((c) => ({ folder: c.absFolder })));
+      have.forEach((c, i) => (c.absItemUrl = urls[i]));
+      return page;
+    }
+    if (list.startsWith('library_') && list !== 'library_reader' && list !== 'library_links')
+      return this.withLinks(page, (r) => ({
+        itemId: text(r.absItemId),
+        // The folder the book is in now: where it went once the change is made.
+        folder: (r.state === 'applied' ? text(r.folderTo) : null) ?? text(r.folderFrom),
+      }));
+    if (list === 'plan')
+      return this.withLinks(page, (r) => ({
+        itemId: text(r.abs_item_id),
+        folder: r.state === 'built' ? text(r.folder) : null,
+      }));
+    if (list === 'new') return this.withLinks(page, (r) => ({ unitKey: text(r.unit_key) }));
+    if (list === 'identical' || list === 'duplicate' || list === 'better')
+      return this.withLinks(page, (r) => ({ folder: text(r.absFolder) }));
+    return page;
   }
 
   /** WP21f-2: a review choice of the library changes (applied at the next run). */
@@ -1386,6 +1530,13 @@ export class AudioCleanupService {
   arrivalsDecide(reviewId: number, decision: string): void {
     if (!this.stage7) throw new Error('The audiobook folders are not set up');
     this.stage7.decide(reviewId, decision);
+  }
+
+  /** The page's "Stop the run": the run ends at its next safe point. */
+  arrivalsStop(): void {
+    if (!this.stage7) throw new Error('The audiobook folders are not set up');
+    this.stage7.requestStop('page');
+    void this.tick();
   }
 
   arrivalsResume(): void {
@@ -1459,8 +1610,8 @@ export class AudioCleanupService {
         if (refusals.length) throw new Error(refusals.join('; '));
         this.log('Audiobooks stage 7: switched On (new books are added to the library)');
       }
-      // A run going on keeps its mode; Off stops it.
-      if (mode === 'off') this.stage7.stopRun('Switched Off');
+      // A run going on keeps its mode; Off stops it at its next safe point (the user, 2026-12-27).
+      if (mode === 'off') this.stage7.requestStop('off');
       setAudioStageMode(this.db, this.r(stage), mode);
       void this.tick();
       return;
@@ -1478,6 +1629,8 @@ export class AudioCleanupService {
       if (refusals.length) throw new Error(refusals.join('; '));
       this.log('Audiobooks stage 6: switched On (the build starts)');
     }
+    if (stage <= 5 && mode !== 'off' && getAudioStage(this.db, this.r(stage)).mode === 'off')
+      this.stage7?.liftHold();
     setAudioStageMode(this.db, this.r(stage), mode);
     void this.tick();
   }
@@ -1519,6 +1672,9 @@ export class AudioCleanupService {
       void this.tick();
       return;
     }
+    // A stage run again (the next daily run's first step, or "Run again" on the page) lifts what a
+    // stopped run held back.
+    this.stage7?.liftHold();
     if (stage === 5) {
       if (this.running5) throw new Error('Stage 5 is analysing; switch it Off first');
       const s4 = getAudioStage(this.db, this.r(4)).progress as { rulesKey?: string | null };
@@ -1869,7 +2025,7 @@ export class AudioCleanupService {
   // -------------------------------------------------------------------------------------------
   // Stage 3's lists, decisions and clips
 
-  private copyView(c: LoadedCopy) {
+  private copyView(c: LoadedCopy, folders: LibraryFolders) {
     const f = this.stage3!.factsOf(c);
     return {
       id: c.id,
@@ -1880,6 +2036,8 @@ export class AudioCleanupService {
         .slice(0, 20)
         .map((x) => `${x.root === 'library' ? 'library' : 'torrents'}/${x.rel}`),
       fileIds: c.files.map((x) => x.id),
+      // The library book made of this copy (its cover is asked for with it), or null.
+      absFolder: folders.of(c.files.map((x) => x.id)),
       files: c.files.length,
       seconds: c.seconds,
       codec: f.codec,
@@ -1904,6 +2062,7 @@ export class AudioCleanupService {
     const p = this.stage3?.progress();
     if (!this.stage3 || !p) return { total: 0, items: [] };
     const copies = this.stage3.loadCopies(p.analysisId);
+    const folders = new LibraryFolders(this.db, this.library);
     if (list === 'gate') {
       const results = p.gate?.results ?? [];
       return {
@@ -1916,7 +2075,7 @@ export class AudioCleanupService {
         const all = [...copies.values()].filter((c) => c.excluded && matchesSearch(c.name, c.key));
         return {
           total: all.length,
-          items: all.slice(offset, offset + limit).map((c) => this.copyView(c)),
+          items: all.slice(offset, offset + limit).map((c) => this.copyView(c, folders)),
         };
       }
       const where = `analysis_id = ? AND verdict = 'different'${whenSearching(
@@ -1941,7 +2100,7 @@ export class AudioCleanupService {
           detail: r.detail,
           copies: [copies.get(r.a_id as number), copies.get(r.b_id as number)]
             .filter((c): c is LoadedCopy => !!c)
-            .map((c) => this.copyView(c)),
+            .map((c) => this.copyView(c, folders)),
         })),
       };
     }
@@ -2017,7 +2176,7 @@ export class AudioCleanupService {
         copies: ms
           .map((m) => {
             const c = copies.get(m.copy_id);
-            return c ? { ...this.copyView(c), rank: m.rank, role: m.role } : null;
+            return c ? { ...this.copyView(c, folders), rank: m.rank, role: m.role } : null;
           })
           .filter(Boolean),
         pairs,
@@ -2222,7 +2381,15 @@ export class AudioCleanupService {
        JOIN audio_files f ON f.id = bf.file_id LEFT JOIN audio_file_health h ON h.file_id = f.id
        WHERE bf.book_id = ? ORDER BY bf.position LIMIT 20`,
     );
-    for (const it of items) it.files = files.all(it.id);
+    const ids = this.db
+      .prepare('SELECT file_id FROM audio_book_files WHERE book_id = ? ORDER BY position LIMIT 20')
+      .pluck();
+    const folders = new LibraryFolders(this.db, this.library);
+    for (const it of items) {
+      it.files = files.all(it.id);
+      // The library book made of these files (its cover and its link), or null.
+      it.absFolder = folders.of(ids.all(it.id) as number[]);
+    }
     return { total, items };
   }
 }

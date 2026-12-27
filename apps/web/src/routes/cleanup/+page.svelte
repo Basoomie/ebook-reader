@@ -435,6 +435,7 @@
             api={audioApi}
             library={audioLib}
             name={AUDIO_LIBRARY_LABELS[audioLib] ?? audioLib}
+            onRun={() => api && void loadAudioLines(api, [audioLib])}
           />
         {/key}
       {/if}

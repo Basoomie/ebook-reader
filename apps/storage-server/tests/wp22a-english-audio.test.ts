@@ -683,6 +683,7 @@ describe('the routes pick the library', () => {
     const fake = (name: string) =>
       ({
         status: () => ({ library: name }),
+        warmLinks: () => undefined,
         reanalyse: (n: number) => calls.push(`${name}:analyse:${n}`),
       }) as never;
     const app = express();
@@ -1336,6 +1337,7 @@ describe('WP22a stop 2: stage 5 starts over when stage 4 decides again', () => {
       log: (m: string) => calls.push(`log:${m}`),
       run5: (id: string, k: string | null) => calls.push(`run5:${id}:${k}`),
       waiting5Text: () => 'Analysing',
+      held: () => false,
     };
     (AudioCleanupService.prototype as unknown as { round5(this: unknown): void }).round5.call(self);
     return calls;

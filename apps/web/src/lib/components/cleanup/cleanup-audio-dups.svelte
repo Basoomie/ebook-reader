@@ -11,8 +11,9 @@
    * all of them; a choice is only recorded and can be changed. With `only` it is one of the
    * step's lists (proven copies as "Stays" / "Not needed", different recordings, files left out,
    * the check on the labeled pairs). Every copy can play a few seconds from its start and its
-   * end; while the book cleanup uses the disk the clip waits and tries again. A copy's row
-   * carries only its files, not a book of the library, so it has no cover picture.
+   * end; while the book cleanup uses the disk the clip waits and tries again. A copy
+   * that is a book of the library shows its Audiobookshelf cover; one that is only in the
+   * downloads shows "No cover yet".
    */
   import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy } from 'svelte';
@@ -52,10 +53,8 @@
   export let ask = false;
   /** The step's check on the labeled pairs, for the list `gate`. */
   export let gate: AudioGateResult | null = null;
-  // The copies' rows name no book of the library, so no cover is asked for: kept for one
-  // interface across the lists.
+  /** The audiobook library the copies are of (their covers are asked for there). */
   export let library = 'japanese';
-  $: void library;
 
   const PAGE = 20;
   /** What the open list's search box asks for ('' = the whole list). */
@@ -162,8 +161,14 @@
     clipUrl = '';
   }
 
+  const coverOf = (c: AudioDupCopy) => (c.absFolder ? { library, folder: c.absFolder } : null);
   const sidesOf = (g: AudioDupGroup) =>
-    g.copies.map((c, i) => ({ side: dupSide(g, c, i), title: copyTitle(c), lines: copyLines(c) }));
+    g.copies.map((c, i) => ({
+      side: dupSide(g, c, i),
+      title: copyTitle(c),
+      lines: copyLines(c),
+      audio: coverOf(c)
+    }));
   /** Why the group is here: the reason, what was heard, and the choice or the rule that decided. */
   const whyOf = (g: AudioDupGroup, withDecision: boolean) =>
     [
@@ -302,7 +307,8 @@
         sides={d.copies.map((c, i) => ({
           side: i === 0 ? 'One recording' : 'Another recording',
           title: copyTitle(c),
-          lines: copyLines(c)
+          lines: copyLines(c),
+          audio: coverOf(c)
         }))}
         lead="Different recordings"
         why="({TEST_LABELS[d.test] ?? d.test}). {differentWhy(d)}"

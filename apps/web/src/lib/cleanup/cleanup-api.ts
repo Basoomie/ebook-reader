@@ -1419,6 +1419,7 @@ export interface LibraryChangesProgress {
 /** One book's change in a run's lists. */
 export interface LibraryChangeItem {
   id: number;
+  absItemUrl?: string | null;
   bookId: number;
   state: 'planned' | 'applied' | 'failed' | 'skipped' | 'review';
   folderFrom: string;
@@ -1498,6 +1499,8 @@ export interface AudioStage7Run {
   waiting: string | null;
   error: string | null;
   changes?: LibraryChangesProgress;
+  /** It was stopped: in which step (`stage`: which of stages 2-5), and how many books it had added. */
+  stopped?: { by: 'page' | 'off'; phase: string; stage?: number; added: number };
 }
 
 export interface AudioStage7Report {
@@ -1537,6 +1540,8 @@ export interface AudioStage7Status {
   mode?: AudioStageMode | 'on';
   pause?: { reason: string; detail: string | null } | null;
   running?: boolean;
+  /** Asked to stop; it ends at its next safe point. */
+  stopping?: boolean;
   nextRunAt?: number | null;
   /** The schedule's time zone (the setting, else the server's). */
   timeZone?: string;
@@ -1793,6 +1798,7 @@ export interface AudioMetaField {
 
 export interface AudioMetaItem {
   unitKey: string;
+  absItemUrl?: string | null;
   name: string;
   labeled: boolean;
   kind: 'record' | 'no_record' | 'ai' | 'radio';
@@ -1969,6 +1975,7 @@ export interface AudioOnlineItem {
   id: number;
   /** The recording's key (its library book's cover is asked for with it). */
   unitKey?: string;
+  absItemUrl?: string | null;
   name: string;
   seconds: number | null;
   labeled: boolean;
@@ -2071,6 +2078,10 @@ export interface AudioDupCopy {
   kind: 'file' | 'parts' | 'library_only';
   name: string;
   paths: string[];
+  /** The library book made of this copy (its cover), or null: it is only in the downloads. */
+  absFolder?: string | null;
+  /** That book's page in Audiobookshelf (only a better copy's library recording has it). */
+  absItemUrl?: string | null;
   files: number;
   seconds: number | null;
   codec: string | null;
@@ -2164,6 +2175,9 @@ export interface AudioBookRow {
   total_seconds: number | null;
   multi_class: string | null;
   class_reason: string | null;
+  /** The library book made of these files, or null. */
+  absFolder?: string | null;
+  absItemUrl?: string | null;
   files: {
     rel_path: string;
     size: number;
@@ -2825,6 +2839,11 @@ export class CleanupApi {
     return this.request('POST', `/cleanup/audio/arrivals/reviews/${reviewId}`, {
       decision
     }) as Promise<{ ok: boolean }>;
+  }
+
+  /** "Stop the run": it ends at its next safe point (the status says `stopping` until then). */
+  audioArrivalsStop(): Promise<AudioStatus> {
+    return this.request('POST', '/cleanup/audio/arrivals/stop', {}) as Promise<AudioStatus>;
   }
 
   audioArrivalsResume(): Promise<AudioStatus> {
