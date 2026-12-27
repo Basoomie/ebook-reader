@@ -68,6 +68,8 @@
   /** The library's key ('japanese' or 'english') and the name the page shows for it. */
   export let library = 'japanese';
   export let name = '';
+  /** A run started or ended while the page was open (the library's button says "running now"). */
+  export let onRun: () => void = () => undefined;
 
   const POLL_MS = 5000;
   const SLOW_MS = 60_000;
@@ -101,6 +103,11 @@
   $: stages = audioStagesOf(!!status?.stage8?.available);
   $: stage7 = status?.stages.find((s) => s.stage === 7) ?? null;
   $: s7 = status?.stage7?.available ? status.stage7 : null;
+  let wasRunning: boolean | null = null;
+  $: if (s7 && wasRunning !== !!s7.running) {
+    if (wasRunning !== null) onRun();
+    wasRunning = !!s7.running;
+  }
   $: mode = stage7?.mode ?? 'off';
   $: view = status ? audioRunView(status, stages, now, undefined, before) : null;
   $: lines = view?.running && view.at ? audioRunningLines(stages, view.at) : null;
