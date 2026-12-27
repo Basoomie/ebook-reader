@@ -194,8 +194,17 @@ export function cleanTerms(
   explainBelow: number,
 ): { terms: FoundTerm[]; common: string[] } {
   const byId = new Map(cards.map((c) => [c.id, c]));
-  const ids = new Set(byId.keys());
   const out = new Map<string, FoundTerm>();
+  // A card teaches a term when its answer says what the thing is. One whose answer is only the
+  // name ("What is the name for …?" / "X.") names it: its answer is no meaning.
+  const teaches = (id: string, names: string[]): boolean => {
+    const c = byId.get(id);
+    if (!c) return false;
+    const rest = [...names]
+      .sort((x, y) => y.length - x.length)
+      .reduce((q, n) => q.split(n.toLowerCase()).join(' '), c.back.toLowerCase());
+    return wordCount(rest) >= 3;
+  };
   for (const t of found) {
     const key = evidenceForm(t.term);
     // A thing a longer phrase rests on ("MRI scan" for "MRI angiogram") counts as used where the phrase stands.
@@ -214,7 +223,7 @@ export function cleanTerms(
         ...t,
         titles: [entryTitle(t.term), ...t.titles],
         cards: [...new Set(on)],
-        taught: ids.has(t.taught) ? t.taught : '',
+        taught: teaches(t.taught, names) ? t.taught : '',
       });
     else {
       had.cards = [...new Set([...had.cards, ...on])];
@@ -223,7 +232,7 @@ export function cleanTerms(
       had.titles = [...new Set([...had.titles, ...t.titles])];
       had.could_say = Math.min(had.could_say, t.could_say);
       had.asked ||= t.asked;
-      if (!had.taught && ids.has(t.taught)) had.taught = t.taught;
+      if (!had.taught && teaches(t.taught, names)) had.taught = t.taught;
     }
   }
   const all = [...out.values()];

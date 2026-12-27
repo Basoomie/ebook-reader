@@ -1334,7 +1334,7 @@ const WORTH_KNOWING = `What is worth a card. The reader studies these cards for 
 - Worth knowing. Ask of every card: what does the reader understand, or can do, after learning it that they couldn't before? If the honest answer is "what happened to somebody in the book", "how a study or test was arranged", "what somebody planned or did next" or "that somebody once said so", it is not worth a card. A person, a study or a story is worth a card of its own only when it is itself worth knowing: one the book treats as a landmark, that a reader will meet again elsewhere. Then the card says what it was and what it showed.
 - The point. The card asks the claim itself, in general terms, not who said it, not the episode it was seen in and not a detail beside it. When a patient's recovery shows that a treatment works, the card asks what the treatment does, and the patient is at most a clause of the context. When the book sets two things apart from each other, the difference is the point: the question asks for it and the answer says what it is, not just the two names. When the book ranks what it tells (this lasts, that only relieves; this was shown, that is one person's trial), the answer carries the rank: never a plain list the book itself takes back.
 - Complete alone. Months later, without the book, the reader must understand the question, and the answer must tell them something they can use: a link between two things says in which direction (more or less, better or worse) and, as far as the book gives it, how much and why; a number says what it measures and what it means, a change in numbers over what time, a measure which of its values are good and which are bad; no vague word ("proper", "plenty", "a defined zone") stands where the book says what is meant. What the book doesn't give is never filled in: a card that can't be made complete from the book is not made.
-- One idea per card: one question about one thing, which the reader passes or fails as a whole. Two findings, two studies, two figures, or what harms and what undoes the harm, are two cards when each tells the reader something by itself, however close they stand in the book. The halves of one answer (the level below which something fails, and what then follows; how often a thing is mild and how often severe) are one.
+- One idea per card: one question about one thing, which the reader passes or fails as a whole. Two findings, two studies, two figures, or what harms and what undoes the harm, are two cards when each tells the reader something by itself, however close they stand in the book. The halves of one answer (the level below which something fails, and what then follows; how often a thing is mild and how often severe) are one. A list is one card only when its items are alike and each is said in a few words under one plain question (the causes of a thing, the ways to lower a value). It is several cards, one per item, when the question asks for different kinds of things at once ("in terms of price, timing, staff and place"), when it asks what something can do and what it cannot, or when each item needs an explanation or examples of its own to be understood: the reader should never have to recall several separate answers to pass one card.
 - Names. The question asks the thing itself and never leans on a source, in any wording: not "According to …", "what does the book say", "in the author's view", "as several studies found", "what did Dr. X find". Whose finding it is stands in the references; the context says "one study", "a surgeon", "trained runners". A name stands in the question, the answer or the context only when knowing that name is itself useful: a person, study or method an educated reader will meet again elsewhere. What was seen in one person or one trial only is asked as that ("in the author's own ten-day trial"), never as a law.
 - Each idea and each definition once. Cards that different questions lead to the same thought are one card: watch for several that all come back to the same cause.
 - Nothing obvious: no answer that follows from the question itself, that anybody would guess, or that only sends the reader to a doctor or another expert.
@@ -1368,7 +1368,7 @@ const ideaCardSchema = {
 };
 
 const IDEA_CARD_RULES = `Every card:
-- front: the question, understood without the book: it names its subject in plain words, gives the condition the answer depends on, doesn't give the answer away and can't be answered with yes or no.
+- front: the question, understood without the book: it names its subject in plain words, gives the condition the answer depends on, doesn't give the answer away and can't be answered with yes or no. A thing that has a name is asked by its name ("What is X?") and the answer says what it is: never describe it and ask what it is called ("What is the name for …?"). The reverse field gives the other direction.
 - back: the answer alone, as short as it can be while complete: at most 35 words, or a list of at most five items of at most eight words each, separated by "; ", the likeliest or best borne out first. It holds only what the question asks, doesn't say the question again, and names whoever it speaks of: never "he", "she" or "they" for somebody the answer itself hasn't named.
 - context: at most 40 words that explain or limit THIS answer, only from the cited facts: why it is so, how it happens, what it was seen in (the study or case in a clause: who, what was done, what came of it, how much). Test each sentence: does it help somebody who has just read the answer to understand that answer or to know how far it goes? What stands beside it (other causes, other effects, another treatment, an old quotation, a comparison that belongs to another idea) is not its context, however interesting: it has a card of its own or none. Praise and remarks ("it costs nothing", "everybody can") explain nothing. A warning, a side effect, who it isn't for and what else to mind are no context either: a later step puts them on the card as its caution. What the book gives as one person's experience, a guess or an anecdote is called that here. "" when the answer needs nothing more.
 - references: what the reader could look up to learn more about what the card says: the studies, tests, books and people the cited facts name as its source; [] when they name none. name: as fully as the facts give it (who, what, where, year). about: in a few words who or what that is, and which part of THIS card is theirs ("a soil scientist; the second cause is her finding", "the scale the answer uses"). Who a person is stands in the facts or under NAMES: take it from there ("a professor of soil science"); "a researcher" or "an expert" tells nobody anything. Only from these: never complete one from what you know. "A study", "experts", the author, and a person whose finding isn't on the card are none.
@@ -1389,7 +1389,7 @@ ${NEVER_INVENT}
 
 export const IDEA_WRITE_SPEC: AiStageSpec<IdeaWriteEvidence, ModelRole> = {
   stage: 'cards.write-ideas',
-  promptVersion: `i5.1.${EFFORT}`,
+  promptVersion: `i5.2.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You make flashcards for spaced repetition from the checked facts of one chapter of a non-fiction book. Each fact has an id, its kind, topic, importance (3 = central), what the book says, and the book's own words for it (the quote). You have only these facts, not the book.
 
@@ -1478,7 +1478,7 @@ export interface WorthVerdict {
 
 export const WORTH_SPEC: AiStageSpec<WorthEvidence, ModelRole> = {
   stage: 'cards.worth',
-  promptVersion: `w5.1.${EFFORT}`,
+  promptVersion: `w5.2.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You decide whether flashcards made from a non-fiction book are worth a reader's time. You see each card exactly as the reader will, months after reading, without the book: the question, the answer and the card's extra lines. You do not have the book; whether the card is true to it is checked elsewhere. Judge only whether it is worth studying and can be understood alone.
 
@@ -1665,7 +1665,7 @@ export const REPEAT_SPEC: AiStageSpec<RepeatEvidence, ModelRole> = {
 export const IDEA_REWRITE_SPEC: AiStageSpec<RewriteEvidence, ModelRole> = {
   ...REWRITE_SPEC,
   stage: 'cards.rewrite-ideas',
-  promptVersion: `i6.2.${EFFORT}`,
+  promptVersion: `i6.3.${EFFORT}`,
   system: `Flashcards made from a non-fiction book for spaced repetition were checked, and something is off on each of these (OFF). Mend them. For each you get the card, what is off, and the checked facts it rests on, with the book's own words (the quote). You have only these facts, not the book. What a card asks has been decided: a mended card is the same card with what was off put right.
 - Change only what OFF names. The question, the answer, the context and the references keep every word OFF doesn't touch. When OFF is about the context alone, the question and the answer come back letter for letter and only the context is mended. When it is about the answer, the question stays, unless the new answer no longer fits it. When it is about the question, change it just so far that it is right.
 - One card stays one card. A list stays a list, the halves of an answer stay together, and nothing the card tells is dropped or moved to a card of its own to get round what was off. Only where MAY BECOME gives a larger number may there be that many: one card for each idea OFF names, each a full question that tells the reader something by itself, together saying everything the old card said.
@@ -1780,7 +1780,7 @@ export const POINTS_SPEC: AiStageSpec<PointsEvidence, ModelRole> = {
   ...IDEA_WRITE_SPEC,
   stage: 'cards.write-points',
   schemaName: 'point_cards',
-  promptVersion: `p2.1.${EFFORT}`,
+  promptVersion: `p2.2.${EFFORT}`,
   system: `A reader has finished flashcards from one chapter of a non-fiction book and keeps them all. Some of the chapter's points may have no card. You get the finished cards, the chapter's checked facts (the quote is the book's own words) and OPEN, the ids of the central facts no finished card rests on.
 
 Take the OPEN facts together, not one by one: facts about the same study, case or claim make one point. For each point decide: is there one idea here that is worth knowing and that no finished card teaches? If so, write its one card. If not, say why in no_card.
@@ -1883,7 +1883,7 @@ export const QUESTION_CARDS_SPEC: AiStageSpec<QuestionCardsEvidence, ModelRole> 
   ...IDEA_WRITE_SPEC,
   stage: 'cards.write-questions',
   schemaName: 'answer_cards',
-  promptVersion: `q2.1.${EFFORT}`,
+  promptVersion: `q2.2.${EFFORT}`,
   system: `A reader has finished flashcards from one chapter of a non-fiction book, and asks the QUESTIONS those cards leave open. You write the cards that answer them. You get the finished cards, the questions, and the book's checked facts, from this chapter and from others (the quote is the book's own words).
 
 For each question look through ALL the facts and gather everything that answers it. Then:
@@ -1921,13 +1921,13 @@ export interface ActionLine {
 
 export const ACTIONS_SPEC: AiStageSpec<ActionsEvidence, ModelRole> = {
   stage: 'cards.actions',
-  promptVersion: `k2.4.${EFFORT}`,
+  promptVersion: `k2.5.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `These flashcards from a non-fiction book are finished: their questions, answers and contexts never change. Some of them get a line more, or two: the ACTION, how the reader applies this card's idea in their own life, and the CAUTION, a warning about what the card tells them to do. A card can have both, each as a line of its own; most cards have neither, and no line is written for the sake of having one. You get the cards and the checked facts of the book, each with an id and the book's own words (the quote).
 
 First the warnings. Take every card whose answer tells the reader to do something (steps, an exercise, a treatment), and look through ALL the facts, not only those beside it, for a danger, a limit or a person it isn't for. What the card doesn't say of these becomes its caution line, complete, in at most 45 words (warns: true): a reader who learns the steps must not learn them without it. A caution is only ever about something this card's own answer tells or leads the reader to do: what could go wrong with a thing the card never suggests is no caution of this card, however true.
-Then go through the other cards one by one. First decide whether the idea is one a person can act on. How the body or the world works, a figure about the population and history are knowledge: they get none. Nor does a card that asks what a word means, with one exception: when the word names a state, a measure or a habit of a person's own that they can improve, reach or avoid, and no card's question asks how, that card gets the way. Where it is something to reach, keep up, lower, avoid, notice or test, or a cause a person can do something about, look through all the facts for how that is done.
-- What to do, with the steps, numbers and limits the facts give, in at most 35 words. Test it: could the reader do it tomorrow with only this line, and is it what this card is about? If not, there is no action.
+Then go through the other cards one by one. First decide whether the idea is one a person can act on. How the body or the world works, a figure about the population and history are knowledge: they get none, with one exception: a finding about what makes something stronger, weaker, likelier or easier, which a person could bring about on purpose in their own life, gets the way when the facts say how it is done. Nor does a card that asks what a word means, with one exception: when the word names a state, a measure or a habit of a person's own that they can improve, reach or avoid, and no card's question asks how, that card gets the way. Where it is something to reach, keep up, lower, avoid, notice or test, or a cause a person can do something about, look through all the facts for how that is done.
+- What to do, with the steps, numbers and limits the facts give, in at most 35 words. Test it: could the reader do it tomorrow with only this line, and is it a way to do, reach or use what this card's ANSWER says? Other advice from the same chapter, however good, is not this card's action. If not, there is no action.
 - It never repeats the answer, and it serves this card's own question, not only its subject. What another card's question already asks for is not told again on a card that only touches the subject. One exception: a card that tells the reader to reach, keep to or stay under something, and leaves them unable to do it, always gets the way, in one short sentence, even when another card asks for it.
 - A danger, a limit or a person it isn't for that any fact states about what the action tells the reader to do is that card's caution line (warns: true), beside the action, unless the card says it already. What the facts give as one person's own trial or claim is called that.
 - warns: true for a caution line, false for an action line.
@@ -1984,7 +1984,7 @@ Give only the cards that get a line. A card with an action and a caution is give
 export const ACTIONS_AGAIN_SPEC: AiStageSpec<ActionsEvidence, ModelRole> = {
   ...ACTIONS_SPEC,
   stage: 'cards.actions-again',
-  promptVersion: `k2.7.${EFFORT}`,
+  promptVersion: `k2.8.${EFFORT}`,
   system: `${ACTIONS_SPEC.system}
 
 These lines were written before and refused (REFUSED, each with what was off). Give only those again, each as the kind of line it was (a caution stays a caution, warns: true), with exactly that put right from the facts and from the book's text the check read (THE CHECK READ, given with a line when the check read more than the facts say): a danger OFF names that stands there is taken from there, in the book's sense. What was left out is put in; when it no longer fits the length, a danger stays and the rest goes. What can't be put right gets no line.`,
@@ -2017,12 +2017,12 @@ export interface ActionVerdict {
 
 export const ACTION_CHECK_SPEC: AiStageSpec<ActionCheckEvidence, ModelRole> = {
   stage: 'cards.action-check',
-  promptVersion: `k2.5.${EFFORT}`,
+  promptVersion: `k2.6.${EFFORT}`,
   tasks: CARD_TASKS,
   system: `You check the ACTION and CAUTION lines of flashcards made from a non-fiction book: what the card tells its reader to do, and what it warns them of. A card is given once per line; its id is the line's id. They may do it for years, so read every word against the passages it was made from. For each card:
 - wrong: what the action says that the passages don't, or say differently: another step, number, amount or person; surer or wider than the book (one person's trial told as advice for all). Also a danger, a limit or a person it isn't for that the passages state about this very thing and that neither the action nor the card's answer or context says. A limit is what makes it unsafe, or useless when done otherwise (a dose, how long at most); that it takes a while or doesn't help everybody is none. "" when nothing. What the passages say besides that is no fault.
 - clash: where the action and the card's answer tell the reader different things, in a few words; "" when they agree.
-- serves: false when it is about something else than what this card's question is about, or only says the answer again; else true. Where the question is about a state, a cause or a risk, how to notice it, prevent it or get out of it serves it; so does a warning about the very thing it asks about, also when the question only asks what that is. A CAUTION serves only when it warns of something this card's own answer, or the ACTION line shown above it, tells or leads the reader to do: a warning about a thing the card never suggests is false here, however true it is.
+- serves: false when it is about something else than what this card's question is about, or only says the answer again; else true. An ACTION serves only when doing it is a way to do, reach or use what the card's ANSWER says: advice on the same subject that leads somewhere else than the answer (the answer is about how deep a seed is planted, the line about when to water) is false. Where the question is about a state, a cause or a risk, how to notice it, prevent it or get out of it serves it; so does a warning about the very thing it asks about, also when the question only asks what that is. A CAUTION serves only when it warns of something this card's own answer, or the ACTION line shown above it, tells or leads the reader to do: a warning about a thing the card never suggests is false here, however true it is.
 - doable: false when a reader with only this card wouldn't know what to do; else true. A warning is doable when it says what not to do, where or for whom, or what to watch for.
 Plainer words for the same thing are right.`,
   userText: (e) =>

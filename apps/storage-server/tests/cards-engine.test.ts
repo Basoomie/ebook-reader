@@ -2229,6 +2229,32 @@ describe('a run through the shared layer', () => {
     expect(cleanTerms([{ ...base, within: '' }], cards, 65).terms).toEqual([]);
   });
 
+  it('a card whose answer is only the name of a term does not count as explaining it', () => {
+    const card = (id: string, front: string, back: string) =>
+      ({ id, front, back, context: '', action: '' }) as unknown as Card;
+    const found = {
+      term: 'crop rotation',
+      also: [],
+      could_say: 20,
+      asked: false,
+      titles: [],
+      cards: ['names', 'says', 'uses'],
+      taught: 'names',
+    };
+    const cards = [
+      card('names', 'What is the name for growing a different crop each year?', 'Crop rotation.'),
+      card(
+        'says',
+        'What is crop rotation?',
+        'Growing a different crop on the same field each year.',
+      ),
+      card('uses', 'Why does crop rotation help the soil?', 'Each crop takes other nutrients.'),
+    ];
+    // Its answer would stand on the other cards as the meaning: "crop rotation: Crop rotation."
+    expect(cleanTerms([found], cards, 65).terms[0].taught).toBe('');
+    expect(cleanTerms([{ ...found, taught: 'says' }], cards, 65).terms[0].taught).toBe('says');
+  });
+
   it('two words for one thing are one term', () => {
     const card = { id: 'c', front: 'Why?', back: 'A heart attack, or infarction.', context: '' };
     const found = (term: string, also: string[]) => ({
