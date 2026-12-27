@@ -50,8 +50,10 @@ describe('library themes', () => {
     ] as const) {
       const tokens = mixinTokens(mixin);
       for (const key of TOKEN_KEYS) expect([key, theme.tokens[key]]).toEqual([key, tokens[key]]);
-      // Every colour slot of the mixin is a theme slot (shadows, danger and width are not).
-      const colourKeys = Object.keys(tokens).filter((k) => !/shadow|danger|border-width/.test(k));
+      // Every colour slot of the mixin is a theme slot (shadows, width and the state colours danger, warn and ok are not).
+      const colourKeys = Object.keys(tokens).filter(
+        (k) => !/shadow|danger|^warn$|^ok$|border-width/.test(k)
+      );
       expect(colourKeys.sort()).toEqual([...TOKEN_KEYS].sort());
     }
   });
