@@ -66,7 +66,12 @@
   import ReviewsPanel from '$lib/components/reviews/reviews-panel.svelte';
   import ReadersSayLine from '$lib/components/reviews/readers-say-line.svelte';
   import { readersSayBookPage$ } from '$lib/reviews/settings';
-  import { reviewCount, stripCards } from '$lib/reviews/reviews';
+  import {
+    goodreadsMissingText,
+    goodreadsOffText,
+    reviewCount,
+    stripCards
+  } from '$lib/reviews/reviews';
   import {
     reviewOrder,
     reviewSources$,
@@ -581,6 +586,8 @@
     reviewsError = '';
     try {
       reviews = await api.readReviewsAgain(target.id, { timeoutSeconds: 20 });
+      // Said, not silent: "Read again" can't ask Goodreads while it is off.
+      reviewsError = goodreadsOffText(reviews.goodreadsOff) ?? '';
       loadController && void loadReviews(target, loadController.signal, false, 1);
     } catch (err) {
       reviewsError = `Not read again: ${(err as Error).message}`;
@@ -923,6 +930,7 @@
             yourRating={shown.rating ?? null}
             showYours={showRating}
             reviewSources={reviewSourceCount}
+            reviewsMissing={goodreadsMissingText(reviews, reviewTabs)}
             on:reviews={() => (reviewsPanel = { site: null, id: null })}
           />
         {/if}

@@ -10,6 +10,7 @@ import { reviewOrder } from './settings';
 import {
   amazonUsSummary,
   aspectText,
+  goodreadsMissingText,
   listedReviews,
   readingMoreText,
   reviewCount,
@@ -190,5 +191,24 @@ describe('English books (Goodreads part B)', () => {
     expect(reviewUrl('amazon', 'B000000E01', review('r'))).toBe(
       'https://www.amazon.com/dp/B000000E01'
     );
+  });
+});
+
+describe('an English book without Goodreads reviews', () => {
+  const english: BookReviewsAnswer = {
+    sources: {},
+    ids: { goodreads: '1' },
+    refreshing: false,
+    goodreadsOff: 'switch'
+  };
+  it('says why Goodreads isn’t asked, only when that is why', () => {
+    expect(goodreadsMissingText(english, ['goodreads'])).toMatch(/Also fetch Goodreads.*is off/);
+    expect(goodreadsMissingText({ ...english, refreshing: true }, ['goodreads'])).toBeNull();
+    expect(goodreadsMissingText({ ...english, goodreadsOff: null }, ['goodreads'])).toBeNull();
+    expect(goodreadsMissingText({ ...english, ids: {} }, ['goodreads'])).toBeNull();
+    // Goodreads hidden on this device, or its reviews are there.
+    expect(goodreadsMissingText(english, [])).toBeNull();
+    const sources = { goodreads: set('goodreads', [review('a')]) };
+    expect(goodreadsMissingText({ ...english, sources }, ['goodreads'])).toBeNull();
   });
 });

@@ -342,7 +342,7 @@ function setup(e: IndexerEnv, q: FetchQueue | null, cacheDir: string | null) {
   const db = openReviewsDb(path.join(dir, 'reviews.db'));
   const ratings = new StoreRatings({
     db: e.db,
-    cacheDir: null,
+    cacheDir,
     queue: () => q,
     log: () => {},
     tickMs: 3_600_000,
@@ -448,6 +448,56 @@ describe('English books', () => {
     });
   });
 
+  it("finds a saved id's page asked by another ISBN, as its rating does, on open and read ahead", async () => {
+    const { e, id, link } = await env();
+    link('Echo', 'goodreads', GR);
+    link('Echo', 'isbn', '9780000000001');
+    link('Fox', 'goodreads', '555');
+    const title = e.db.prepare('UPDATE books SET title = ? WHERE id = ?');
+    title.run('Grit', id('Echo'));
+    const { q, db: cdb } = fetchQueue();
+    // The page is under an ISBN the book doesn't carry (2026-12-26: Protocols had a rating from
+    // such a page and no reviews).
+    const cache = cacheWith([
+      {
+        file: fetchCacheFile('goodreads', 'isbn:9781501111105'),
+        html: fixture('goodreads-reviews.html'),
+      },
+    ]);
+    const opened = setup(e, q, cache);
+    const first = opened.reviews.forBook(id('Echo'), true)!;
+    expect(first).toMatchObject({ refreshing: true, goodreadsOff: 'switch' });
+    await until('the page read', () => !!readSet(opened.db, 'goodreads', GR));
+    expect(readReviews(opened.db, 'goodreads', GR)).toHaveLength(4);
+    // A book with no page anywhere: nothing read, nothing asked, and the answer says why.
+    opened.reviews.forBook(id('Fox'), true);
+    await until('looked for', () => !opened.reviews.isReading('goodreads', '555'));
+    expect(opened.reviews.forBook(id('Fox'), false)).toMatchObject({
+      sources: {},
+      refreshing: false,
+      goodreadsOff: 'switch',
+    });
+
+    // Read ahead, with Goodreads off: the saved page is read all the same.
+    const ahead = setup(e, q, cache);
+    const user = listUsers(e.db)[0].id;
+    e.db
+      .prepare(
+        `INSERT INTO sync_records (user_id, kind, id, book_id, device_id, updated_at, rev, data,
+                                   received_at)
+         VALUES (?, 'book-status', ?, ?, 'd', 1, 1, '{"status":"reading"}', 1)`,
+      )
+      .run(user, id('Echo'), id('Echo'));
+    saveReviewSettings(ahead.db, { readAhead: false, readAheadEnglish: true });
+    await ahead.reviews.aheadRound();
+    expect(ahead.reviews.progress()).toMatchObject({
+      listedEnglish: 1,
+      goodreadsOff: 'switch',
+    });
+    expect(readReviews(ahead.db, 'goodreads', GR)).toHaveLength(4);
+    expect(cdb.prepare('SELECT COUNT(*) n FROM fetch_requests').get()).toEqual({ n: 0 });
+  });
+
   it('reads ahead English books behind the cleanup only when switched on and Goodreads is fetched', async () => {
     const { e, id, link } = await env();
     link('Echo', 'goodreads', GR);
@@ -486,7 +536,18 @@ describe('English books', () => {
       aheadEnglishOn: true,
       listedEnglish: 1,
       freshEnglish: 0,
+      goodreadsOff: null,
     });
+    // Answered with a page that gives no reviews (a failed fetch): not asked again within a day.
+    e.db.prepare('DELETE FROM store_rating_requests').run();
+    cdb.prepare('DELETE FROM fetch_requests').run();
+    e.db
+      .prepare(
+        "INSERT INTO store_ratings (site, site_id, state, checked_at) VALUES ('goodreads', ?, 'error', ?)",
+      )
+      .run(GR, Date.now());
+    await reviews.aheadRound();
+    expect(english()).toEqual([]);
   });
 });
 

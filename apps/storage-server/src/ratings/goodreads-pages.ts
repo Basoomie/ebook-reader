@@ -155,10 +155,19 @@ export class GoodreadsPages {
     { size: number; mtime: number; facts: GoodreadsPageFacts | null }
   >();
   private busy: Promise<void> | null = null;
+  private lookedAt = -Infinity;
 
-  /** Reads the files added or changed since the last look; one look at a time. */
-  refresh(root: string): Promise<void> {
-    if (!this.busy) this.busy = this.look(root).finally(() => (this.busy = null));
+  /**
+   * Reads the files added or changed since the last look; one look at a time. With `maxAgeMs`, a
+   * look finished less than that ago is enough.
+   */
+  refresh(root: string, maxAgeMs = 0): Promise<void> {
+    if (this.busy) return this.busy;
+    if (performance.now() - this.lookedAt < maxAgeMs) return Promise.resolve();
+    this.busy = this.look(root).finally(() => {
+      this.lookedAt = performance.now();
+      this.busy = null;
+    });
     return this.busy;
   }
 

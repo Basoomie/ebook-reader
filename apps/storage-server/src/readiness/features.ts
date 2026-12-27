@@ -286,15 +286,26 @@ function reviews(d: ReadinessDeps): FeatureReadiness {
     href: '/settings?tab=library#s-library-reviews',
     inUse: true,
     needed,
-    optional: s.readAheadEnglish
-      ? []
-      : [
-          {
-            id: 'reviews-ahead-english',
-            text: 'English books’ reviews are read only when you open a book.',
-            href: '/settings?tab=library#setting-reviews-server',
-          },
-        ],
+    optional: [
+      ...(readRatingSettings(d.db).refreshEnglish
+        ? []
+        : [
+            {
+              id: 'reviews-goodreads-off',
+              text: 'Goodreads isn’t asked for English books’ reviews: only the ones already saved show, until “Also fetch Goodreads and Amazon US” is on.',
+              href: '/settings?tab=library#setting-store-ratings',
+            },
+          ]),
+      ...(s.readAheadEnglish
+        ? []
+        : [
+            {
+              id: 'reviews-ahead-english',
+              text: 'English books’ reviews are read only when you open a book.',
+              href: '/settings?tab=library#setting-reviews-server',
+            },
+          ]),
+    ],
   });
 }
 

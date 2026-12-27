@@ -9,7 +9,13 @@
  * reviews are spoilers for this book now, what the strip shows, and the words around them. Pure,
  * so it is tested on its own.
  */
-import type { BookReview, BookReviewsAnswer, ReviewSet, ReviewSite } from '$lib/library/api';
+import type {
+  BookReview,
+  BookReviewsAnswer,
+  GoodreadsOff,
+  ReviewSet,
+  ReviewSite
+} from '$lib/library/api';
 import type { ReviewSpoilers, ReviewStripMode } from './settings';
 
 export const SITE_NAMES: Record<ReviewSite, string> = {
@@ -120,6 +126,27 @@ export function stripCards(
     if (!any) break;
   }
   return out;
+}
+
+/** Where Goodreads' switch is. */
+export const GOODREADS_SWITCH_HREF = '/settings?tab=library#setting-store-ratings';
+
+/** Why Goodreads isn't asked, in words (null: it is). */
+export function goodreadsOffText(off: GoodreadsOff | undefined): string | null {
+  if (off === 'switch')
+    return 'Goodreads isn’t asked for reviews: “Also fetch Goodreads and Amazon US” is off.';
+  if (off === 'queue') return 'Goodreads can’t be asked for reviews: the fetch container is off.';
+  return null;
+}
+
+/** The panel's line when an English book has no Goodreads reviews because it isn't asked. */
+export function goodreadsMissingText(
+  answer: BookReviewsAnswer | null,
+  order: readonly ReviewSite[]
+): string | null {
+  if (!answer || !order.includes('goodreads') || answer.refreshing) return null;
+  if (!answer.ids.goodreads || answer.sources.goodreads) return null;
+  return goodreadsOffText(answer.goodreadsOff);
 }
 
 const fmt = (n: number) => n.toLocaleString('en-US');

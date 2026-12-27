@@ -19,7 +19,8 @@
   import { getLibraryStore } from '$lib/library/library-db';
   import { libraryRequestTimeoutSeconds$ } from '$lib/library/settings';
   import { LibraryApi, type ReviewsProgressAnswer, type ReviewSettings } from '$lib/library/api';
-  import { SITE_NAMES } from '$lib/reviews/reviews';
+  import { pagePath } from '$lib/data/env';
+  import { GOODREADS_SWITCH_HREF, goodreadsOffText, SITE_NAMES } from '$lib/reviews/reviews';
   import SettingChoice from './setting-choice.svelte';
   import SettingSwitch from './setting-switch.svelte';
 
@@ -182,6 +183,12 @@
         are asked only while Store ratings also fetch Goodreads and Amazon US (Book page › Store
         ratings); until then English books show the reviews already on the library server.
       </p>
+      {#if progress.aheadEnglishOn && goodreadsOffText(progress.goodreadsOff)}
+        <p class="text-sm" data-testid="reviews-goodreads-off">
+          {goodreadsOffText(progress.goodreadsOff)}
+          <a class="underline" href="{pagePath}{GOODREADS_SWITCH_HREF}">Open Store ratings</a>
+        </p>
+      {/if}
       {#if progress.aheadEnglishOn && progress.listedEnglish}
         <div
           class="flex flex-wrap justify-between gap-2 text-sm"

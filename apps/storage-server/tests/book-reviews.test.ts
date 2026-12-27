@@ -617,7 +617,12 @@ describe('the routes', () => {
     );
     const ok = await request(app).get(`/reviews/book/${id('Alpha')}`);
     expect(ok.status).toBe(200);
-    expect(ok.body).toEqual({ sources: {}, ids: { bookmeter: '100' }, refreshing: false });
+    expect(ok.body).toEqual({
+      sources: {},
+      ids: { bookmeter: '100' },
+      refreshing: false,
+      goodreadsOff: null,
+    });
     expect((await request(app).get('/reviews/book/nope')).status).toBe(404);
     expect((await request(app).put('/reviews/settings').send({ bookmeterPages: 4 })).status).toBe(
       400,

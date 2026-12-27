@@ -441,27 +441,65 @@ export class StoreRatings {
             ? [...new Set(r.books.split('\u001f'))].flatMap((b) => isbnsOf.all(b) as string[])
             : [];
         const files = englishCacheFiles(site, id, isbns);
-        const extra = site === 'goodreads' ? (pagesByBook.get(id) ?? []) : [];
-        if (extra.some((f) => !files.includes(f))) {
-          // A page found only by its own book is read when the book's own facts agree with it.
-          const ownWorks = files
-            .map((f) => this.goodreadsPages.factsOf(f))
-            .filter((x) => x != null)
-            .map((x) => x.work);
-          const titles = [...new Set(r.books.split('\u001f'))]
-            .map((b) => titleOf.get(b) as string | undefined)
-            .filter((t): t is string => !!t);
-          for (const f of extra) {
-            const facts = this.goodreadsPages.factsOf(f);
-            if (!files.includes(f) && facts && indexedPageFits(facts, ownWorks, titles))
-              files.push(f);
-          }
-        }
+        if (site === 'goodreads')
+          this.addIndexedPages(files, pagesByBook.get(id) ?? [], () =>
+            [...new Set(r.books.split('\u001f'))]
+              .map((b) => titleOf.get(b) as string | undefined)
+              .filter((t): t is string => !!t),
+          );
         out.push({ site, id, files });
       }
       await nextTurn();
     }
     return out;
+  }
+
+  /**
+   * Adds the index's pages of a saved Goodreads id to the ones at its own keys: a page found only
+   * by its own book is read when the book's own facts agree with it (`indexedPageFits`).
+   */
+  private addIndexedPages(files: string[], indexed: string[], titlesOf: () => string[]): void {
+    const extra = indexed.filter((f) => !files.includes(f));
+    if (extra.length === 0) return;
+    const ownWorks = files
+      .map((f) => this.goodreadsPages.factsOf(f))
+      .filter((x) => x != null)
+      .map((x) => x.work);
+    const titles = titlesOf();
+    for (const f of extra) {
+      const facts = this.goodreadsPages.factsOf(f);
+      if (facts && indexedPageFits(facts, ownWorks, titles)) files.push(f);
+    }
+  }
+
+  /**
+   * Book reviews: the cached pages a saved Goodreads id's rating may be read from (relative to
+   * CACHE_DIR/cleanup), so its reviews come from the same page (2026-12-26: the reviews looked
+   * only at the id's own keys and missed the pages found by their book).
+   */
+  async savedGoodreadsPages(id: string): Promise<string[]> {
+    const root = this.cacheDir ? path.join(this.cacheDir, 'cleanup') : null;
+    if (!root) return [];
+    await this.goodreadsPages.refresh(root, 60_000);
+    const books = this.db
+      .prepare(
+        `SELECT b.id, b.title FROM book_identifiers bi
+           JOIN books b ON b.id = bi.book_id AND ${groupWhere('en', 'b.library_id')}
+          WHERE bi.type = 'goodreads' AND bi.value = ?`,
+      )
+      .all(id) as { id: string; title: string | null }[];
+    const isbnsOf = this.db
+      .prepare("SELECT value FROM book_identifiers WHERE book_id = ? AND type = 'isbn'")
+      .pluck();
+    const files = englishCacheFiles(
+      'goodreads',
+      id,
+      books.flatMap((b) => isbnsOf.all(b.id) as string[]),
+    );
+    this.addIndexedPages(files, this.goodreadsPages.byBook().get(id) ?? [], () =>
+      books.map((b) => b.title).filter((t): t is string => !!t),
+    );
+    return files;
   }
 
   /** Reads every unfilled id's cached page; resolves when done (in short turns). */
@@ -934,6 +972,12 @@ export class StoreRatings {
     }
   }
 
+  /** Why Goodreads can't be asked now: its switch is off, or there is no fetch queue. */
+  goodreadsOff(): 'switch' | 'queue' | null {
+    if (!this.settings().refreshEnglish) return 'switch';
+    return this.queue() ? null : 'queue';
+  }
+
   /**
    * Book reviews: one id's page now, whatever the refresh setting (one request feeds the rating
    * and the reviews). `priority` defaults to the book page's (behind the cleanup). False without
@@ -1064,7 +1108,10 @@ export class StoreRatings {
       const due: Record<string, number> = {};
       if (s.refresh) {
         for (const site of FETCHED_SITES) {
-          due[site] = this.walkDue(site, Number.MAX_SAFE_INTEGER, false).length;
+          // A site that isn't fetched is never read: not part of what is left (2026-12-26).
+          due[site] = siteFetched(s, site)
+            ? this.walkDue(site, Number.MAX_SAFE_INTEGER, false).length
+            : 0;
         }
         if (this.dueLists.size < FETCHED_SITES.length && this.queue()) void this.refreshDue();
       }

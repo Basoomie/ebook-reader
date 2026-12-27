@@ -22,6 +22,8 @@
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import Fa from 'svelte-fa';
   import RatingStars from '$lib/components/calibre-edit/rating-stars.svelte';
+  import { pagePath } from '$lib/data/env';
+  import { GOODREADS_SWITCH_HREF } from '$lib/reviews/reviews';
   import DropdownMenu from '$lib/components/dropdown-menu.svelte';
   import StarMeter from '$lib/components/library/star-meter.svelte';
   import type { BookRatingsAnswer, LibraryApi } from '$lib/library/api';
@@ -54,6 +56,8 @@
    * with "Read the reviews", which opens the reviews panel (on:reviews).
    */
   export let reviewSources = 0;
+  /** No reviews to read because Goodreads isn't asked: the words (an English book), else null. */
+  export let reviewsMissing: string | null = null;
 
   const dispatch = createEventDispatcher<{ reviews: void }>();
 
@@ -271,6 +275,15 @@
                 >
               </button>
             </div>
+          {:else if reviewsMissing}
+            <p
+              class="mt-3 border-t pt-3 text-xs"
+              style="border-color: var(--c-line)"
+              data-testid="details-reviews-missing"
+            >
+              {reviewsMissing}
+              <a class="underline" href="{pagePath}{GOODREADS_SWITCH_HREF}">Open Store ratings</a>
+            </p>
           {/if}
         </div>
       </DropdownMenu>

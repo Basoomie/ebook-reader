@@ -20,12 +20,15 @@
    */
   import { createEventDispatcher, tick } from 'svelte';
   import Modal from '$lib/components/modal/modal.svelte';
+  import { pagePath } from '$lib/data/env';
   import ReviewItem from './review-item.svelte';
   import ReadersSayCard from './readers-say-card.svelte';
   import type { BookReviewsAnswer, LibraryApi, ReviewSite } from '$lib/library/api';
   import {
     amazonUsSummary,
     aspectText,
+    GOODREADS_SWITCH_HREF,
+    goodreadsMissingText,
     listedReviews,
     PAGE,
     readingMoreText,
@@ -65,7 +68,9 @@
 
   const dispatch = createEventDispatcher<{ close: void; readAgain: void }>();
 
-  $: tabs = visibleSources(answer, reviewOrder($reviewSources$, $reviewSourcesEnglish$));
+  $: order = reviewOrder($reviewSources$, $reviewSourcesEnglish$);
+  $: tabs = visibleSources(answer, order);
+  $: goodreadsMissing = goodreadsMissingText(answer, order);
   $: usSummary = $reviewAmazonSummary$ ? amazonUsSummary(answer) : null;
   $: if (!site || !tabs.includes(site)) site = tabs[0] ?? null;
   $: set = site ? answer.sources[site] : undefined;
@@ -198,6 +203,13 @@
     </section>
   {/if}
 
+  {#if goodreadsMissing}
+    <p class="mt-4 text-sm" data-testid="review-goodreads-off">
+      {goodreadsMissing}
+      <a class="underline" href="{pagePath}{GOODREADS_SWITCH_HREF}">Open Store ratings</a>
+    </p>
+  {/if}
+
   {#if set && site}
     <div role="tabpanel" data-testid="review-tabpanel">
       {#if site === 'amazon_jp' && $reviewAmazonSummary$ && set.summary}
@@ -273,7 +285,7 @@
         {/if}
       {/if}
     </div>
-  {:else if !usSummary}
+  {:else if !usSummary && !goodreadsMissing}
     <p class="mt-4 text-sm text-c-muted">No reviews to show.</p>
   {/if}
 

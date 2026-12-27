@@ -358,7 +358,12 @@ export interface BookReviewsAnswer {
   sources: Partial<Record<ReviewSite, ReviewSet>>;
   ids: Partial<Record<ReviewSite, string>>;
   refreshing: boolean;
+  /** An English book: why Goodreads can't be asked now (null: it can; an older server: absent). */
+  goodreadsOff?: GoodreadsOff;
 }
+
+/** Goodreads isn't asked: its switch in Store ratings is off, or there is no fetch queue. */
+export type GoodreadsOff = 'switch' | 'queue' | null;
 
 export interface ReviewSettings {
   /** 読書メーター pages a round reads: 1, 3, 5, 10, or 0 = all. */
@@ -416,6 +421,7 @@ export interface ReviewsProgressAnswer {
   aheadEnglishOn: boolean;
   listedEnglish: number;
   freshEnglish: number;
+  goodreadsOff?: GoodreadsOff;
   waiting: number;
   listedAt: number | null;
   sets: Record<string, number>;

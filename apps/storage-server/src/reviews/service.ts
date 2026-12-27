@@ -18,9 +18,10 @@
  *   daily, have their 読書メーター reviews read before they are opened.
  * - **Goodreads** (English books, 2026-12-08): the English reviews on the `/book/show/` page the
  *   store ratings read (`goodreadsPage`, no request of its own). A book opened with nothing kept
- *   reads the English cleanup's cached page first, else asks the store ratings for the page
- *   (only while they fetch Goodreads: Settings › Store ratings). Its read-ahead
- *   (`readAheadEnglish`, Off after deploy) asks the same way, behind the cleanup.
+ *   reads the English cleanup's cached page first (the one its rating was read from:
+ *   `savedGoodreadsPages`), else asks the store ratings for the page (only while they fetch
+ *   Goodreads: Settings › Store ratings; `goodreadsOff` says when they don't). Its read-ahead
+ *   (`readAheadEnglish`, Off after deploy) does the same, behind the cleanup.
  * - **Amazon US** (English books): only "Customers say" from the `/dp/` page the rating reads.
  *
  * Goodreads and Amazon US belong to a book of an English library only (`bookIds`); a Japanese
@@ -93,7 +94,12 @@ export interface BookReviewsAnswer {
   /** The book's ids per site (a source without reviews yet still says it has an id). */
   ids: Partial<Record<ReviewSite, string>>;
   refreshing: boolean;
+  /** An English book with a Goodreads id: why Goodreads can't be asked now (null: it can). */
+  goodreadsOff: GoodreadsOff;
 }
+
+/** Goodreads isn't asked: its switch in Store ratings is off, or there is no fetch queue. */
+export type GoodreadsOff = 'switch' | 'queue' | null;
 
 export interface ReviewsProgress {
   aheadOn: boolean;
@@ -104,6 +110,8 @@ export interface ReviewsProgress {
   aheadEnglishOn: boolean;
   listedEnglish: number;
   freshEnglish: number;
+  /** Why the English read-ahead can't ask Goodreads (null: it can). */
+  goodreadsOff: GoodreadsOff;
   /** 読書メーター pages waiting in the fetch queue. */
   waiting: number;
   listedAt: number | null;
@@ -269,7 +277,11 @@ export class BookReviews {
       if (reading) refreshing = true;
       if (set) sources[site] = { ...set, reading, reviews: readReviews(this.db, site, id) };
     }
-    return { sources, ids, refreshing };
+    return { sources, ids, refreshing, goodreadsOff: ids.goodreads ? this.goodreadsOff() : null };
+  }
+
+  private goodreadsOff(): GoodreadsOff {
+    return this.ratings ? this.ratings.goodreadsOff() : 'queue';
   }
 
   /** "Read again": every source of the book now, with today's setting. */
@@ -330,7 +342,8 @@ export class BookReviews {
     // read. Goodreads and Amazon US: the English cleanup's cached pages the same way.
     if (!set && !now && this.cacheDir) {
       const files = this.cachedFiles(page, id).filter((f) => fs.existsSync(f));
-      if (files.length) {
+      // Goodreads: also a page asked by another ISBN (found by its book, off this thread's path).
+      if (files.length || (page === 'goodreads' && this.ratings)) {
         this.cacheReads.add(`${page}:${id}`);
         void this.readCached(page, id, files);
         return true;
@@ -349,12 +362,14 @@ export class BookReviews {
     if (!this.cacheDir) return [];
     const root = path.join(this.cacheDir, 'cleanup');
     if (site === 'amazon_jp') return [path.join(root, stage4CacheFile('amazon_jp', id))];
+    // CROSS JOIN: from the id's books to their ISBNs. Left to choose, SQLite walks every ISBN in
+    // the library (520 ms a book on the live data, 2026-12-26; this way 0.4 ms).
     const isbns =
       site === 'goodreads'
         ? (this.mainDb
             .prepare(
               `SELECT DISTINCT i.value FROM book_identifiers g
-                 JOIN book_identifiers i ON i.book_id = g.book_id AND i.type = 'isbn'
+                 CROSS JOIN book_identifiers i ON i.book_id = g.book_id AND i.type = 'isbn'
                 WHERE g.type = 'goodreads' AND g.value = ?`,
             )
             .pluck()
@@ -370,23 +385,47 @@ export class BookReviews {
     return parseGoodreadsReviews(html, id).set;
   }
 
-  /** A site's reviews from its cached pages (the first that reads), else the store ratings'. */
-  private async readCached(site: PageSite, id: string, files: string[]): Promise<void> {
+  /** Saves a site's reviews from the first of its cached pages that reads; false: none does. */
+  private async readSaved(site: PageSite, id: string, files: string[]): Promise<boolean> {
     const name = site === 'goodreads' ? 'Goodreads' : site === 'amazon' ? 'Amazon US' : 'Amazon';
-    try {
-      for (const file of files) {
+    for (const file of files) {
+      try {
         const [buf, st] = await Promise.all([fs.promises.readFile(file), fs.promises.stat(file)]);
         const html = (await unbrotli(buf)).toString('utf8');
+        if (this.stopped) return false;
         const parsed = this.parsePageOf(site, id, html);
         if (parsed.kind === 'ok') {
           this.saveWhole(site, id, parsed, Math.round(st.mtimeMs));
-          return;
+          return true;
         }
+      } catch (err) {
+        this.lastError = `${name} cached page ${id}: ${(err as Error).message}`;
       }
-      this.ratings?.askNow(site, id, OPEN_PRIORITY);
+    }
+    return false;
+  }
+
+  /** The cached pages a Goodreads id's rating may be read from (absolute, existing). */
+  private async goodreadsFiles(id: string): Promise<string[]> {
+    if (!this.cacheDir || !this.ratings) return [];
+    const root = path.join(this.cacheDir, 'cleanup');
+    const files = await this.ratings.savedGoodreadsPages(id);
+    return files.map((f) => path.join(root, f)).filter((f) => fs.existsSync(f));
+  }
+
+  /** A site's reviews from its cached pages (the first that reads), else the store ratings'. */
+  private async readCached(site: PageSite, id: string, files: string[]): Promise<void> {
+    try {
+      if (await this.readSaved(site, id, files)) return;
+      if (site === 'goodreads') {
+        const more = (await this.goodreadsFiles(id)).filter((f) => !files.includes(f));
+        if (await this.readSaved(site, id, more)) return;
+      }
+      // An English book's page at the store ratings' own open priority, as in readSite.
+      if (!this.stopped)
+        this.ratings?.askNow(site, id, site === 'amazon_jp' ? OPEN_PRIORITY : undefined);
     } catch (err) {
-      this.lastError = `${name} cached page ${id}: ${(err as Error).message}`;
-      this.ratings?.askNow(site, id, OPEN_PRIORITY);
+      this.lastError = `${site} ${id}: ${(err as Error).message}`;
     } finally {
       this.cacheReads.delete(`${site}:${id}`);
     }
@@ -685,11 +724,12 @@ export class BookReviews {
   }
 
   /**
-   * The English read-ahead: due Goodreads ids asked of the store ratings behind the cleanup (not
-   * marked as the book page's), up to the setting's room; nothing while they don't fetch
-   * Goodreads (askNow says no).
+   * The English read-ahead: a due Goodreads id with nothing kept is read from its cached page;
+   * the others are asked of the store ratings behind the cleanup (not marked as the book page's),
+   * up to the setting's room, while they fetch Goodreads. A page the ratings read in the last day
+   * that gave no reviews (another edition's, a failed fetch) isn't asked again before a day.
    */
-  private aheadEnglish(s: ReviewSettings): void {
+  private async aheadEnglish(s: ReviewSettings): Promise<void> {
     if (!this.ratings) return;
     let waiting = 0;
     try {
@@ -704,12 +744,22 @@ export class BookReviews {
       return;
     }
     let room = s.aheadQueued - waiting;
-    for (const id of this.aheadGoodreads) {
-      if (room <= 0) break;
+    const triedAt = this.mainDb
+      .prepare("SELECT checked_at FROM store_ratings WHERE site = 'goodreads' AND site_id = ?")
+      .pluck();
+    for (const id of [...this.aheadGoodreads]) {
       if (this.isReading('goodreads', id)) continue;
-      if (!this.isOld(readSet(this.db, 'goodreads', id), s)) continue;
-      if (!this.ratings.askNow('goodreads', id, ROUTINE_PRIORITY, false)) return;
-      room -= 1;
+      const set = readSet(this.db, 'goodreads', id);
+      if (!this.isOld(set, s)) continue;
+      if (!set) {
+        const read = await this.readSaved('goodreads', id, await this.goodreadsFiles(id));
+        if (this.stopped) return;
+        if (read) continue;
+      }
+      if (room <= 0) continue;
+      const tried = triedAt.get(id) as number | undefined;
+      if (tried !== undefined && this.now() - tried < DAY) continue;
+      if (this.ratings.askNow('goodreads', id, ROUTINE_PRIORITY, false)) room -= 1;
     }
   }
 
@@ -732,7 +782,7 @@ export class BookReviews {
       }
       // The cards of books whose reviews are in (their reads are never waited for here).
       if (cards) await this.readersSay!.aheadRound(this.aheadBookIds);
-      if (english) this.aheadEnglish(s);
+      if (english) await this.aheadEnglish(s);
       if (!s.readAhead || !q) return;
       const waiting = (
         this.db
@@ -791,6 +841,7 @@ export class BookReviews {
       aheadEnglishOn: s.readAheadEnglish,
       listedEnglish: this.aheadGoodreads.length,
       freshEnglish,
+      goodreadsOff: this.goodreadsOff(),
       waiting: (
         this.db.prepare('SELECT COUNT(*) AS n FROM bookmeter_requests').get() as { n: number }
       ).n,
