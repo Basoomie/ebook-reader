@@ -398,11 +398,12 @@ function hardcover(d: ReadinessDeps): FeatureReadiness {
       text: 'Check the Hardcover token.',
       href: '/settings?tab=setup#keys',
     });
-  if (st.settings.libraries.length === 0)
+  // No library chosen means every English one (the sync's own rule), so only having none is missing.
+  if (st.libraries.length === 0)
     needed.push({
       id: 'hardcover-libraries',
-      text: 'Choose the English libraries Hardcover’s shelves may match.',
-      href,
+      text: 'Set up an English library: Hardcover’s shelves are matched only with English books.',
+      command: 'node dist/cli.js library set <id> --language en --enable',
     });
   return feature({
     id: 'hardcover',

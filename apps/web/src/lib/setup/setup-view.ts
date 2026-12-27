@@ -103,7 +103,7 @@ const CARD_KINDS: CardKind[] = [
     key: 'hardcover',
     ids: /^hardcover-/,
     title: 'Finish setting up Hardcover shelf sync',
-    why: 'Your Hardcover shelves show in the reader once it can sign in and knows which libraries to match.'
+    why: 'Your Hardcover shelves show in the reader once it can sign in and there is an English library to match.'
   },
   {
     key: 'cleanup',
