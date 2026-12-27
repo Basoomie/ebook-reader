@@ -79,7 +79,6 @@
     .rn-hist td,
     .rn-hist th {
       padding: 8px 3px;
-      overflow-wrap: anywhere;
     }
     .rn-hist :global(.c-btn) {
       padding-inline: 6px;
