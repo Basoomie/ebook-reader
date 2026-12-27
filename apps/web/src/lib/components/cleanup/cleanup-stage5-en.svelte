@@ -147,9 +147,7 @@
   $: below = gate?.below ?? [];
   $: held = below.length > 0 || (status?.fieldPauses ?? []).length > 0;
   $: shownStates = api
-    ? STATES.filter(
-        (s) => s !== 'proposed' || stage.mode !== 'on' || (lists.proposed.total ?? 0) > 0
-      )
+    ? STATES.filter((s) => s !== 'proposed' || stage.mode !== 'on' || (counts.proposed ?? 0) > 0)
     : [];
   $: w = status?.write ?? null;
   $: stats = [
