@@ -16,7 +16,9 @@ import { digestAnswer, checkCalibreLogin } from '../src/cleanup/calibre-login-ch
 import { SECRET_NAMES } from '../src/cleanup/secrets';
 import { updateSettings } from '../src/cleanup/settings';
 import { LATEST_SCHEMA_VERSION } from '../src/db/migrations';
-import { TOKEN_CHECK } from '../src/hardcover/service';
+import { createApp } from '../src/app';
+import { HardcoverTokenStore } from '../src/hardcover/secrets';
+import { HardcoverSync, TOKEN_CHECK } from '../src/hardcover/service';
 import { checkDiscordWebhook, checkGmail } from '../src/notifications/channels';
 import { NOTIFICATION_SECRET_NAMES } from '../src/notifications/secrets';
 import { KeyChecks } from '../src/readiness/key-checks';
@@ -413,6 +415,45 @@ describe('GET /readiness on a fresh install', () => {
   it('needs a sign-in', async () => {
     const t = makeTestApp();
     await request(t.app).get('/api/v1/readiness').expect(401);
+  });
+
+  // Given Hardcover sync is on and no library was chosen in its settings (which means every English
+  // one), when Setup is read, then a library is asked for only while there is no English library.
+  it('Hardcover: no library chosen is not a missing step; no English library is', async () => {
+    const t = makeTestApp();
+    if (!t.database.ok) throw new Error('no database');
+    const { db } = t.database;
+    const auth = `Bearer ${t.newUserToken()}`;
+    const hardcover = new HardcoverSync({
+      db,
+      tokens: new HardcoverTokenStore(db, t.config.dbDir),
+      fetch: async () => {
+        throw new Error('nothing is asked');
+      },
+    });
+    const app = createApp({ config: t.config, database: t.database, version: 'test', hardcover });
+    await request(app)
+      .put('/api/v1/hardcover/settings')
+      .set('Authorization', auth)
+      .send({ enabled: true })
+      .expect(200);
+    const missing = async () => {
+      const res = await request(app)
+        .get('/api/v1/readiness')
+        .set('Authorization', auth)
+        .expect(200);
+      const f = (
+        res.body as { features: { id: string; inUse: boolean; needed: { id: string }[] }[] }
+      ).features.find((x) => x.id === 'hardcover')!;
+      expect(f.inUse).toBe(true);
+      return f.needed.map((m) => m.id);
+    };
+    expect(await missing()).toContain('hardcover-libraries');
+    db.prepare(
+      `INSERT INTO libraries (id, folder, name, language, enabled, discovered_at, updated_at)
+         VALUES ('en1', 'english', 'English', 'en', 1, 1, 1)`,
+    ).run();
+    expect(await missing()).toEqual(['hardcover-token']);
   });
 
   it('the cleanup: not ready until the content server is filled in; its Check is recorded', async () => {

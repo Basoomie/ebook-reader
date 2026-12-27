@@ -557,9 +557,9 @@ const HARDCOVER: SettingEntry[] = [
   {
     key: 'hardcover.libraries',
     label: 'Libraries Hardcover’s shelves may match',
-    role: 'needed',
-    startsAs: 'None',
-    why: 'Only you know which English libraries hold the books on your shelves.',
+    role: 'optional',
+    startsAs: 'None chosen: every English library',
+    why: 'Every English library is matched until you choose only some.',
     href: row('library', 'hardcover-sync'),
     features: ['hardcover'],
   },
