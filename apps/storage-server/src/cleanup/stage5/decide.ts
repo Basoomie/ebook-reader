@@ -52,8 +52,10 @@ import type { Format } from '../stage4/rules-v3';
  *   lead gets neither from them (`bothLeads`). On the 63 labeled novels a book with one lead tag
  *   was right 38 times of 38; of the 5 books with both, 4 had one of the two wrong (the only wrong
  *   tags of the whole set), and nothing tells which. A lead RanobeDB states stays.
+ * 12 (2026-12-28): a blurb's creatures from another world are no 異世界 (catalogs/rules.ts: ゴンロン・エッグ
+ *   1, 「異世界の竜神に敗れて支配された人類」, was to be tagged 異世界).
  */
-export const STAGE5_RULES_VERSION = 11;
+export const STAGE5_RULES_VERSION = 12;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
