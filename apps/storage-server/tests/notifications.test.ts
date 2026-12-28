@@ -794,6 +794,24 @@ describe('library and data', () => {
     expect(e.svc.store.getProblem('snapshot_failed:ttsu')?.resolved_at).not.toBeNull();
   });
 
+  it('unfinished database copies alert once, and are settled when they are gone', async () => {
+    const e = await makeEnv();
+    await withDiscord(e);
+    const files = [{ name: 'cleanup-20261227-080000Z.db.tmp', bytes: 7_184_424_960 }];
+    e.svc.snapshotLeftovers('cleanup', files);
+    e.svc.snapshotLeftovers('cleanup', files); // the next start
+    // The night's copy going well doesn't settle it.
+    e.svc.snapshotResult('cleanup', true);
+    await e.svc.sendDue();
+    expect(e.discord.messages).toHaveLength(1);
+    expect(e.discord.messages[0]).toMatch(/1 unfinished copy of cleanup\.db .*\(7\.2 GB\)/);
+    expect(e.discord.messages[0]).toContain('20261227-080000Z');
+    const key = 'snapshot_failed:cleanup:leftover';
+    expect(e.svc.store.getProblem(key)?.resolved_at).toBeNull();
+    e.svc.snapshotLeftovers('cleanup', []);
+    expect(e.svc.store.getProblem(key)?.resolved_at).not.toBeNull();
+  });
+
   it('a refused change alerts once per device and reason; 24 h without another = resolved', async () => {
     const config = testConfig();
     const database = initDatabase(config.dbDir, config.dataRoot);
