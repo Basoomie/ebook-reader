@@ -29,9 +29,36 @@ export function librarySize(bytes: number): string {
   return formatDownloadSize(bytes) || '0 KB';
 }
 
+/** The order shown last on this device, so the loading rows don't change places. */
+const ORDER_KEY = 'ttu-library-sizes-order';
+
+function lastOrder(): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(ORDER_KEY) ?? '[]');
+    return Array.isArray(ids) ? ids : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberOrder(rows: readonly LibrarySizeRow[]): void {
+  try {
+    localStorage.setItem(ORDER_KEY, JSON.stringify(rows.map((r) => r.id)));
+  } catch {
+    // The rows only change places once while loading.
+  }
+}
+
 /** The rows before the sizes are known, so the row has its height at once. */
-export const loadingSizeRows = (libraries: readonly { id: string; name: string }[]) =>
-  libraries.map(({ id, name }): LibrarySizeRow => ({ id, name, size: '…', detail: '' }));
+export function loadingSizeRows(
+  libraries: readonly { id: string; name: string }[],
+  order: readonly string[] = lastOrder()
+): LibrarySizeRow[] {
+  const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+  return [...libraries]
+    .sort((a, b) => place(a.id) - place(b.id))
+    .map(({ id, name }) => ({ id, name, size: '…', detail: '' }));
+}
 
 /** Largest first; libraries the server hasn't read yet come last. */
 export function librarySizeRows(libraries: readonly MetadataLibrary[]): LibrarySizeRow[] {

@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { librarySize, librarySizeRows } from './library-sizes';
+import { librarySize, librarySizeRows, loadingSizeRows } from './library-sizes';
 
 const GB = 1024 ** 3;
 const library = { copiedAt: 1, behind: false };
@@ -29,6 +29,15 @@ describe('Library sizes', () => {
       { id: 'e', name: 'english', size: '2.1 GB', detail: '1 book' },
       { id: 'z', name: 'empty', size: '0 KB', detail: '0 books' },
       { id: 'n', name: 'new', size: '', detail: 'Not read from Calibre yet' }
+    ]);
+  });
+
+  it('loads in the order shown last, a new library at the end', () => {
+    const libraries = ['new', 'english', 'manga'].map((id) => ({ id, name: id }));
+    expect(loadingSizeRows(libraries, ['manga', 'gone', 'english']).map((r) => r.id)).toEqual([
+      'manga',
+      'english',
+      'new'
     ]);
   });
 

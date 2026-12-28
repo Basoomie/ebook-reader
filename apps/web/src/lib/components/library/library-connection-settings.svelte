@@ -16,6 +16,7 @@
   import {
     librarySizeRows,
     loadingSizeRows,
+    rememberOrder,
     type LibrarySizeRow
   } from '$lib/library/library-sizes';
   import { getLibraryStore, type LibraryConnection } from '$lib/library/library-db';
@@ -51,6 +52,7 @@
       if (enabled.length) {
         sizes = loadingSizeRows(enabled);
         sizes = await api.metadataLibraries().then(librarySizeRows, () => 'error' as const);
+        if (sizes !== 'error') rememberOrder(sizes);
       }
     } catch {
       // No counts shown; the Library page reports connection problems.
