@@ -6,7 +6,7 @@
 
 import type { StartOverCard, StartOverLoss } from './start-over';
 import type { En4SpotItem, En4SpotKind, En4Status, En4Write } from './stage4-en-text';
-import type { OcrBulkMode, OcrBulkStatus, OcrSettings } from '$lib/ocr/ocr-text';
+import type { OcrBulkBook, OcrBulkMode, OcrBulkStatus, OcrSettings } from '$lib/ocr/ocr-text';
 import type {
   SeriesPair,
   SeriesPairChoice,
@@ -2322,7 +2322,42 @@ export class CleanupApi {
     return api;
   }
 
+  /** The search a list is asked with (`finding`). */
+  private query = '';
+
+  /**
+   * The same client asking a list for the rows that match a search ('' = the whole list):
+   * `api.finding(text).titleFits(at)`. The server searches the whole list, not a page of it.
+   */
+  finding(text: string): CleanupApi {
+    if (!text.trim()) return this;
+    const api = new CleanupApi(this.serverUrl, this.token, this.timeoutSeconds, this.fetchImpl);
+    api.library = this.library;
+    api.audioLibrary = this.audioLibrary;
+    api.query = text.trim();
+    return api;
+  }
+
   private async request(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    path: string,
+    body?: unknown,
+    options: RequestOptions = {}
+  ): Promise<unknown> {
+    if (!this.query) return this.ask(method, path, body, options);
+    const answer = (await this.ask(
+      method,
+      `${path}${path.includes('?') ? '&' : '?'}q=${encodeURIComponent(this.query)}`,
+      body,
+      options
+    )) as { q?: unknown };
+    // A server from before the search answers the whole list: never shown as what was found.
+    if (answer.q === undefined)
+      throw new Error('The library server is older than this page and can’t search its lists yet.');
+    return answer;
+  }
+
+  private async ask(
     method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     body?: unknown,
@@ -2450,13 +2485,18 @@ export class CleanupApi {
   }
 
   /** A batch with a page of its items (200 from `offset`). */
-  batch(id: string, offset = 0): Promise<{ batch: CleanupBatch; items: Proposal[] }> {
+  batch(
+    id: string,
+    offset = 0
+  ): Promise<{ batch: CleanupBatch; items: Proposal[]; found?: number }> {
     return this.request(
       'GET',
       `/cleanup/batches/${encodeURIComponent(id)}?offset=${offset}`
     ) as Promise<{
       batch: CleanupBatch;
       items: Proposal[];
+      /** With a search: how many of its entries it found. */
+      found?: number;
     }>;
   }
 
@@ -3678,6 +3718,19 @@ export class CleanupApi {
 
   ocrBulk(): Promise<OcrBulkStatus> {
     return this.request('GET', this.ocrPath('/ocr/bulk')) as Promise<OcrBulkStatus>;
+  }
+
+  /** A page of the books read next, or of those that could not be read. */
+  ocrBulkList(
+    list: 'next' | 'failed',
+    offset: number,
+    limit: number
+  ): Promise<{ total: number; items: (OcrBulkBook & { error?: string | null })[] }> {
+    const q = new URLSearchParams({ list, offset: String(offset), limit: String(limit) });
+    return this.request('GET', this.ocrPath(`/ocr/bulk/list?${q}`)) as Promise<{
+      total: number;
+      items: (OcrBulkBook & { error?: string | null })[];
+    }>;
   }
 
   setOcrBulkMode(mode: OcrBulkMode): Promise<OcrBulkStatus> {

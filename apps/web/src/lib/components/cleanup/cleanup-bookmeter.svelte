@@ -13,6 +13,7 @@
    * be trusted, its switch (On only after the check passed; every choice asks first), "Run it
    * again" and every number of the step.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
@@ -64,6 +65,9 @@
 
   const POLL_MS = 5000;
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const library = api.libraryId;
   const NAME = STEP.bm.n;
   const sourceOf = (id: string) => (id === 'all' ? null : (id as BookmeterSource));
@@ -224,19 +228,25 @@
   }
 
   async function loadMatches(offset = 0) {
+    const fresh = newest();
     try {
-      const r = await api.bookmeterMatches(sourceOf(source[0]), offset, PAGE);
+      const r = await api.finding(finding).bookmeterMatches(sourceOf(source[0]), offset, PAGE);
+      if (!fresh()) return;
       matches = { total: r.total, items: r.items, offset, error: '' };
     } catch (err) {
+      if (!fresh()) return;
       matches = { ...matches, error: (err as Error).message };
     }
   }
 
   async function loadDaily(offset = 0) {
+    const fresh = newest('daily');
     try {
-      const r = await api.bookmeterDaily(sourceOf(dailySource[0]), offset, PAGE);
+      const r = await api.finding(finding).bookmeterDaily(sourceOf(dailySource[0]), offset, PAGE);
+      if (!fresh()) return;
       daily = { total: r.total, items: r.items, offset, error: '' };
     } catch (err) {
+      if (!fresh()) return;
       daily = { ...daily, error: (err as Error).message };
     }
   }
@@ -279,6 +289,10 @@
           offset={matches.offset}
           pageSize={PAGE}
           error={matches.error}
+          search={(q) => {
+            finding = q;
+            return loadMatches();
+          }}
           on:pick={() => {
             matches = emptyPage();
             void loadMatches();
@@ -304,6 +318,10 @@
           offset={daily.offset}
           pageSize={PAGE}
           error={daily.error}
+          search={(q) => {
+            finding = q;
+            return loadDaily();
+          }}
           on:pick={() => {
             daily = emptyPage();
             void loadDaily();

@@ -11,6 +11,7 @@
    * cover, how it was shortened, the title as it was, and which step wrote it. To correct one,
    * edit it in Calibre: a later step never replaces a title changed by hand.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onMount } from 'svelte';
   import type { CleanupApi, TitleFit } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
@@ -24,6 +25,9 @@
   export let subtitle = '';
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   let offset = 0;
   let total: number | null = null;
   let items: TitleFit[] = [];
@@ -39,13 +43,16 @@
       .join(' · ');
 
   async function load(at = 0) {
+    const fresh = newest();
     error = '';
     try {
-      const r = await api.titleFits(at, PAGE);
+      const r = await api.finding(finding).titleFits(at, PAGE);
+      if (!fresh()) return;
       items = r.items;
       total = r.total;
       offset = at;
     } catch (err) {
+      if (!fresh()) return;
       error = (err as Error).message;
     }
   }
@@ -66,6 +73,10 @@
   emptyTitle="None"
   emptyText="No title of this library had to be shortened."
   testid="cleanup-title-fits-list"
+  search={(q) => {
+    finding = q;
+    return load();
+  }}
   on:page={(e) => void load(e.detail)}
 >
   {#each items as t (t.id)}

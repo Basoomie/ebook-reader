@@ -13,6 +13,7 @@
    * switch (On only after the check passed; every choice asks first), "Run it again" and every
    * number of the step.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
@@ -66,6 +67,9 @@
 
   const POLL_MS = 5000;
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const library = api.libraryId;
   const NAME = STEP.bl.n;
   const MAIN = LISTING_LISTS.filter((l) => !l.more);
@@ -207,10 +211,13 @@
   }
 
   async function load(id: string, offset = 0) {
+    const fresh = newest(id);
     try {
-      const r = await api.bookmeterLinksList(asState(id), offset, PAGE);
+      const r = await api.finding(finding).bookmeterLinksList(asState(id), offset, PAGE);
+      if (!fresh()) return;
       pages = { ...pages, [id]: { total: r.total, items: r.items, offset, error: '' } };
     } catch (err) {
+      if (!fresh()) return;
       pages = { ...pages, [id]: { ...(pages[id] ?? emptyPage()), error: (err as Error).message } };
     }
   }
@@ -228,14 +235,17 @@
   }
 
   async function loadDaily(part = dailyPart[0], offset = 0) {
+    const fresh = newest('daily');
     try {
-      const r = await api.bookmeterLinksList(asState(part), offset, PAGE, true);
+      const r = await api.finding(finding).bookmeterLinksList(asState(part), offset, PAGE, true);
+      if (!fresh()) return;
       if (r.run !== 'new') {
         dailyOld = true;
         return;
       }
       daily = { total: r.total, items: r.items, offset, error: '' };
     } catch (err) {
+      if (!fresh()) return;
       daily = { ...daily, error: (err as Error).message };
     }
   }
@@ -303,6 +313,10 @@
             offset={pages[l.state]?.offset ?? 0}
             pageSize={PAGE}
             error={pages[l.state]?.error ?? ''}
+            search={(q) => {
+              finding = q;
+              return load(l.state);
+            }}
             on:page={(e) => void load(l.state, e.detail)}
           >
             {#each pages[l.state]?.items ?? [] as m (m.uuid)}
@@ -329,6 +343,10 @@
               offset={daily.offset}
               pageSize={PAGE}
               error={daily.error}
+              search={(q) => {
+                finding = q;
+                return loadDaily();
+              }}
               on:pick={(e) => {
                 daily = emptyPage();
                 void loadDaily(e.detail.id);
@@ -382,6 +400,10 @@
               offset={pages[l.state]?.offset ?? 0}
               pageSize={PAGE}
               error={pages[l.state]?.error ?? ''}
+              search={(q) => {
+                finding = q;
+                return load(l.state);
+              }}
               on:page={(e) => void load(l.state, e.detail)}
             >
               {#each pages[l.state]?.items ?? [] as m (m.uuid)}

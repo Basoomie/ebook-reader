@@ -12,6 +12,7 @@
    * are the list's chips; the list `gate` is the check on the labeled books, as a table and its
    * rows. Read only. A recording that is a book of the library shows its Audiobookshelf cover.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import type {
     AudioOnlineGateBook,
     AudioOnlineItem,
@@ -40,6 +41,9 @@
   export let analysis = '';
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const CHECKS = ['title', 'author', 'volume', 'runtime', 'narrator'];
 
   /** The list shown. */
@@ -67,6 +71,7 @@
   }
 
   async function load(at: number, which = list) {
+    const fresh = newest();
     error = '';
     if (which === 'gate') {
       // The check's panel is its table (the prototype); a book is listed only when it came out wrong.
@@ -77,12 +82,14 @@
       return;
     }
     try {
-      const r = await api.audioOnline(which, at, PAGE);
+      const r = await api.finding(finding).audioOnline(which, at, PAGE);
+      if (!fresh()) return;
       offset = at;
       items = r.items as AudioOnlineItem[];
       gateRows = [];
       total = r.total;
     } catch (err) {
+      if (!fresh()) return;
       error = (err as Error).message;
     }
   }
@@ -177,6 +184,12 @@
     pageSize={PAGE}
     {error}
     testid="audio-online"
+    search={list === 'gate'
+      ? null
+      : (q) => {
+          finding = q;
+          return load(0);
+        }}
     on:pick={(e) => {
       total = null;
       void load(0, e.detail.id);

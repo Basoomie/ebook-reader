@@ -79,6 +79,13 @@
       max-width: min(780px, 100%);
     }
   }
+  /* A phone's sheet is as tall as what it holds: with a search box it stays at its full height,
+     or the box would jump down the screen when a search leaves few rows. */
+  @media (max-width: 639.98px) {
+    :global(.c-modal.sp-panel:has(.sf)) {
+      height: 100vh;
+    }
+  }
   :global(.sp-panel .c-modal-head) {
     align-items: center;
     padding: 16px 12px 16px 20px;

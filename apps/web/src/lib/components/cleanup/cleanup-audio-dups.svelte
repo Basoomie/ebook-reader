@@ -15,6 +15,7 @@
    * that is a book of the library shows its Audiobookshelf cover; one that is only in the
    * downloads shows "No cover yet".
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy } from 'svelte';
   import type {
     AudioDupCopy,
@@ -56,6 +57,9 @@
   export let library = 'japanese';
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const RETRY_MS = 15_000;
 
   $: list = ask ? 'review' : (only ?? 'auto');
@@ -87,6 +91,7 @@
   });
 
   async function load(at: number) {
+    const fresh = newest();
     error = '';
     if (list === 'gate') {
       // The check's panel is its table (the prototype); a pair is listed only when it came out wrong.
@@ -96,7 +101,8 @@
       return;
     }
     try {
-      const r = await api.audioDups(list, at, PAGE);
+      const r = await api.finding(finding).audioDups(list, at, PAGE);
+      if (!fresh()) return;
       offset = at;
       groups = [];
       different = [];
@@ -107,6 +113,7 @@
       else groups = r.items as unknown as AudioDupGroup[];
       total = r.total;
     } catch (err) {
+      if (!fresh()) return;
       error = (err as Error).message;
     }
   }
@@ -240,6 +247,13 @@
     {error}
     emptyText={ask ? 'Nothing waits for you here.' : 'This list is empty right now.'}
     testid="audio-dups"
+    searchBy={list === 'excluded' ? 'files' : 'books'}
+    search={list === 'gate'
+      ? null
+      : (q) => {
+          finding = q;
+          return load(0);
+        }}
     on:page={(e) => void load(e.detail)}
   >
     {#each groups as g (g.id)}

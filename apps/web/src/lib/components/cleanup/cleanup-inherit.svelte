@@ -11,6 +11,7 @@
    * copy takes over from the book it replaced. The write's progress while it works, the totals,
    * the list of values (paged), Off / Preview / On (each asks first) and every other number.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
@@ -40,6 +41,11 @@
   const asMode = (v: string) => v as InheritMode;
   const POLL_MS = 5000;
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  /** Every value of the list, whatever is searched for. */
+  let listed: number | null = null;
+  const newest = newestOnly();
   const WORDS = STEP_SWITCH.inherit;
   /** What the step does that its switch does not say. */
   const FACTS = [
@@ -69,15 +75,17 @@
   async function refresh() {
     clearTimeout(timer);
     const at = offset;
+    const fresh = newest();
     try {
-      const got = await api.inherit(at);
-      if (at === offset) {
+      const got = await api.finding(finding).inherit(at);
+      if (at === offset && fresh()) {
         status = got;
         shownOffset = at;
+        if (!finding) listed = got.total;
       }
       error = '';
     } catch (err) {
-      error = (err as Error).message;
+      if (fresh()) error = (err as Error).message;
     }
     if (!destroyed)
       timer = setTimeout(
@@ -114,7 +122,7 @@
 
   function page(to: number) {
     offset = Math.max(0, to);
-    void refresh();
+    return refresh();
   }
 </script>
 
@@ -134,16 +142,20 @@
     <StepBlock title="Its lists">
       <StepList
         name="The values"
-        count={status.total}
+        count={listed ?? status.total}
         step={STEP.inherit.n}
         testid="inherit-list"
-        on:open={() => page(0)}
+        on:open={() => void page(0)}
       >
         <StepListView
           total={status.total}
           offset={shownOffset}
           pageSize={PAGE}
-          on:page={(e) => page(e.detail)}
+          search={(q) => {
+            finding = q;
+            return page(0);
+          }}
+          on:page={(e) => void page(e.detail)}
         >
           {#each rows as item (item.id)}
             <StepChange

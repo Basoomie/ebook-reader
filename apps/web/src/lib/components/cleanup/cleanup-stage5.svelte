@@ -73,6 +73,8 @@
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
   const STEP_NAME = STEP.s5.n;
   const WORDS = STEP_SWITCH.s5;
   const AGAIN = STEP_AGAIN.s5;
@@ -156,27 +158,30 @@
   });
   let lists: Record<string, ListState> = Object.fromEntries(STATES.map((s) => [s, blank()]));
   let asked: Record<string, number> = {};
+  /** A new object each time: the app compiles `immutable`, so a changed field alone draws nothing. */
+  function change(state: string, part: Partial<ListState>) {
+    lists = { ...lists, [state]: { ...lists[state], ...part } };
+  }
 
-  async function load(state: string, offset = 0, which = lists[state].which) {
+  async function load(state: string, offset = 0, which = lists[state].which, keep = false) {
     const mine = (asked[state] = (asked[state] ?? 0) + 1);
-    lists[state] = { ...lists[state], offset, which, shown: null, error: '' };
+    // A search keeps its rows until the next ones are there.
+    change(state, { offset, which, error: '', ...(keep ? {} : { shown: null }) });
     try {
-      const r = await api.stage5Proposals({
+      const r = await api.finding(finding).stage5Proposals({
         state,
         outside: which === '' ? undefined : which === 'outside',
         offset,
         limit: PAGE
       });
       if (mine !== asked[state]) return;
-      lists[state] = {
-        ...lists[state],
+      change(state, {
         rows: r.rows,
         shown: r.total,
-        total: which === '' ? r.total : lists[state].total
-      };
+        total: which === '' && !finding ? r.total : lists[state].total
+      });
     } catch (err) {
-      if (mine === asked[state])
-        lists[state] = { ...lists[state], rows: [], error: (err as Error).message };
+      if (mine === asked[state]) change(state, { rows: [], error: (err as Error).message });
     }
   }
 
@@ -286,6 +291,10 @@
           offset={lists[s].offset}
           pageSize={PAGE}
           error={lists[s].error}
+          search={(q) => {
+            finding = q;
+            return load(s, 0, lists[s].which, true);
+          }}
           on:pick={(e) => void load(s, 0, e.detail.id)}
           on:page={(e) => void load(s, e.detail)}
         >

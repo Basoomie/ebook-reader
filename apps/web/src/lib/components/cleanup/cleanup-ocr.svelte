@@ -13,6 +13,7 @@
    * each), when it may read (the time window, Pause / Resume while On) and its switch (Off / On;
    * no Preview: Off already shows the list and the time it would take, user 2026-12-02).
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
@@ -23,6 +24,7 @@
     OCR_KIND_LABELS,
     doneShare,
     timeLeftText,
+    type OcrBulkBook,
     type OcrBulkMode,
     type OcrBulkStatus,
     type OcrSettings
@@ -34,6 +36,7 @@
   import StepBook from './step/step-book.svelte';
   import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
+  import StepListView from './step/step-list-view.svelte';
   import StepStats from './step/step-stats.svelte';
   import StepSwitch from './step/step-switch.svelte';
   import StepTech from './step/step-tech.svelte';
@@ -43,6 +46,10 @@
 
   const asMode = (v: string) => v as OcrBulkMode;
   const POLL_MS = 15000;
+  const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const PAUSE = 'Stops the reading until you resume. The switch stays On.';
   const RESUME = 'You paused the reading. It starts again with the next book; the switch stays On.';
   /** How the step reads each kind of book (kept with its numbers). */
@@ -50,6 +57,23 @@
     'Books tagged マンガ are read as manga, books tagged 画像のみ as text pages; a book’s own page can read it again another way.';
 
   let status: OcrBulkStatus | null = null;
+  type ListName = 'next' | 'failed';
+  const LISTS: { id: ListName; name: string }[] = [
+    { id: 'next', name: 'Next to read' },
+    { id: 'failed', name: 'Could not be read' }
+  ];
+  let openList: ListName | null = null;
+  let asking = false;
+  let books: {
+    total: number | null;
+    items: (OcrBulkBook & { error?: string | null })[];
+    offset: number;
+    error: string;
+  } = { total: null, items: [], offset: 0, error: '' };
+  $: counts = {
+    next: status?.next.length ? status.counts.toRead : 0,
+    failed: status?.failedBooks.length ? status.counts.failed : 0
+  };
   let settings: OcrSettings | null = null;
   let from = '';
   let to = '';
@@ -96,10 +120,32 @@
     await act(() => api.setOcrBulkPaused(paused));
   }
 
+  async function loadBooks(offset = 0) {
+    if (!openList) return;
+    const fresh = newest();
+    asking = true;
+    try {
+      const r = await api.finding(finding).ocrBulkList(openList, offset, PAGE);
+      if (!fresh()) return;
+      books = { ...r, offset, error: '' };
+    } catch (err) {
+      if (fresh()) books = { ...books, error: (err as Error).message };
+    } finally {
+      if (fresh()) asking = false;
+    }
+  }
+
+  function showList(list: ListName) {
+    openList = list;
+    books = { total: null, items: [], offset: 0, error: '' };
+    void loadBooks();
+  }
+
   async function refresh() {
     clearTimeout(timer);
     try {
       status = await api.ocrBulk();
+      if (openList && !asking) void loadBooks(books.offset);
       if (!settings) {
         settings = await api.ocrSettings();
         from = settings.windowFrom;
@@ -206,46 +252,37 @@
     </StepBlock>
 
     <StepBlock title="Its lists">
-      <StepList
-        name="Next to read"
-        count={status.next.length ? status.counts.toRead : 0}
-        step={STEP.ocr.n}
-        testid="ocr-next"
-      >
-        {#each status.next as b (b.id)}
-          <StepBook
-            card
-            title={b.title}
-            lines={[OCR_KIND_LABELS[b.kind]]}
-            href={bookDetailsHref(pagePath, b.id)}
-          />
-        {/each}
-        {#if status.next.length < status.counts.toRead}
-          <p class="oc-first">
-            The first {n(status.next.length)} of {n(status.counts.toRead)}
-          </p>
-        {/if}
-      </StepList>
-      <StepList
-        name="Could not be read"
-        count={status.failedBooks.length ? status.counts.failed : 0}
-        step={STEP.ocr.n}
-        testid="ocr-failed"
-      >
-        {#each status.failedBooks as b (b.id)}
-          <StepBook
-            card
-            title={b.title}
-            lines={[b.error ?? 'failed']}
-            href={bookDetailsHref(pagePath, b.id)}
-          />
-        {/each}
-        {#if status.failedBooks.length < status.counts.failed}
-          <p class="oc-first">
-            The first {n(status.failedBooks.length)} of {n(status.counts.failed)}
-          </p>
-        {/if}
-      </StepList>
+      {#each LISTS as l (l.id)}
+        <StepList
+          name={l.name}
+          count={counts[l.id]}
+          step={STEP.ocr.n}
+          testid="ocr-{l.id}"
+          on:open={() => showList(l.id)}
+          on:close={() => (openList = null)}
+        >
+          <StepListView
+            total={books.total}
+            offset={books.offset}
+            pageSize={PAGE}
+            error={books.error}
+            search={(q) => {
+              finding = q;
+              return loadBooks();
+            }}
+            on:page={(e) => void loadBooks(e.detail)}
+          >
+            {#each books.items as b (b.id)}
+              <StepBook
+                card
+                title={b.title}
+                lines={[l.id === 'failed' ? (b.error ?? 'failed') : OCR_KIND_LABELS[b.kind]]}
+                href={bookDetailsHref(pagePath, b.id)}
+              />
+            {/each}
+          </StepListView>
+        </StepList>
+      {/each}
     </StepBlock>
 
     <StepBlock title="When it may read">
@@ -328,11 +365,6 @@
     .oc-bar i {
       transition: none;
     }
-  }
-  .oc-first {
-    margin: 12px 0 0;
-    color: var(--c-muted);
-    font-size: 13px;
   }
   .oc-tm {
     width: 7rem;

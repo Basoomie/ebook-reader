@@ -13,6 +13,7 @@
    * The list is a page of all batches (`total`, from `offset`); the parent loads the page asked
    * for with `page`. An opened batch shows 200 of its entries at a time.
    */
+  import { FIND_OVER, newestOnly } from '$lib/cleanup/list-find';
   import { createEventDispatcher } from 'svelte';
   import type { CleanupApi, CleanupBatch, Proposal } from '$lib/cleanup/cleanup-api';
   import {
@@ -54,6 +55,7 @@
   import StepBook from './step/step-book.svelte';
   import StepChange from './step/step-change.svelte';
   import StepEmpty from './step/step-empty.svelte';
+  import StepListView from './step/step-list-view.svelte';
   import StepPager from './step/step-pager.svelte';
   import StepPair from './step/step-pair.svelte';
   import StepPanel from './step/step-panel.svelte';
@@ -69,6 +71,8 @@
   export let newest: CleanupBatch[] | null = null;
   /** How many batches the parent loads per page. */
   export let pageSize = 100;
+  /** The search these batches were found by: a batch opened from it shows what it found. */
+  export let searched = '';
   /** The names of the libraries books are moved to, for a move's batch. */
   export let names: MoveNames = {};
 
@@ -86,20 +90,26 @@
   let itemsOffset = 0;
   let itemsLoading = false;
   let itemsError = '';
+  /** The opened batch's own search, and how many entries it found (null: not searched). */
+  let itemsFinding = '';
+  let itemsFound: number | null = null;
+  const newestItems = newestOnly();
   let undoError = '';
 
   async function loadItems(batch: CleanupBatch, from: number) {
+    const fresh = newestItems();
     itemsLoading = true;
     itemsError = '';
     try {
-      const got = (await api.batch(batch.id, from)).items as Entry[];
-      if (open?.id !== batch.id) return;
-      items = got;
+      const got = await api.finding(itemsFinding).batch(batch.id, from);
+      if (!fresh()) return;
+      items = got.items as Entry[];
+      itemsFound = itemsFinding ? (got.found ?? 0) : null;
       itemsOffset = from;
     } catch (err) {
-      if (open?.id === batch.id) itemsError = (err as Error).message;
+      if (fresh()) itemsError = (err as Error).message;
     } finally {
-      if (open?.id === batch.id) itemsLoading = false;
+      if (fresh()) itemsLoading = false;
     }
   }
 
@@ -107,6 +117,9 @@
     open = batch;
     items = [];
     itemsOffset = 0;
+    itemsFound = null;
+    // A batch of one page has no box to clear it with: it shows all it holds.
+    itemsFinding = batch.itemCount > FIND_OVER ? searched : '';
     void loadItems(batch, 0);
   }
 
@@ -292,13 +305,15 @@
       </div>
     {/each}
   </div>
-  <StepPager
-    total={all}
-    {offset}
-    {pageSize}
-    testid="cleanup-batches-pager"
-    on:page={(e) => dispatch('page', e.detail)}
-  />
+  {#if !searched || all > pageSize}
+    <StepPager
+      total={all}
+      {offset}
+      {pageSize}
+      testid="cleanup-batches-pager"
+      on:page={(e) => dispatch('page', e.detail)}
+    />
+  {/if}
 {/if}
 
 {#if open}
@@ -308,19 +323,25 @@
     testid="cleanup-batch-panel"
     on:close={() => (open = null)}
   >
-    {#if itemsError}
-      <p class="c-notice" role="alert">{itemsError}</p>
-    {:else if items.length === 0}
-      {#if itemsLoading}
-        <p class="bt-sub">Loading…</p>
-      {:else}
-        <StepEmpty
-          title="None"
-          text={itemsOffset > 0 ? 'Nothing on this page.' : 'This batch has nothing in it.'}
-          testid="cleanup-batch-empty"
-        />
+    <StepListView
+      total={itemsLoading && items.length === 0 ? null : (itemsFound ?? open.itemCount)}
+      all={open.itemCount}
+      offset={itemsOffset}
+      pageSize={ITEMS_PAGE}
+      error={itemsError}
+      emptyText="This batch has nothing in it."
+      disabled={itemsLoading}
+      pagerTestid="cleanup-batch-pager"
+      searched={itemsFinding}
+      search={(q) => {
+        itemsFinding = q;
+        return open ? loadItems(open, 0) : Promise.resolve();
+      }}
+      on:page={(e) => open && void loadItems(open, e.detail)}
+    >
+      {#if items.length === 0}
+        <p class="bt-sub">{itemsLoading ? 'Loading…' : 'Nothing on this page.'}</p>
       {/if}
-    {:else}
       {#each items as item (item.id)}
         {#if batchItemKind(open) === 'changes' && item.field}
           <StepChange
@@ -376,17 +397,7 @@
           />
         {/if}
       {/each}
-    {/if}
-    {#if !itemsError && (items.length > 0 || itemsOffset > 0)}
-      <StepPager
-        total={open.itemCount}
-        offset={itemsOffset}
-        pageSize={ITEMS_PAGE}
-        disabled={itemsLoading}
-        testid="cleanup-batch-pager"
-        on:page={(e) => open && loadItems(open, e.detail)}
-      />
-    {/if}
+    </StepListView>
   </StepPanel>
 {/if}
 

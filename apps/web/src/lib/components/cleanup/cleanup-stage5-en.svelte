@@ -67,6 +67,8 @@
   export let plain: (text: string) => string = (text) => text;
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
   const STEP_NAME = STEP.s5.n;
   const WORDS = STEP_SWITCH.s5;
   const AGAIN = STEP_AGAIN.s5;
@@ -103,18 +105,25 @@
     STATES.map((s) => [s, { total: null, rows: [], offset: 0, error: '' }])
   );
   let asked: Record<string, number> = {};
+  /** A new object each time: the app compiles `immutable`, so a changed field alone draws nothing. */
+  function change(state: string, part: Partial<ListState>) {
+    lists = { ...lists, [state]: { ...lists[state], ...part } };
+  }
+  /** What each list holds in all (its row's number; a search's is the list's own). */
+  let counts: Record<string, number> = {};
 
   async function load(state: string, offset = 0) {
     if (!api) return;
     const mine = (asked[state] = (asked[state] ?? 0) + 1);
-    lists[state] = { ...lists[state], offset, error: '' };
+    change(state, { offset, error: '' });
     try {
-      const r = await api.stage5Proposals({ state, offset, limit: PAGE });
+      const r = await api.finding(finding).stage5Proposals({ state, offset, limit: PAGE });
       if (mine !== asked[state]) return;
-      lists[state] = { ...lists[state], rows: r.rows, total: r.total };
+      change(state, { rows: r.rows, total: r.total });
+      if (!finding) counts = { ...counts, [state]: r.total };
     } catch (err) {
       if (mine === asked[state])
-        lists[state] = { ...lists[state], rows: [], total: null, error: (err as Error).message };
+        change(state, { rows: [], total: null, error: (err as Error).message });
     }
   }
 
@@ -138,9 +147,7 @@
   $: below = gate?.below ?? [];
   $: held = below.length > 0 || (status?.fieldPauses ?? []).length > 0;
   $: shownStates = api
-    ? STATES.filter(
-        (s) => s !== 'proposed' || stage.mode !== 'on' || (lists.proposed.total ?? 0) > 0
-      )
+    ? STATES.filter((s) => s !== 'proposed' || stage.mode !== 'on' || (counts.proposed ?? 0) > 0)
     : [];
   $: w = status?.write ?? null;
   $: stats = [
@@ -186,7 +193,7 @@
     {#each shownStates as s (s)}
       <StepList
         name={stage5ListName(s, stage.mode, held)}
-        count={lists[s].total}
+        count={counts[s] ?? null}
         step={STEP_NAME}
         testid="cleanup-stage-5-list-{s}"
         on:open={() => void load(s)}
@@ -196,6 +203,10 @@
           offset={lists[s].offset}
           pageSize={PAGE}
           error={lists[s].error}
+          search={(q) => {
+            finding = q;
+            return load(s);
+          }}
           on:page={(e) => void load(s, e.detail)}
         >
           {#each lists[s].rows as row (row.id)}

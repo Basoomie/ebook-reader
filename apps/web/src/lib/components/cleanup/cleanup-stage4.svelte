@@ -99,6 +99,8 @@
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
   const stepName = STEP.s4.n;
 
   // On waits for the AI check (WP20e): the confirmed values and best guesses come from it.
@@ -194,7 +196,7 @@
     const mine = ++changesAsked;
     changesError = '';
     try {
-      const r = await api.stage4Proposals({
+      const r = await api.finding(finding).stage4Proposals({
         field: changePick[0],
         cls: changePick[1] === 'all' ? undefined : changePick[1],
         offset,
@@ -234,12 +236,12 @@
     guessError = '';
     try {
       if (guessPick[0] === 'series') {
-        const r = await api.stage4GuessSeries(offset, PAGE);
+        const r = await api.finding(finding).stage4GuessSeries(offset, PAGE);
         if (mine !== guessAsked) return;
         guessSeries = r.series;
         guessTotal = r.total;
       } else {
-        const r = await api.stage4GuessOther(offset, PAGE);
+        const r = await api.finding(finding).stage4GuessOther(offset, PAGE);
         if (mine !== guessAsked) return;
         guessOther = r.books;
         guessTotal = r.total;
@@ -308,7 +310,7 @@
     readingsError = '';
     try {
       const chunk = Math.floor(offset / READINGS_CHUNK) * READINGS_CHUNK;
-      const r = await api.stage4Readings(readingPick[0], chunk);
+      const r = await api.finding(finding).stage4Readings(readingPick[0], chunk);
       if (mine !== readingsAsked) return;
       readings = r.items.slice(offset - chunk, offset - chunk + PAGE);
       readingsTotal = r.total;
@@ -514,6 +516,10 @@
         offset={changesOffset}
         pageSize={PAGE}
         error={changesError}
+        search={(q) => {
+          finding = q;
+          return loadChanges();
+        }}
         on:pick={() => {
           changesTotal = null;
           void loadChanges();
@@ -558,6 +564,10 @@
         pageSize={PAGE}
         error={guessError}
         testid="cleanup-stage-4-guesses-{guessPick[0]}"
+        search={(q) => {
+          finding = q;
+          return loadGuesses();
+        }}
         on:pick={() => {
           guessTotal = null;
           void loadGuesses();
@@ -615,6 +625,11 @@
         offset={readingsOffset}
         pageSize={PAGE}
         error={readingsError}
+        searchBy="authors"
+        search={(q) => {
+          finding = q;
+          return loadReadings();
+        }}
         on:pick={() => {
           readingsTotal = null;
           void loadReadings();

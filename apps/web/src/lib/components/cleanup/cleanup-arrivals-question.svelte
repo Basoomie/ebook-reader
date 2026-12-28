@@ -24,6 +24,8 @@
   export let libraryId: string | null = api.libraryId;
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
   const CHIPS = [
     [
       { id: 'reviews', label: 'To decide' },
@@ -45,7 +47,7 @@
     const mine = ++asked;
     error = '';
     try {
-      const r = await api.arrivalsList(list, at, PAGE);
+      const r = await api.finding(finding).arrivalsList(list, at, PAGE);
       if (mine !== asked) return;
       made = new Map();
       cards = r.items.map((it) => reviewCard(it, libraryId));
@@ -90,6 +92,10 @@
     ? 'No choice waits to be carried out.'
     : 'No new book waits for you.'}
   testid="arrivals-question"
+  search={(q) => {
+    finding = q;
+    return load(picked[0]);
+  }}
   on:pick={(e) => {
     total = null;
     void load(e.detail.id);

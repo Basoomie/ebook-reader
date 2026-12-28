@@ -12,6 +12,7 @@
    * first) and every number. With `question` it is only the question's own panel (the prototype's
    * `decidePanel`): the hint, "To decide / Your choices", and one card per pair.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
@@ -58,6 +59,9 @@
 
   const POLL_MS = 5000;
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const library = api.libraryId;
   const NAME = STEP.sp?.n ?? PAIRS_TITLE;
   /** The step this one waits for, by the name its panel has. */
@@ -171,10 +175,13 @@
   }
 
   async function load(view: string, offset = 0) {
+    const fresh = newest(view);
     try {
-      const r = await api.seriesPairList(asView(view), offset, PAGE);
+      const r = await api.finding(finding).seriesPairList(asView(view), offset, PAGE);
+      if (!fresh()) return;
       pages = { ...pages, [view]: { total: r.total, items: r.pairs, offset, error: '' } };
     } catch (err) {
+      if (!fresh()) return;
       pages = {
         ...pages,
         [view]: { ...(pages[view] ?? emptyPage()), error: (err as Error).message }
@@ -224,6 +231,11 @@
       offset={pages[asked[0]]?.offset ?? 0}
       pageSize={PAGE}
       error={pages[asked[0]]?.error ?? ''}
+      searchBy="series"
+      search={(q) => {
+        finding = q;
+        return load(asked[0]);
+      }}
       on:pick={(e) => void load(e.detail.id)}
       on:page={(e) => void load(asked[0], e.detail)}
     >
@@ -302,6 +314,11 @@
                 pageSize={PAGE}
                 error={pages[l.view]?.error ?? ''}
                 testid="series-pairs-list"
+                searchBy="series"
+                search={(q) => {
+                  finding = q;
+                  return load(l.view);
+                }}
                 on:page={(e) => void load(l.view, e.detail)}
               >
                 {#each pages[l.view]?.items ?? [] as pair (pair.id)}

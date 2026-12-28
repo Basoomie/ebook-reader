@@ -11,6 +11,7 @@
    * book of the library shows its Audiobookshelf cover, a book in the downloads "No cover yet".
    * Asked for when it is shown, and again when `analysis` changes.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { absLink } from '$lib/cleanup/audio-ask-text';
   import type { AudioBookRow, AudioFileRow, CleanupApi } from '$lib/cleanup/cleanup-api';
   import { durationText, plainWords } from '$lib/cleanup/audio-text';
@@ -29,6 +30,9 @@
   export let library = 'japanese';
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   let files: AudioFileRow[] = [];
   let books: AudioBookRow[] = [];
   let total: number | null = null;
@@ -42,19 +46,23 @@
   }
 
   async function load(at: number) {
+    const fresh = newest();
     error = '';
     try {
       if (kind === 'files') {
-        const r = await api.audioFiles(list, at, PAGE);
+        const r = await api.finding(finding).audioFiles(list, at, PAGE);
+        if (!fresh()) return;
         files = r.items;
         total = r.total;
       } else {
-        const r = await api.audioBooks(list, at, PAGE);
+        const r = await api.finding(finding).audioBooks(list, at, PAGE);
+        if (!fresh()) return;
         books = r.items;
         total = r.total;
       }
       offset = at;
     } catch (err) {
+      if (!fresh()) return;
       error = (err as Error).message;
     }
   }
@@ -80,6 +88,11 @@
   pageSize={PAGE}
   {error}
   testid={kind === 'files' ? 'audio-files' : 'audio-books'}
+  searchBy={kind}
+  search={(q) => {
+    finding = q;
+    return load(0);
+  }}
   on:page={(e) => void load(e.detail)}
 >
   {#each files as f (f.id)}

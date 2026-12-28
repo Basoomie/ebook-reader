@@ -13,6 +13,7 @@
    * again" and every remaining number. With `question` it is that question alone (the
    * prototype's `decidePanel` with `DEC.fold`), as "Needs you" opens it.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import {
@@ -87,6 +88,9 @@
   ];
   const POLL_MS = 5000;
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const NONE: Page = { total: null, books: [], offset: 0, error: '' };
 
   let status: FormatsStatus | null = null;
@@ -229,16 +233,16 @@
   }
 
   async function loadList(which: Paged, offset = 0) {
+    const fresh = newest(which);
     try {
-      const r = await api.formatsBooks(
-        which,
-        which === 'listed' ? reason[0] || null : null,
-        offset,
-        PAGE
-      );
+      const r = await api
+        .finding(finding)
+        .formatsBooks(which, which === 'listed' ? reason[0] || null : null, offset, PAGE);
+      if (!fresh()) return;
       if (which === 'review') made = new Map();
       pages = { ...pages, [which]: { total: r.total, books: r.books, offset, error: '' } };
     } catch (err) {
+      if (!fresh()) return;
       pages = {
         ...pages,
         [which]: { ...(pages[which] ?? NONE), books: [], offset, error: (err as Error).message }
@@ -356,6 +360,10 @@
     error={review.error}
     emptyText="No near copy waits for you."
     testid="formats-list"
+    search={(q) => {
+      finding = q;
+      return loadList('review');
+    }}
     on:page={(e) => void loadList('review', e.detail)}
   >
     {#each review.books as book (book.uuid)}
@@ -481,6 +489,10 @@
                   pageSize={PAGE}
                   error={pageOf(l.which).error}
                   testid="formats-list"
+                  search={(q) => {
+                    finding = q;
+                    return loadList(l.which);
+                  }}
                   on:pick={() => void loadList('listed')}
                   on:page={(e) => void loadList(l.which, e.detail)}
                 >

@@ -11,6 +11,7 @@
    * A, the file says B", and Apply / Keep as is. An answer is sent at once; the server takes
    * the row off the list and has no way to take an answer back, so an answered card says so.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onMount } from 'svelte';
   import type { CleanupApi, Proposal } from '$lib/cleanup/cleanup-api';
   import { n, rowKind } from '$lib/cleanup/cleanup-text';
@@ -26,6 +27,9 @@
   export let subtitle = '';
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const CHOICES = [
     { id: 'apply', label: 'Apply' },
     { id: 'keep', label: 'Keep as is' }
@@ -45,19 +49,22 @@
 
   /** A page: the first 20 of the 50 the server sends from the place asked for. */
   async function load(at = 0) {
+    const fresh = newest();
     error = '';
     try {
-      let got = await api.review(at);
+      let got = await api.finding(finding).review(at);
       // The page emptied (its last rows were answered): the page before it.
       if (got.items.length === 0 && at > 0 && got.total > 0) {
         at = Math.max(0, Math.floor((got.total - 1) / PAGE) * PAGE);
-        got = await api.review(at);
+        got = await api.finding(finding).review(at);
       }
+      if (!fresh()) return;
       made = new Map();
       items = got.items.slice(0, PAGE);
       total = got.total;
       offset = at;
     } catch (err) {
+      if (!fresh()) return;
       error = `The list could not be loaded: ${(err as Error).message}`;
     }
   }
@@ -102,6 +109,10 @@
   {error}
   emptyText="No best guess waits to be checked. Pairs of copies with the same text are answered in the step “Same text in other files”."
   testid="cleanup-review"
+  search={(q) => {
+    finding = q;
+    return load();
+  }}
   on:page={(e) => page(e.detail)}
 >
   {#each items as item (item.id)}

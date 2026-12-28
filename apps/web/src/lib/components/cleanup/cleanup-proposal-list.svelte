@@ -36,6 +36,8 @@
   export let testid = '';
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
   const CHIPS =
     stage === 2 && !spot
       ? [
@@ -76,7 +78,7 @@
         return;
       }
       const filtered = picked.some(Boolean);
-      const r = await api.proposals(stage, state, at, PAGE, {
+      const r = await api.finding(finding).proposals(stage, state, at, PAGE, {
         field: picked[0] ?? '',
         class: picked[1] ?? ''
       });
@@ -84,7 +86,7 @@
       items = r.items;
       total = r.total;
       offset = at;
-      if (!filtered) count = r.total;
+      if (!filtered && !finding) count = r.total;
     } catch (err) {
       if (mine === asked) error = (err as Error).message;
     }
@@ -120,6 +122,12 @@
         ? 'Nothing written yet.'
         : 'Nothing removed yet.'
       : 'This list is empty right now.'}
+    search={spot
+      ? null
+      : (q) => {
+          finding = q;
+          return load(0);
+        }}
     on:pick={() => {
       total = null;
       void load(0);

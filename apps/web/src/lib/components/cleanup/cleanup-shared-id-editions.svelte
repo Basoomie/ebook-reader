@@ -15,6 +15,7 @@
    * Opened from the step's own panel ("Waiting on you") and straight from the page's "Needs you";
    * without `status` it reads the step's status itself.
    */
+  import { newestOnly } from '$lib/cleanup/list-find';
   import { onDestroy, onMount } from 'svelte';
   import type { CleanupApi } from '$lib/cleanup/cleanup-api';
   import { n } from '$lib/cleanup/cleanup-text';
@@ -36,7 +37,7 @@
   } from '$lib/cleanup/shared-ids-text';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { sharedIdsChoicesCopy } from '$lib/confirm/confirm-copy';
-  import StepEmpty from './step/step-empty.svelte';
+  import StepListView from './step/step-list-view.svelte';
   import StepHint from './step/step-hint.svelte';
   import StepPager from './step/step-pager.svelte';
   import StepPair from './step/step-pair.svelte';
@@ -49,6 +50,9 @@
   export let onStatus: (s: SidStatus) => void = () => undefined;
 
   const PAGE = 20;
+  /** What the open list's search box asks for ('' = the whole list). */
+  let finding = '';
+  const newest = newestOnly();
   const POLL_MS = 5000;
   const library = api.libraryId;
   /** Nobody passes the status in: this panel reads it. */
@@ -82,11 +86,14 @@
   }
 
   async function load(offset = list?.offset ?? 0) {
+    const fresh = newest();
     try {
-      list = { ...(await api.sharedIdsEditions(offset, PAGE)), offset };
+      const r = await api.finding(finding).sharedIdsEditions(offset, PAGE);
+      if (!fresh()) return;
+      list = { ...r, offset };
       error = '';
     } catch (err) {
-      error = (err as Error).message;
+      if (fresh()) error = (err as Error).message;
     }
   }
 
@@ -169,82 +176,91 @@
 <div data-testid="sid-editions-body">
   <StepHint>{EDITIONS_HINT}</StepHint>
   {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
-  {#if !list}
-    {#if !error}<p class="ed-wait">Loading…</p>{/if}
-  {:else if list.total === 0}
-    <StepEmpty title="None" text="This list is empty right now." />
-  {:else}
-    {#each list.items as s (booksOf(s).join(','))}
-      <StepPair sides={s.books.map((b, i) => editionSide(b, i, library))} testid="sid-set">
-        <div class="ed-ids">
-          {#each s.ids as id (id.key + id.value)}
-            <div class="ed-id" data-testid="sid-choice">
-              <div class="ed-what">
-                {#if idPageUrl(id.key, id.value)}<a
-                    class="c-link"
-                    href={idPageUrl(id.key, id.value)}
-                    target="_blank"
-                    rel="noopener noreferrer"><b>{keyLabel(id.key)} {id.value}</b></a
-                  >{:else}<b>{keyLabel(id.key)} {id.value}</b>{/if}
-                {#each editionIdLines(id, s.books) as line}<small>{line}</small>{/each}
-              </div>
-              <div class="ed-pick" role="group" aria-label="It is">
-                <span>It is:</span>
-                {#each s.books as b, i (b.uuid)}
+  {#if list}
+    <StepListView
+      total={list.total}
+      pageSize={PAGE}
+      ownPager
+      search={(q) => {
+        finding = q;
+        return load(0);
+      }}
+    >
+      {#each list.items as s (booksOf(s).join(','))}
+        <StepPair sides={s.books.map((b, i) => editionSide(b, i, library))} testid="sid-set">
+          <div class="ed-ids">
+            {#each s.ids as id (id.key + id.value)}
+              <div class="ed-id" data-testid="sid-choice">
+                <div class="ed-what">
+                  {#if idPageUrl(id.key, id.value)}<a
+                      class="c-link"
+                      href={idPageUrl(id.key, id.value)}
+                      target="_blank"
+                      rel="noopener noreferrer"><b>{keyLabel(id.key)} {id.value}</b></a
+                    >{:else}<b>{keyLabel(id.key)} {id.value}</b>{/if}
+                  {#each editionIdLines(id, s.books) as line}<small>{line}</small>{/each}
+                </div>
+                <div class="ed-pick" role="group" aria-label="It is">
+                  <span>It is:</span>
+                  {#each s.books as b, i (b.uuid)}
+                    <button
+                      type="button"
+                      class="c-btn c-btn-secondary c-btn-sm"
+                      aria-pressed={!!id.owners?.includes(b.uuid)}
+                      disabled={busy || writing}
+                      on:click={() => toggleBook(s, id, b.uuid)}
+                      data-testid="sid-choice-book">{bookLetter(i)}</button
+                    >
+                  {/each}
                   <button
                     type="button"
                     class="c-btn c-btn-secondary c-btn-sm"
-                    aria-pressed={!!id.owners?.includes(b.uuid)}
+                    aria-pressed={!!id.owners && id.owners.length === 0}
                     disabled={busy || writing}
-                    on:click={() => toggleBook(s, id, b.uuid)}
-                    data-testid="sid-choice-book">{bookLetter(i)}</button
+                    on:click={() => choose(s, id, id.owners?.length === 0 ? null : [])}
+                    data-testid="sid-choice-none">None of them</button
                   >
-                {/each}
-                <button
-                  type="button"
-                  class="c-btn c-btn-secondary c-btn-sm"
-                  aria-pressed={!!id.owners && id.owners.length === 0}
-                  disabled={busy || writing}
-                  on:click={() => choose(s, id, id.owners?.length === 0 ? null : [])}
-                  data-testid="sid-choice-none">None of them</button
-                >
+                </div>
               </div>
+            {/each}
+            <div class="ed-id ed-add">
+              <input
+                class="c-input"
+                type="text"
+                placeholder={EDITIONS_ADD}
+                aria-label={EDITIONS_ADD}
+                value={paste[s.books[0].uuid]?.link ?? ''}
+                on:input={(e) => setPaste(s.books[0].uuid, 'link', e.currentTarget.value)}
+                data-testid="sid-add-link"
+              />
+              <select
+                class="c-input"
+                aria-label="The book it is"
+                value={paste[s.books[0].uuid]?.owner ?? ''}
+                on:change={(e) => setPaste(s.books[0].uuid, 'owner', e.currentTarget.value)}
+                data-testid="sid-add-owner"
+              >
+                <option value="">Its book…</option>
+                {#each s.books as b, i (b.uuid)}<option value={b.uuid}>{bookLetter(i)}</option
+                  >{/each}
+              </select>
+              <button
+                type="button"
+                class="c-btn c-btn-secondary c-btn-sm"
+                disabled={busy ||
+                  writing ||
+                  !paste[s.books[0].uuid]?.link.trim() ||
+                  !paste[s.books[0].uuid]?.owner}
+                on:click={() => add(s)}
+                data-testid="sid-add">Add</button
+              >
             </div>
-          {/each}
-          <div class="ed-id ed-add">
-            <input
-              class="c-input"
-              type="text"
-              placeholder={EDITIONS_ADD}
-              aria-label={EDITIONS_ADD}
-              value={paste[s.books[0].uuid]?.link ?? ''}
-              on:input={(e) => setPaste(s.books[0].uuid, 'link', e.currentTarget.value)}
-              data-testid="sid-add-link"
-            />
-            <select
-              class="c-input"
-              aria-label="The book it is"
-              value={paste[s.books[0].uuid]?.owner ?? ''}
-              on:change={(e) => setPaste(s.books[0].uuid, 'owner', e.currentTarget.value)}
-              data-testid="sid-add-owner"
-            >
-              <option value="">Its book…</option>
-              {#each s.books as b, i (b.uuid)}<option value={b.uuid}>{bookLetter(i)}</option>{/each}
-            </select>
-            <button
-              type="button"
-              class="c-btn c-btn-secondary c-btn-sm"
-              disabled={busy ||
-                writing ||
-                !paste[s.books[0].uuid]?.link.trim() ||
-                !paste[s.books[0].uuid]?.owner}
-              on:click={() => add(s)}
-              data-testid="sid-add">Add</button
-            >
           </div>
-        </div>
-      </StepPair>
-    {/each}
+        </StepPair>
+      {/each}
+    </StepListView>
+  {:else if !error}
+    <p class="ed-wait">Loading…</p>
   {/if}
 
   <StepTool title={EDITIONS_WRITE_TITLE} what={EDITIONS_WRITE_WHAT}>
@@ -260,7 +276,7 @@
       data-testid="sid-write-choices">{writing ? 'Working…' : EDITIONS_WRITE_BUTTON}</button
     >
   </StepTool>
-  {#if list && list.total > 0}
+  {#if list && list.total > (finding ? PAGE : 0)}
     <StepPager
       total={list.total}
       offset={list.offset}
