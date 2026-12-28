@@ -1125,6 +1125,9 @@ export class Stage5 {
     const cats = this.deps.catalogs;
     const manga = cats ? this.mangaNow(p4) : null;
     const results = cats ? this.catalogResults(p4) : null;
+    // Rules 15: a book a new-arrivals run added keeps that run's evidence, so a format its run did
+    // not know (null) is read from stage 4's decision of now, as the format tag is (proposeStep).
+    const formats = manga ? this.formatOf(p4) : null;
     const out: DecisionRow[] = [];
     const outJ: DecisionRow[] = [];
     const y = new Yielder();
@@ -1203,7 +1206,8 @@ export class Stage5 {
               title: ev.evidence.title,
               adaptationText: adaptationText(ev.evidence),
               categories: ev.evidence.amazon_categories,
-              format: ev.evidence.format,
+              format:
+                ev.evidence.format ?? (r.arrival ? (formats?.get(r.calibre_uuid) ?? null) : null),
             },
           );
         }

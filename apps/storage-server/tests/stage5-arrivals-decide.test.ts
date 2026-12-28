@@ -13,7 +13,8 @@ import { Stage5 } from '../src/cleanup/stage5/step';
 const ML = 'manga-lib';
 const AUTHORS = ['真島ヒロ'];
 
-function setup() {
+/** `arrFormat`: the format the arrivals run stored with its book's evidence. */
+function setup(arrFormat: string | null = 'manga') {
   const db = new Database(':memory:');
   migrateCleanup(db);
   db.pragma('foreign_keys = OFF');
@@ -72,6 +73,9 @@ function setup() {
       k.endsWith(':own') || k.endsWith(':arr') || /:cv2?$/.test(k)
         ? {
             ...evidence('FAIRY TAIL（36）'),
+            ...(k.endsWith(':arr')
+              ? { evidence: { ...evidence('FAIRY TAIL（36）').evidence, format: arrFormat } }
+              : {}),
             // A converted book's store record came from the placeholder title: never read.
             ...(/:cv2?$/.test(k)
               ? {
@@ -164,6 +168,38 @@ describe("stage 5 decides the new arrivals' books again", () => {
     expect(asked).toContain('arr:upgradePrimary');
     expect(asked.filter((a) => a.startsWith('arr:') && !a.includes('upgrade'))).toEqual([]);
     expect(p.decided).toBe(4);
+  });
+});
+
+describe("an arrival's format its run did not know (rules 15)", () => {
+  const decided = async (now: string | null, cls = 'auto', stored: string | null = null) => {
+    const { db, s5, p4 } = setup(stored);
+    if (now)
+      db.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+           source, evidence_json, class, state, analysis_id, created_at, updated_at)
+         VALUES (4, ?, 2, 'arr', 'format', 'null', ?, 'rules', '{}', ?, 'proposed', 'a4', 0, 0)`,
+      ).run(ML, JSON.stringify(now), cls);
+    const priv = s5 as unknown as {
+      decideStep: (a: unknown, b: unknown, c: () => boolean) => Promise<{ finished: boolean }>;
+    };
+    const p = { cursor: 0, decided: 0, asked: 0, oneModel: 0, droppedTerms: 0 };
+    for (;;) if ((await priv.decideStep(p4, p, () => false)).finished) break;
+    return own(db, 'arr')?.terms;
+  };
+  const stated = ['action', 'adventure', 'fantasy'];
+
+  it("is stage 4's of now: a manga gets the genres its catalogs state (ホタルの嫁入り 1-4)", async () => {
+    expect(await decided('manga')).toEqual(stated);
+  });
+  it('a novel, an image-only book, a held guess or no format gets none', async () => {
+    expect(await decided('novel')).toEqual([]);
+    expect(await decided('image-only')).toEqual([]);
+    expect(await decided('manga', 'review')).toEqual([]);
+    expect(await decided(null)).toEqual([]);
+  });
+  it('a format its run knew stays the one read', async () => {
+    expect(await decided('novel', 'auto', 'manga')).toEqual(stated);
   });
 });
 

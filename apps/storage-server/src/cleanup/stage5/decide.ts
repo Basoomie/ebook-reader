@@ -60,8 +60,11 @@ import type { Format } from '../stage4/rules-v3';
  *   an anime (`novelOfAnime`), and a store tag that only says アニメ states no adaptation
  *   (evidence.ts `adaptationText`): BOOK☆WALKER gives it to novels made from an anime too
  *   (SMガールズ セイバーマリオネットR, フリクリ). RanobeDB's tie-in stays.
+ * 15 (2026-12-28): a book a new-arrivals run added whose run knew no format is judged a comic by
+ *   stage 4's format of now (step.ts decideStep): ホタルの嫁入り 1-4, decided マンガ later, lost the
+ *   genres the catalogs state.
  */
-export const STAGE5_RULES_VERSION = 14;
+export const STAGE5_RULES_VERSION = 15;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
