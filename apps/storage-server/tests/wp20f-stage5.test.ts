@@ -178,6 +178,7 @@ describe('the decisions', () => {
     const terms = (p: string[], s: string[], rdb: { name: string }[] | null = null) =>
       Object.entries(
         ownTerms({
+          novelOfAnime: () => false,
           primary: answer({ tags: p }),
           secondary: answer({ tags: s }),
           ranobedbTags: rdb,
@@ -202,6 +203,7 @@ describe('the decisions', () => {
 
   it('applies a term only when both models give it, adaptation only when stated', () => {
     const own = ownTerms({
+      novelOfAnime: () => false,
       primary: answer({ genres: ['fantasy', 'comedy'], tags: ['magic'], anime_adaptation: true }),
       secondary: answer({
         genres: ['ファンタジー'],
@@ -216,6 +218,7 @@ describe('the decisions', () => {
     expect(own.oneModel).toBe(2);
     // Both models say anime, and the text states it.
     const stated = ownTerms({
+      novelOfAnime: () => false,
       primary: answer({ anime_adaptation: true, manga_adaptation: true }),
       secondary: answer({ anime_adaptation: true, manga_adaptation: true }),
       ranobedbTags: null,
@@ -225,6 +228,7 @@ describe('the decisions', () => {
     expect(Object.keys(stated.terms)).toEqual(['anime']);
     // One model alone never.
     const one = ownTerms({
+      novelOfAnime: () => false,
       primary: answer({ genres: ['fantasy'] }),
       secondary: null,
       ranobedbTags: null,
@@ -368,6 +372,7 @@ describe('the gate', () => {
       };
       const both = (g: string) => {
         const o = ownTerms({
+          novelOfAnime: () => false,
           primary: h.get(g) ?? null,
           secondary: l.get(g) ?? null,
           ranobedbTags: null,

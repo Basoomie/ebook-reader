@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { novelOfAnime, ownTerms } from '../src/cleanup/stage5/decide';
+import { isNovelOfAnime, novelOfAnime, ownTerms } from '../src/cleanup/stage5/decide';
 import { adaptationText, type Stage5Item } from '../src/cleanup/stage5/evidence';
+import { NovelSeries } from '../src/cleanup/stage5/novel-series';
 import { parseStage5Answer } from '../src/cleanup/stage5/prompt';
 
 /** What stage 5 gives a book both models call an anime adaptation; the texts are the live ones. */
@@ -9,6 +10,11 @@ const anime = (
   store_categories: string[] = [],
   ranobedbTags: { name: string }[] | null = null,
 ) => {
+  const text = adaptationText({
+    description,
+    store_notes: [],
+    store_categories,
+  } as unknown as Stage5Item);
   const answer = parseStage5Answer({
     genres: [],
     nonfiction_subjects: [],
@@ -23,11 +29,8 @@ const anime = (
     secondary: answer,
     ranobedbTags,
     storeCategories: [],
-    adaptationText: adaptationText({
-      description,
-      store_notes: [],
-      store_categories,
-    } as unknown as Stage5Item),
+    adaptationText: text,
+    novelOfAnime: () => isNovelOfAnime('', text),
   }).terms.anime;
 };
 
@@ -48,8 +51,8 @@ describe('アニメ化 is the anime made from the book, not the book made from a
     '人気ＯＶＡシリーズ、ついに小説化！ アニメも好評。',
   ])('no アニメ化 for the novel of an anime: %s', (t) => {
     expect(anime(t)).toBeUndefined();
-    // RanobeDB's tie-in is a source of its own.
-    expect(anime(t, [], [{ name: 'Anime Tie-In' }])).toEqual(['ranobedb']);
+    // Nor from RanobeDB: its tie-in only says the series has an anime.
+    expect(anime(t, [], [{ name: 'Anime Tie-In' }])).toBeUndefined();
   });
 
   it.each([
@@ -67,5 +70,50 @@ describe('アニメ化 is the anime made from the book, not the book made from a
   ])('アニメ化 stays: %s', (t) => {
     expect(novelOfAnime(t)).toBe(false);
     expect(anime(t)).toEqual(['models']);
+  });
+
+  it("RanobeDB's tie-in stays on every other book", () => {
+    expect(anime('ただのあらすじ', [], [{ name: 'Anime Tie-In' }])).toEqual(['ranobedb']);
+  });
+
+  it.each([
+    ['小説 アニメ 葬送のフリーレン 3', '話題の後日譚ファンタジーの第3巻！', true],
+    ['アニメ 五等分の花嫁 ノベライズ 1', '', true],
+    ['小説 劇場版『ウマ娘 プリティーダービー 新時代の扉』', '劇場版ノベライズが登場！', true],
+    ['劇場版 ドラゴンボール超 ブロリー', '【小説版登場！】', true],
+    ['アニメを仕事に！', '小説', false],
+    ['小説 空挺ドラゴンズ', '人気コミックが完全オリジナルストーリーでノベライズ！', false],
+    ['君の名は。', '人気映画の小説版！', false],
+  ])('by the title: %s', (title, text, novel) => {
+    expect(isNovelOfAnime(title, text)).toBe(novel);
+  });
+
+  it('a silent volume follows its series only when every other volume says so', () => {
+    const says = '人気アニメのノベライズついに登場！';
+    const items: Record<string, [string | null, string]> = {
+      madoka1: ['まどか', says],
+      madoka2: ['まどか', '監修虚淵玄のノベライズ版、ここに完結！'],
+      gxp1: ['GXP', says],
+      gxp2: ['GXP', 'ノベライズ第二弾！'],
+      gxp5: ['GXP', 'シリーズ第五弾！'],
+      alone: ['ひとつ', 'ただのあらすじ'],
+      none: [null, 'ただのあらすじ'],
+    };
+    const item = (u: string) =>
+      ({
+        title: u,
+        description: items[u][1],
+        store_notes: [],
+        store_categories: [],
+      }) as unknown as Stage5Item;
+    const s = new NovelSeries(
+      () => Object.entries(items).map(([uuid, [series]]) => ({ uuid, series })),
+      item,
+    );
+    expect(Object.keys(items).filter((u) => s.isNovel(u, item(u)))).toEqual([
+      'madoka1',
+      'madoka2',
+      'gxp1',
+    ]);
   });
 });

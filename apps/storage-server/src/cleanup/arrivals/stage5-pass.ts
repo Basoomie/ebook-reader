@@ -30,6 +30,7 @@ import {
   type OwnTerms,
 } from '../stage5/decide';
 import { adaptationText, stage5Evidence, type Stage5Item } from '../stage5/evidence';
+import { NovelSeries } from '../stage5/novel-series';
 import { STAGE5_EVIDENCE_VERSION, stage5SpecFor, type Stage5Answer } from '../stage5/prompt';
 import { effectiveVocab } from '../stage5/tag-list';
 
@@ -199,6 +200,17 @@ export class ArrivalStage5 {
       // adaptation here; the library's stage 5 adds the catalogs' genres when it decides again
       // (step.ts arrivalsBooks, rules 8).
       const manga = mangaBooks(this.db, view.libraryId);
+      const novels = new NovelSeries(
+        () => {
+          const x = this.deps.analysis.extrasAll(view);
+          const { books } = this.deps.analysis.loadSnapshot(view.libraryId);
+          return [...books.values()].map((b) => ({
+            uuid: b.uuid,
+            series: x.get(b.calibreId)?.series ?? null,
+          }));
+        },
+        (u) => runner.evidenceOf<Stage5Item>(STAGE5_SPEC, key(u))?.evidence ?? null,
+      );
       for (const k of prog.keys) {
         const ev = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, k);
         if (!ev) continue;
@@ -212,6 +224,7 @@ export class ArrivalStage5 {
           ranobedbTags: ev.evidence.ranobedb_tags,
           storeCategories: ev.evidence.amazon_categories,
           adaptationText: adaptationText(ev.evidence),
+          novelOfAnime: () => novels.isNovel(k.slice(view.libraryId.length + 1), ev.evidence),
         });
         if (inManga(manga, k.slice(view.libraryId.length + 1)))
           own = mangaOwn(own, new Map(), {
