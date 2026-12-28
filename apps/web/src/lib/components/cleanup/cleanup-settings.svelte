@@ -578,6 +578,9 @@
                 timeZone: settings.arrivals.timeZone ?? '',
                 settleMinutes: Number(settings.arrivals.settleMinutes),
                 handCheckMinutes: Number(settings.arrivals.handCheckMinutes),
+                ...(settings.arrivals.catalogWaitMinutes !== undefined
+                  ? { catalogWaitMinutes: Number(settings.arrivals.catalogWaitMinutes) }
+                  : {}),
                 addBatchSize: Number(settings.arrivals.addBatchSize),
                 addLeaseSeconds: Number(settings.arrivals.addLeaseSeconds),
                 // Only when the server knows it (the cleanup pages redesign, 2026-12-27).
@@ -1247,6 +1250,21 @@
                     bind:value={settings.arrivals.handCheckMinutes}
                   />
                 </Row>
+                {#if settings.arrivals.catalogWaitMinutes !== undefined}
+                  <Row
+                    label="A run waits for its new manga’s genres at most (minutes)"
+                    help={help('arrivals.catalogWaitMinutes')}
+                  >
+                    <input
+                      class="c-input"
+                      type="number"
+                      min="0"
+                      max="1440"
+                      step="1"
+                      bind:value={settings.arrivals.catalogWaitMinutes}
+                    />
+                  </Row>
+                {/if}
                 {#if settings.convert}
                   <Row
                     label="Converted books waiting, at most (GB)"

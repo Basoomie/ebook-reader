@@ -129,6 +129,8 @@ const HELP: Record<string, string> = {
     'A file is taken only once its size and date have stopped changing for this long, so a book still downloading is never added half-finished. Higher is safer but a new book waits longer; when it settles later, a follow-up run picks it up.',
   'arrivals.handCheckMinutes':
     'A book you add yourself in Calibre is left alone until this long after you last touched it, then a run cleans it. This is also how often the cleanup looks for such books.',
+  'arrivals.catalogWaitMinutes':
+    'A new manga’s genres come from Wikipedia, MyAnimeList and AniList. When a site is slow or refuses, the run goes on after this long and the next daily run adds the genres that were missing.',
   'arrivals.addBatchSize':
     'How many new files are handed to the helper that writes to Calibre in one go. Smaller batches mean less to redo when something stops half-way.',
   'arrivals.addLeaseSeconds':

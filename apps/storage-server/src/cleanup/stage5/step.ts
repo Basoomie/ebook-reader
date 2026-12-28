@@ -62,6 +62,7 @@ import {
 } from './decide';
 import { adaptationText, stage5Evidence, type Stage5Item } from './evidence';
 import { fictionFormatShown } from './decide';
+import { mangaTerms } from './manga-terms';
 import {
   TEST_SCORES,
   belowBars,
@@ -1193,22 +1194,11 @@ export class Stage5 {
         if (manga && results && inManga(manga, r.calibre_uuid)) {
           const work = this.workOf(p4, r.calibre_id, ev.evidence.title);
           const c: CatalogResult | undefined = results.get(unitKeyOf(work, ev.evidence.authors));
-          own = mangaOwn(
+          own = mangaTerms(
             own,
-            catalogTerms({
-              categories: ev.evidence.amazon_categories,
-              description: ev.evidence.description,
-              wikiGenre: c?.wiki?.genre ?? null,
-              mal: c?.mal ?? null,
-              ani: c?.ani ?? null,
-            }),
-            {
-              title: ev.evidence.title,
-              adaptationText: adaptationText(ev.evidence),
-              categories: ev.evidence.amazon_categories,
-              format:
-                ev.evidence.format ?? (r.arrival ? (formats?.get(r.calibre_uuid) ?? null) : null),
-            },
+            ev.evidence,
+            c,
+            ev.evidence.format ?? (r.arrival ? (formats?.get(r.calibre_uuid) ?? null) : null),
           );
         }
         if (own.asked) p.asked += 1;

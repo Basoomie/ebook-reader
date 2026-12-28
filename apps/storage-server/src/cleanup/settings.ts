@@ -361,6 +361,8 @@ export interface BookArrivalSettings {
   settleMinutes: number;
   /** A book added by hand in Calibre waits until unchanged this long, then a run starts. */
   handCheckMinutes: number;
+  /** How long a run waits for the catalogs' genres of its new manga (a later run finishes them). */
+  catalogWaitMinutes: number;
   /** Files added to Calibre per add batch (one calibredb add each). */
   addBatchSize: number;
   /** Seconds the sidecar may hold an add batch (extended by every report). */
@@ -1048,6 +1050,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     timeZone: '',
     settleMinutes: 30,
     handCheckMinutes: 60,
+    catalogWaitMinutes: 60,
     addBatchSize: 50,
     addLeaseSeconds: 300,
     openWorkingStage: true,
@@ -1756,6 +1759,12 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           v.handCheckMinutes,
           0,
           10080,
+        ),
+        catalogWaitMinutes: num(
+          'A run waits for its new manga’s genres at most (minutes)',
+          v.catalogWaitMinutes,
+          0,
+          1440,
         ),
         addBatchSize: num('Books added per batch', v.addBatchSize, 1, 500, true),
         addLeaseSeconds: num('Seconds per add batch', v.addLeaseSeconds, 30, 3600, true),
