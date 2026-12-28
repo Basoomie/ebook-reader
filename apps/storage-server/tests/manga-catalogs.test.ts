@@ -184,6 +184,31 @@ describe('異世界 in a blurb (rules 12)', () => {
   });
 });
 
+describe("Wikipedia's サイエンス・ファンタジー (rules 13)", () => {
+  const terms = (wikiGenre: string, both: string[] = []) =>
+    [
+      ...catalogTerms({
+        categories: [],
+        description: null,
+        wikiGenre,
+        mal: { genres: both, themes: [] },
+        ani: { genres: both, tags: [] },
+      }).keys(),
+    ].sort();
+  it('is no fantasy; the genres beside it stay', () => {
+    // AGRAVITY BOYS.
+    expect(
+      terms('少年漫画、スペースオペラ、サイエンス・ファンタジー、ギャグ', ['Comedy', 'Sci-Fi']),
+    ).toEqual(['comedy', 'scifi']);
+  });
+  it('leaves fantasy where Wikipedia also says it, or both catalogs do', () => {
+    expect(terms('サイエンス・ファンタジー、ファンタジー')).toEqual(['fantasy']);
+    expect(terms('サイエンス・ファンタジー', ['Fantasy'])).toEqual(['fantasy']);
+    for (const g of ['ロー・ファンタジー', 'ダーク・ファンタジー', '学園ファンタジー漫画'])
+      expect(terms(g), g).toContain('fantasy');
+  });
+});
+
 describe('the lookup through the queue', () => {
   // A stand-in queue: requests are answered from a table by their site and key.
   class Fake {

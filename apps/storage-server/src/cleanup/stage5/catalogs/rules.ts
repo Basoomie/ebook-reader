@@ -187,7 +187,12 @@ export function catalogTerms(i: CatalogInputs): Map<string, CatalogSource> {
  * Wikipedia's ジャンル as the rules read it (2026-12-06): its 「異世界転生」 names the isekai
  * subgenre, not that the hero was reborn (理想のヒモ生活: summoned, its infobox says 異世界転生),
  * so it states isekai only; reincarnation comes from the publisher or both catalogs.
+ * Its 「サイエンス・ファンタジー」 (rules 13, 2026-12-28) is a kind of science fiction, no ファンタジー
+ * (AGRAVITY BOYS, a space comedy; MyAnimeList and AniList both say Sci-Fi, neither Fantasy): the
+ * word says nothing here, the genres beside it count as before.
  */
 function wikiGenreWords(genre: string | null): string | null {
-  return genre === null ? null : genre.replace(/異世界転生/g, '異世界');
+  return genre === null
+    ? null
+    : genre.replace(/異世界転生/g, '異世界').replace(/サイエンス・?ファンタジー/g, '');
 }
