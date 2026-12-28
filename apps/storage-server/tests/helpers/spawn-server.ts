@@ -22,16 +22,23 @@ export function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `ttsu-${prefix}-`));
 }
 
+/**
+ * A free port outside the range the system hands out by itself (49152 and up; Linux: 32768 and
+ * up). The server listens on every address, and Windows still gives its port to a stand-in that
+ * listens on 127.0.0.1 with port 0, which then answers in the server's place (2026-12-28).
+ */
 export async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address() as net.AddressInfo;
-      srv.close(() => resolve(port));
+  const free = (port: number, host: string) =>
+    new Promise<boolean>((resolve) => {
+      const srv = net.createServer();
+      srv.once('error', () => resolve(false));
+      srv.listen(port, host, () => srv.close(() => resolve(true)));
     });
-  });
+  for (let i = 0; i < 100; i += 1) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    if ((await free(port, '127.0.0.1')) && (await free(port, '0.0.0.0'))) return port;
+  }
+  throw new Error('no free port between 20000 and 32000');
 }
 
 function startProcess(env: Record<string, string | undefined>): ChildProcess {
