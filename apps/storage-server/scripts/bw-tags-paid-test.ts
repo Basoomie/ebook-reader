@@ -3,7 +3,7 @@
  * that decide a new book's genres and tags do better or worse when they are shown those tags?
  *
  * What ships: a new arrival's stage 5 (arrivals/stage5-pass.ts): stage5SpecFor(the tag list),
- * upgradePrimary AND upgradeSecondary, the live settings, ownTerms (rules 13). Here: the same
+ * upgradePrimary AND upgradeSecondary, the live settings, ownTerms (rules 14). Here: the same
  * code, prompt, models and settings on the 40 labeled text books whose evidence the tags change,
  * each asked twice, with its evidence as stored (`old`) and with the tags (`new`).
  * Differences from what ships: labeled library books, not new ones; one answer per question.

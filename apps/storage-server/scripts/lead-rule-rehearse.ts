@@ -7,9 +7,11 @@
  *
  *   ts-node -T scripts/lead-rule-rehearse.ts --db <copy> --main <ttsu.db copy> --cache <dir with calibre/>
  *     --dbdir <dir with cleanup/reference-sample/> --out <report.json> [--library <id>]
+ *     [--answers <file>]  (lines `U ["J"|"M",name,authors_json,result]`: catalog answers the live server
+ *                         already has for works the copy has not looked up)
  */
 import Database from 'better-sqlite3';
-import { writeFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { listFieldPauses } from '../src/cleanup/stage2-gate';
@@ -118,6 +120,22 @@ async function main() {
       for (let i = 0; !p5.catalogsWalked; i += 1) {
         if (i > 100_000) throw new Error(`the catalogs' walk of ${LIB} does not end`);
         await walk.catalogsStep(p4, p5, () => false);
+      }
+      const answers = arg('answers');
+      if (answers) {
+        const mine = LIB.startsWith('d14f') ? 'M' : 'J';
+        const put = db.prepare(
+          `UPDATE manga_catalog_units SET state = 'done', result_json = ?
+           WHERE library_id = ? AND name = ? AND authors_json = ? AND state = 'open'`,
+        );
+        let n = 0;
+        for (const l of readFileSync(answers, 'utf8').split('\n')) {
+          if (!l.startsWith('U ')) continue;
+          const [k, name, authors, result] = JSON.parse(l.slice(2));
+          if (k === mine)
+            n += put.run(result && JSON.stringify(result), LIB, name, authors).changes;
+        }
+        log(`  catalog answers taken from the live server: ${n}`);
       }
       const unitsOpen = (
         db

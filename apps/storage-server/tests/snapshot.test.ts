@@ -8,6 +8,7 @@ import { createToken } from '../src/db/tokens';
 import { listUsers } from '../src/db/users';
 import {
   isSnapshotDue,
+  lastRunAt,
   listSnapshots,
   nextRunAt,
   pruneSnapshots,
@@ -98,14 +99,22 @@ describe('nextRunAt', () => {
 });
 
 describe('isSnapshotDue', () => {
-  it('is due with no snapshots or when the newest is a day old', async () => {
+  it('is due until the last set time has its copy, whatever came before it', async () => {
     const { db, snapDir } = dbWithData();
-    const now = new Date('2026-11-08T12:00:00Z');
-    expect(await isSnapshotDue(snapDir, now)).toBe(true);
+    const at = { hour: 3, minute: 0 };
+    const now = new Date(2026, 10, 8, 3, 7);
+    expect(lastRunAt(at, now)).toEqual(new Date(2026, 10, 8, 3, 0));
+    expect(lastRunAt(at, new Date(2026, 10, 8, 2, 59))).toEqual(new Date(2026, 10, 7, 3, 0));
+    expect(await isSnapshotDue(snapDir, at, now)).toBe(true);
 
-    await takeSnapshot(db, snapDir, 7, new Date('2026-11-08T03:00:00Z'));
-    expect(await isSnapshotDue(snapDir, now)).toBe(false);
-    expect(await isSnapshotDue(snapDir, new Date('2026-11-09T03:00:00Z'))).toBe(true);
+    // The evening before, 11 hours old: the 03:00 copy is still missing.
+    await takeSnapshot(db, snapDir, 7, new Date(2026, 10, 7, 16, 9));
+    expect(await isSnapshotDue(snapDir, at, now)).toBe(true);
+
+    await takeSnapshot(db, snapDir, 7, new Date(2026, 10, 8, 3, 0));
+    expect(await isSnapshotDue(snapDir, at, now)).toBe(false);
+    expect(await isSnapshotDue(snapDir, at, new Date(2026, 10, 9, 2, 59))).toBe(false);
+    expect(await isSnapshotDue(snapDir, at, new Date(2026, 10, 9, 3, 0))).toBe(true);
   });
 });
 
@@ -138,6 +147,55 @@ describe('scheduleSnapshots', () => {
     await scheduler.ready;
     scheduler.stop();
     expect((await listSnapshots(snapDir)).length).toBe(1);
+  });
+
+  // 2026-12-27 and 28: the NAS's backup stopped the server minutes after the set time, during the
+  // copy's check; the copy from the evening before then hid that the night's was missing.
+  it('takes the night’s copy after a stop cut it off, and tells of the unfinished one', async () => {
+    const { db, snapDir } = dbWithData();
+    const set = new Date(Date.now() - 7 * 60_000);
+    const evening = new Date(set.getTime() - 12 * 3600_000);
+    await takeSnapshot(db, snapDir, 7, evening, 'cleanup');
+    const left = `${snapshotFilename(set, 'cleanup')}.tmp`;
+    fs.writeFileSync(path.join(snapDir, left), 'unfinished');
+    const onLeftovers = vi.fn();
+    const scheduler = scheduleSnapshots({
+      db,
+      dir: snapDir,
+      time: { hour: set.getHours(), minute: set.getMinutes() },
+      keep: 7,
+      prefix: 'cleanup',
+      log: () => {},
+      onLeftovers,
+    });
+    await scheduler.ready;
+    scheduler.stop();
+    expect((await listSnapshots(snapDir, 'cleanup')).length).toBe(2);
+    expect(onLeftovers.mock.calls).toEqual([[[{ name: left, bytes: 10 }]]]);
+    expect(fs.existsSync(path.join(snapDir, left))).toBe(true); // never deleted by itself
+  });
+
+  it('a stop during a copy leaves no file and is not told as a failure', async () => {
+    const { db, snapDir } = dbWithData();
+    const onResult = vi.fn();
+    const backup = db.backup.bind(db);
+    // The stop comes when the copy is written in full and its check is next.
+    db.backup = (async (file: string) => {
+      const done = await backup(file);
+      scheduler.stop();
+      return done;
+    }) as typeof db.backup;
+    const scheduler = scheduleSnapshots({
+      db,
+      dir: snapDir,
+      time: { hour: 3, minute: 0 },
+      keep: 7,
+      log: () => {},
+      onResult,
+    });
+    await scheduler.ready;
+    expect(fs.readdirSync(snapDir)).toEqual([]);
+    expect(onResult).not.toHaveBeenCalled();
   });
 
   it('logs failures instead of throwing', async () => {

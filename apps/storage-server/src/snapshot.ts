@@ -9,10 +9,12 @@
  * Snapshot failures are logged and never affect the server.
  */
 import type Database from 'better-sqlite3';
+import { fork } from 'child_process';
+import { unlinkSync } from 'fs';
 import fs from 'fs/promises';
 import path from 'path';
 import type { SnapshotTime } from './config';
-import { ownCode, startOwnWorker } from './own-code';
+import { ownCode } from './own-code';
 import type { SnapshotCheckReply } from './snapshot-check-worker';
 
 const CHECK_WORKER = ownCode(__filename, 'snapshot-check-worker');
@@ -34,8 +36,8 @@ function patternFor(prefix: SnapshotPrefix): RegExp {
   if (prefix === 'reviews') return /^reviews-(\d{8})-(\d{6})Z\.db$/;
   return /^cleanup-(\d{8})-(\d{6})Z\.db$/;
 }
-/** A nightly snapshot older than this means a scheduled run was missed. */
-const NIGHTLY_MS = 24 * 60 * 60 * 1000;
+/** A nightly copy may carry a name this much before its set time (a timer can fire a moment early). */
+const EARLY_MS = 60 * 1000;
 
 export function snapshotDir(dbDir: string): string {
   return path.join(dbDir, SNAPSHOT_DIRNAME);
@@ -92,12 +94,18 @@ export async function pruneSnapshots(
 }
 
 /**
- * Makes the finished copy a plain single-file database and checks it with quick_check, on a
- * thread of its own (2026-12-24): reading a whole copy through never holds the server.
+ * Makes the finished copy a plain single-file database and checks it with quick_check, in a
+ * process of its own: reading a whole copy through never holds the server (2026-12-24), and a stop
+ * ends it at once. As a thread (until 2026-12-28) it could not be interrupted: the server's exit
+ * waited for the whole check, past Docker's 10 seconds, and could end in an abort.
  */
-function checkCopy(file: string): Promise<void> {
+function checkCopy(file: string, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const worker = startOwnWorker(CHECK_WORKER, { workerData: { snapshotCheck: file } });
+    const worker = fork(CHECK_WORKER.file, [file], {
+      execArgv: CHECK_WORKER.execArgv,
+      signal,
+      killSignal: 'SIGKILL',
+    });
     let settled = false;
     const finish = (fn: () => void) => {
       if (settled) return;
@@ -108,29 +116,82 @@ function checkCopy(file: string): Promise<void> {
       finish(() => (reply.ok ? resolve() : reject(new Error(reply.message)))),
     );
     worker.once('error', (err) => finish(() => reject(err)));
-    worker.once('exit', (code) =>
-      finish(() => reject(new Error(`the snapshot's check stopped (exit code ${code})`))),
+    worker.once('exit', (code, killedBy) =>
+      finish(() =>
+        reject(new Error(`the snapshot's check stopped (${killedBy ?? `exit code ${code}`})`)),
+      ),
     );
   });
 }
 
+const TMP_SUFFIXES = ['', '-wal', '-shm', '-journal'];
+
 /**
  * Writes a verified copy of `db` to `finalPath`: written to a .tmp file,
- * checked with quick_check, then renamed into place.
+ * checked with quick_check, then renamed into place. Aborting `signal` (the server stops)
+ * removes the .tmp at once, before the process ends: better-sqlite3 removes an unfinished copy
+ * itself, but not one that is written in full and still being checked.
  */
-export async function writeVerifiedCopy(db: Database.Database, finalPath: string): Promise<void> {
+export async function writeVerifiedCopy(
+  db: Database.Database,
+  finalPath: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  signal?.throwIfAborted();
   await fs.mkdir(path.dirname(finalPath), { recursive: true });
   const tmpPath = `${finalPath}.tmp`;
+  const removeNow = () => {
+    for (const suffix of TMP_SUFFIXES) {
+      try {
+        unlinkSync(`${tmpPath}${suffix}`);
+      } catch {
+        // Not there, or still open on Windows: removed below if the process lives on.
+      }
+    }
+  };
+  signal?.addEventListener('abort', removeNow, { once: true });
   try {
+    signal?.throwIfAborted();
     await db.backup(tmpPath);
-    await checkCopy(tmpPath);
+    signal?.throwIfAborted();
+    await checkCopy(tmpPath, signal);
+    signal?.throwIfAborted();
     await fs.rename(tmpPath, finalPath);
   } catch (err) {
-    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    for (const suffix of TMP_SUFFIXES) {
       await fs.unlink(`${tmpPath}${suffix}`).catch(() => {});
     }
     throw err;
+  } finally {
+    signal?.removeEventListener('abort', removeNow);
   }
+}
+
+/** An unfinished copy an earlier run of the server left behind. */
+export interface SnapshotLeftover {
+  name: string;
+  bytes: number;
+}
+
+/** The unfinished copies (`<snapshot name>.tmp`) in `dir`, by name. Only looks, never deletes. */
+export async function listLeftovers(
+  dir: string,
+  prefix: SnapshotPrefix = 'ttsu',
+): Promise<SnapshotLeftover[]> {
+  let names: string[];
+  try {
+    names = await fs.readdir(dir);
+  } catch (err: any) {
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return [];
+    throw err;
+  }
+  const found: SnapshotLeftover[] = [];
+  for (const name of names.sort()) {
+    if (!name.endsWith('.tmp') || !parseSnapshotDate(name.slice(0, -4), prefix)) continue;
+    const stat = await fs.stat(path.join(dir, name)).catch(() => null);
+    if (stat) found.push({ name, bytes: stat.size });
+  }
+  return found;
 }
 
 /** Writes a verified snapshot of `db` into `dir` and prunes old ones. */
@@ -140,9 +201,10 @@ export async function takeSnapshot(
   keep: number,
   now = new Date(),
   prefix: SnapshotPrefix = 'ttsu',
+  signal?: AbortSignal,
 ): Promise<string> {
   const finalPath = path.join(dir, snapshotFilename(now, prefix));
-  await writeVerifiedCopy(db, finalPath);
+  await writeVerifiedCopy(db, finalPath, signal);
   await pruneSnapshots(dir, keep, prefix);
   return finalPath;
 }
@@ -158,14 +220,30 @@ export function nextRunAt(time: SnapshotTime, now: Date): Date {
   return next;
 }
 
-/** True when there is no snapshot from the last 24 hours (a nightly run was missed). */
+/** The latest local time at `time` that is not after `now`. */
+export function lastRunAt(time: SnapshotTime, now: Date): Date {
+  const last = new Date(now);
+  last.setHours(time.hour, time.minute, 0, 0);
+  if (last.getTime() > now.getTime()) {
+    last.setDate(last.getDate() - 1);
+    last.setHours(time.hour, time.minute, 0, 0);
+  }
+  return last;
+}
+
+/**
+ * True when no snapshot was finished for the last set time: that run was missed or cut off.
+ * Not "none in 24 hours" (until 2026-12-28): the NAS's appdata backup stops the server minutes
+ * after the set time, and a catch-up copy from the evening before then hid the cut-off run.
+ */
 export async function isSnapshotDue(
   dir: string,
+  time: SnapshotTime,
   now = new Date(),
   prefix: SnapshotPrefix = 'ttsu',
 ): Promise<boolean> {
   const [newest] = await listSnapshots(dir, prefix);
-  return !newest || now.getTime() - newest.date.getTime() >= NIGHTLY_MS;
+  return !newest || newest.date.getTime() < lastRunAt(time, now).getTime() - EARLY_MS;
 }
 
 export interface SnapshotScheduler {
@@ -185,6 +263,8 @@ export interface SchedulerOptions {
   logError?: (message: string, err: unknown) => void;
   /** Told after every snapshot (notifications N1); its own errors are ignored. */
   onResult?: (ok: boolean, error?: unknown) => void;
+  /** Told at start-up which unfinished copies lie in the folder (none: an empty list). */
+  onLeftovers?: (files: SnapshotLeftover[]) => void;
 }
 
 export function scheduleSnapshots({
@@ -196,9 +276,11 @@ export function scheduleSnapshots({
   log = console.log,
   logError = console.error,
   onResult,
+  onLeftovers,
 }: SchedulerOptions): SnapshotScheduler {
   let timer: NodeJS.Timeout | null = null;
   let stopped = false;
+  const stopping = new AbortController();
 
   const tell = (ok: boolean, error?: unknown) => {
     try {
@@ -210,10 +292,15 @@ export function scheduleSnapshots({
 
   const run = async (reason: string) => {
     try {
-      const file = await takeSnapshot(db, dir, keep, new Date(), prefix);
+      const file = await takeSnapshot(db, dir, keep, new Date(), prefix, stopping.signal);
       log(`Snapshot (${reason}): ${file}`);
       tell(true);
     } catch (err) {
+      if (stopped) {
+        // Not a failure: the next start takes the copy this stop cut off.
+        log(`Snapshot (${reason}) of ${prefix}.db cut off: the server is stopping`);
+        return;
+      }
       logError(`Snapshot (${reason}) failed:`, err);
       tell(false, err);
     }
@@ -229,10 +316,24 @@ export function scheduleSnapshots({
     timer.unref();
   };
 
+  const reportLeftovers = async () => {
+    try {
+      const files = await listLeftovers(dir, prefix);
+      for (const f of files) {
+        log(`Snapshot folder: ${f.name} is an unfinished copy (${f.bytes} bytes), left as it is`);
+      }
+      onLeftovers?.(files);
+    } catch (err) {
+      logError('Snapshot folder: could not look for unfinished copies:', err);
+    }
+  };
+
   const ready = (async () => {
+    // Before this run writes a .tmp of its own.
+    await reportLeftovers();
     let due: boolean;
     try {
-      due = await isSnapshotDue(dir, new Date(), prefix);
+      due = await isSnapshotDue(dir, time, new Date(), prefix);
     } catch (err) {
       // The folder can't be listed (EACCES, EIO, or ENOTDIR on Linux when the
       // path runs through a file). Not knowing is treated as due: the attempt
@@ -241,7 +342,7 @@ export function scheduleSnapshots({
       logError('Snapshot catch-up check failed; trying a snapshot anyway:', err);
       due = true;
     }
-    if (due) await run('catch-up');
+    if (due && !stopped) await run('catch-up');
   })();
 
   scheduleNext();
@@ -251,6 +352,7 @@ export function scheduleSnapshots({
     stop() {
       stopped = true;
       if (timer) clearTimeout(timer);
+      stopping.abort();
     },
   };
 }

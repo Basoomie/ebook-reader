@@ -36,16 +36,19 @@ interface Card {
   tiles?: { bookId: string }[];
 }
 
-async function env() {
+/** `other`: a book in a second library. */
+async function env(other?: FixtureBook) {
   const root = new CalibreRoot();
   const lib = root.library('a');
   for (const [i, b] of BOOKS.entries()) {
     await lib.addBook({ timestamp: calibreDate(new Date(BASE + i * 60_000)), ...b });
   }
+  if (other) await root.library('b').addBook({ timestamp: calibreDate(new Date(BASE)), ...other });
   const e = makeIndexerEnv(root.dir);
   envs.push(e);
   await e.indexer.start({ timer: false });
   enableLibrary(e.db, 'a');
+  if (other) enableLibrary(e.db, 'b');
   await e.indexer.tick();
   const user = listUsers(e.db)[0];
   const auth = { Authorization: `Bearer ${e.token()}` };
@@ -55,6 +58,12 @@ async function env() {
     ),
   );
   const id = (title: string) => ids.get(title)!;
+  const libraryOf = (t: string) =>
+    (
+      e.db.prepare('SELECT library_id FROM books WHERE id = ?').get(id(t)) as {
+        library_id: string;
+      }
+    ).library_id;
   const title = (bookId: string) => [...ids].find(([, v]) => v === bookId)?.[0];
   let rev = 1;
   const record = (kind: string, recordId: string, bookId: string | null, data: object) =>
@@ -84,7 +93,7 @@ async function env() {
     Object.fromEntries((await groups(query)).groups.map((g) => [g.name ?? '(none)', g.bookCount]));
   const list = randomUUID();
   const addToList = (t: string) => record('collection-item', `${list}:${id(t)}`, id(t), { key: t });
-  return { e, id, title, record, setCount, groups, counts, list, addToList };
+  return { e, id, libraryOf, title, record, setCount, groups, counts, list, addToList };
 }
 
 describe('groups of a manual collection (GET /groups?collection=)', () => {
@@ -135,6 +144,36 @@ describe('groups of a manual collection (GET /groups?collection=)', () => {
       .query({ by: 'series', collection: 'nope' })
       .set({ Authorization: `Bearer ${c.e.token()}` });
     expect(res.status).toBe(400);
+  });
+});
+
+describe('a collection in one picked library (2026-12-28)', () => {
+  it('lists, counts and groups only that library’s books of the collection', async () => {
+    const c = await env({ title: 'Z', authors: ['Amy'], tags: ['z'] });
+    c.addToList('A1');
+    c.addToList('Z');
+    const library = c.libraryOf('Z');
+    expect(library).not.toBe(c.libraryOf('A1'));
+    const get = async (path: string, query: Record<string, string>) =>
+      (
+        await request(c.e.app)
+          .get(`/api/v1/${path}`)
+          .query(query)
+          .set({ Authorization: `Bearer ${c.e.token()}` })
+          .expect(200)
+      ).body;
+    for (const [filter, all] of [
+      [{ collection: c.list }, 2],
+      [{ scope: 'author:Amy' }, 4],
+    ] as [Record<string, string>, number][]) {
+      expect((await get('books/count', filter)).count).toBe(all);
+      const picked = { ...filter, library };
+      expect((await get('books/count', picked)).count).toBe(1);
+      const { books } = await get('books', { ...picked, sort: 'title' });
+      expect(books.map((b: { title: string }) => b.title)).toEqual(['Z']);
+      expect(await c.counts({ by: 'author', ...picked })).toEqual({ Amy: 1 });
+      expect((await get('facets', picked)).total).toBe(1);
+    }
   });
 });
 
