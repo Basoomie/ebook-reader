@@ -2,9 +2,9 @@ import { spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import { brotliCompressSync, constants as zc } from 'zlib';
 import type { FetchConfig } from './config';
-import { allowedUrl } from './hosts';
+import { allowedUrl, namesItself } from './hosts';
 
-export const VERSION = '1.11.0';
+export const VERSION = '1.11.1';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const DEFAULT_ACCEPT = 'text/html,application/json,application/xml;q=0.9,*/*;q=0.8';
@@ -106,10 +106,10 @@ export class Fetcher {
     const headers: Record<string, string> = {
       // 1.9.1: Wikimedia answers a browser-style agent with 429; its policy asks API clients to
       // name themselves (measured: browser agent 429, a descriptive one 200).
-      'User-Agent':
-        url.hostname === 'ja.wikipedia.org'
-          ? 'ttsu-library-tool/1.0 (self-hosted ebook library; metadata lookups)'
-          : process.env.FETCHER_USER_AGENT?.trim() || UA,
+      // 1.11.1: BookLive answers this browser agent with 403 (measured 2026-12-28), a named one 200.
+      'User-Agent': namesItself(url.hostname)
+        ? 'ttsu-library-tool/1.0 (self-hosted ebook library; metadata lookups)'
+        : process.env.FETCHER_USER_AGENT?.trim() || UA,
       'Accept-Language': 'ja,en;q=0.5',
       Accept: c.accept ?? DEFAULT_ACCEPT,
       'Accept-Encoding': 'gzip, deflate, br'

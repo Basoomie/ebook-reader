@@ -513,7 +513,7 @@ export const CALIBRE_FETCH_SITES = [
   'myanimelist',
   'jawiki',
   // Whom a new light novel is for (audience-lookup/, 2026-12-28): BookLive's search. Fetcher
-  // 1.11.0 and later only.
+  // 1.11.1 and later only.
   'booklive',
 ] as const;
 /** The Japanese audiobook library's sites (WP21c): Audible JP, kikubon, audiobook.jp, samples. */

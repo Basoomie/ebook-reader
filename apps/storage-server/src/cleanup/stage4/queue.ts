@@ -53,8 +53,8 @@ const OPENBD_SITES = new Set<string>(['openbd']);
 /** Manga genres from the catalogs: MyAnimeList and Japanese Wikipedia (their hosts) from 1.9.0. */
 export const CATALOG_SITES_VERSION = '1.9.0';
 const CATALOG_SITES = new Set<string>(['myanimelist', 'jawiki']);
-/** Whom a new light novel is for: BookLive (its host) from fetcher 1.11.0. */
-export const BOOKLIVE_VERSION = '1.11.0';
+/** Whom a new light novel is for: BookLive (its host) from fetcher 1.11.1 (1.11.0 is refused). */
+export const BOOKLIVE_VERSION = '1.11.1';
 /**
  * English books part D: Amazon US, Goodreads, Open Library, Google's English book pages and
  * J-Novel Club (their hosts) from fetcher 1.10.0, and only on the main fetcher (slot 0): the

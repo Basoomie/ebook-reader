@@ -157,7 +157,7 @@ async function setup() {
   const answer = (body: string | ((q: string) => string), status: number | null = 200) => {
     for (let i = 0; i < 40; i++) {
       now += 10_000;
-      const { requests } = queue.claim(now, 0, '1.11.0');
+      const { requests } = queue.claim(now, 0, '1.11.1');
       for (const r of requests) {
         const q = new URL(r.url).searchParams.get('keyword')!;
         asked.push(q);
@@ -337,5 +337,23 @@ describe('a new light novel the rules have no clue for', () => {
     t.pass(DAY);
     await t.tick();
     expect(t.filled).toEqual({ a: 'M' });
+  });
+
+  it('a refusal (403) makes the site wait and pause, and no book loses its turn', async () => {
+    const t = await setup();
+    await t.tick();
+    for (let i = 0; i < 20; i++) t.book(`b${i}`);
+    t.run();
+    await t.tick();
+    for (let i = 0; i < 30; i++) t.answer('<p>アクセスは制限されています。</p>', 403);
+    await t.tick();
+    // 20 books waiting, 5 hours of refusals: 8 requests, then the pause (which raises the alert).
+    expect(t.asked).toHaveLength(8);
+    const site = t.cleanup.prepare("SELECT paused_reason FROM fetch_sites WHERE site = 'booklive'");
+    expect(site.pluck().get()).toBe('8 refusals in a row');
+    expect(t.cleanup.prepare('SELECT DISTINCT state FROM fetch_requests').pluck().all()).toEqual([
+      'queued',
+    ]);
+    expect(t.why('b0')).toBeNull();
   });
 });

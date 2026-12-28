@@ -34,11 +34,13 @@ const isGoodreads = (site: string) => site === 'goodreads';
 /**
  * BookLive (2026-12-28): a search that finds nothing is a 404 page that says so. Any other 404, a
  * page too small to be the site's, or its "too busy" page is no answer: asked again later, so a
- * refusal never reads as "BookLive doesn't have it".
+ * refusal never reads as "BookLive doesn't have it". A 403 is a refusal of us: the whole site waits,
+ * and is paused after a few in a row, instead of every waiting book being refused in turn.
  */
 const BOOKLIVE_MIN_CHARS = 20_000;
 function classifyBooklive(status: number, body: Buffer | null): ResponseClass {
   const html = body?.toString('utf8') ?? '';
+  if (status === 403) return 'challenge';
   const none = status === 404 && html.includes('見つかりませんでした');
   if (status !== 200 && !none) return status >= 500 && status !== 503 ? 'error' : 'busy';
   const text = html.replace(/<script[\s\S]*?<\/script>/g, '');

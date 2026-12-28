@@ -72,3 +72,7 @@ export function allowedUrl(raw: string): URL | null {
     ? u
     : null;
 }
+
+/** Sites that refuse a browser-style agent and answer a program that names itself. */
+const NAMED = new Set(['ja.wikipedia.org', 'booklive.jp']);
+export const namesItself = (hostname: string): boolean => NAMED.has(hostname);
