@@ -1025,6 +1025,14 @@ describe('stage 4: online sources (Preview)', () => {
       };
     }
     const starts: Record<string, number[]> = {};
+    // When the server handed each request out, by its own clock: what the pace is kept on.
+    const handedOut: Record<string, number[]> = {};
+    const claim = q.claim.bind(q);
+    q.claim = (at = Date.now(), ...rest) => {
+      const res = claim(at, ...rest);
+      for (const r of res.requests) (handedOut[r.site] ??= []).push(at);
+      return res;
+    };
     // Every claim's answer, in order (the fetcher claims one at a time), and whether the late
     // request below was queued before it was sent.
     const claims: { afterLate: boolean; urls: string[]; waitMs: number }[] = [];
@@ -1103,10 +1111,12 @@ describe('stage 4: online sources (Preview)', () => {
     expect(waits.length).toBeGreaterThanOrEqual(claims.length);
     claims.forEach((c, i) => expect(waits[i]).toBe(Math.max(20, Math.min(c.waitMs, 1000))));
     for (const site of ['ranobedb', 'bookwalker']) {
-      const t = starts[site];
+      const t = handedOut[site];
       const gaps = t.slice(1).map((x, i) => x - t[i]);
-      // The pace (1 s start to start) is kept: a busy PC only makes gaps longer.
-      for (const g of gaps) expect(g).toBeGreaterThanOrEqual(990);
+      // The pace (1 s) is kept, counted where the server keeps it: timed at the fetcher, one
+      // answer reaching it late on a busy PC made the next gap look short (981 ms, 2026-12-28).
+      expect(gaps.length).toBeGreaterThanOrEqual(3);
+      for (const g of gaps) expect(g).toBeGreaterThanOrEqual(1000);
     }
     // The 10 answers woke stage 4 only: stages 1-3 ran in no round (no timer in the test).
     expect(otherRounds).toBe(0);
