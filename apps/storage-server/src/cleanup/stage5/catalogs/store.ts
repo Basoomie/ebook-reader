@@ -101,6 +101,47 @@ export class MangaCatalogs {
          ORDER BY priority DESC, updated_at LIMIT ?`,
       )
       .all(libraryId, limit) as Row[];
+    const r = this.advance(libraryId, rows);
+    const open = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM manga_catalog_units WHERE library_id = ? AND state = 'open'`,
+        )
+        .get(libraryId) as { n: number }
+    ).n;
+    return { ...r, open };
+  }
+
+  /**
+   * Advances only these works (a new-arrivals run's own, whatever else the library has open).
+   * `open`: those of them still without an answer.
+   */
+  stepUnits(
+    libraryId: string,
+    keys: readonly string[],
+  ): { finished: number; moved: number; open: string[] } {
+    const get = this.db.prepare(
+      `SELECT unit_key, name, authors_json, st_json, priority FROM manga_catalog_units
+       WHERE library_id = ? AND unit_key = ? AND state = 'open'`,
+    );
+    const openRows = () =>
+      [...new Set(keys)].flatMap((k) => (get.get(libraryId, k) as Row | undefined) ?? []);
+    const r = this.advance(libraryId, openRows());
+    return { ...r, open: openRows().map((x) => x.unit_key) };
+  }
+
+  /** One work's result, or null while it has none. */
+  resultOf(libraryId: string, key: string): CatalogResult | null {
+    const r = this.db
+      .prepare(
+        `SELECT result_json FROM manga_catalog_units
+         WHERE library_id = ? AND unit_key = ? AND state = 'done' AND result_json IS NOT NULL`,
+      )
+      .get(libraryId, key) as { result_json: string } | undefined;
+    return r ? (JSON.parse(r.result_json) as CatalogResult) : null;
+  }
+
+  private advance(libraryId: string, rows: Row[]): { finished: number; moved: number } {
     const now = Date.now();
     let finished = 0;
     let moved = 0;
@@ -132,14 +173,7 @@ export class MangaCatalogs {
         }
       }
     })();
-    const open = (
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM manga_catalog_units WHERE library_id = ? AND state = 'open'`,
-        )
-        .get(libraryId) as { n: number }
-    ).n;
-    return { finished, moved, open };
+    return { finished, moved };
   }
 
   /** Every finished work's result of a library, by unit key (one read per decide). */

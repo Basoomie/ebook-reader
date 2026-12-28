@@ -138,6 +138,7 @@ import {
 } from './stage-passes';
 import { ArrivalStage4Ai, emptyArrivalAi, type ArrivalAiProgress, type JGate } from './stage4-ai';
 import { ArrivalStage5, emptyStage5Pass, type Stage5PassProgress } from './stage5-pass';
+import { MangaCatalogs } from '../stage5/catalogs/store';
 import { MOVE_STAGE } from '../field-stages';
 import type { MovePass } from '../move/pass';
 import type { LangMovePass } from '../move/lang-pass';
@@ -876,6 +877,39 @@ export function heldRuns5(
 }
 
 /**
+ * The earlier On runs of a library with manga decided before the catalogs answered
+ * (stage5-pass.ts `late`); `save()` keeps what a later run finished of them.
+ */
+export function lateRuns5(
+  db: Database.Database,
+  libraryId: string,
+  runId: number,
+): { runId: number; view: Stage4Progress; s5: Stage5PassProgress; save: () => void }[] {
+  const runs = db
+    .prepare(
+      `SELECT id, progress_json FROM calibre_arrival_runs
+       WHERE library_id = ? AND mode = 'on' AND state = 'done' AND id <> ?
+         AND json_array_length(progress_json, '$.s5.late') > 0 ORDER BY id`,
+    )
+    .all(libraryId, runId) as { id: number; progress_json: string }[];
+  return runs.flatMap((r) => {
+    const p = JSON.parse(r.progress_json) as RunProgress;
+    if (!p.stage4 || !p.s5) return [];
+    return {
+      runId: r.id,
+      view: p.stage4,
+      s5: p.s5,
+      save: () => {
+        db.prepare('UPDATE calibre_arrival_runs SET progress_json = ? WHERE id = ?').run(
+          JSON.stringify(p),
+          r.id,
+        );
+      },
+    };
+  });
+}
+
+/**
  * The compare's reading and measuring keep every reader process busy for up to this long under
  * one hold of the disk lock (a new book starts as soon as one finishes), then let the books in
  * flight finish; they stop sooner when another job waits for the disk. Batches of a fixed count
@@ -996,7 +1030,13 @@ export class BookArrivals {
       );
       this.s5s.set(
         libraryId,
-        new ArrivalStage5({ db: this.deps.cleanup, runner: this.deps.runner, analysis: a4 }),
+        new ArrivalStage5({
+          db: this.deps.cleanup,
+          runner: this.deps.runner,
+          analysis: a4,
+          catalogs: this.deps.queue ? new MangaCatalogs(this.deps.cleanup, this.deps.queue) : null,
+          seriesBehind: (lib) => !!this.deps.batches.awaitingIngest(4, lib),
+        }),
       );
     }
     return a4;
@@ -1999,7 +2039,15 @@ export class BookArrivals {
               ? 0
               : Math.max(0, c5.total - p.s5.pending)
             : p.s5.decided;
-        if (p.s5.wait) waitFor(p, 'recorded', p.s5.wait);
+        if (p.s5.phase === 'catalogs' && p.s5.works) {
+          c5.total = new Set(Object.values(p.s5.works)).size;
+          c5.done = p.s5.worksDone ?? 0;
+        }
+        if (r === 'done' && p.s5.late?.length)
+          this.deps.log?.(
+            `New arrivals: run ${run.id}: ${p.s5.late.length} new manga without their genres yet (the catalogs did not answer in time); the next run finishes them`,
+          );
+        if (p.s5.wait) waitFor(p, p.s5.waitFor ?? 'recorded', p.s5.wait);
         else clearStep(p);
         if (r === 'done') this.next(run.id, p, 'write5');
         return r === 'done' ? 'more' : r;
@@ -4189,7 +4237,8 @@ export class BookArrivals {
                 // Earlier runs' stage-5 changes still to propose again (S5_REDO_VERSION): the old
                 // library step had deleted them, so nothing is open until the write step's redo
                 // (2026-12-06: run 50 found no new file and never reached it).
-                heldRuns5(this.db, libraryId, run.id).length > 0)
+                heldRuns5(this.db, libraryId, run.id).length > 0 ||
+                lateRuns5(this.db, libraryId, run.id).length > 0)
             ? 'write2'
             : 'check',
     );
@@ -5089,7 +5138,10 @@ export class BookArrivals {
       waitFor(p, 'batch', `Writing stage ${stage}'s changes to Calibre`);
       return 'wait';
     }
-    if (stage === 5 && ready) this.reproposeHeld5(libraryId, run.id);
+    if (stage === 5 && ready) {
+      this.reproposeHeld5(libraryId, run.id);
+      this.finishLate5(libraryId, run.id);
+    }
     // Changes an earlier run held (a field its gate paused, resumed since): written now, through
     // the same planner and its checks (a book changed in Calibre since is skipped).
     for (const older of ready ? this.heldAnalyses(stage, libraryId, run.id) : []) {
@@ -5160,6 +5212,22 @@ export class BookArrivals {
 
   private emptyScope(p: RunProgress): boolean {
     return p.scope.import.length + p.scope.hand.length === 0;
+  }
+
+  /** Earlier On runs' manga whose genres the catalogs had not answered in time (lateRuns5). */
+  private finishLate5(libraryId: string, runId: number): void {
+    const s5 = this.s5Of(libraryId);
+    if (!s5) return;
+    for (const r of lateRuns5(this.db, libraryId, runId)) {
+      const before = r.s5.late?.length ?? 0;
+      const n = s5.finishLate(r.view, r.s5);
+      const left = r.s5.late?.length ?? 0;
+      if (left === before) continue;
+      r.save();
+      this.deps.log?.(
+        `New arrivals: run ${r.runId}: the genres of ${before - left} manga answered since (${n} to write, ${left} still open)`,
+      );
+    }
   }
 
   /**

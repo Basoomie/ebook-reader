@@ -29,15 +29,20 @@ import {
   tagChange,
   type OwnTerms,
 } from '../stage5/decide';
+import { catalogTerms } from '../stage5/catalogs/rules';
+import type { CatalogResult } from '../stage5/catalogs/lookup';
 import { adaptationText, stage5Evidence, type Stage5Item } from '../stage5/evidence';
 import { NovelSeries } from '../stage5/novel-series';
 import { STAGE5_EVIDENCE_VERSION, stage5SpecFor, type Stage5Answer } from '../stage5/prompt';
 import { effectiveVocab } from '../stage5/tag-list';
+import { unitKeyOf, type MangaCatalogs } from '../stage5/catalogs/store';
+import { mangaTerms } from '../stage5/manga-terms';
+import { convertedKinds } from './converted-books';
 
 const OWN_FIELD = 'own';
 const FORMATS = new Set(['light novel', 'novel', 'nonfiction', 'manga', 'image-only']);
 
-export type Stage5PassPhase = 'evidence' | 'models' | 'decide' | 'propose' | 'done';
+export type Stage5PassPhase = 'evidence' | 'models' | 'catalogs' | 'decide' | 'propose' | 'done';
 
 export interface Stage5PassProgress {
   phase: Stage5PassPhase;
@@ -51,6 +56,15 @@ export interface Stage5PassProgress {
   cost: number;
   /** The "Tags you can pick" list the models were asked with (its hash). */
   listHash?: string;
+  /** The new manga's works on the catalogs, once opened: book uuid → the work's key. */
+  works?: Record<string, string>;
+  /** Works looked up so far (the run's bar), and since when the run waits for them. */
+  worksDone?: number;
+  worksSince?: number;
+  /** What `wait` waits for: the reader's index or the catalogs' answers (else the models). */
+  waitFor?: 'index' | 'fetch';
+  /** Books decided before their work was answered (the wait's limit): a later run finishes them. */
+  late?: string[];
 }
 
 export function emptyStage5Pass(): Stage5PassProgress {
@@ -59,7 +73,15 @@ export function emptyStage5Pass(): Stage5PassProgress {
 
 export class ArrivalStage5 {
   constructor(
-    private readonly deps: { db: Database.Database; runner: AiRunner; analysis: Stage4Analysis },
+    private readonly deps: {
+      db: Database.Database;
+      runner: AiRunner;
+      analysis: Stage4Analysis;
+      /** The catalogs' lookups (null: a manga gets RanobeDB's and the store's terms alone). */
+      catalogs?: MangaCatalogs | null;
+      /** The run's stage-4 writes are not in the reader's copy of Calibre yet (the series names). */
+      seriesBehind?: (libraryId: string) => boolean;
+    },
   ) {}
 
   private get db() {
@@ -189,68 +211,20 @@ export class ArrivalStage5 {
         if (waitNeedsUser(r.wait)) return 'wait';
       } else prog.wait = null;
       if (r.pending > 0) return r.sent > 0 || r.answered > 0 ? 'more' : 'wait';
-      prog.phase = 'decide';
+      prog.phase = 'catalogs';
       prog.cursor = 0;
       return 'more';
     }
+    if (prog.phase === 'catalogs') {
+      const r = this.catalogsStep(view, prog, STAGE5_SPEC);
+      if (r !== 'done') return r;
+      prog.wait = null;
+      prog.waitFor = undefined;
+      prog.phase = 'decide';
+      return 'more';
+    }
     if (prog.phase === 'decide') {
-      const out = [];
-      // A manga's terms only from the sources (stage5/decide.ts mangaOwn, 2026-12-06): the run
-      // has no catalog lookups, so a new manga gets RanobeDB's, the store's and the stated anime
-      // adaptation here; the library's stage 5 adds the catalogs' genres when it decides again
-      // (step.ts arrivalsBooks, rules 8).
-      const manga = mangaBooks(this.db, view.libraryId);
-      const novels = new NovelSeries(
-        () => {
-          const x = this.deps.analysis.extrasAll(view);
-          const { books } = this.deps.analysis.loadSnapshot(view.libraryId);
-          return [...books.values()].map((b) => ({
-            uuid: b.uuid,
-            series: x.get(b.calibreId)?.series ?? null,
-          }));
-        },
-        (u) => runner.evidenceOf<Stage5Item>(STAGE5_SPEC, key(u))?.evidence ?? null,
-      );
-      for (const k of prog.keys) {
-        const ev = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, k);
-        if (!ev) continue;
-        const a = runner.answerOf(STAGE5_SPEC, 'upgradePrimary', k);
-        const b = runner.answerOf(STAGE5_SPEC, 'upgradeSecondary', k);
-        const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
-        const pb = b?.state === 'answered' ? (b.answer as Stage5Answer) : null;
-        let own = ownTerms({
-          primary: pa,
-          secondary: pb,
-          ranobedbTags: ev.evidence.ranobedb_tags,
-          storeCategories: ev.evidence.amazon_categories,
-          adaptationText: adaptationText(ev.evidence),
-          novelOfAnime: () => novels.isNovel(k.slice(view.libraryId.length + 1), ev.evidence),
-        });
-        if (inManga(manga, k.slice(view.libraryId.length + 1)))
-          own = mangaOwn(own, new Map(), {
-            title: ev.evidence.title,
-            adaptationText: adaptationText(ev.evidence),
-            categories: ev.evidence.amazon_categories,
-            format: ev.evidence.format,
-          });
-        out.push({
-          itemKey: k,
-          field: OWN_FIELD,
-          decision: {
-            value: own,
-            source: own.asked ? ('both_models' as const) : ('rules' as const),
-            flagged: false,
-            reason: own.asked ? null : 'Not asked (or a model gave no answer): rules only',
-          },
-          rules: null,
-          primary: pa,
-          secondary: pb,
-          evidenceHash: ev.hash,
-        });
-        prog.decided++;
-      }
-      // The arrivals' setup J; for stage 5 the stronger pair alone (the user's choice).
-      writeDecisions(this.db, 'calibre5', out, 'J', Date.now());
+      prog.decided += this.decide(view, prog.keys, prog.works ?? {}, STAGE5_SPEC);
       prog.phase = 'propose';
       return 'more';
     }
@@ -260,6 +234,204 @@ export class ArrivalStage5 {
       return 'done';
     }
     return 'done';
+  }
+
+  /**
+   * The new manga's works looked up on the catalogs, as the library's stage 5 does (2026-12-28:
+   * until then only its next whole look at the library did, which a daily run never starts, so a
+   * new manga stayed without its genres until a rules release). The work's name is its Calibre
+   * series, so the run's own series writes must be in the reader's copy first. A refused or slow
+   * site holds the run at most `arrivals.catalogWaitMinutes`; the books left are finished by a
+   * later run (finishLate).
+   */
+  private catalogsStep(
+    view: Stage4Progress,
+    prog: Stage5PassProgress,
+    spec: ReturnType<typeof stage5SpecFor>,
+  ): 'more' | 'wait' | 'done' {
+    const cats = this.deps.catalogs;
+    if (!cats) return 'done';
+    const lib = view.libraryId;
+    if (!prog.works) {
+      const manga = mangaBooks(this.db, lib);
+      const mine = prog.keys.filter((k) => inManga(manga, k.slice(lib.length + 1)));
+      if (!mine.length) return 'done';
+      if (this.deps.seriesBehind?.(lib)) {
+        prog.wait = "Waiting for the reader's index to take in the new books' series";
+        prog.waitFor = 'index';
+        return 'wait';
+      }
+      const converted = convertedKinds(this.db);
+      const works: Record<string, string> = {};
+      const units = [];
+      for (const k of mine) {
+        const uuid = k.slice(lib.length + 1);
+        const ev = this.deps.runner.evidenceOf<Stage5Item>(spec, k);
+        // As the library: a placeholder conversion's title is not its own.
+        if (!ev || converted.get(uuid) === 'placeholder') continue;
+        const book = this.deps.analysis.aiInputs(view, uuid)?.book;
+        if (!book) continue;
+        const series = this.deps.analysis.extrasOf(view, book.calibreId)?.series;
+        const name = (series ?? ev.evidence.title).trim();
+        works[uuid] = unitKeyOf(name, ev.evidence.authors);
+        units.push({ name, authors: ev.evidence.authors, priority: 10 });
+      }
+      cats.ensure(lib, units);
+      prog.works = works;
+      prog.worksSince = Date.now();
+    }
+    const keys = [...new Set(Object.values(prog.works))];
+    const r = cats.stepUnits(lib, keys);
+    prog.worksDone = keys.length - r.open.length;
+    if (!r.open.length) return 'done';
+    const limit = getSettings(this.db).arrivals.catalogWaitMinutes * 60_000;
+    if (Date.now() - (prog.worksSince ?? 0) >= limit) {
+      const open = new Set(r.open);
+      prog.late = Object.keys(prog.works).filter((u) => open.has(prog.works![u]));
+      return 'done';
+    }
+    prog.wait = `Looking up the new manga's genres (${prog.worksDone} of ${keys.length} works)`;
+    prog.waitFor = 'fetch';
+    return r.moved > 0 ? 'more' : 'wait';
+  }
+
+  /**
+   * An earlier run's books whose works had no answer in time: those answered since are decided
+   * and proposed again under that run (the caller's planner writes them). Returns how many; the
+   * others stay in `prog.late`.
+   */
+  finishLate(view: Stage4Progress, prog: Stage5PassProgress): number {
+    const cats = this.deps.catalogs;
+    const works = prog.works;
+    if (!cats || !works || !prog.late?.length) return 0;
+    const lib = view.libraryId;
+    const open = new Set(
+      cats.stepUnits(
+        lib,
+        prog.late.map((u) => works[u]),
+      ).open,
+    );
+    const ready = prog.late.filter((u) => !open.has(works[u]));
+    if (!ready.length) return 0;
+    const spec = stage5SpecFor(effectiveVocab(getSettings(this.db).tagList));
+    this.decide(
+      view,
+      ready.map((u) => `${lib}:${u}`),
+      works,
+      spec,
+    );
+    const n = this.propose(view, ready);
+    prog.late = prog.late.filter((u) => open.has(works[u]));
+    return n;
+  }
+
+  /** The books' own terms, from the stored answers and (a manga) its work's lookup. */
+  private decide(
+    view: Stage4Progress,
+    keys: readonly string[],
+    works: Readonly<Record<string, string>>,
+    STAGE5_SPEC: ReturnType<typeof stage5SpecFor>,
+  ): number {
+    const runner = this.deps.runner;
+    const out = [];
+    // A manga's terms only from the sources (stage5/decide.ts mangaOwn, 2026-12-06).
+    const manga = mangaBooks(this.db, view.libraryId);
+    const formats = this.formats(
+      view,
+      keys.map((k) => k.slice(view.libraryId.length + 1)),
+    );
+    const converted = convertedKinds(this.db);
+    const novels = new NovelSeries(
+      () => {
+        const x = this.deps.analysis.extrasAll(view);
+        const { books } = this.deps.analysis.loadSnapshot(view.libraryId);
+        return [...books.values()].map((n) => ({
+          uuid: n.uuid,
+          series: x.get(n.calibreId)?.series ?? null,
+        }));
+      },
+      (u) => runner.evidenceOf<Stage5Item>(STAGE5_SPEC, `${view.libraryId}:${u}`)?.evidence ?? null,
+    );
+    for (const k of keys) {
+      const ev = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, k);
+      if (!ev) continue;
+      const uuid = k.slice(view.libraryId.length + 1);
+      const a = runner.answerOf(STAGE5_SPEC, 'upgradePrimary', k);
+      const b = runner.answerOf(STAGE5_SPEC, 'upgradeSecondary', k);
+      const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
+      const pb = b?.state === 'answered' ? (b.answer as Stage5Answer) : null;
+      let own = ownTerms({
+        primary: pa,
+        secondary: pb,
+        ranobedbTags: ev.evidence.ranobedb_tags,
+        storeCategories: ev.evidence.amazon_categories,
+        adaptationText: adaptationText(ev.evidence),
+        novelOfAnime: () => novels.isNovel(uuid, ev.evidence),
+      });
+      if (inManga(manga, uuid)) {
+        const found = works[uuid]
+          ? this.deps.catalogs?.resultOf(view.libraryId, works[uuid])
+          : null;
+        // A converted picture book's blurb and store shelves may be another book's (the
+        // library's stage 5 reads neither): only what its work's lookup states is added.
+        const kind = converted.get(uuid);
+        own = kind
+          ? this.convertedTerms(own, ev.evidence, kind === 'import' ? found : null)
+          : mangaTerms(
+              own,
+              ev.evidence,
+              found ?? undefined,
+              ev.evidence.format ?? formats.get(uuid) ?? null,
+            );
+      }
+      out.push({
+        itemKey: k,
+        field: OWN_FIELD,
+        decision: {
+          value: own,
+          source: own.asked ? ('both_models' as const) : ('rules' as const),
+          flagged: false,
+          reason: own.asked ? null : 'Not asked (or a model gave no answer): rules only',
+        },
+        rules: null,
+        primary: pa,
+        secondary: pb,
+        evidenceHash: ev.hash,
+      });
+    }
+    // The arrivals' setup J; for stage 5 the stronger pair alone (the user's choice).
+    writeDecisions(this.db, 'calibre5', out, 'J', Date.now());
+    return out.length;
+  }
+
+  /** A converted book's terms as the run gave them before, plus its work's lookup. */
+  private convertedTerms(
+    own: OwnTerms,
+    ev: Stage5Item,
+    found: CatalogResult | null | undefined,
+  ): OwnTerms {
+    const kept = mangaOwn(own, new Map(), {
+      title: ev.title,
+      adaptationText: adaptationText(ev),
+      categories: ev.amazon_categories,
+      format: ev.format,
+    });
+    if (!found) return kept;
+    const stated = mangaOwn(
+      { terms: {}, asked: false, oneModel: 0 },
+      catalogTerms({
+        categories: [],
+        description: null,
+        wikiGenre: found.wiki?.genre ?? null,
+        mal: found.mal,
+        ani: found.ani,
+      }),
+      { title: ev.title, adaptationText: '' },
+    );
+    const terms = { ...stated.terms };
+    for (const [id, src] of Object.entries(kept.terms))
+      terms[id] = [...new Set([...src, ...(terms[id] ?? [])])];
+    return { ...kept, terms };
   }
 
   /**

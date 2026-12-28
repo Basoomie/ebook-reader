@@ -886,6 +886,8 @@ export interface BookArrivalSettings {
   timeZone: string;
   settleMinutes: number;
   handCheckMinutes: number;
+  /** Left out by a server older than 2026-12-28. */
+  catalogWaitMinutes?: number;
   addBatchSize: number;
   addLeaseSeconds: number;
   /**
