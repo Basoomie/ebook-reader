@@ -69,6 +69,7 @@ import {
   type OwnEntry,
 } from './rules';
 import { entryPlace, type RdbEntry } from '../rdb-series/rules';
+import { found, listDb } from '../list-search';
 
 /** What the pass found for a book's Amazon or Natively id (its record and why it goes). */
 export interface WvIdView {
@@ -1879,18 +1880,16 @@ export class WrongVolumePass {
 
   /** The removals (verdict wrong) or the books left as they are, a page at a time. */
   list(wrong: boolean, offset: number, limit: number): { total: number; items: WvRemovalView[] } {
-    const where = wrong
-      ? `library_id = ? AND state = 'judged' AND verdict = 'wrong'`
-      : `library_id = ? AND state = 'judged' AND verdict = 'unknown'`;
+    const where = `library_id = ? AND state = 'judged' AND verdict = '${wrong ? 'wrong' : 'unknown'}'${found.book('calibre_uuid')}`;
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(`SELECT COUNT(*) AS n FROM wrong_volume_books WHERE ${where}`)
         .get(this.key) as {
         n: number;
       }
     ).n;
     const items = (
-      this.db
+      listDb(this.db)
         .prepare(
           `SELECT * FROM wrong_volume_books WHERE ${where} ORDER BY series, book_number, calibre_uuid LIMIT ? OFFSET ?`,
         )

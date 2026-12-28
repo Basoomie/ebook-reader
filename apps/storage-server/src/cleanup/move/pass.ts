@@ -50,6 +50,7 @@ import {
   type MoveProgress,
   type MoveState,
 } from './state';
+import { found, listDb } from '../list-search';
 
 export const MOVE_SPOT_SIZE = 30;
 /** Proposals inserted per step of the select phase (the server answers between steps). */
@@ -599,16 +600,16 @@ export class MovePass {
   /** Held books (review), newest run, paged; `reason` narrows to one hold. */
   heldList(lib: string, run: number, offset = 0, limit = 50, reason?: HoldReason) {
     const where = `stage = ${MOVE_STAGE} AND library_id = ? AND analysis_id = ? AND class = 'review'
-      AND state IN ('proposed', 'kept')${reason ? ` AND json_extract(evidence_json, '$.hold') = ?` : ''}`;
+      AND state IN ('proposed', 'kept')${reason ? ` AND json_extract(evidence_json, '$.hold') = ?` : ''}${found.book('calibre_uuid')}`;
     const params: unknown[] = [lib, moveAnalysisId(run), ...(reason ? [reason] : [])];
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(`SELECT COUNT(*) AS n FROM proposed_changes WHERE ${where}`)
         .get(...params) as {
         n: number;
       }
     ).n;
-    const rows = this.db
+    const rows = listDb(this.db)
       .prepare(`SELECT * FROM proposed_changes WHERE ${where} ORDER BY id LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as ProposalRow[];
     return { total, books: rows.map((r) => this.view(r)) };

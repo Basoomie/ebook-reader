@@ -186,6 +186,14 @@ describe('“Open in Audiobookshelf” on the audiobook rows', () => {
     pair.run(a, 'japanese/著者/本A');
     expect(links(await get('ebooks?list=preview'))).toEqual([PAGE(1)]);
 
+    // A search's rows carry their links too, and the answer still says which search it is.
+    const q = encodeURIComponent('消えた');
+    const found = await get(`arrivals?list=library_changes&run=4&q=${q}`);
+    expect(found).toMatchObject({ total: 1, q: '消えた' });
+    expect(found.items[0]).toMatchObject({ folderFrom: 'japanese/著者/消えた', absItemUrl: null });
+    const kept = await get(`arrivals?list=library_changes&run=4&q=${encodeURIComponent('記録')}`);
+    expect(links(kept)).toEqual([PAGE(9)]);
+
     expect(new Set(abs.calls.map((c) => c.method))).toEqual(new Set(['GET']));
   });
 

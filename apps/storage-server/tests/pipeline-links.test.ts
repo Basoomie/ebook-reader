@@ -42,7 +42,7 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     // (emptyLook); no link is decided differently.
     // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
     // for the spot check (pipeline/empty-look.ts); no decision changes.
-    4: '4a1c283da92d43f3',
+    4: 'dd6bd42a4b7285f1',
   };
   const SL_PINS: Record<number, string> = {
     1: 'ea1331f6ab2aa24f',
@@ -59,7 +59,7 @@ describe('one pipeline P2: the link cards’ rules carry a version', () => {
     // Re-pinned 2026-12-22 again: audioListing takes an optional page check that this card never
     // passes; no decision changes.
     // Re-pinned 2026-12-25: status() also says whether the look waits for stage 4; no decision changed.
-    4: 'd9e77947ddfb0618',
+    4: 'fd2e1dc7647e7d6b',
   };
 
   it('More direct links: its files are those of its version', () => {

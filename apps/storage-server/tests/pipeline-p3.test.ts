@@ -44,7 +44,7 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     // for the spot check (pipeline/empty-look.ts); no decision changes.
     // Re-pinned 2026-12-25: a title that prints its own count of a list that starts again is held
     // (countsAnew). Hold only: over all 55,896 books of japanese-library no decision changes.
-    2: 'ce98087654b3b60a',
+    2: 'a0f81a8a304d2cc9',
   };
   const BL_PINS: Record<number, string> = {
     1: '12b8197f03c99084',
@@ -63,7 +63,7 @@ describe('one pipeline P3: the two cards’ rules carry a version', () => {
     7: 'f31d4f0aa36bba7c',
     // A link never moves to another publisher's edition (listing-publisher.ts, 2026-12-24); the
     // publisher rules' files are pinned from here on.
-    8: 'a9e280689d219ac5',
+    8: '589d0fdcec74577a',
   };
 
   it('Series from RanobeDB: its files are those of its version', () => {

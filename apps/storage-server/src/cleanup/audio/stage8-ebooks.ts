@@ -56,6 +56,7 @@ import {
   type EnAudioFacts,
 } from './en/ebook-pair';
 import type { AudiobookSettings } from '../settings';
+import { found, listDb } from '../list-search';
 
 export const STAGE8 = 8;
 const OWNER = DISK_OWNERS.audio8;
@@ -1612,22 +1613,40 @@ export class AudioStage8 {
     const offset = Math.max(opts.offset ?? 0, 0);
     const db = this.db;
     const lib = this.lib.key;
+    const rows = listDb(db);
+    const ofPair = found.bookOrText(
+      ['b.uuid'],
+      ['p.audio_title', 'p.audio_authors', 'b.title', 'b.authors_json', 'b.series'],
+    );
+    const ofSeries = found.text(
+      'p.audio_title',
+      'p.audio_authors',
+      's.calibre_series',
+      's.written_name',
+    );
+    const ofFolder = found.text('folder_from', 'folder_to');
     if (['auto', 'review', 'none', 'excluded'].includes(kind)) {
       const total = (
-        db
-          .prepare('SELECT COUNT(*) AS n FROM audio_ebook_pairs WHERE library = ? AND class = ?')
+        rows
+          .prepare(
+            ofPair
+              ? `SELECT COUNT(*) AS n FROM audio_ebook_pairs p LEFT JOIN audio_ebook_books b
+                   ON b.library_id = p.library_id AND b.calibre_id = p.calibre_id
+                 WHERE p.library = ? AND p.class = ?${ofPair}`
+              : 'SELECT COUNT(*) AS n FROM audio_ebook_pairs WHERE library = ? AND class = ?',
+          )
           .get(lib, kind) as {
           n: number;
         }
       ).n;
       const items = (
-        db
+        rows
           .prepare(
             `SELECT p.unit_key, p.kind, p.audio_title, p.audio_authors, p.reason, p.calibre_id, p.candidates_json,
                     b.title AS ebook_title, b.series, b.series_index, b.terms_json,
                     (SELECT value_json FROM audio_ebook_choices c WHERE c.unit_key = p.unit_key AND c.field = 'pair') AS choice
              FROM audio_ebook_pairs p LEFT JOIN audio_ebook_books b ON b.library_id = p.library_id AND b.calibre_id = p.calibre_id
-             WHERE p.library = ? AND p.class = ? ORDER BY p.audio_title, p.unit_key LIMIT ? OFFSET ?`,
+             WHERE p.library = ? AND p.class = ?${ofPair} ORDER BY p.audio_title, p.unit_key LIMIT ? OFFSET ?`,
           )
           .all(lib, kind, limit, offset) as Record<string, unknown>[]
       ).map((r) => ({
@@ -1653,18 +1672,23 @@ export class AudioStage8 {
     if (kind === 'series-fill' || kind === 'series-review' || kind === 'series-disagree') {
       const k = kind.slice('series-'.length);
       const total = (
-        db
-          .prepare('SELECT COUNT(*) AS n FROM audio_ebook_series WHERE library = ? AND kind = ?')
+        rows
+          .prepare(
+            ofSeries
+              ? `SELECT COUNT(*) AS n FROM audio_ebook_series s JOIN audio_ebook_pairs p ON p.unit_key = s.unit_key
+                 WHERE s.library = ? AND s.kind = ?${ofSeries}`
+              : 'SELECT COUNT(*) AS n FROM audio_ebook_series WHERE library = ? AND kind = ?',
+          )
           .get(lib, k) as {
           n: number;
         }
       ).n;
       const items = (
-        db
+        rows
           .prepare(
             `SELECT s.*, p.audio_title, (SELECT value_json FROM audio_ebook_choices c WHERE c.unit_key = s.unit_key AND c.field = 'series') AS choice
              FROM audio_ebook_series s JOIN audio_ebook_pairs p ON p.unit_key = s.unit_key
-             WHERE s.library = ? AND s.kind = ? ORDER BY p.audio_title, s.unit_key LIMIT ? OFFSET ?`,
+             WHERE s.library = ? AND s.kind = ?${ofSeries} ORDER BY p.audio_title, s.unit_key LIMIT ? OFFSET ?`,
           )
           .all(lib, k, limit, offset) as Record<string, unknown>[]
       ).map((r) => ({
@@ -1682,20 +1706,26 @@ export class AudioStage8 {
     }
     if (kind === 'terms') {
       const total = (
-        db
+        rows
           .prepare(
-            "SELECT COUNT(DISTINCT unit_key) AS n FROM audio_ebook_values WHERE library = ? AND field IN ('genres', 'tags')",
+            ofPair
+              ? `SELECT COUNT(*) AS n FROM audio_ebook_pairs p JOIN audio_ebook_books b
+                   ON b.library_id = p.library_id AND b.calibre_id = p.calibre_id
+                 WHERE p.library = ? AND p.class = 'auto'
+                   AND EXISTS (SELECT 1 FROM audio_ebook_values v
+                     WHERE v.unit_key = p.unit_key AND v.field IN ('genres', 'tags'))${ofPair}`
+              : "SELECT COUNT(DISTINCT unit_key) AS n FROM audio_ebook_values WHERE library = ? AND field IN ('genres', 'tags')",
           )
           .get(lib) as { n: number }
       ).n;
       const items = (
-        db
+        rows
           .prepare(
             `SELECT p.unit_key, p.audio_title, p.calibre_id, b.title AS ebook_title,
                     (SELECT value_json FROM audio_ebook_values v WHERE v.unit_key = p.unit_key AND v.field = 'genres') AS genres,
                     (SELECT value_json FROM audio_ebook_values v WHERE v.unit_key = p.unit_key AND v.field = 'tags') AS tags
              FROM audio_ebook_pairs p JOIN audio_ebook_books b ON b.library_id = p.library_id AND b.calibre_id = p.calibre_id
-             WHERE p.library = ? AND p.class = 'auto' AND EXISTS (SELECT 1 FROM audio_ebook_values v WHERE v.unit_key = p.unit_key AND v.field IN ('genres', 'tags'))
+             WHERE p.library = ? AND p.class = 'auto' AND EXISTS (SELECT 1 FROM audio_ebook_values v WHERE v.unit_key = p.unit_key AND v.field IN ('genres', 'tags'))${ofPair}
              ORDER BY p.audio_title, p.unit_key LIMIT ? OFFSET ?`,
           )
           .all(lib, limit, offset) as Record<string, unknown>[]
@@ -1711,14 +1741,16 @@ export class AudioStage8 {
     }
     if (kind === 'preview') {
       const total = (
-        db.prepare('SELECT COUNT(*) AS n FROM audio_ebook_preview WHERE library = ?').get(lib) as {
+        rows
+          .prepare(`SELECT COUNT(*) AS n FROM audio_ebook_preview WHERE library = ?${ofFolder}`)
+          .get(lib) as {
           n: number;
         }
       ).n;
       const items = (
-        db
+        rows
           .prepare(
-            'SELECT * FROM audio_ebook_preview WHERE library = ? ORDER BY folder_from LIMIT ? OFFSET ?',
+            `SELECT * FROM audio_ebook_preview WHERE library = ?${ofFolder} ORDER BY folder_from LIMIT ? OFFSET ?`,
           )
           .all(lib, limit, offset) as Record<string, unknown>[]
       ).map((r) => ({

@@ -16,6 +16,7 @@ import {
   type RunProgress,
   type RunReport,
 } from './run';
+import { found, hasWords, inFound, listDb, searching, whenSearching } from '../list-search';
 
 export const LIST_OUTCOMES: Record<string, string[]> = {
   new: ['new', 'better'],
@@ -235,6 +236,34 @@ export function arrivalsStatus(
 /** The lists that can be asked for one run's own rows (`run`): the file lists and the questions. */
 export const RUN_LISTS = [...Object.keys(LIST_OUTCOMES), 'reviews'];
 
+// What the search box finds in these lists: the book a file is or matches, or the file itself.
+const FILE_TITLE = "json_extract(facts_json, '$.title')";
+const ofFile = () => found.bookOrText(['calibre_uuid'], ['rel_path', FILE_TITLE]);
+const REVIEW_FILES = `LEFT JOIN calibre_arrival_files f ON f.id = r.file_id
+         LEFT JOIN calibre_arrival_units u ON u.id = r.unit_id`;
+const ofReview = () =>
+  found.bookOrText(
+    ['r.calibre_uuid', 'f.calibre_uuid'],
+    ['f.rel_path', 'u.rel_path', "json_extract(f.facts_json, '$.title')"],
+  );
+const ofUnit = () =>
+  found.bookOrText(
+    ['f.calibre_uuid'],
+    [
+      'u.rel_path',
+      "json_extract(f.facts_json, '$.title')",
+      "json_extract(u.meta_json, '$.titleHint')",
+    ],
+  );
+/** A batch of added books: one of its files is found. */
+const ofBatch = () =>
+  whenSearching(
+    ` AND b.id IN (SELECT i.batch_id FROM calibre_arrival_batch_items i
+        JOIN calibre_arrival_files f ON f.id = i.file_id
+        WHERE ${inFound('i.calibre_uuid')} OR ${inFound('f.calibre_uuid')}
+          OR ${hasWords(['f.rel_path', "json_extract(f.facts_json, '$.title')"])})`,
+  );
+
 /**
  * One run's own rows of a file list or of the questions (the cleanup pages' redesign, 2026-12-27:
  * a run's tiles open that run's books). The same rows as run-detail.ts counts: the files this run
@@ -262,13 +291,17 @@ function runList(
     return { total: 0, items: [] };
   if (list === 'reviews') {
     const total = (
-      db
-        .prepare('SELECT COUNT(*) AS n FROM calibre_arrival_reviews WHERE run_id = ?')
+      listDb(db)
+        .prepare(
+          searching()
+            ? `SELECT COUNT(*) AS n FROM calibre_arrival_reviews r ${REVIEW_FILES} WHERE r.run_id = ?${ofReview()}`
+            : 'SELECT COUNT(*) AS n FROM calibre_arrival_reviews WHERE run_id = ?',
+        )
         .get(runId) as {
         n: number;
       }
     ).n;
-    const items = db
+    const items = listDb(db)
       .prepare(
         `SELECT r.id, r.kind, r.file_id, r.calibre_id, r.calibre_uuid, r.calibre_library_id, r.detail_json,
            r.run_id, r.created_at, r.unit_id,
@@ -277,22 +310,22 @@ function runList(
          FROM calibre_arrival_reviews r
          LEFT JOIN calibre_arrival_files f ON f.id = r.file_id
          LEFT JOIN calibre_arrival_units u ON u.id = r.unit_id
-         WHERE r.run_id = ? ORDER BY r.id LIMIT ? OFFSET ?`,
+         WHERE r.run_id = ?${ofReview()} ORDER BY r.id LIMIT ? OFFSET ?`,
       )
       .all(runId, lim, off);
     return { total, items };
   }
   const outs = [...LIST_OUTCOMES[list]].sort();
   const ph = outs.map(() => '?').join(', ');
-  const where = `WHERE run_id = ? AND outcome IN (${ph}) AND gone_at IS NULL${LIST_WHERE[list] ?? ''}`;
+  const where = `WHERE run_id = ? AND outcome IN (${ph}) AND gone_at IS NULL${LIST_WHERE[list] ?? ''}${ofFile()}`;
   const total = (
-    db
+    listDb(db)
       .prepare(
         `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_run ${where}`,
       )
       .get(runId, ...outs) as { n: number }
   ).n;
-  const items = db
+  const items = listDb(db)
     .prepare(
       `SELECT id, pair_key, rel_path, size, mtime_ms, format, kind, outcome, detail, calibre_id, calibre_uuid,
          calibre_library_id,
@@ -320,6 +353,7 @@ export function arrivalsList(
   const off = Math.max(0, offset);
   if (runId !== null) return runList(db, list, runId, off, lim, libraryId);
   const L = libraryId ? [libraryId] : [];
+  const rows = listDb(db);
   const ofPairs = (col: string) =>
     libraryId
       ? ` AND ${col} IN (SELECT pair_key FROM calibre_arrival_pairs WHERE library_id = ?)`
@@ -331,21 +365,21 @@ export function arrivalsList(
     const outs = LIST_OUTCOMES[list];
     const ph = outs.map(() => '?').join(', ');
     const total = (
-      db
+      rows
         .prepare(
           `SELECT COUNT(*) AS n FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-           WHERE outcome IN (${ph}) AND gone_at IS NULL${LIST_WHERE[list] ?? ''}${ofPairs('pair_key')}`,
+           WHERE outcome IN (${ph}) AND gone_at IS NULL${LIST_WHERE[list] ?? ''}${ofPairs('pair_key')}${ofFile()}`,
         )
         .get(...outs, ...L) as { n: number }
     ).n;
-    const items = db
+    const items = rows
       .prepare(
         `SELECT id, pair_key, rel_path, size, mtime_ms, format, kind, outcome, detail, calibre_id, calibre_uuid,
            calibre_library_id,
            run_id, decided_at, archive_id, json_extract(facts_json, '$.title') AS title,
            json_extract(facts_json, '$.addedAs.calibreId') AS added_as
          FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-         WHERE outcome IN (${ph}) AND gone_at IS NULL${LIST_WHERE[list] ?? ''}${ofPairs('pair_key')}
+         WHERE outcome IN (${ph}) AND gone_at IS NULL${LIST_WHERE[list] ?? ''}${ofPairs('pair_key')}${ofFile()}
          ORDER BY outcome, pair_key, id LIMIT ? OFFSET ?`,
       )
       .all(...outs, ...L, lim, off);
@@ -354,15 +388,16 @@ export function arrivalsList(
   if (list === 'pictures') {
     // Manga part C: each picture book a folder makes (a several-volume archive's volumes under it).
     const total = (
-      db
+      rows
         .prepare(
           `SELECT COUNT(*) AS n FROM calibre_arrival_units u INDEXED BY calibre_arrival_units_pair
-           WHERE u.gone_at IS NULL AND u.pair_key IN (SELECT pair_key FROM calibre_arrival_pairs${libraryId ? ' WHERE library_id = ?' : ''})`,
+           ${whenSearching('LEFT JOIN calibre_arrival_files f ON f.id = u.file_id')}
+           WHERE u.gone_at IS NULL AND u.pair_key IN (SELECT pair_key FROM calibre_arrival_pairs${libraryId ? ' WHERE library_id = ?' : ''})${ofUnit()}`,
         )
         .get(...L) as { n: number }
     ).n;
     const items = (
-      db
+      rows
         .prepare(
           `SELECT u.id, u.pair_key, u.kind, u.rel_path, u.entry_prefix, u.parent_id, u.pages, u.bytes, u.state,
              u.detail, u.attempts, u.epub_size, u.meta_json, u.identify_json, u.result_json, u.file_id,
@@ -370,7 +405,7 @@ export function arrivalsList(
              json_extract(f.facts_json, '$.held') AS held
            FROM calibre_arrival_units u INDEXED BY calibre_arrival_units_pair
            LEFT JOIN calibre_arrival_files f ON f.id = u.file_id
-           WHERE u.gone_at IS NULL AND u.pair_key IN (SELECT pair_key FROM calibre_arrival_pairs${libraryId ? ' WHERE library_id = ?' : ''})
+           WHERE u.gone_at IS NULL AND u.pair_key IN (SELECT pair_key FROM calibre_arrival_pairs${libraryId ? ' WHERE library_id = ?' : ''})${ofUnit()}
            ORDER BY u.pair_key, COALESCE(u.parent_id, u.id), u.id LIMIT ? OFFSET ?`,
         )
         .all(...L, lim, off) as {
@@ -421,30 +456,30 @@ export function arrivalsList(
   }
   if (list === 'archives') {
     const total = (
-      db
+      rows
         .prepare(
-          `SELECT COUNT(*) AS n FROM calibre_arrival_archives WHERE 1 = 1${ofPairs('pair_key')}`,
+          `SELECT COUNT(*) AS n FROM calibre_arrival_archives WHERE 1 = 1${ofPairs('pair_key')}${found.text('rel_path')}`,
         )
         .get(...L) as { n: number }
     ).n;
-    const items = db
+    const items = rows
       .prepare(
         `SELECT id, pair_key, rel_path, size, state, detail, books, volumes_json, listed_at, unpacked_at
-         FROM calibre_arrival_archives WHERE 1 = 1${ofPairs('pair_key')} ORDER BY id DESC LIMIT ? OFFSET ?`,
+         FROM calibre_arrival_archives WHERE 1 = 1${ofPairs('pair_key')}${found.text('rel_path')} ORDER BY id DESC LIMIT ? OFFSET ?`,
       )
       .all(...L, lim, off);
     return { total, items };
   }
   if (list === 'reviews') {
     const total = (
-      db
+      rows
         .prepare(
           `SELECT COUNT(*) AS n FROM calibre_arrival_reviews r INDEXED BY calibre_arrival_reviews_open
-           WHERE r.decision IS NULL${ofRuns}`,
+           ${whenSearching(REVIEW_FILES)} WHERE r.decision IS NULL${ofRuns}${ofReview()}`,
         )
         .get(...L) as { n: number }
     ).n;
-    const items = db
+    const items = rows
       .prepare(
         `SELECT r.id, r.kind, r.file_id, r.calibre_id, r.calibre_uuid, r.calibre_library_id, r.detail_json,
            r.run_id, r.created_at, r.unit_id,
@@ -452,7 +487,7 @@ export function arrivalsList(
          FROM calibre_arrival_reviews r INDEXED BY calibre_arrival_reviews_open
          LEFT JOIN calibre_arrival_files f ON f.id = r.file_id
          LEFT JOIN calibre_arrival_units u ON u.id = r.unit_id
-         WHERE r.decision IS NULL${ofRuns} ORDER BY r.id LIMIT ? OFFSET ?`,
+         WHERE r.decision IS NULL${ofRuns}${ofReview()} ORDER BY r.id LIMIT ? OFFSET ?`,
       )
       .all(...L, lim, off);
     return { total, items };
@@ -460,13 +495,15 @@ export function arrivalsList(
   if (list === 'chosen') {
     // Choices made on "To look at" that no run has applied yet: shown so a choice can be taken
     // back (they left the list above once made, with no way to change them). A small table.
-    const where = `WHERE r.decision IS NOT NULL AND r.applied_at IS NULL${ofRuns}`;
+    const where = `WHERE r.decision IS NOT NULL AND r.applied_at IS NULL${ofRuns}${ofReview()}`;
     const total = (
-      db.prepare(`SELECT COUNT(*) AS n FROM calibre_arrival_reviews r ${where}`).get(...L) as {
-        n: number;
-      }
+      rows
+        .prepare(
+          `SELECT COUNT(*) AS n FROM calibre_arrival_reviews r ${whenSearching(REVIEW_FILES)} ${where}`,
+        )
+        .get(...L) as { n: number }
     ).n;
-    const items = db
+    const items = rows
       .prepare(
         `SELECT r.id, r.kind, r.decision, r.decided_at, r.calibre_id, r.detail_json, r.unit_id,
            COALESCE(f.rel_path, u.rel_path) AS rel_path
@@ -480,30 +517,30 @@ export function arrivalsList(
   }
   if (list === 'hand') {
     const total = (
-      db
+      rows
         .prepare(
-          `SELECT COUNT(*) AS n FROM calibre_known_books WHERE origin IN ('hand', 'format', 'lang-move')${libraryId ? ' AND library_id = ?' : ''}`,
+          `SELECT COUNT(*) AS n FROM calibre_known_books WHERE origin IN ('hand', 'format', 'lang-move')${libraryId ? ' AND library_id = ?' : ''}${found.book('calibre_uuid')}`,
         )
         .get(...L) as { n: number }
     ).n;
-    const items = db
+    const items = rows
       .prepare(
         `SELECT calibre_id, calibre_uuid, origin, added_at, settled_at, run_id FROM calibre_known_books
-         WHERE origin IN ('hand', 'format', 'lang-move')${libraryId ? ' AND library_id = ?' : ''} ORDER BY added_at DESC LIMIT ? OFFSET ?`,
+         WHERE origin IN ('hand', 'format', 'lang-move')${libraryId ? ' AND library_id = ?' : ''}${found.book('calibre_uuid')} ORDER BY added_at DESC LIMIT ? OFFSET ?`,
       )
       .all(...L, lim, off);
     return { total, items };
   }
   if (list === 'runs') {
     const total = (
-      db
+      rows
         .prepare(
           `SELECT COUNT(*) AS n FROM calibre_arrival_runs${libraryId ? ' WHERE library_id = ?' : ''}`,
         )
         .get(...L) as { n: number }
     ).n;
     const items = (
-      db
+      rows
         .prepare(
           `SELECT id, CASE WHEN json_extract(progress_json, '$.followUp') = 'settle' THEN 'files settled'
              ELSE trigger END AS trigger, mode, state, phase, started_at, finished_at, report_json, error
@@ -519,19 +556,19 @@ export function arrivalsList(
   }
   if (list === 'batches') {
     const total = (
-      db
+      rows
         .prepare(
-          `SELECT COUNT(*) AS n FROM calibre_arrival_batches${libraryId ? ' WHERE library_id = ?' : ''}`,
+          `SELECT COUNT(*) AS n FROM calibre_arrival_batches b WHERE 1 = 1${libraryId ? ' AND library_id = ?' : ''}${ofBatch()}`,
         )
         .get(...L) as { n: number }
     ).n;
-    const items = db
+    const items = rows
       .prepare(
         `SELECT b.id, b.run_id, b.kind, b.state, b.undo_of, b.item_count, b.created_at, b.finished_at, b.error,
            (SELECT COUNT(*) FROM calibre_arrival_batch_items i WHERE i.batch_id = b.id AND i.state IN ('added', 'removed')) AS done,
            (SELECT COUNT(*) FROM calibre_arrival_batch_items i WHERE i.batch_id = b.id AND i.state = 'failed') AS failed,
            EXISTS (SELECT 1 FROM calibre_arrival_batches u WHERE u.undo_of = b.id) AS undone
-         FROM calibre_arrival_batches b${libraryId ? ' WHERE b.library_id = ?' : ''} ORDER BY b.id DESC LIMIT ? OFFSET ?`,
+         FROM calibre_arrival_batches b WHERE 1 = 1${libraryId ? ' AND b.library_id = ?' : ''}${ofBatch()} ORDER BY b.id DESC LIMIT ? OFFSET ?`,
       )
       .all(...L, lim, off);
     return { total, items };

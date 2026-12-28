@@ -77,6 +77,7 @@ import {
   type BookmeterGuard,
   type BookmeterHit,
 } from './store-links';
+import { found, listDb } from '../list-search';
 
 export const BL_PHASES = ['search', 'propose', 'spot', 'write', 'done'] as const;
 export type BlPhase = (typeof BL_PHASES)[number];
@@ -2299,11 +2300,21 @@ export class BookmeterListings {
     offset: number,
     limit: number,
   ): { total: number; items: BlBook[] } {
-    const total = this.countState(lib, state);
-    const rows = this.db
+    const ofBook = found.book('calibre_uuid');
+    const total = ofBook
+      ? (
+          listDb(this.db)
+            .prepare(
+              `SELECT COUNT(*) AS n FROM bookmeter_listing_books INDEXED BY bookmeter_listing_books_state
+               WHERE library_id = ? AND state = ?${ofBook}`,
+            )
+            .get(this.k(lib), state) as { n: number }
+        ).n
+      : this.countState(lib, state);
+    const rows = listDb(this.db)
       .prepare(
         `SELECT * FROM bookmeter_listing_books INDEXED BY bookmeter_listing_books_state
-         WHERE library_id = ? AND state = ? ORDER BY calibre_uuid LIMIT ? OFFSET ?`,
+         WHERE library_id = ? AND state = ?${ofBook} ORDER BY calibre_uuid LIMIT ? OFFSET ?`,
       )
       .all(this.k(lib), state, limit, offset) as BookRow[];
     this.deps.analysis.loadSnapshot(lib);

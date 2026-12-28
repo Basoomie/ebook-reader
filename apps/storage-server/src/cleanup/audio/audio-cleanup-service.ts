@@ -78,6 +78,7 @@ import {
 import { AudioStage8, type CalibreTarget } from './stage8-ebooks';
 import { JAPANESE_AUDIO, ownerOf, stageOfRow, stageRow, type AudioLibrary } from './library';
 import { DiskLock as DiskLockClass } from '../disk-lock';
+import { found, hasWords, listDb, matchesSearch, whenSearching } from '../list-search';
 
 /** A clip can't be cut now (a Calibre job uses the disk): try again in a moment. */
 export class AudioBusyError extends Error {}
@@ -1475,12 +1476,8 @@ export class AudioCleanupService {
       });
   }
 
-  /** `arrivals` with the rows' links; a better copy's are on the library's recording. */
-  async arrivalsLinked(
-    list: string,
-    opts: { offset?: number; limit?: number; run?: number | null } = {},
-  ) {
-    const page = this.arrivals(list, opts);
+  /** A page of `arrivals` with the rows' links; a better copy's are on the library's recording. */
+  async linkArrivals(list: string, page: { total: number; items: unknown[] }) {
     const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null);
     if (list.startsWith('review')) {
       type Have = { absFolder: string | null; absItemUrl?: string | null };
@@ -2075,19 +2072,21 @@ export class AudioCleanupService {
     }
     if (list === 'excluded' || list === 'different') {
       if (list === 'excluded') {
-        const all = [...copies.values()].filter((c) => c.excluded);
+        const all = [...copies.values()].filter((c) => c.excluded && matchesSearch(c.name, c.key));
         return {
           total: all.length,
           items: all.slice(offset, offset + limit).map((c) => this.copyView(c, folders)),
         };
       }
-      const where = `analysis_id = ? AND verdict = 'different'`;
+      const where = `analysis_id = ? AND verdict = 'different'${whenSearching(
+        ` AND EXISTS (SELECT 1 FROM audio_dup_copies c WHERE c.id IN (a_id, b_id) AND ${hasWords(['c.name', 'c.copy_key'])})`,
+      )}`;
       const total = (
-        this.db
+        listDb(this.db)
           .prepare(`SELECT COUNT(*) AS n FROM audio_dup_pairs WHERE ${where}`)
           .get(p.analysisId) as { n: number }
       ).n;
-      const rows = this.db
+      const rows = listDb(this.db)
         .prepare(`SELECT * FROM audio_dup_pairs WHERE ${where} ORDER BY id LIMIT ? OFFSET ?`)
         .all(p.analysisId, limit, offset) as Record<string, unknown>[];
       return {
@@ -2117,12 +2116,16 @@ export class AudioCleanupService {
       where = `g.analysis_id = ? AND g.first_test = ? AND g.kind = 'group'`;
       params.push(list.slice(5));
     } else throw new Error('No such list');
+    where += whenSearching(
+      ` AND EXISTS (SELECT 1 FROM audio_dup_members m JOIN audio_dup_copies c ON c.id = m.copy_id
+          WHERE m.group_id = g.id AND ${hasWords(['c.name', 'c.copy_key'])})`,
+    );
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(`SELECT COUNT(*) AS n FROM audio_dup_groups g WHERE ${where}`)
         .get(...params) as { n: number }
     ).n;
-    const groups = this.db
+    const groups = listDb(this.db)
       .prepare(`SELECT g.* FROM audio_dup_groups g WHERE ${where} ORDER BY g.id LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as Record<string, unknown>[];
     const members = this.db.prepare(
@@ -2316,12 +2319,15 @@ export class AudioCleanupService {
       default:
         throw new Error('No such list');
     }
+    where += found.text('f.rel_path', 'f.decoded_path');
     const total = (
-      this.db.prepare(`SELECT COUNT(*) AS n FROM ${from} WHERE ${where}`).get(...params) as {
+      listDb(this.db)
+        .prepare(`SELECT COUNT(*) AS n FROM ${from} WHERE ${where}`)
+        .get(...params) as {
         n: number;
       }
     ).n;
-    const items = this.db
+    const items = listDb(this.db)
       .prepare(
         `SELECT f.id, f.root, f.rel_path, f.decoded_path, f.rel_path_raw IS NOT NULL AS raw_name, f.size,
            f.ext, f.nlink, f.sha256, fh.format, fh.codec, fh.duration, fh.error, fh.decode_error ${extra}
@@ -2355,12 +2361,15 @@ export class AudioCleanupService {
     } else if (list === 'decoded') {
       where = 'b.analysis_id = ? AND b.name_decoded IS NOT NULL';
     } else throw new Error('No such list');
+    where += found.text('b.unit_rel_path', 'b.name_raw', 'b.name_decoded');
     const total = (
-      this.db.prepare(`SELECT COUNT(*) AS n FROM audio_books b WHERE ${where}`).get(...params) as {
+      listDb(this.db)
+        .prepare(`SELECT COUNT(*) AS n FROM audio_books b WHERE ${where}`)
+        .get(...params) as {
         n: number;
       }
     ).n;
-    const items = this.db
+    const items = listDb(this.db)
       .prepare(
         `SELECT b.id, b.root, b.unit_rel_path, b.unit_kind, b.source, b.name_raw, b.name_decoded,
            b.file_count, b.total_seconds, b.multi_class, b.class_reason

@@ -24,6 +24,7 @@ import type Database from 'better-sqlite3';
 import type { Stage2Batches } from '../stage2-batches';
 import type { Stage4Analysis } from '../stage4/analysis';
 import { LINK_KEY, type LinkSite } from '../stage4/link-rules';
+import { foundBooks } from '../list-search';
 
 export const CHOICE_PREFIX = 'shared-ids-choice:';
 export const choiceAnalysisId = (run: number): string => `${CHOICE_PREFIX}${run}`;
@@ -332,7 +333,8 @@ export class SidChoices {
   sets(offset: number, limit: number): { total: number; items: ChoiceSetView[] } {
     const a = this.deps.analysis;
     a.loadSnapshot(this.lib);
-    const list = this.setList();
+    const wanted = foundBooks(this.db);
+    const list = this.setList().filter((s) => !wanted || s.books.some((u) => wanted.has(u)));
     const choices = new Map(this.all().map((c) => [`${c.key}\n${c.value}`, c]));
     const items = list.slice(offset, offset + limit).map((s): ChoiceSetView => {
       const snap = new Map(s.books.map((u) => [u, a.snapshotBook(this.lib, u)]));

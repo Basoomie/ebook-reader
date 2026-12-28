@@ -7,6 +7,7 @@
  */
 import type Database from 'better-sqlite3';
 import express, { type Request, type Router } from 'express';
+import { searchWords, type ListSearch } from '../cleanup/list-search';
 import { requireWorker, getAuth } from '../api/auth';
 import { ApiError, asyncHandler } from '../api/errors';
 import { sendBookFile, type CatalogOptions } from '../api/catalog-routes';
@@ -158,6 +159,8 @@ export function createOcrRouter(
   db: Database.Database,
   getOcr: () => OcrJobService | null,
   catalog: CatalogOptions,
+  /** The cleanup's list search (cleanup/list-search.ts), for the card's two lists. */
+  getSearch: () => ListSearch | null = () => null,
 ): Router {
   const router = express.Router();
   const bookOr404 = (userId: string, bookId: string) => {
@@ -293,6 +296,26 @@ export function createOcrRouter(
     const { bulk } = on();
     res.json(bulk.status(libOf(req)));
   });
+  // One page of the card's lists; ?q= searches the whole list by title, author or series.
+  router.get(
+    '/ocr/bulk/list',
+    asyncHandler(async (req, res) => {
+      const { bulk } = on();
+      const lib = libOf(req);
+      const which = req.query.list === 'failed' ? 'failed' : 'next';
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit) || 20)));
+      const words = searchWords(req.query.q);
+      if (!words.length) {
+        res.json(bulk.list(lib, which, { offset, limit }));
+        return;
+      }
+      const search = getSearch();
+      if (!search) throw new ApiError(503, 'no_search', 'The cleanup is not running');
+      const only = await search.readerBooks(words);
+      res.json({ ...bulk.list(lib, which, { offset, limit, only }), q: req.query.q });
+    }),
+  );
   router.put('/ocr/bulk/mode', express.json(), (req, res) => {
     const { user } = getAuth(res);
     const { bulk } = on();

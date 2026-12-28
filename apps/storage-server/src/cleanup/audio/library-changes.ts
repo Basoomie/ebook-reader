@@ -53,6 +53,7 @@ import {
   type PlannedChange,
 } from './library-plan';
 import type { SwitchReader } from './stage6-switch';
+import { found, listDb } from '../list-search';
 
 /** Library changes' batch ids: from 3e9 (cleanup.db v20's seed row), below the book archives' 4e9. */
 export const LIBRARY_BATCH_BASE = 3_000_000_000;
@@ -2416,10 +2417,12 @@ export class LibraryChanges {
     if (kind === 'reader' || kind === 'links') {
       const where =
         kind === 'reader'
-          ? `FROM audio_library_ops WHERE run_id = ? AND kind = 'reader_link'`
-          : `FROM audio_library_links WHERE run_id = ?`;
-      const total = (db.prepare(`SELECT COUNT(*) AS n ${where}`).get(runId) as { n: number }).n;
-      const items = db
+          ? `FROM audio_library_ops WHERE run_id = ? AND kind = 'reader_link'${found.text('src_rel', 'dst')}`
+          : `FROM audio_library_links WHERE run_id = ?${found.text('old_folder', 'old_file', 'new_folder')}`;
+      const total = (
+        listDb(db).prepare(`SELECT COUNT(*) AS n ${where}`).get(runId) as { n: number }
+      ).n;
+      const items = listDb(db)
         .prepare(
           kind === 'reader'
             ? `SELECT src_rel AS rel, dst, size, state ${where} ORDER BY seq LIMIT ? OFFSET ?`
@@ -2429,13 +2432,13 @@ export class LibraryChanges {
       return { total, items };
     }
     const cond =
-      kind === 'review'
+      (kind === 'review'
         ? `AND reviews_json <> '[]'`
         : kind === 'kept'
           ? `AND state = 'skipped'`
-          : `AND state <> 'skipped'`;
+          : `AND state <> 'skipped'`) + found.text('folder_from', 'folder_to');
     const total = (
-      db
+      listDb(db)
         .prepare(`SELECT COUNT(*) AS n FROM audio_library_changes WHERE run_id = ? ${cond}`)
         .get(runId) as { n: number }
     ).n;
@@ -2443,7 +2446,7 @@ export class LibraryChanges {
       'SELECT field, choice FROM audio_library_choices WHERE book_id = ?',
     );
     const items = (
-      db
+      listDb(db)
         .prepare(
           `SELECT id, book_id, state, folder_from, folder_to, fields_json, user_fields_json, conflicts_json, renames_json,
              renames_held, reviews_json, skipped, abs_kept_json, abs_item_id FROM audio_library_changes WHERE run_id = ? ${cond} ORDER BY folder_from LIMIT ? OFFSET ?`,

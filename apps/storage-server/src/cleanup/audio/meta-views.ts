@@ -13,6 +13,7 @@
 import type Database from 'better-sqlite3';
 import { valuesOf } from '../ai-decide/values';
 import type { AudioStage5, AudioStage5Progress } from './stage5-meta';
+import { found, listDb, recordingText } from '../list-search';
 
 const LONG = new Set(['description']);
 
@@ -41,15 +42,16 @@ export function metaList(
     'm.unit_key, m.name, m.labeled, m.kind, m.stage4_class, m.record, m.state, m.flagged, m.error';
   let rows: MetaUnitRow[] = [];
   let total = 0;
-  const page = (where: string, order: string, ...args: unknown[]) => {
+  const page = (cond: string, order: string, ...args: unknown[]) => {
+    const where = cond + found.text('m.name', recordingText('m.unit_key'));
     total = (
-      db
+      listDb(db)
         .prepare(
           `SELECT COUNT(*) AS n FROM audio_meta_units m WHERE m.analysis_id = ? AND ${where}`,
         )
         .get(p.analysisId, ...args) as { n: number }
     ).n;
-    rows = db
+    rows = listDb(db)
       .prepare(
         `SELECT ${cols} FROM audio_meta_units m WHERE m.analysis_id = ? AND ${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
       )

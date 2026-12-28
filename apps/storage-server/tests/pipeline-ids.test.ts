@@ -53,13 +53,13 @@ describe('one pipeline P1: the id cards’ rules carry a version', () => {
     3: '1edd11c3ae0b49e4',
     // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
     // for the spot check (pipeline/empty-look.ts); no decision changes.
-    4: '65a0e0869168d55f',
+    4: 'b41a36c6bd9a76e8',
   };
   const SID_PINS: Record<number, string> = {
     2: '38915aa2087d2445',
     // Re-pinned 2026-12-22: a look that leaves nothing to write and nothing waiting stands in
     // for the spot check (pipeline/empty-look.ts); no decision changes.
-    3: '058e74b554177ba5',
+    3: '3cf4451b239c3164',
   };
 
   it('Ids of another volume: its files are those of its version', () => {

@@ -57,6 +57,7 @@ import { JAPANESE_AUDIO, ownerOf, stageRow, type AudioLibrary } from './library'
 import type { AudioStage5 } from './stage5-meta';
 import { librarySwitched } from './switch-state';
 import type { SeriesEntry } from './meta-rules';
+import { found, listDb, matchesSearch } from '../list-search';
 
 export const STAGE6 = 6;
 const SIDECAR_OFFLINE_MS = 90_000;
@@ -1811,15 +1812,16 @@ export class AudioStage6 {
     const p = this.progress();
     if (!p) return { total: 0, items: [] };
     const a = p.analysisId;
-    const page = (where: string, args: unknown[], order = 'id') => {
+    const page = (cond: string, args: unknown[], order = 'id') => {
+      const where = cond + found.text('folder', 'author', 'series', 'title');
       const total = (
-        this.db
+        listDb(this.db)
           .prepare(`SELECT COUNT(*) AS n FROM audio_build_books WHERE analysis_id = ? ${where}`)
           .get(a, ...args) as {
           n: number;
         }
       ).n;
-      const rows = this.db
+      const rows = listDb(this.db)
         .prepare(
           `SELECT * FROM audio_build_books WHERE analysis_id = ? ${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
         )
@@ -1833,14 +1835,14 @@ export class AudioStage6 {
       return page(`AND (notes_json LIKE '%narrator%' OR notes_json LIKE '%number%')`, []);
     if (list.startsWith('moves')) {
       const outcome = list.split(':')[1] ?? null;
-      const where = outcome ? 'AND outcome = ?' : '';
+      const where = (outcome ? 'AND outcome = ?' : '') + found.text('old_path', 'new_path');
       const args = outcome ? [outcome] : [];
       const total = (
-        this.db
+        listDb(this.db)
           .prepare(`SELECT COUNT(*) AS n FROM audio_build_moves WHERE analysis_id = ? ${where}`)
           .get(a, ...args) as { n: number }
       ).n;
-      const items = this.db
+      const items = listDb(this.db)
         .prepare(
           `SELECT file_id AS fileId, old_path AS oldPath, outcome, new_path AS newPath,
              kept_path AS keptPath, detail FROM audio_build_moves INDEXED BY audio_build_moves_outcome
@@ -1883,7 +1885,7 @@ export class AudioStage6 {
             `SELECT id, rel_path FROM audio_files WHERE library = ? AND root = 'torrents' AND ext = '.pdf' AND gone_at IS NULL ORDER BY rel_path`,
           )
           .all(this.lib.key) as { id: number; rel_path: string }[]
-      ).filter((r) => !placed.has(r.id));
+      ).filter((r) => !placed.has(r.id) && matchesSearch(r.rel_path));
       return {
         total: all.length,
         items: all.slice(offset, offset + limit).map((r) => ({ path: `torrents/${r.rel_path}` })),

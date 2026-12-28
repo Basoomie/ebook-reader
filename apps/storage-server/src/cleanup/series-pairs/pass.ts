@@ -35,6 +35,7 @@ import {
   type PairGroup,
   type PairSignals,
 } from './pairs';
+import { hasWords, inFound, listDb, whenSearching } from '../list-search';
 
 export type SpMode = 'off' | 'analyse' | 'on';
 export type SpPhase = 'pairs' | 'signals' | 'propose' | 'write' | 'done';
@@ -890,14 +891,24 @@ export class SeriesPairs {
              AND d.decided_by = 'you'
              AND ((d.name_a = short_name AND d.name_b = long_name) OR (d.name_a = long_name AND d.name_b = short_name)))`
         : `library_id = ? AND answer = '${view}'`;
+    // Either name, or a book of either side (its title, an author, its series).
+    const ofPair = whenSearching(
+      ` AND (${hasWords(['short_name', 'long_name'])}
+          OR EXISTS (SELECT 1 FROM json_each(COALESCE(books_json, '{}'), '$.short') b
+                     WHERE ${inFound("json_extract(b.value, '$.uuid')")})
+          OR EXISTS (SELECT 1 FROM json_each(COALESCE(books_json, '{}'), '$.long') b
+                     WHERE ${inFound("json_extract(b.value, '$.uuid')")}))`,
+    );
     const total = (
-      this.db.prepare(`SELECT COUNT(*) AS n FROM series_pairs WHERE ${where}`).get(lib) as {
+      listDb(this.db)
+        .prepare(`SELECT COUNT(*) AS n FROM series_pairs WHERE ${where}${ofPair}`)
+        .get(lib) as {
         n: number;
       }
     ).n;
-    const rows = this.db
+    const rows = listDb(this.db)
       .prepare(
-        `SELECT * FROM series_pairs WHERE ${where} ORDER BY short_books + long_books DESC, id LIMIT ? OFFSET ?`,
+        `SELECT * FROM series_pairs WHERE ${where}${ofPair} ORDER BY short_books + long_books DESC, id LIMIT ? OFFSET ?`,
       )
       .all(lib, limit, offset) as SpRow[];
     return { total, pairs: rows.map((r) => this.view(lib, run, r)) };

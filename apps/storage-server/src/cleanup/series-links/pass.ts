@@ -72,6 +72,7 @@ import { foldName } from '../wrong-volume/author';
 import { absorbNativelySeries, IdKinds, type IdKindBook } from '../wrong-volume/id-kind';
 import { nativelyKind } from '../wrong-volume/kind';
 import { bookKind, bookNumber, hasKindTag, isbnMisfit } from '../wrong-volume/rules';
+import { found as search, listDb } from '../list-search';
 
 export const SL_PHASES = ['select', 'ask', 'decide', 'propose', 'spot', 'write', 'done'] as const;
 export type SlPhase = (typeof SL_PHASES)[number];
@@ -1608,14 +1609,14 @@ export class SeriesLinksPass {
     offset: number,
     limit: number,
   ): { total: number; items: SlLinkView[] } {
-    const where = `library_id = ? AND ${found ? "state = 'found'" : "state != 'found'"}${part ? ' AND part = ?' : ''}`;
+    const where = `library_id = ? AND ${found ? "state = 'found'" : "state != 'found'"}${part ? ' AND part = ?' : ''}${search.book('calibre_uuid')}`;
     const args: unknown[] = part ? [this.key, part] : [this.key];
     const total = (
-      this.db
+      listDb(this.db)
         .prepare(`SELECT COUNT(*) AS n FROM series_links_books WHERE ${where}`)
         .get(...args) as { n: number }
     ).n;
-    const rows = this.db
+    const rows = listDb(this.db)
       .prepare(
         `SELECT * FROM series_links_books WHERE ${where} ORDER BY series_id, calibre_id LIMIT ? OFFSET ?`,
       )
