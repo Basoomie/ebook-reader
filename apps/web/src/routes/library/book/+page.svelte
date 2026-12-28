@@ -78,6 +78,8 @@
     reviewSourcesEnglish$,
     reviewStrip$
   } from '$lib/reviews/settings';
+  import type { AudienceValue } from '$lib/library/audience';
+  import BookAudience from '$lib/components/library/book-audience.svelte';
   import { detailRows } from '$lib/library/book-details';
   import {
     collectionMembership,
@@ -249,9 +251,8 @@
   $: refused = notWritten(editStatus);
   $: showRating = !!shown && (!!shown.rating || $bookRatingEmpty$ === 'show');
   $: paragraphs = descriptionParagraphs(shown?.description);
-  $: rows = shown
-    ? detailRows(shown, libraries.find((l) => l.id === shown?.libraryId)?.name ?? '')
-    : [];
+  $: libraryOf = libraries.find((l) => l.id === shown?.libraryId);
+  $: rows = shown ? detailRows(shown, libraryOf?.name ?? '', libraryOf?.language === 'en') : [];
   $: progressLabel = book
     ? bookProgressLabel(book.id, state, positions.get(book.id) ?? [], book.charCount)
     : null;
@@ -750,6 +751,14 @@
     editPoll = setInterval(() => void pollEdits(), 10_000);
   }
 
+  /** Your new audience shows at once; the copy kept for offline follows from the server's answer. */
+  async function audienceSaved(now: { value: AudienceValue; mine: boolean }) {
+    const id = bookId;
+    if (book) book = { ...book, audience: now.value, audienceMine: now.mine };
+    const fresh = await api?.book(id).catch(() => null);
+    if (fresh && id === bookId) book = fresh;
+  }
+
   async function pollEdits() {
     if (!editApi || !bookId) return;
     try {
@@ -1174,7 +1183,19 @@
                 <span class="font-mincho font-bold text-c-label">{row.jp}</span>
                 {row.label}
               </dt>
-              <dd class="c-drow break-words py-2.5 text-sm">{row.value}</dd>
+              <dd class="c-drow break-words py-2.5 text-sm">
+                {#if row.label === 'Audience' && shown}
+                  <BookAudience
+                    text={row.value}
+                    mine={shown.audienceMine ?? false}
+                    bookId={shown.id}
+                    title={shown.title}
+                    english={libraryOf?.language === 'en'}
+                    api={editOffline ? null : (api ?? null)}
+                    on:saved={(e) => audienceSaved(e.detail)}
+                  />
+                {:else}{row.value}{/if}
+              </dd>
             {/each}
           </dl>
           {#if sortedTags.others.length}

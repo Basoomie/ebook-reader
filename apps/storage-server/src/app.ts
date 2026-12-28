@@ -13,6 +13,7 @@ import type { SummaryService } from './summaries/service';
 import type { SummaryTestService } from './summaries/test-service';
 import type { NativelyLevels } from './natively/levels';
 import type { EditionLinks } from './editions/service';
+import type { Audience } from './audience/service';
 import type { StoreRatings } from './ratings/service';
 import type { BookReviews } from './reviews/service';
 import type { BookmeterSync } from './bookmeter/service';
@@ -45,6 +46,8 @@ export interface AppOptions {
   natively?: NativelyLevels | null;
   editions?: EditionLinks | null;
   ratings?: StoreRatings | null;
+  /** Whom each book is for (2026-12-28). */
+  audience?: Audience | null;
   /** Bookmeter sync (2026-11-25). */
   bookmeter?: BookmeterSync | null;
   /** Hardcover shelf sync (2026-12-08). */
@@ -70,6 +73,7 @@ export function createApp({
   natively,
   editions,
   ratings,
+  audience,
   bookmeter,
   hardcover,
   reviews,
@@ -128,6 +132,7 @@ export function createApp({
       natively,
       editions,
       ratings,
+      audience,
       bookmeter,
       hardcover,
       reviews,

@@ -68,6 +68,12 @@ export interface BookSummary {
    */
   nativelyLevel: { level: number; temporary: boolean } | null;
   /**
+   * Whom it is for (audience/service.ts): 1 male readers, 2 female readers, 3 both, 4 not known;
+   * null for a book without an audience (a plain novel, nonfiction). `audienceMine`: you set it.
+   */
+  audience: 1 | 2 | 3 | 4 | null;
+  audienceMine?: boolean;
+  /**
    * Store ratings (migration 33): the stores' pooled stars (Amazon and BOOK☆WALKER; `avg` to one
    * decimal), how many rated it, and the Rating sort's score (x1000). Null without one.
    */
@@ -176,6 +182,8 @@ interface BookRow {
   language: string | null;
   natively_level: number | null;
   natively_temporary: number | null;
+  audience: 1 | 2 | 3 | 4 | null;
+  audience_mine: number;
   rating_x10: number | null;
   rating_count: number | null;
   rating_score: number | null;
@@ -210,7 +218,7 @@ const BOOK_SELECT = `
   SELECT b.id, b.library_id, b.title, b.title_sort, b.author_sort, se.name AS series_name,
          b.series_index, b.publisher, b.published_at, b.added_at, b.char_count, b.char_count_ocr, b.word_count, b.language, b.description,
          b.natively_level, b.natively_temporary, b.rating_x10, b.rating_count, b.rating_score,
-         b.rating_rank, b.readers, b.rating, b.languages,
+         b.rating_rank, b.readers, b.rating, b.languages, au.value AS audience, (IFNULL(au.mine, 0) > 0) AS audience_mine,
          (s.missing_at IS NOT NULL) AS missing, s.has_cover, s.kind AS source_kind,
          s.calibre_path, s.content_hash, s.calibre_last_modified, c.status AS count_status, c.spec AS count_spec,
          (c.source_key = ${SQL_COUNT_SOURCE_KEY}) AS count_key_current
@@ -218,7 +226,8 @@ const BOOK_SELECT = `
   CROSS JOIN book_sources s ON s.book_id = b.id AND ${SQL_CATALOG_SOURCE}
   JOIN libraries l ON l.id = b.library_id AND l.enabled = 1
   LEFT JOIN series se ON se.id = b.series_id
-  LEFT JOIN char_counts c ON c.book_id = b.id`;
+  LEFT JOIN char_counts c ON c.book_id = b.id
+  LEFT JOIN book_audience au ON au.book_id = b.id`;
 
 /** books.languages (a JSON list, migration 31) as a list; [] when absent or unreadable. */
 function parseLanguages(raw: string | null | undefined): string[] {
@@ -415,6 +424,8 @@ function attachLists(
             score: r.rating_score ?? 0,
             rank: r.rating_rank ?? null,
           },
+    audience: r.audience ?? null,
+    ...(r.audience_mine ? { audienceMine: true } : {}),
     readers: r.readers ?? null,
     rating: r.rating && r.rating > 0 ? r.rating : null,
     languages: parseLanguages(r.languages),

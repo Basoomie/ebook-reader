@@ -31,6 +31,14 @@ const HARDCOVER_LIST_NAMES = {
   dnf: 'Did Not Finish'
 } as const;
 
+const AUDIENCE_READS = {
+  male: 'for male readers',
+  female: 'for female readers',
+  bl: 'BL',
+  tl: 'TL',
+  unknown: 'audience not known'
+} as const;
+
 export type QueryReading =
   /** Nothing to say: empty, or only plain words (they need no explanation). */
   { kind: 'none' } | { kind: 'reads'; text: string } | { kind: 'error'; error: QueryErrorInfo };
@@ -269,6 +277,10 @@ function describeTerm(term: QueryTerm, text: string): string {
     }
     case 'hardcover': {
       const d = `on your Hardcover ${orList(term.values.map((v) => HARDCOVER_LIST_NAMES[v]))}`;
+      return term.negated ? `not ${d}` : d;
+    }
+    case 'audience': {
+      const d = orList(term.values.map((v) => AUDIENCE_READS[v]));
       return term.negated ? `not ${d}` : d;
     }
     case 'lang': {

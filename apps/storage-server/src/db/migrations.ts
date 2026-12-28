@@ -2434,6 +2434,39 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         WHERE kind = 'calibre';
     `,
   },
+  {
+    version: 53,
+    name: 'whom a book is for',
+    // The Library's Audience filter (2026-12-28, src/audience). book_audience: every light novel,
+    // manga, BL and TL book. auto = worked out (1 male, 2 female, 3 both, 4 not known; NULL: the
+    // book no longer has an audience), mine = yours (0 = the automatic answer, for this book
+    // alone), value = the one shown. audience_facts: the few facts read out of the cleanup's
+    // saved records and store pages, each read once.
+    sql: `
+      CREATE TABLE book_audience (
+        book_id     TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+        auto        INTEGER CHECK (auto IS NULL OR auto IN (1, 2, 3, 4)),
+        mine        INTEGER CHECK (mine IS NULL OR mine IN (0, 1, 2, 3, 4)),
+        mine_series INTEGER NOT NULL DEFAULT 0 CHECK (mine_series IN (0, 1)),
+        mine_at     INTEGER,
+        value       INTEGER GENERATED ALWAYS AS
+                      (CASE WHEN auto IS NULL THEN NULL ELSE COALESCE(NULLIF(mine, 0), auto) END) VIRTUAL
+      ) WITHOUT ROWID;
+      CREATE INDEX book_audience_value ON book_audience (value);
+      CREATE TABLE audience_facts (
+        kind  TEXT NOT NULL,
+        key   TEXT NOT NULL,
+        stamp TEXT NOT NULL,
+        data  TEXT NOT NULL CHECK (json_valid(data)),
+        PRIMARY KEY (kind, key)
+      ) WITHOUT ROWID;
+      CREATE TABLE audience_state (
+        id      INTEGER PRIMARY KEY CHECK (id = 1),
+        rules   INTEGER NOT NULL,
+        done_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

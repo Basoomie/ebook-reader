@@ -11,6 +11,7 @@
  * illustrators) come from the caller (`rankNames` orders them); everything else is here.
  */
 
+import { AUDIENCE_TERMS } from '../audience';
 import {
   QUERY_BOOKMETER_LISTS,
   QUERY_FIELDS,
@@ -81,11 +82,12 @@ const FIELD_HELP: Record<(typeof QUERY_FIELDS)[number], string> = {
   bookmeter: 'On your 読書メーター lists: read, reading, stacked or wish',
   hardcover: 'On your Hardcover shelves: read, reading, wish, paused or dnf',
   added: 'When it came into the library: 2026-11, 2026, >=2026-09',
-  lang: 'Book language: ja, en, none (no language); =ja only that language'
+  lang: 'Book language: ja, en, none (no language); =ja only that language',
+  audience: 'Whom it is for: male, female, bl, tl or unknown'
 };
 
 const FIELD_AT =
-  /^(title|author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang)[:：]/i;
+  /^(title|author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang|audience)[:：]/i;
 
 /** The same folding as the search itself (full/half width, case). */
 export function foldName(text: string): string {
@@ -214,7 +216,8 @@ const STATIC_VALUES: Record<string, { value: string; detail?: string }[]> = {
     { value: 'ja', detail: 'Japanese' },
     { value: 'en', detail: 'English' },
     { value: 'none', detail: 'Books without a language' }
-  ]
+  ],
+  audience: AUDIENCE_TERMS.map((t) => ({ value: t.word, detail: `${t.ja}: ${t.en}` }))
 };
 
 const EXAMPLES: Record<string, { value: string; detail: string }[]> = {
@@ -280,12 +283,13 @@ export function fixedValueSuggestions(
   }
   const values = STATIC_VALUES[field];
   if (!values) return null;
-  // favorite: and on: take one value; status:, bookmeter:, hardcover: and lang: are comma lists.
+  // favorite: and on: take one value; status:, bookmeter:, hardcover:, lang: and audience: are comma lists.
   if (
     field !== 'status' &&
     field !== 'bookmeter' &&
     field !== 'hardcover' &&
     field !== 'lang' &&
+    field !== 'audience' &&
     context.afterComma
   )
     return [];

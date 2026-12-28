@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import type { AudienceValue, BookAudience } from './audience';
 import type { BookOcr, OcrKind } from '$lib/ocr/ocr-text';
 import type { EditionsAnswer } from '$lib/editions/editions';
 import type { OverviewData } from './overview';
@@ -1173,6 +1174,24 @@ export class LibraryApi {
   /** A book's editions in other languages and its manga adaptations (2026-12-08). */
   async bookEditions(bookId: string, options?: RequestOptions): Promise<EditionsAnswer> {
     return (await this.get(`/editions/book/${encodeURIComponent(bookId)}`, options)).json();
+  }
+
+  /** Whom the book is for, and its series' volumes (2026-12-28); null: it has no audience. */
+  async bookAudience(
+    bookId: string,
+    options?: RequestOptions
+  ): Promise<{ audience: BookAudience | null }> {
+    return (await this.get(`/audience/${encodeURIComponent(bookId)}`, options)).json();
+  }
+
+  /** Your answer (null: back to the automatic one), for the book or its whole series. */
+  async setBookAudience(
+    bookId: string,
+    value: AudienceValue | null,
+    series: boolean
+  ): Promise<{ audience: BookAudience | null; saved: number }> {
+    const path = `/audience/${encodeURIComponent(bookId)}`;
+    return (await this.sendJson('PUT', path, { value, series })).json();
   }
 
   /** Store ratings of a book (2026-11-25); `fresh` asks old figures again (answered later). */

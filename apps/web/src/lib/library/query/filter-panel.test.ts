@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { AUDIENCE_TERMS } from '../audience';
 import { termOfLabel } from '../tag-terms';
 import {
   clearPanel,
@@ -64,6 +65,18 @@ describe('ticking a tag edits the search', () => {
       'tag:=恋愛 tag:=ファンタジー tag:=ミステリー・サスペンス 猫'
     );
     expect(setPanelMode(all, 'genre', false)).toBe('tag:=恋愛,ファンタジー 猫');
+  });
+
+  it('edits audience: the same way, beside the tags', () => {
+    const tick = (text: string, word: string) =>
+      togglePanelTag(text, AUDIENCE_TERMS.find((t) => t.word === word)!, 'ja')!;
+    const women = tick('tag:=マンガ', 'female');
+    expect(women).toBe('tag:=マンガ audience:female');
+    expect(tick(tick(women, 'bl'), 'bl')).toBe('tag:=マンガ audience:female -audience:bl');
+    expect(tick(women, 'unknown')).toBe('tag:=マンガ audience:female,unknown');
+    // Typed by its Japanese name it is the same row.
+    expect(tick('audience:女性向け', 'female')).toBe('-audience:female');
+    expect(clearPanel('猫 audience:female -audience:bl')).toBe('猫');
   });
 
   it('clears only its own filters', () => {

@@ -1,9 +1,9 @@
 <script context="module" lang="ts">
-  import type { TermKind } from '$lib/library/tag-terms';
+  import type { PanelKind } from '$lib/library/query/filter-panel';
 
   /** Open sections and full lists stay as you left them while the app is open. */
-  const openSections = new Set<TermKind>(['format', 'genre']);
-  const fullLists = new Set<TermKind>();
+  const openSections = new Set<PanelKind>(['format', 'audience', 'genre']);
+  const fullLists = new Set<PanelKind>();
 </script>
 
 <script lang="ts">
@@ -24,14 +24,17 @@
    */
   import { createEventDispatcher } from 'svelte';
   import type { FacetAnswer } from '$lib/library/facets';
+  import { AUDIENCE_GENRES } from '$lib/library/audience';
   import {
+    PANEL_TERMS,
     panelPicks,
     setPanelMode,
     togglePanelTag,
-    type PanelPicks
+    type PanelPicks,
+    type PanelTerm
   } from '$lib/library/query/filter-panel';
   import { parseQuery } from '$lib/library/query/parse';
-  import { TAG_TERMS, type TagTerm, type TermLang } from '$lib/library/tag-terms';
+  import type { TermLang } from '$lib/library/tag-terms';
 
   /** The search text. */
   export let query: string;
@@ -46,8 +49,10 @@
 
   const dispatch = createEventDispatcher<{ change: string }>();
 
-  const SECTIONS: { kind: TermKind; label: string; first: number }[] = [
-    { kind: 'format', label: 'Format', first: Infinity },
+  /** `one`: a book has one answer, so there is no Any/All switch. */
+  const SECTIONS: { kind: PanelKind; label: string; first: number; one?: boolean }[] = [
+    { kind: 'format', label: 'Format', first: Infinity, one: true },
+    { kind: 'audience', label: 'Audience', first: Infinity, one: true },
     { kind: 'genre', label: 'Genre', first: 8 },
     { kind: 'subject', label: 'Nonfiction subject', first: Infinity },
     { kind: 'story', label: 'Story', first: 10 },
@@ -55,7 +60,9 @@
   ];
 
   interface Row {
-    term: TagTerm;
+    term: PanelTerm;
+    /** Part of the row above (BL and TL are for female readers). */
+    sub: boolean;
     label: string;
     other: string;
     state: 'off' | 'in' | 'out';
@@ -65,8 +72,9 @@
   }
 
   interface Section {
-    kind: TermKind;
+    kind: PanelKind;
     label: string;
+    one: boolean;
     open: boolean;
     picked: number;
     modes: boolean;
@@ -90,21 +98,27 @@
     usable: boolean,
     _folds: number
   ): Section[] {
-    return SECTIONS.map(({ kind, label, first }) => {
+    // An older server, or one that hasn't worked the audiences out yet, has no numbers for them.
+    const shown = SECTIONS.filter(
+      (s) => s.kind !== 'audience' || numbers?.counts['audience-male'] !== undefined
+    );
+    return shown.map(({ kind, label, first, one }) => {
       const pick = now.get(kind);
       const open = openSections.has(kind);
       const full = fullLists.has(kind);
-      const terms = TAG_TERMS.filter((t) => t.kind === kind);
-      if (numbers) {
+      const terms = PANEL_TERMS.filter((t) => t.kind === kind);
+      // The Audience rows keep their own order.
+      if (numbers && kind !== 'audience') {
         terms.sort((a, b) => (numbers.totals[b.id] ?? 0) - (numbers.totals[a.id] ?? 0));
       }
       return {
         kind,
         label,
+        one: !!one,
         open,
         picked: (pick?.include.length ?? 0) + (pick?.exclude.length ?? 0),
         // A book has one format: "all of them" would find nothing.
-        modes: kind !== 'format' && open && (pick?.include.length ?? 0) > 1,
+        modes: !one && open && (pick?.include.length ?? 0) > 1,
         all: pick?.all ?? false,
         more: terms.length <= first ? '' : full ? 'Show fewer' : `Show all ${terms.length}`,
         rows: terms.map((term, i) => {
@@ -116,6 +130,7 @@
           const count = numbers?.counts[term.id] ?? null;
           return {
             term,
+            sub: term.kind === 'audience' && !!AUDIENCE_GENRES[term.word],
             label: term[labels],
             other: term[labels === 'ja' ? 'en' : 'ja'],
             state,
@@ -128,7 +143,7 @@
     });
   }
 
-  function flip(set: Set<TermKind>, kind: TermKind) {
+  function flip(set: Set<PanelKind>, kind: PanelKind) {
     if (!set.delete(kind)) set.add(kind);
     folds += 1;
   }
@@ -171,7 +186,7 @@
             {#if s.picked && !s.open}<span class="fp-picked">{s.picked} picked</span>{/if}
           </button>
         </h3>
-        {#if s.kind !== 'format'}
+        {#if !s.one}
           <div class="fp-mode" class:fp-away={!s.modes} role="group" aria-label="{s.label}: match">
             <button
               type="button"
@@ -197,6 +212,7 @@
           <button
             type="button"
             class="fp-row fp-{row.state} c-focus"
+            class:fp-sub={row.sub}
             hidden={row.hidden}
             disabled={row.disabled}
             title={row.other}
@@ -322,6 +338,9 @@
     text-align: left;
     font-size: 0.875rem;
     line-height: 1.35;
+  }
+  .fp-sub {
+    padding-left: 2.5rem;
   }
   [hidden] {
     display: none;

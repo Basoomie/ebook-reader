@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { AUDIENCE_TERMS } from '$lib/library/audience';
 import { describe, expect, it, vi } from 'vitest';
 import type { CollectionItem } from '$lib/collections/collections';
 import { LibraryApiError } from '$lib/library/api';
@@ -739,6 +740,22 @@ describe('the Filters panel offline', () => {
         }
       }
     }
+  });
+
+  it('counts the Audience rows as its own list, and hides them without answers', async () => {
+    const books = shelf.map((b, i) => ({
+      ...b,
+      audience: ([1, 2, 3, null] as const)[i],
+      ...(i === 1 ? { tags: [...b.tags, 'ボーイズラブ'] } : {})
+    }));
+    const c = new OfflineCatalog(async () => data({ books }));
+    const { counts } = await c.facets({}, null);
+    const words = Object.fromEntries(AUDIENCE_TERMS.map((t) => [t.word, counts[t.id]]));
+    expect(words).toEqual({ male: 2, female: 2, bl: 1, tl: 0, unknown: 0 });
+    for (const [word, n] of Object.entries(words))
+      expect(await c.count({ q: `audience:${word}` }), word).toBe(n);
+    const old = new OfflineCatalog(async () => data({ books: shelf }));
+    expect((await old.facets({}, null)).counts['audience-male']).toBeUndefined();
   });
 
   it('shows the labels most books of the picked library carry', async () => {

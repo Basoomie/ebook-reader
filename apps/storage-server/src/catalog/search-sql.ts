@@ -292,6 +292,33 @@ function deviceAudioSql(userId: string, deviceId: string | null): SqlCondition {
   };
 }
 
+/** audience: (2026-12-28): the worked-out or corrected answer; BL and TL are stage 5's genres. */
+const AUDIENCE_ANSWERS = { male: [1, 3], female: [2, 3], unknown: [4] } as const;
+const AUDIENCE_GENRES = { bl: 'ボーイズラブ', tl: 'ティーンズラブ' } as const;
+
+function audienceSql(
+  values: readonly (keyof typeof AUDIENCE_ANSWERS | keyof typeof AUDIENCE_GENRES)[],
+  db?: Database.Database,
+): SqlCondition {
+  const parts: SqlCondition[] = [];
+  const answers = new Set<number>();
+  for (const v of values) {
+    if (v === 'bl' || v === 'tl')
+      parts.push(fieldSql('tag', [{ kind: 'text', value: AUDIENCE_GENRES[v], exact: true }], db));
+    else for (const a of AUDIENCE_ANSWERS[v]) answers.add(a);
+  }
+  // "+": thousands of books each, so the newest come faster by walking the date order.
+  if (answers.size > 0)
+    parts.push({
+      sql: `+b.id IN (SELECT book_id FROM book_audience WHERE value IN (${[...answers].join(',')}))`,
+      params: [],
+    });
+  return {
+    sql: `(${parts.map((p) => p.sql).join(' OR ')})`,
+    params: parts.flatMap((p) => p.params),
+  };
+}
+
 const RANGE_COLUMNS = {
   rating: 'b.rating_x10',
   ratings: 'b.rating_count',
@@ -401,6 +428,9 @@ export function termSql(
       break;
     case 'hardcover':
       cond = hardcoverSql(term.values);
+      break;
+    case 'audience':
+      cond = audienceSql(term.values, term.negated ? undefined : db);
       break;
     case 'lang':
       cond = langSql(term.codes, term.none, term.only);
