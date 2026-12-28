@@ -54,8 +54,10 @@ import type { Format } from '../stage4/rules-v3';
  *   tags of the whole set), and nothing tells which. A lead RanobeDB states stays.
  * 12 (2026-12-28): a blurb's creatures from another world are no 異世界 (catalogs/rules.ts: ゴンロン・エッグ
  *   1, 「異世界の竜神に敗れて支配された人類」, was to be tagged 異世界).
+ * 13 (2026-12-28): Wikipedia's 「サイエンス・ファンタジー」 is no ファンタジー (catalogs/rules.ts: AGRAVITY
+ *   BOYS 1-7 were to be tagged ファンタジー).
  */
-export const STAGE5_RULES_VERSION = 12;
+export const STAGE5_RULES_VERSION = 13;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
