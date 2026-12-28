@@ -154,7 +154,12 @@ describe("stage 5 decides the new arrivals' books again", () => {
     const p = { cursor: 0, decided: 0, asked: 0, oneModel: 0, droppedTerms: 0 };
     for (;;) if ((await priv.decideStep(p4, p, () => false)).finished) break;
     expect(own(db, 'own')).toEqual({ terms: ['action', 'adventure', 'fantasy'], design: 'E' });
-    expect(own(db, 'arr')).toEqual({ terms: ['action', 'adventure', 'fantasy'], design: 'J' });
+    // Its run asked the stronger pair: what both gave is kept too, as theirs (rules 17; written only
+    // past the pair's own gate).
+    expect(own(db, 'arr')).toEqual({
+      terms: ['action', 'adventure', 'drama', 'fantasy'],
+      design: 'J',
+    });
     // A book whose run's stage 4 never proposed is left as it was.
     expect(own(db, 'old')).toBeNull();
     // The converted picture book: the catalogs alone (no harem, romcom or BL from its record),
@@ -187,7 +192,8 @@ describe("an arrival's format its run did not know (rules 15)", () => {
     for (;;) if ((await priv.decideStep(p4, p, () => false)).finished) break;
     return own(db, 'arr')?.terms;
   };
-  const stated = ['action', 'adventure', 'fantasy'];
+  // The catalogs', and the stronger pair's drama (rules 17).
+  const stated = ['action', 'adventure', 'drama', 'fantasy'];
 
   it("is stage 4's of now: a manga gets the genres its catalogs state (ホタルの嫁入り 1-4)", async () => {
     expect(await decided('manga')).toEqual(stated);

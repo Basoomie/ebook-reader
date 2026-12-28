@@ -13,6 +13,8 @@ export function mangaTerms(
   ev: Stage5Item,
   found: CatalogResult | undefined,
   format: string | null,
+  /** What the stronger pair agreed on (rules 17); only for a book of the manga library. */
+  pair?: ReadonlySet<string>,
 ): OwnTerms {
   return mangaOwn(
     own,
@@ -28,6 +30,7 @@ export function mangaTerms(
       adaptationText: adaptationText(ev),
       categories: ev.amazon_categories,
       format,
+      pair,
     },
   );
 }

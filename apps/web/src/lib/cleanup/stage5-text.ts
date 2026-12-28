@@ -180,7 +180,9 @@ export function removalCounts(c: Stage5Counts): { tag: string; n: number }[] {
 const SOURCE_NAMES: Record<string, string> = {
   models: 'both models',
   ranobedb: 'RanobeDB',
-  store: 'store category'
+  store: 'store category',
+  catalogs: 'manga catalogs',
+  pair: 'the two stronger models'
 };
 
 /** Where a book's term came from, in words. */
@@ -295,6 +297,20 @@ export function stage5GateRows(
         ok: m.books.tags > 0 ? !m.held.tags : null
       }
     );
+  if (g.pair)
+    for (const [name, set, bar] of [
+      ['Genres', 'genres', bars.manga?.genresRight],
+      ['Tags', 'tags', bars.manga?.tagsRight]
+    ] as const)
+      rows.push({
+        label: `${name} only the two stronger models gave a manga (${n(g.pair[set].books)})`,
+        right:
+          g.pair[set].books > 0
+            ? `${pct(g.pair[set].rightPercent)} right`
+            : 'No labels file: none are written',
+        bar: barText(bar, 0),
+        ok: !g.pair.held[set]
+      });
   return rows;
 }
 
