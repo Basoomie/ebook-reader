@@ -126,6 +126,7 @@
     libraryCoverSize$,
     libraryRequestTimeoutSeconds$
   } from '$lib/library/settings';
+  import { allSeriesVolumes, sameFormatVolumes } from '$lib/library/series-format';
   import type { CatalogBook, CatalogBookDetail, CatalogLibrary } from '$lib/library/types';
   import { tagLanguage } from '$lib/reader-language/book-language';
   import { setLanguageMark } from '$lib/reader-language/language-mark';
@@ -158,8 +159,9 @@
   import { editionParts, missingEditions, type EditionsAnswer } from '$lib/editions/editions';
   import { editionMissingLine$, editionSwitchPlace$ } from '$lib/editions/settings';
 
-  /** Books per "Series" / "Also by" row. */
+  /** Books per "Also by" row, and at most this many in the Series row. */
   const ROW_BOOKS = 12;
+  const SERIES_BOOKS = 50;
   /** Authors that get their own "Also by" row. */
   const AUTHOR_ROWS = 2;
 
@@ -195,7 +197,9 @@
   let loading = true;
   let error = '';
   let notFound = false;
+  /** The series' volumes in this book's format (series-format.ts), and how many it has in all. */
   let series: CatalogBook[] = [];
+  let seriesTotal = 0;
   let alsoBy: { author: string; books: CatalogBook[] }[] = [];
   let highlights = 0;
   /** WP15e: this device has a copy of the book (offers Remove from this device). */
@@ -617,19 +621,19 @@
     }
   }
 
-  /** The other volumes of the series and other books by each author. */
+  /** The other volumes of the series (in this book's format) and other books by each author. */
   async function loadRelated(current: CatalogBookDetail, signal: AbortSignal) {
     const a = source();
     if (!a) return;
     try {
+      let volumes: CatalogBook[] = [];
       if (current.series) {
-        const page = await a.books(
-          { group: { by: 'series', name: current.series.name }, limit: 50 },
-          { signal }
-        );
-        series = page.books;
+        volumes = await allSeriesVolumes(a, current.series.name, { signal });
+        series = sameFormatVolumes(current, volumes).slice(0, SERIES_BOOKS);
+        seriesTotal = volumes.length;
       }
-      const seen = new Set([current.id, ...series.map((b) => b.id)]);
+      // The volumes left out of the Series row don't come back under "Also by".
+      const seen = new Set([current.id, ...volumes.map((b) => b.id)]);
       const rowsOut: { author: string; books: CatalogBook[] }[] = [];
       for (const author of current.authors.slice(0, AUTHOR_ROWS)) {
         const page = await a.books(
@@ -1274,7 +1278,7 @@
           <span class="c-section-rule" />
           <a
             class="c-link min-h-[3rem] shrink-0 text-sm leading-[3rem]"
-            href={libraryHref('series', book.series.name)}>All {series.length} volumes</a
+            href={libraryHref('series', book.series.name)}>All {seriesTotal} volumes</a
           >
         </div>
         <ul
