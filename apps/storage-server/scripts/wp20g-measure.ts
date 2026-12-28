@@ -37,7 +37,7 @@ import { Stage4Analysis, type Stage4Progress } from '../src/cleanup/stage4/analy
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import { FIELD_NAMES, SCORED_FIELDS } from '../src/cleanup/stage4/score';
 import { adaptationText, type Stage5Item } from '../src/cleanup/stage5/evidence';
-import { ownTerms, seriesUnion, type OwnTerms } from '../src/cleanup/stage5/decide';
+import { isNovelOfAnime, ownTerms, seriesUnion, type OwnTerms } from '../src/cleanup/stage5/decide';
 import { belowBars, loadGenreLabels, scoreSet, type SetScore } from '../src/cleanup/stage5/gate';
 import { STAGE5_SPEC, type Stage5Answer } from '../src/cleanup/stage5/prompt';
 import { GENRE_IDS, SUBJECT_IDS, TAG_IDS } from '../src/cleanup/stage5/vocab';
@@ -261,6 +261,7 @@ async function measureS5(
         ranobedbTags: ev.evidence.ranobedb_tags,
         storeCategories: ev.evidence.amazon_categories,
         adaptationText: text,
+        novelOfAnime: () => isNovelOfAnime(ev.evidence.title, text),
       }),
     });
   }

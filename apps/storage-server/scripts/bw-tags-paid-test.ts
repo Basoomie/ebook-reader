@@ -29,7 +29,7 @@ import { runSpend } from '../src/ai/spend';
 import { waitNeedsUser, waitText } from '../src/ai/waits';
 import { migrateCleanup } from '../src/cleanup/cleanup-db';
 import { getSettings } from '../src/cleanup/settings';
-import { ownTerms } from '../src/cleanup/stage5/decide';
+import { isNovelOfAnime, ownTerms } from '../src/cleanup/stage5/decide';
 import { adaptationText, type Stage5Item } from '../src/cleanup/stage5/evidence';
 import { belowBars, loadGenreLabels, scoreSet } from '../src/cleanup/stage5/gate';
 import {
@@ -173,6 +173,7 @@ function score() {
             ranobedbTags: i[arm].ranobedb_tags,
             storeCategories: i[arm].amazon_categories,
             adaptationText: adaptationText(i[arm]),
+            novelOfAnime: () => isNovelOfAnime(i[arm].title, adaptationText(i[arm])),
           });
           return [i.gid, { asked: own.asked, ids: new Set(Object.keys(own.terms)) }];
         }),

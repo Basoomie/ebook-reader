@@ -63,6 +63,7 @@ import {
 import { adaptationText, stage5Evidence, type Stage5Item } from './evidence';
 import { fictionFormatShown } from './decide';
 import { mangaTerms } from './manga-terms';
+import { NovelSeries } from './novel-series';
 import {
   TEST_SCORES,
   belowBars,
@@ -556,6 +557,7 @@ export class Stage5 {
 
   async step(libraryId: string, shouldStop: () => boolean): Promise<Stage5StepResult> {
     this.extrasNow = null;
+    this.novels = null;
     if (!this.stage4Ready()) return 'wait';
     const p4 = this.stage4();
     if (!p4) return 'wait';
@@ -853,6 +855,23 @@ export class Stage5 {
     number,
     { series: string | null; comments: string | null }
   > | null = null;
+
+  /** Which books are the novel of an anime by their series (once per step, as the extras). */
+  private novelSeries(p4: Stage4Progress): NovelSeries {
+    return (this.novels ??= new NovelSeries(
+      () => {
+        const x = this.extras(p4);
+        return this.allBooks(p4).map((b) => ({
+          uuid: b.book.uuid,
+          series: x.get(b.calibre_id)?.series ?? null,
+        }));
+      },
+      (uuid) =>
+        this.deps.runner.evidenceOf<Stage5Item>(STAGE5_SPEC, this.itemKey(p4.libraryId, uuid))
+          ?.evidence ?? null,
+    ));
+  }
+  private novels: NovelSeries | null = null;
 
   /** Every Calibre book of the snapshot in id order (stage 5 also removes tags of the others). */
   private allBooks(p4: Stage4Progress): { calibre_id: number; book: Stage2Book }[] {
@@ -1190,6 +1209,7 @@ export class Stage5 {
           ranobedbTags: ev.evidence.ranobedb_tags,
           storeCategories: ev.evidence.amazon_categories,
           adaptationText: adaptationText(ev.evidence),
+          novelOfAnime: () => this.novelSeries(p4).isNovel(r.calibre_uuid, ev.evidence),
         });
         if (manga && results && inManga(manga, r.calibre_uuid)) {
           const work = this.workOf(p4, r.calibre_id, ev.evidence.title);

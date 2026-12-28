@@ -63,8 +63,12 @@ import type { Format } from '../stage4/rules-v3';
  * 15 (2026-12-28): a book a new-arrivals run added whose run knew no format is judged a comic by
  *   stage 4's format of now (step.ts decideStep): ホタルの嫁入り 1-4, decided マンガ later, lost the
  *   genres the catalogs state.
+ * 16 (2026-12-28, the user's "Close the gap"): the novel of an anime gets no アニメ化 from RanobeDB
+ *   either (its tie-in says the series has an anime, not which came first: 魔法少女まどか☆マギカ 上),
+ *   and its title can say so too (`isNovelOfAnime`: 小説 アニメ 葬送のフリーレン 2, 小説 劇場版『ウマ娘…』),
+ *   or every other volume of its series (novel-series.ts: まどか☆マギカ 下, 乙女ノ巻3).
  */
-export const STAGE5_RULES_VERSION = 15;
+export const STAGE5_RULES_VERSION = 16;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
@@ -98,6 +102,21 @@ export const novelOfAnime = (text: string): boolean =>
     .split(/[。!?\n]/)
     .some((s) => NOVEL_OF_ANIME.test(s) && !OTHER_ORIGIN_OR_AUTHOR.test(s));
 
+/** 「小説 アニメ 葬送のフリーレン 3」, 「アニメ 五等分の花嫁 ノベライズ 1」. */
+const NOVEL_OF_ANIME_TITLE =
+  /^小説版?\s*(?:TV|テレビ|劇場版?)?\s*アニメ(?!化)|^(?:TV|テレビ|劇場版?)?\s*アニメ(?!化).*(?:ノベライズ|小説版)/;
+const NOVELIZED = /小説化|小説版|ノベライズ|ノベライゼーション|ノベル化/;
+
+/** The book's own title or text says it is the novel of an anime, or of a film (劇場版 in the title). */
+export function isNovelOfAnime(title: string, text: string): boolean {
+  const t = title.normalize('NFKC');
+  return (
+    novelOfAnime(text) ||
+    NOVEL_OF_ANIME_TITLE.test(t) ||
+    (t.includes('劇場版') && NOVELIZED.test(`${t}\n${text.normalize('NFKC')}`))
+  );
+}
+
 export interface OwnInputs {
   primary: Stage5Answer | null;
   secondary: Stage5Answer | null;
@@ -107,6 +126,8 @@ export interface OwnInputs {
   storeCategories: string[];
   /** The description, the store notes and the categories: where a statement must be. */
   adaptationText: string;
+  /** The book is the novel of an anime (novel-series.ts): no アニメ化, whoever states it. */
+  novelOfAnime: () => boolean;
 }
 
 const LEADS = ['male_lead', 'female_lead'] as const;
@@ -127,14 +148,14 @@ export function ownTerms(i: OwnInputs): OwnTerms {
       const as = new Set(a[k]);
       oneModel += a[k].filter((x) => !bs.has(x)).length + b[k].filter((x) => !as.has(x)).length;
     }
-    if (a.anime && b.anime && ANIME_WORDS.test(i.adaptationText) && !novelOfAnime(i.adaptationText))
-      add('anime', 'models');
+    if (a.anime && b.anime && ANIME_WORDS.test(i.adaptationText)) add('anime', 'models');
     if (a.manga && b.manga && MANGA_WORDS.test(i.adaptationText)) add('manga', 'models');
   }
   // Rules 11: both leads from the models say nothing about the book's lead.
   if (LEADS.every((id) => terms[id]?.includes('models'))) for (const id of LEADS) delete terms[id];
   if (i.ranobedbTags) for (const id of fromRanobedb(i.ranobedbTags)) add(id, 'ranobedb');
   for (const id of fromStoreCategories(i.storeCategories)) add(id, 'store');
+  if (terms.anime && i.novelOfAnime()) delete terms.anime;
   return { terms, asked: !!(a && b), oneModel };
 }
 

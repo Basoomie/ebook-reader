@@ -32,6 +32,7 @@ import {
 import { catalogTerms } from '../stage5/catalogs/rules';
 import type { CatalogResult } from '../stage5/catalogs/lookup';
 import { adaptationText, stage5Evidence, type Stage5Item } from '../stage5/evidence';
+import { NovelSeries } from '../stage5/novel-series';
 import { STAGE5_EVIDENCE_VERSION, stage5SpecFor, type Stage5Answer } from '../stage5/prompt';
 import { effectiveVocab } from '../stage5/tag-list';
 import { unitKeyOf, type MangaCatalogs } from '../stage5/catalogs/store';
@@ -340,9 +341,21 @@ export class ArrivalStage5 {
       keys.map((k) => k.slice(view.libraryId.length + 1)),
     );
     const converted = convertedKinds(this.db);
+    const novels = new NovelSeries(
+      () => {
+        const x = this.deps.analysis.extrasAll(view);
+        const { books } = this.deps.analysis.loadSnapshot(view.libraryId);
+        return [...books.values()].map((n) => ({
+          uuid: n.uuid,
+          series: x.get(n.calibreId)?.series ?? null,
+        }));
+      },
+      (u) => runner.evidenceOf<Stage5Item>(STAGE5_SPEC, `${view.libraryId}:${u}`)?.evidence ?? null,
+    );
     for (const k of keys) {
       const ev = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, k);
       if (!ev) continue;
+      const uuid = k.slice(view.libraryId.length + 1);
       const a = runner.answerOf(STAGE5_SPEC, 'upgradePrimary', k);
       const b = runner.answerOf(STAGE5_SPEC, 'upgradeSecondary', k);
       const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
@@ -353,8 +366,8 @@ export class ArrivalStage5 {
         ranobedbTags: ev.evidence.ranobedb_tags,
         storeCategories: ev.evidence.amazon_categories,
         adaptationText: adaptationText(ev.evidence),
+        novelOfAnime: () => novels.isNovel(uuid, ev.evidence),
       });
-      const uuid = k.slice(view.libraryId.length + 1);
       if (inManga(manga, uuid)) {
         const found = works[uuid]
           ? this.deps.catalogs?.resultOf(view.libraryId, works[uuid])
