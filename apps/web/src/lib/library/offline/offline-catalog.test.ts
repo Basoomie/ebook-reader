@@ -681,14 +681,25 @@ describe('OfflineCatalog.names (search suggestions)', () => {
 
 describe('the Filters panel offline', () => {
   const shelf = [
-    book('a', { tags: ['恋愛', 'マンガ'], authors: ['A'], series: { name: 'S', index: 1 } }),
+    book('a', {
+      tags: ['恋愛', 'マンガ'],
+      authors: [{ name: 'A', sort: null }],
+      series: { name: 'S', index: 1 }
+    }),
     book('b', {
       tags: ['恋愛', 'ファンタジー', 'マンガ'],
-      authors: ['A', 'B'],
+      authors: [
+        { name: 'A', sort: null },
+        { name: 'B', sort: null }
+      ],
       series: { name: 'S', index: 2 }
     }),
-    book('c', { tags: ['ファンタジー', '小説'], authors: ['B'] }),
-    book('d', { tags: ['Fantasy', 'Novel'], authors: ['C'], libraryId: 'lib2' })
+    book('c', { tags: ['ファンタジー', '小説'], authors: [{ name: 'B', sort: null }] }),
+    book('d', {
+      tags: ['Fantasy', 'Novel'],
+      authors: [{ name: 'C', sort: null }],
+      libraryId: 'lib2'
+    })
   ];
 
   it('counts what this device lists for each tick, on every tab', async () => {
@@ -710,6 +721,9 @@ describe('the Filters panel offline', () => {
           const expected = by
             ? (await c.groups({ ...query, by })).groups.length
             : await c.count(query);
+          if (by === 'author' && label !== '歴史' && !('q' in filter)) {
+            expect(expected).toBeGreaterThan(0);
+          }
           expect(counts[term.id], `${label} ${by} ${JSON.stringify(filter)}`).toBe(expected);
         }
       }
