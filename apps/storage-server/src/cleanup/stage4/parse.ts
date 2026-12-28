@@ -168,9 +168,14 @@ export function parseBwDetail(body: Buffer | string): BwDetail {
     }
   }
   const kw = /<meta name="keywords" content="([^"]*)"/.exec(h);
+  // A tag's name is all the text of its link: in the ジャンル list an <svg> icon comes before it.
   const tags = [
-    ...h.matchAll(/href="https:\/\/bookwalker\.jp\/tag\/\d+\/[^"]*"[^>]*>([^<]+)</g),
-  ].map((x) => x[1]);
+    ...new Set(
+      [...h.matchAll(/href="https:\/\/bookwalker\.jp\/tag\/\d+\/[^"]*"[^>]*>([\s\S]*?)<\/a>/g)]
+        .map((x) => textOf(x[1]).trim())
+        .filter((t) => t !== ''),
+    ),
+  ];
   return {
     title: typeof d.name === 'string' ? d.name : '',
     description: typeof d.description === 'string' ? d.description : '',
