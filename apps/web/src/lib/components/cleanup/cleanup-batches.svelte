@@ -17,6 +17,8 @@
   import { createEventDispatcher } from 'svelte';
   import type { CleanupApi, CleanupBatch, Proposal } from '$lib/cleanup/cleanup-api';
   import {
+    batchByLine,
+    bookByLine,
     canUndo,
     copyEvidence,
     handoffText,
@@ -38,7 +40,7 @@
     batchWorking,
     type MoveNames
   } from '$lib/cleanup/safety-text';
-  import { fieldLabel, proposalTitle, sourceText, valueText } from '$lib/cleanup/stage2-text';
+  import { fieldLabel, sourceText, valueText } from '$lib/cleanup/stage2-text';
   import { classText, pct } from '$lib/cleanup/stage3-text';
   import { FIELD_NAMES, sourceName } from '$lib/cleanup/stage4-text';
   import { dayTime } from '$lib/cleanup/run-view';
@@ -346,9 +348,10 @@
         {#if batchItemKind(open) === 'changes' && item.field}
           <StepChange
             book={{
-              title: proposalTitle(item) || `Calibre #${item.calibre_id}`,
-              library: open.libraryId,
-              calibreId: item.calibre_id
+              title: rowTitle(item),
+              lines: [batchByLine(item)],
+              library: item.library_id ?? open.libraryId,
+              calibreId: item.book === null ? null : item.calibre_id
             }}
             field={changeField(item.field, open.stage)}
             old={valueText(item.field, item.old)}
@@ -362,18 +365,22 @@
               {
                 side: 'Removed copy',
                 title: copyEvidence(item)?.removed.title ?? '',
-                lines: copyLines(
-                  copyEvidence(item)?.removed ?? { formats: [], addedAt: null, tags: [] }
-                ),
+                lines: [
+                  bookByLine(item.book),
+                  ...copyLines(
+                    copyEvidence(item)?.removed ?? { formats: [], addedAt: null, tags: [] }
+                  )
+                ],
                 library: open.libraryId,
                 calibreId: copyEvidence(item)?.removed.calibreId ?? null
               },
               {
                 side: 'Stays',
                 title: copyEvidence(item)?.kept.title ?? '',
-                lines: copyLines(
-                  copyEvidence(item)?.kept ?? { formats: [], addedAt: null, tags: [] }
-                ),
+                lines: [
+                  bookByLine(item.kept_book),
+                  ...copyLines(copyEvidence(item)?.kept ?? { formats: [], addedAt: null, tags: [] })
+                ],
                 library: open.libraryId,
                 calibreId: copyEvidence(item)?.kept.calibreId ?? null
               }
@@ -386,13 +393,14 @@
             card
             title={rowTitle(item)}
             lines={[
+              batchByLine(item),
               batchItemKind(open) === 'books'
                 ? bookState(open.stage, item.state)
                 : batchEntryState(item.state),
               item.detail ?? item.review_reason ?? ''
             ]}
-            library={open.libraryId}
-            calibreId={item.calibre_id}
+            library={item.library_id ?? open.libraryId}
+            calibreId={item.book === null ? null : item.calibre_id}
             testid="cleanup-batch-book"
           />
         {/if}

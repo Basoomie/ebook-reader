@@ -1897,8 +1897,8 @@ export class BatchService {
     return listDb(this.db)
       .prepare(
         `SELECT i.id, i.state, i.quarantine_dir, i.method, i.detail, i.updated_at, c.calibre_id,
-                c.calibre_uuid, c.field, c.old_json, c.new_json, c.source, c.evidence_json,
-                u.handoff_json, u.restore_method
+                c.calibre_uuid, c.library_id, c.field, c.old_json, c.new_json, c.source,
+                c.evidence_json, u.handoff_json, u.restore_method
          FROM batch_items i JOIN proposed_changes c ON c.id = i.change_id
          LEFT JOIN undo_records u ON u.change_id = i.change_id
            AND u.batch_id = (SELECT COALESCE(undo_of, id) FROM batches WHERE id = i.batch_id)

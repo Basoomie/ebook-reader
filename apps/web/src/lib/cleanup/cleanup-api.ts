@@ -2247,6 +2247,13 @@ export interface FieldEvidence {
   extra?: Record<string, { old: unknown; new: unknown }> | null;
 }
 
+/** A row's book as the server names it: its title of today, its authors and its publisher. */
+export interface BookName {
+  title: string;
+  authors: string[];
+  publisher: string | null;
+}
+
 export interface Proposal {
   id: number;
   stage?: number;
@@ -2266,6 +2273,14 @@ export interface Proposal {
   quarantine_dir?: string | null;
   restore_method?: string | null;
   detail?: string | null;
+  /** An opened batch's rows: when the row last changed. */
+  updated_at?: number;
+  /** An opened batch's rows: the library the book is in now (a moved book left the batch's). */
+  library_id?: string;
+  /** An opened batch's rows: the row's book; null when nobody knows it (older servers: absent). */
+  book?: BookName | null;
+  /** A removed copy's row: the book that stays. */
+  kept_book?: BookName | null;
 }
 
 export class CleanupApi {

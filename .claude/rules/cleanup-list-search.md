@@ -3,6 +3,8 @@ paths:
   - 'apps/storage-server/src/cleanup/list-search*.ts'
   - 'apps/storage-server/src/cleanup/routes.ts'
   - 'apps/storage-server/tests/cleanup-list-search.test.ts'
+  - 'apps/storage-server/src/cleanup/book-names.ts'
+  - 'apps/storage-server/tests/book-names.test.ts'
   - 'apps/web/src/lib/cleanup/list-find*.ts'
   - 'apps/web/src/lib/cleanup/cleanup-api.ts'
   - 'apps/web/src/lib/components/cleanup/**'
@@ -20,3 +22,10 @@ paths:
 - **State kept in an object**: components compile `immutable`, so `lists[x] = …` alone redraws nothing until something else does; assign a new outer object (stage 5's lists showed the old count for a second or more).
 - A phone's panel with a box keeps its full height (`step-panel.svelte`, `:has(.sf)`): sized to its rows, the box jumped down the screen when a search left few.
 - Esc with text clears it; the next Esc closes the panels, as before.
+
+**The book named on every row** (same branch, 2026-12-27; the user: "Show the titles", then of the changed prototype "Yes, build it"; no migration, no new setting):
+
+- "Books added in Calibre, not by the daily run" and an opened batch in "Changes made" show each row's title, then author · publisher. Many steps record only the Calibre number, so `book-names.ts` `withBookNames` adds `book` (and `kept_book` on a removed copy) to the rows of the page, never to a whole list.
+- **Where a name comes from, in order**: the reader's index (a removed copy is still there, flagged missing), the same book under a uuid a move gave it, `calibre_format_books` (a book without an EPUB is not in the index).
+- **A row's library is its own `library_id`, not the batch's**: the records of a book moved since follow it to the new library, so the batch's library with the row's number names another book (its cover and link did until now).
+- A title the step recorded comes first, else the library's. Nobody knows it: "Book N in Calibre" with "No longer in your library, so its title is not known"; a row not checked yet, or under a day old in a batch, says instead that the reader has not read the book yet.

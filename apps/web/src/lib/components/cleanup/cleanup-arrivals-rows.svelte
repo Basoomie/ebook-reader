@@ -33,7 +33,8 @@
     pictureRow,
     readerBookHref
   } from '$lib/cleanup/arrivals-text';
-  import { bytesText, n } from '$lib/cleanup/cleanup-text';
+  import type { BookName } from '$lib/cleanup/cleanup-api';
+  import { bookByLine, bytesText, n, unnamedBook, unnamedLine } from '$lib/cleanup/cleanup-text';
   import { dayTime } from '$lib/cleanup/run-view';
   import StepBook from './step/step-book.svelte';
   import StepFile from './step/step-file.svelte';
@@ -57,10 +58,12 @@
   const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
   const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
   const lib = () => libraryId ?? null;
+  /** The book of a row that records only its Calibre number, as the server names it. */
+  const nameOf = (item: Record<string, unknown>) => (item.book ?? null) as BookName | null;
   const listOf = (item: Record<string, unknown>) => str(item.list) || id;
   /** How a book of "Books added in Calibre" came to be there (older servers don't say). */
   const ORIGINS: Record<string, string> = {
-    hand: 'added by hand in Calibre',
+    hand: 'you added it in Calibre',
     format: 'made by “Books without an EPUB”',
     'lang-move': 'moved here from another library by its language'
   };
@@ -198,20 +201,21 @@
   {:else if list === 'hand'}
     <StepBook
       card
-      title={str(item.title) || `Book ${str(item.calibre_id)} in Calibre`}
+      title={nameOf(item)?.title || unnamedBook(item.calibre_id)}
       lines={[
+        item.book === null ? unnamedLine(!item.run_id) : bookByLine(nameOf(item)),
         [
           num(item.added_at) ? `added ${dayTime(num(item.added_at))}` : '',
-          ORIGINS[str(item.origin)] ?? ''
+          ORIGINS[str(item.origin)] ?? '',
+          item.run_id
+            ? `checked in run ${str(item.run_id)}`
+            : 'waits until it has been unchanged for a while'
         ]
           .filter(Boolean)
-          .join(' · '),
-        item.run_id
-          ? `checked in run ${str(item.run_id)}`
-          : 'waits until it has been unchanged for a while'
+          .join(' · ')
       ]}
       library={lib()}
-      calibreId={num(item.calibre_id) || null}
+      calibreId={item.book === null ? null : num(item.calibre_id) || null}
       href={readerBookHref(item)}
     />
   {:else if there}
