@@ -1,15 +1,14 @@
 /**
- * A snapshot's check, on a thread of its own (snapshot.ts): the finished copy is made a plain
+ * A snapshot's check, in a process of its own (snapshot.ts): the finished copy is made a plain
  * single-file database and read through once with quick_check. On the main thread this held the
  * server for as long as the whole copy takes to read (cleanup.db is 7 GB).
  */
 import Database from 'better-sqlite3';
-import { parentPort, workerData } from 'worker_threads';
 
 export type SnapshotCheckReply = { ok: true } | { ok: false; message: string };
 
-const file = (workerData as { snapshotCheck?: string } | null)?.snapshotCheck;
-if (parentPort && file) {
+const file = process.argv[2];
+if (process.send && file) {
   let reply: SnapshotCheckReply;
   try {
     const copy = new Database(file, { fileMustExist: true });
@@ -28,5 +27,5 @@ if (parentPort && file) {
   } catch (err) {
     reply = { ok: false, message: (err as Error)?.message ?? String(err) };
   }
-  parentPort.postMessage(reply);
+  process.send(reply, () => process.disconnect());
 }

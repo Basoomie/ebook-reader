@@ -154,6 +154,36 @@ describe('the source rule', () => {
   });
 });
 
+describe('異世界 in a blurb (rules 12)', () => {
+  const isekai = (description: string) =>
+    catalogTerms({ categories: [], description, wikiGenre: null, mal: null, ani: null }).has(
+      'isekai',
+    );
+  it('is no genre when it only names creatures that came from there', () => {
+    // ゴンロン・エッグ 1 and よくわかる現代魔法 1.
+    expect(
+      isekai(
+        '異世界の竜神に敗れて支配された人類。竜神の奴隷・ゴンロンは、喋る卵のオーマと出会う。',
+      ),
+    ).toBe(false);
+    expect(
+      isekai('こよみの魔法は変に発動してしまい…異世界の魔物（デーモン）まであらわれた！？'),
+    ).toBe(false);
+  });
+  it('stays the genre where someone goes there, or the blurb calls the book one', () => {
+    for (const d of [
+      'ある異世界に召喚された魔力のない聖女ナナは、同じく魔法が使えない王女と出会う。',
+      '異世界から転移してきた魔法使い・ロゼ。島民の女の子・紗菜と佐渡ライフを満喫中。',
+      '大人気異世界ファンタジー、待望の第２巻！',
+      '平行世界へ辿り着いた僕は、異世界の怪物と戦う。',
+      '目覚めるとそこは森の中。異世界の魔物が襲いかかる！',
+      '異世界の竜神を討て！ 異世界バトルファンタジー開幕！',
+      '異世界の貴族の少年として生きる。',
+    ])
+      expect(isekai(d), d).toBe(true);
+  });
+});
+
 describe('the lookup through the queue', () => {
   // A stand-in queue: requests are answered from a table by their site and key.
   class Fake {
