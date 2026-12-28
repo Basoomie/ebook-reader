@@ -13,6 +13,7 @@
   import { onMount } from 'svelte';
   import {
     RUN_TRIGGERS,
+    audienceView,
     readerBookHref,
     runDidText,
     runReportView,
@@ -68,6 +69,7 @@
   const reportOf = (r: Run) =>
     r.report && typeof r.report === 'object' ? (r.report as ArrivalsReport) : null;
   $: view = open && reportOf(open) ? runReportView(reportOf(open) as ArrivalsReport) : null;
+  $: audience = open ? audienceView(reportOf(open)?.audience) : null;
   $: settled = runs.some((r) => str(r.trigger) === 'files settled');
 </script>
 
@@ -192,6 +194,22 @@
       {#if view.aiCost}
         <StepBlock title="AI cost of this run"><StepRun line={view.aiCost} /></StepBlock>
       {/if}
+    {/if}
+    {#if audience}
+      <StepBlock title="Whom its new light novels are for">
+        <StepStats items={audience.items} />
+        {#each audience.books as b (b.id)}
+          <StepBook
+            card
+            title={b.title}
+            lines={[b.line]}
+            library={b.library}
+            calibreId={b.calibreId}
+            href={readerBookHref({ reader_book_id: b.id })}
+          />
+        {/each}
+        {#if audience.cost}<StepRun line="AI cost: {audience.cost}" />{/if}
+      </StepBlock>
     {/if}
   </StepPanel>
 {/if}

@@ -53,6 +53,8 @@ const OPENBD_SITES = new Set<string>(['openbd']);
 /** Manga genres from the catalogs: MyAnimeList and Japanese Wikipedia (their hosts) from 1.9.0. */
 export const CATALOG_SITES_VERSION = '1.9.0';
 const CATALOG_SITES = new Set<string>(['myanimelist', 'jawiki']);
+/** Whom a new light novel is for: BookLive (its host) from fetcher 1.11.0. */
+export const BOOKLIVE_VERSION = '1.11.0';
 /**
  * English books part D: Amazon US, Goodreads, Open Library, Google's English book pages and
  * J-Novel Club (their hosts) from fetcher 1.10.0, and only on the main fetcher (slot 0): the
@@ -449,6 +451,7 @@ export class FetchQueue {
     const anilistSites = versionAtLeast(fetcherVersion, ANILIST_SITES_VERSION);
     const openbdSites = versionAtLeast(fetcherVersion, OPENBD_SITES_VERSION);
     const catalogSites = versionAtLeast(fetcherVersion, CATALOG_SITES_VERSION);
+    const booklive = versionAtLeast(fetcherVersion, BOOKLIVE_VERSION);
     const englishSites = slot === 0 && versionAtLeast(fetcherVersion, ENGLISH_BOOK_SITES_VERSION);
     // Sites whose own last claim is oldest go first: where two share one slot (Amazon's product
     // pages and searches), they take turns. In a fixed order the product pages always won it
@@ -470,6 +473,7 @@ export class FetchQueue {
       if (!anilistSites && ANILIST_SITES.has(site)) continue;
       if (!openbdSites && OPENBD_SITES.has(site)) continue;
       if (!catalogSites && CATALOG_SITES.has(site)) continue;
+      if (!booklive && site === 'booklive') continue;
       if (!englishSites && ENGLISH_BOOK_SITES.has(site)) continue;
       const b = this.blocked(site, now, slot);
       if (b) {

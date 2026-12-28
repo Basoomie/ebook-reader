@@ -75,6 +75,9 @@ import { NotificationWatcher } from './notifications/watcher';
 import { NativelyLevels } from './natively/levels';
 import { EditionLinks } from './editions/service';
 import { Audience } from './audience/service';
+import { AudienceLookup } from './audience-lookup/service';
+import { getSettings } from './cleanup/settings';
+import { audienceLookupMissing } from './readiness/features';
 import { StoreRatings } from './ratings/service';
 import { BookReviews } from './reviews/service';
 import { startReadersSay } from './reviews/readers-say-start';
@@ -417,6 +420,31 @@ const audience = database.ok
       cache: config.calibre.cacheDir ? path.join(config.calibre.cacheDir, 'cleanup') : null,
     })
   : null;
+
+// New light novels the Audience has no clue for (2026-12-28): BookLive and two models, after the
+// daily run (off until switched on in the cleanup's settings).
+const audienceLookup =
+  audience && cleanup
+    ? new AudienceLookup({
+        db: audience.db,
+        cleanup: cleanup.db,
+        queue: cleanup.fetchQueue,
+        runner: cleanup.aiRunner,
+        settings: () => {
+          const { audienceLookup: mode, audienceAgainDays } = getSettings(cleanup!.db).arrivals;
+          return { mode, againDays: audienceAgainDays };
+        },
+        blocked: () =>
+          aiCore
+            ? (audienceLookupMissing({ cleanup: cleanupOptions, ai: aiCore })[0]?.text ?? null)
+            : 'The AI layer is off.',
+        noClue: () => audience.noClue(),
+        fill: (answers) =>
+          audience.addLookedUp(
+            answers.map((a) => ({ bookId: a.bookId, value: a.side === 'M' ? 1 : 2, note: a.note })),
+          ),
+      })
+    : null;
 
 // A book's editions in other languages and its manga adaptations (2026-12-08): rebuilt from the
 // keys after every index; RanobeDB answers asked through the cleanup's fetch queue.
@@ -982,6 +1010,7 @@ natively?.start();
 editions?.start();
 ratings?.start();
 audience?.start();
+audienceLookup?.start();
 reviews?.start();
 bookmeter?.start();
 hardcover?.start();
@@ -1018,6 +1047,7 @@ function shutdown(signal: string): void {
   void natively?.stop();
   editions?.stop();
   ratings?.stop();
+  audienceLookup?.stop();
   audience?.stop();
   reviews?.stop();
   bookmeter?.stop();

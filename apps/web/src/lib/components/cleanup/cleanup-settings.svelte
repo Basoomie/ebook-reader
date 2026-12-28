@@ -581,6 +581,12 @@
                 ...(settings.arrivals.catalogWaitMinutes !== undefined
                   ? { catalogWaitMinutes: Number(settings.arrivals.catalogWaitMinutes) }
                   : {}),
+                ...(settings.arrivals.audienceLookup !== undefined
+                  ? {
+                      audienceLookup: settings.arrivals.audienceLookup,
+                      audienceAgainDays: Number(settings.arrivals.audienceAgainDays)
+                    }
+                  : {}),
                 addBatchSize: Number(settings.arrivals.addBatchSize),
                 addLeaseSeconds: Number(settings.arrivals.addLeaseSeconds),
                 // Only when the server knows it (the cleanup pages redesign, 2026-12-27).
@@ -1262,6 +1268,39 @@
                       max="1440"
                       step="1"
                       bind:value={settings.arrivals.catalogWaitMinutes}
+                    />
+                  </Row>
+                {/if}
+                {#if settings.arrivals.audienceLookup !== undefined}
+                  <Row
+                    id="cleanup-set-audience-lookup"
+                    label="Look up whom new light novels are for"
+                    help={help('arrivals.audienceLookup')}
+                    several
+                  >
+                    <Seg
+                      value={settings.arrivals.audienceLookup}
+                      options={[
+                        { value: 'off', label: 'Off' },
+                        { value: 'preview', label: 'Preview' },
+                        { value: 'on', label: 'On' }
+                      ]}
+                      label="Look up whom new light novels are for"
+                      testid="cleanup-arrivals-audienceLookup"
+                      on:change={(e) => setIn('arrivals', 'audienceLookup', e.detail)}
+                    />
+                  </Row>
+                  <Row
+                    label="A book BookLive didn’t have is asked for again after (days)"
+                    help={help('arrivals.audienceAgainDays')}
+                  >
+                    <input
+                      class="c-input"
+                      type="number"
+                      min="1"
+                      max="3650"
+                      step="1"
+                      bind:value={settings.arrivals.audienceAgainDays}
                     />
                   </Row>
                 {/if}

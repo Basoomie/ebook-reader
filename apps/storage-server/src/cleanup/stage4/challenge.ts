@@ -31,6 +31,21 @@ const isAmazonUs = (site: string) => site.startsWith('amazon-us');
  */
 const isGoodreads = (site: string) => site === 'goodreads';
 
+/**
+ * BookLive (2026-12-28): a search that finds nothing is a 404 page that says so. Any other 404, a
+ * page too small to be the site's, or its "too busy" page is no answer: asked again later, so a
+ * refusal never reads as "BookLive doesn't have it".
+ */
+const BOOKLIVE_MIN_CHARS = 20_000;
+function classifyBooklive(status: number, body: Buffer | null): ResponseClass {
+  const html = body?.toString('utf8') ?? '';
+  const none = status === 404 && html.includes('見つかりませんでした');
+  if (status !== 200 && !none) return status >= 500 && status !== 503 ? 'error' : 'busy';
+  const text = html.replace(/<script[\s\S]*?<\/script>/g, '');
+  if (html.length < BOOKLIVE_MIN_CHARS || /captcha|アクセスが集中/i.test(text)) return 'busy';
+  return none ? 'gone' : 'ok';
+}
+
 const AMAZON_CHALLENGE =
   /bm-verify=|\/_sec\/verify|triggerInterstitialChallenge|\/errors\/validateCaptcha|opfcaptcha|name="amzn-captcha/;
 /** Largest Amazon answer that can be a challenge page (real product pages are > 300 KB). */
@@ -42,6 +57,7 @@ export function classifyResponse(
   body: Buffer | null,
 ): ResponseClass {
   if (status === null) return 'error';
+  if (site === 'booklive') return classifyBooklive(status, body);
   if (status === 404 || status === 410) return 'gone';
   if (isGoodreads(site) && (status === 202 || status === 403 || status === 429 || status === 503))
     return 'challenge';

@@ -537,6 +537,8 @@ describe('stage 5 through the service', () => {
       // WP20g: the new Calibre books' second look (J) and their genres and tags.
       ['calibre4.upgrade', ['stage4.upgradePrimary', 'stage4.upgradeSecondary']],
       ['calibre5.arrivals', ['stage5.upgradePrimary', 'stage5.upgradeSecondary']],
+      // 2026-12-28: whom a new light novel is for.
+      ['audience', ['audience.primary', 'audience.secondary']],
     ]);
     // Check models is Settings > AI's (the shared layer); the cleanup's tasks show its result.
     const check = await api(request(e.app).post('/api/v1/ai/models/check'));

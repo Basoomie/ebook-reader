@@ -3144,7 +3144,14 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       const page = {
         ...listed,
         // These rows record only that a book was added, not which: its title and authors.
-        items: req.params.list === 'hand' ? service.withBookNames(library, rows) : rows,
+        items:
+          req.params.list === 'hand'
+            ? service.withBookNames(library, rows)
+            : req.params.list === 'runs'
+              ? (rows as { id: number; report?: unknown }[]).map((r) =>
+                  service.withAudience(r.id, r),
+                )
+              : rows,
       };
       // Manga part B: a matched book's library by name (the other library's copies).
       const names = new Map<string, string>();

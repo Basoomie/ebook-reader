@@ -54,6 +54,7 @@ import { priceOf } from '../../ai/spend';
 import { AudioStage5, stage5AskKey, stage5RulesKey } from './stage5-meta';
 import { metaList } from './meta-views';
 import type { FetchQueue } from '../stage4/queue';
+import { AUDIENCE_SPEC } from '../../audience-lookup/prompt';
 import { AUDIO_FETCH_SITES } from '../settings';
 import type { AudioRoots, WalkResult } from './walk';
 import { AudioStage6, type LinkBatch, type LinkOpResult } from './stage6-build';
@@ -1981,6 +1982,16 @@ export class AudioCleanupService {
           models: [
             { task: STAGE5_SPEC.tasks.upgradePrimary, role: 'First model' },
             { task: STAGE5_SPEC.tasks.upgradeSecondary, role: 'Second model' },
+          ],
+        },
+        {
+          id: AUDIENCE_SPEC.stage,
+          name: 'New light novels: whom they are for',
+          about:
+            'Asked only about a new light novel the Audience rules have no clue for and BookLive has an answer for. It is filled only when BookLive and both models agree.',
+          models: [
+            { task: AUDIENCE_SPEC.tasks.primary, role: 'First model' },
+            { task: AUDIENCE_SPEC.tasks.secondary, role: 'Second model' },
           ],
         },
       ],

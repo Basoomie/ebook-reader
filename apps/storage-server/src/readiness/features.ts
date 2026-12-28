@@ -4,10 +4,12 @@ import { providerOf } from '../ai/providers';
 import type { Provider } from '../ai/types';
 import type { CatalogOptions } from '../api/catalog-routes';
 import { audienceKnown } from '../audience/store';
+import { MEASURED_MODELS, type LookupMode } from '../audience-lookup/service';
 import type { AudioOptions } from '../audio/routes';
 import { readBookmeterSettings } from '../bookmeter/settings';
 import type { CleanupOptions } from '../cleanup/routes';
 import { getSettings } from '../cleanup/settings';
+import { BOOKLIVE_VERSION, versionAtLeast } from '../cleanup/stage4/queue';
 import { discordHelperEverSeen, readDiscordStatusSettings } from '../discord-status/settings';
 import type { HardcoverSync } from '../hardcover/service';
 import type { NotificationService } from '../notifications/service';
@@ -341,6 +343,7 @@ function ratings(d: ReadinessDeps): FeatureReadiness {
 /** Whom each book is for: read from the store pages the library cleanup saved. */
 function audience(d: ReadinessDeps): FeatureReadiness {
   const books = d.db.prepare('SELECT 1 FROM book_audience WHERE auto IS NOT NULL LIMIT 1').get();
+  const mode = d.cleanup.service ? getSettings(d.cleanup.service.db).arrivals.audienceLookup : null;
   const needed: Missing[] = [];
   if (books && !audienceKnown(d.db))
     needed.push({
@@ -354,9 +357,56 @@ function audience(d: ReadinessDeps): FeatureReadiness {
     what: 'Whom each light novel and manga is for, to filter the Library by.',
     href: '/library',
     inUse: !!books,
-    needed,
-    optional: [],
+    needed: [...needed, ...(mode && mode !== 'off' ? audienceLookupMissing(d) : [])],
+    optional: audienceOptional(d, mode),
   });
+}
+
+/** What the lookup of new light novels' readers needs before it asks anything. */
+export function audienceLookupMissing(d: Pick<ReadinessDeps, 'cleanup' | 'ai'>): Missing[] {
+  const s = d.cleanup.service;
+  const fetcher = fetchMissing(d.cleanup);
+  if (!s || fetcher.length) return fetcher;
+  const settings = getSettings(s.db);
+  const out: Missing[] = [];
+  const { version } = s.fetcher();
+  if (!versionAtLeast(version, BOOKLIVE_VERSION))
+    out.push({
+      id: 'audience-fetcher-old',
+      text: `Update the fetch container (ttsu-cleanup-fetch): version ${version ?? 'unknown'} can’t ask BookLive, ${BOOKLIVE_VERSION} can.`,
+      href: '/settings?tab=diagnostics#s-diag-helper',
+    });
+  if (!settings.fetch.sites.booklive.enabled)
+    out.push({
+      id: 'audience-booklive-off',
+      text: 'Switch BookLive on among the cleanup’s online sources.',
+      href: CLEANUP_SET('fetch'),
+    });
+  const models = [settings.models['audience.primary'], settings.models['audience.secondary']];
+  return [...out, ...aiMissing(d.ai, models)];
+}
+
+function audienceOptional(d: ReadinessDeps, mode: LookupMode | null): Missing[] {
+  if (mode === null) return [];
+  if (mode === 'off')
+    return [
+      {
+        id: 'audience-lookup',
+        text: 'New light novels with no store record of whom they are for stay “not known”: looking them up is off.',
+        href: CLEANUP_SET('audience-lookup'),
+      },
+    ];
+  const { models } = getSettings(d.cleanup.service!.db);
+  const now = [models['audience.primary'], models['audience.secondary']].sort().join();
+  return now === [...MEASURED_MODELS].sort().join()
+    ? []
+    : [
+        {
+          id: 'audience-models',
+          text: `The lookup of new light novels’ readers was tested with ${MEASURED_MODELS.join(' and ')} only: how often other models are right was never measured.`,
+          href: CLEANUP_SET('models'),
+        },
+      ];
 }
 
 function fetchFeature(d: ReadinessDeps): FeatureReadiness {

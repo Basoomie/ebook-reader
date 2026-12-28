@@ -25,6 +25,26 @@ export interface ArrivalsBar {
   part?: { index: number; count: number; stage: string } | null;
 }
 
+export interface AudienceReport {
+  books: {
+    bookId: string;
+    title: string;
+    libraryId: string;
+    calibreId: number | null;
+    waiting: boolean;
+    /** M = male readers, F = female; null = not known, or still being looked up. */
+    value: 'M' | 'F' | null;
+    /** The answer is in the library (in Preview it is only shown here). */
+    saved: boolean;
+    why: string;
+  }[];
+  filled: number;
+  preview: number;
+  notKnown: number;
+  waiting: number;
+  costUsd: number;
+}
+
 export interface ArrivalsReport {
   mode: 'analyse' | 'on';
   outcomes: Record<string, number>;
@@ -49,6 +69,8 @@ export interface ArrivalsReport {
     books: { calibreId: number; title: string; why: string; readerBookId?: string | null }[];
   };
   estimate: { books: number; aiUsd: number; seconds: number } | null;
+  /** Whom the run's new light novels are for, as looked up since (absent when none was). */
+  audience?: AudienceReport;
   /** Move books by language: the run's books read, to move (moved in an On run), for review. */
   language?: {
     checked: number;
@@ -966,6 +988,31 @@ export interface RunReportView {
   /** Preview: what On would add. */
   estimate: string;
   aiCost: string;
+}
+
+/** Whom the run's new light novels are for: the numbers, and each book with its answer and why. */
+export function audienceView(a: AudienceReport | undefined) {
+  if (!a?.books.length) return null;
+  const items = [
+    { k: a.filled, label: 'filled' },
+    { k: a.preview, label: 'would be filled (Preview)' },
+    { k: a.notKnown, label: 'stay not known' },
+    { k: a.waiting, label: 'still being looked up' }
+  ];
+  const answer = { M: '男性向け Male', F: '女性向け Female' };
+  return {
+    items: items.filter((x) => x.k).map((x) => ({ n: n(x.k), label: x.label })),
+    cost: a.costUsd ? `$${a.costUsd.toFixed(a.costUsd < 0.01 ? 4 : 2)}` : '',
+    books: a.books.map((b) => ({
+      id: b.bookId,
+      title: b.title,
+      library: b.libraryId,
+      calibreId: b.calibreId,
+      line: b.waiting
+        ? `Still being looked up: ${b.why}`
+        : `${b.value ? answer[b.value] : 'Not known'}: ${b.why}`
+    }))
+  };
 }
 
 export function runReportView(r: ArrivalsReport): RunReportView {

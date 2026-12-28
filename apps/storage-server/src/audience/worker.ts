@@ -12,6 +12,7 @@ const files = workerData as {
   cleanup: string | null;
   cache: string | null;
   full: boolean;
+  list?: ReadonlyMap<string, 1 | 2>;
 };
 const open = (file: string) => {
   const db = new Database(file, { readonly: true, fileMustExist: true });
@@ -24,6 +25,7 @@ runAudience({
   cleanup: files.cleanup ? open(files.cleanup) : null,
   cache: files.cache,
   full: files.full,
+  list: files.list,
   save: (facts) => parentPort!.postMessage({ facts }),
   progress: (done, total) => parentPort!.postMessage({ progress: { done, total } }),
 }).then(
