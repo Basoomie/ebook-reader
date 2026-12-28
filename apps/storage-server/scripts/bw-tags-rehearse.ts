@@ -133,7 +133,10 @@ async function main() {
         all.filter((b) => labeled.ids.has(b.calibre_id)).map((b) => b.calibre_uuid),
       );
       const lib = rows.filter((r) => r.lib === LIB);
-      const changed = lib.filter((r) => r.tags && !same(r.tags, r.stored));
+      const labeledOnly = process.argv.includes('--labeled-out');
+      const changed = lib.filter(
+        (r) => r.tags && !same(r.tags, r.stored) && (!labeledOnly || labeledUuid.has(r.uuid)),
+      );
       const n = {
         books: all.length,
         withPage: lib.length,
@@ -195,6 +198,19 @@ async function main() {
         next.set(r.uuid, { ...stored.evidence, store_categories: z });
       }
       log(`  ${JSON.stringify(n)}`);
+      // The paid test's books (scripts/bw-tags-paid-test.ts): the labeled text books, both ways.
+      if (process.argv.includes('--labeled-out')) {
+        const gid = new Map([...labeled.gids].map(([g, id]) => [id, g]));
+        const list = [...next].flatMap(([uuid, now]) => {
+          const g = gid.get(byUuid.get(uuid)!.calibre_id);
+          if (!g || g.startsWith('m')) return [];
+          const old = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, `${LIB}:${uuid}`)!.evidence;
+          return [{ gid: g, title: old.title, old, new: now }];
+        });
+        writeFileSync(arg('labeled-out'), JSON.stringify(list, null, 1));
+        log(`${list.length} labeled text books written`);
+        return;
+      }
 
       const value = db.prepare(
         `SELECT value_json FROM ai_values WHERE stage = 'calibre5' AND field = 'own' AND item_key = ?`,
