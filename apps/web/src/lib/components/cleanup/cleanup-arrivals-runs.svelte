@@ -203,6 +203,8 @@
             card
             title={b.title}
             lines={[b.line]}
+            library={b.library}
+            calibreId={b.calibreId}
             href={readerBookHref({ reader_book_id: b.id })}
           />
         {/each}

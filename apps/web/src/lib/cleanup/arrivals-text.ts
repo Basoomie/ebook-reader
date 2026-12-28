@@ -29,6 +29,9 @@ export interface AudienceReport {
   books: {
     bookId: string;
     title: string;
+    libraryId: string;
+    calibreId: number | null;
+    waiting: boolean;
     /** M = male readers, F = female; null = not known, or still being looked up. */
     value: 'M' | 'F' | null;
     /** The answer is in the library (in Preview it is only shown here). */
@@ -1003,7 +1006,11 @@ export function audienceView(a: AudienceReport | undefined) {
     books: a.books.map((b) => ({
       id: b.bookId,
       title: b.title,
-      line: `${b.value ? answer[b.value] : 'Not known'}: ${b.why}`
+      library: b.libraryId,
+      calibreId: b.calibreId,
+      line: b.waiting
+        ? `Still being looked up: ${b.why}`
+        : `${b.value ? answer[b.value] : 'Not known'}: ${b.why}`
     }))
   };
 }

@@ -7,6 +7,11 @@ export interface AudienceReport {
   books: {
     bookId: string;
     title: string;
+    /** Its Calibre book, for the cover. */
+    libraryId: string;
+    calibreId: number | null;
+    /** Still being looked up. */
+    waiting: boolean;
     /** Filled (or, in Preview, what On would fill): M = male readers, F = female. */
     value: 'M' | 'F' | null;
     /** Its answer is in the library. */
@@ -44,10 +49,18 @@ export function audienceOfRun(
 ): AudienceReport | null {
   const rows = main
     .prepare(
-      `SELECT l.*, b.title FROM audience_lookups l JOIN books b ON b.id = l.book_id
+      `SELECT l.*, b.title, b.library_id,
+              (SELECT s.calibre_id FROM book_sources s
+                WHERE s.book_id = b.id AND s.missing_at IS NULL AND s.calibre_id IS NOT NULL
+                LIMIT 1) AS calibre_id
+         FROM audience_lookups l JOIN books b ON b.id = l.book_id
         WHERE l.run_id = ? ORDER BY b.title`,
     )
-    .all(runId) as (LookupRow & { title: string })[];
+    .all(runId) as (LookupRow & {
+    title: string;
+    library_id: string;
+    calibre_id: number | null;
+  })[];
   if (!rows.length) return null;
   const cost = cleanup
     .prepare(`SELECT COALESCE(SUM(cost_usd), 0) FROM ai_requests WHERE stage = ? AND item_key = ?`)
@@ -55,6 +68,9 @@ export function audienceOfRun(
   const books = rows.map((r) => ({
     bookId: r.book_id,
     title: r.title,
+    libraryId: r.library_id,
+    calibreId: r.calibre_id,
+    waiting: r.state !== 'done',
     value: r.state === 'done' ? r.value : null,
     saved: r.saved_at !== null,
     why:

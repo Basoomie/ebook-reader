@@ -392,7 +392,7 @@ function audienceOptional(d: ReadinessDeps, mode: LookupMode | null): Missing[] 
     return [
       {
         id: 'audience-lookup',
-        text: 'New light novels nothing says the readers of stay “not known”: looking them up is off.',
+        text: 'New light novels with no store record of whom they are for stay “not known”: looking them up is off.',
         href: CLEANUP_SET('audience-lookup'),
       },
     ];

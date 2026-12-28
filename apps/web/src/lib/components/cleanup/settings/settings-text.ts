@@ -132,7 +132,7 @@ const HELP: Record<string, string> = {
   'arrivals.catalogWaitMinutes':
     'A new manga’s genres come from Wikipedia, MyAnimeList and AniList. When a site is slow or refuses, the run goes on after this long and the next daily run adds the genres that were missing.',
   'arrivals.audienceLookup':
-    'A new light novel that nothing says the readers of is looked up on BookLive. If BookLive has an answer, two AI models judge the book without being told it, and the book is filled only when all three agree; otherwise it stays “not known”. It never replaces an answer, and yours always wins. About 0.2 cents a book. Preview: everything is asked and shown in the run’s report, but no book is filled.',
+    'When no store record says whom a new light novel is for, it is looked up on BookLive. If BookLive has an answer, two AI models judge the book without being told it, and the book is filled only when all three agree; otherwise it stays “not known”. It never replaces an answer, and yours always wins. About 0.2 cents a book. Preview: everything is asked and shown in the run’s report, but no book is filled.',
   'arrivals.audienceAgainDays':
     'A new book can reach BookLive after it reached you, so one that wasn’t found is asked for once more after this many days.',
   'arrivals.addBatchSize':
