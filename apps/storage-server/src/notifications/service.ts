@@ -283,20 +283,38 @@ export class NotificationService {
         this.clear(key);
         return;
       }
-      const file =
-        prefix === 'cleanup'
-          ? 'cleanup.db'
-          : prefix === 'summaries'
-            ? 'summaries.db'
-            : prefix === 'reviews'
-              ? 'reviews.db'
-              : 'ttsu.db';
       const why = clip((error as Error)?.message ?? String(error ?? ''), 160);
-      const summary = `The nightly copy of ${file} failed`;
+      const summary = `The nightly copy of ${prefix}.db failed`;
       if (this.observe(key, 'snapshot_failed', { waitMs: 0, summary, detail: why })) {
         this.notify({
           event: 'snapshot_failed',
           lines: [`${summary}: ${why}`, 'The previous copies are kept.'],
+          link: LINKS.diagnostics,
+        });
+        this.poke();
+      }
+    });
+  }
+
+  /** Unfinished copies of a database found in the snapshots folder at start-up (snapshot.ts). */
+  snapshotLeftovers(prefix: string, files: { name: string; bytes: number }[]): void {
+    this.guard('snapshot leftovers', () => {
+      const key = `snapshot_failed:${prefix}:leftover`;
+      if (files.length === 0) {
+        this.clear(key);
+        return;
+      }
+      const gb = (files.reduce((n, f) => n + f.bytes, 0) / 1e9).toFixed(1);
+      const n = files.length;
+      const summary = `${n} unfinished ${plural(n, 'copy', 'copies')} of ${prefix}.db left in the snapshots folder (${gb} GB)`;
+      const detail = clip(files.map((f) => f.name).join(', '), 300);
+      if (this.observe(key, 'snapshot_failed', { waitMs: 0, summary, detail })) {
+        this.notify({
+          event: 'snapshot_failed',
+          lines: [
+            summary,
+            `${detail}. The server was stopped while making ${n === 1 ? 'it' : 'them'}. Nothing was deleted.`,
+          ],
           link: LINKS.diagnostics,
         });
         this.poke();
