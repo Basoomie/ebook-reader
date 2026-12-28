@@ -16,6 +16,8 @@ export interface MetadataLibrary {
   name: string;
   /** Every book in Calibre, also without an EPUB; null = not read from Calibre yet. */
   books: number | null;
+  /** The size of its book files in every format; null = not read from Calibre yet. */
+  bytes: number | null;
   /** When the server read the library from Calibre (ms). */
   copiedAt: number | null;
   /** Calibre has changed since. */

@@ -134,8 +134,9 @@ describe('Calibre metadata download', () => {
     const before = fingerprint(t.root.dir);
     const list = await request(t.e.app).get('/api/v1/metadata-export/libraries').set(t.auth);
     expect(list.body.libraries).toMatchObject([
-      { id: t.japanese, books: 2, behind: false, copiedAt: expect.any(Number) },
-      { id: t.manga, books: 1 },
+      // Every format counts, also of the book without an EPUB (the fixture's files: 1234 bytes).
+      { id: t.japanese, books: 2, bytes: 3 * 1234, behind: false, copiedAt: expect.any(Number) },
+      { id: t.manga, books: 1, bytes: 1234 },
     ]);
     const made = await t.prepare({ format: 'xlsx', libraries: [t.japanese, t.manga] });
     expect(made).toMatchObject({ state: 'ready', count: 3, skipped: [] });
