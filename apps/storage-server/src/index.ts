@@ -162,6 +162,7 @@ if (database.ok) {
       time: config.snapshotTime,
       keep: config.snapshotKeep,
       onResult: (ok, error) => notifications?.snapshotResult('ttsu', ok, error),
+      onLeftovers: (files) => notifications?.snapshotLeftovers('ttsu', files),
     });
   } catch (err) {
     console.error('Error: could not schedule database snapshots:', err);
@@ -175,6 +176,7 @@ if (database.ok) {
         keep: config.snapshotKeep,
         prefix: 'cleanup',
         onResult: (ok, error) => notifications?.snapshotResult('cleanup', ok, error),
+        onLeftovers: (files) => notifications?.snapshotLeftovers('cleanup', files),
       });
     } catch (err) {
       console.error('Error: could not schedule cleanup.db snapshots:', err);
@@ -896,6 +898,7 @@ if (summaries) {
       keep: config.snapshotKeep,
       prefix: 'summaries',
       onResult: (ok, error) => notifications?.snapshotResult('summaries', ok, error),
+      onLeftovers: (files) => notifications?.snapshotLeftovers('summaries', files),
     });
   } catch (err) {
     console.error('Error: could not schedule summaries.db snapshots:', err);
@@ -912,6 +915,7 @@ if (reviews) {
       keep: config.snapshotKeep,
       prefix: 'reviews',
       onResult: (ok, error) => notifications?.snapshotResult('reviews', ok, error),
+      onLeftovers: (files) => notifications?.snapshotLeftovers('reviews', files),
     });
   } catch (err) {
     console.error('Error: could not schedule reviews.db snapshots:', err);
