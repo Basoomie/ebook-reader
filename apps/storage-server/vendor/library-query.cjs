@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: 50d14e3c8ad51111
+ * build: c346abf7429de336
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -28,6 +28,7 @@ __export(server_entry_exports, {
   DEFAULT_KEPT_RULES: () => DEFAULT_KEPT_RULES,
   DEFAULT_SCORE_PARAMS: () => DEFAULT_SCORE_PARAMS,
   DEFAULT_TAG_LABEL_MODE: () => DEFAULT_TAG_LABEL_MODE,
+  FacetIndex: () => FacetIndex,
   QUERY_FIELDS: () => FIELDS,
   QUERY_LIMITS: () => QUERY_LIMITS,
   QUERY_STATUSES: () => QUERY_STATUSES,
@@ -36,6 +37,9 @@ __export(server_entry_exports, {
   bookHasTag: () => bookHasTag,
   bookLanguages: () => bookLanguages,
   bookTags: () => bookTags,
+  facetCounts: () => facetCounts,
+  facetGroups: () => facetGroups,
+  facetTotals: () => facetTotals,
   figureKey: () => figureKey,
   figureMatches: () => figureMatches,
   figureSortValue: () => figureSortValue,
@@ -47,11 +51,15 @@ __export(server_entry_exports, {
   languagesMatch: () => languagesMatch,
   lastMonths: () => lastMonths,
   libraryOverview: () => libraryOverview,
+  newBits: () => newBits,
   normalizeLangCode: () => normalizeLangCode,
+  panelLabel: () => panelLabel,
+  panelPicks: () => panelPicks,
   parseQuery: () => parseQuery,
   pickFigure: () => pickFigure,
   queryLabelLang: () => queryLabelLang,
   seriesFigures: () => seriesFigures,
+  setBit: () => setBit,
   shortLangCode: () => shortLangCode,
   termGroupName: () => termGroupName,
   termOfGroupName: () => termOfGroupName,
@@ -59,6 +67,7 @@ __export(server_entry_exports, {
   termRaises: () => termRaises,
   usesBookState: () => usesBookState,
   usesRegex: () => usesRegex,
+  withoutPanel: () => withoutPanel,
   worksFigure: () => worksFigure
 });
 module.exports = __toCommonJS(server_entry_exports);
@@ -1747,11 +1756,193 @@ function libraryOverview(books, states, opts) {
     finishedDays
   };
 }
+
+// src/lib/library/query/fold.ts
+function foldForSearch(text) {
+  return text.normalize("NFKC").toLowerCase();
+}
+
+// src/lib/library/query/filter-panel.ts
+var BY_FOLD = new Map(
+  TAG_TERMS.flatMap(
+    (term) => ["ja", "en"].map((lang) => [
+      foldForSearch(term[lang]),
+      { term, lang }
+    ])
+  )
+);
+function panelLabel(name) {
+  return BY_FOLD.get(foldForSearch(name));
+}
+function valuesOf(term) {
+  if (term.type !== "field" || term.field !== "tag") return null;
+  const out = [];
+  for (const m of term.matchers) {
+    const value = m.kind === "text" && m.exact ? panelLabel(m.value) : void 0;
+    if (!value || out.length > 0 && value.term.kind !== out[0].term.kind) return null;
+    if (!out.some((v) => v.term === value.term)) out.push(value);
+  }
+  return out.length > 0 ? out : null;
+}
+function merge(lists) {
+  const out = [];
+  for (const v of lists.flat()) if (!out.some((x) => x.term === v.term)) out.push(v);
+  return out;
+}
+function panelPicks(query) {
+  const found = /* @__PURE__ */ new Map();
+  for (const term of query.terms) {
+    const values = valuesOf(term);
+    if (!values) continue;
+    const kind = values[0].term.kind;
+    let entry = found.get(kind);
+    if (!entry) found.set(kind, entry = { on: [], off: [] });
+    entry[term.negated ? "off" : "on"].push([term, values]);
+  }
+  const picks = /* @__PURE__ */ new Map();
+  for (const [kind, { on, off }] of found) {
+    const single = on.every(([, values]) => values.length === 1);
+    const shown = single ? on : on.slice(-1);
+    const include = merge(shown.map(([, v]) => v));
+    picks.set(kind, {
+      include,
+      exclude: merge(off.map(([, v]) => v)),
+      all: single && include.length > 1,
+      owned: [...shown, ...off].map(([t]) => t)
+    });
+  }
+  return picks;
+}
+function withoutPanel(query, picks = panelPicks(query)) {
+  const owned = new Set([...picks.values()].flatMap((p) => p.owned));
+  return { terms: query.terms.filter((t) => !owned.has(t)) };
+}
+
+// src/lib/library/facets.ts
+var TERM_AT = new Map(TAG_TERMS.map((t, i) => [t, i]));
+function newBits(size) {
+  return new Uint32Array(size + 31 >>> 5);
+}
+function setBit(bits, i) {
+  bits[i >>> 5] |= 1 << (i & 31);
+}
+function popcount(v) {
+  let x = v - (v >>> 1 & 1431655765);
+  x = (x & 858993459) + (x >>> 2 & 858993459);
+  return Math.imul(x + (x >>> 4) & 252645135, 16843009) >>> 24;
+}
+function countBits(bits) {
+  let n = 0;
+  for (let i = 0; i < bits.length; i++) n += popcount(bits[i]);
+  return n;
+}
+var FacetIndex = class {
+  constructor(size) {
+    this.size = size;
+    this.found = TAG_TERMS.map(() => ({ ja: newBits(size), en: newBits(size) }));
+  }
+  found;
+  /** The book carries the term: both labels find it. */
+  addTerm(book, term) {
+    setBit(this.found[term].ja, book);
+    setBit(this.found[term].en, book);
+  }
+  /** Only this label finds the book (a guarded label, a tag spelled in another width or case). */
+  addLabel(book, term, lang) {
+    setBit(this.found[term][lang], book);
+  }
+  of(term, lang) {
+    return this.found[TERM_AT.get(term)][lang];
+  }
+};
+function facetGroups(size, pairs, count) {
+  const starts = new Int32Array(size + 1);
+  for (const [book] of pairs) starts[book + 1] += 1;
+  for (let i = 0; i < size; i++) starts[i + 1] += starts[i];
+  const next = starts.slice();
+  const ids = new Int32Array(pairs.length);
+  for (const [book, group] of pairs) ids[next[book]++] = group;
+  return { starts, ids, count };
+}
+function counter(groups) {
+  if (!groups) return countBits;
+  const seen = new Int32Array(groups.count);
+  let turn = 0;
+  return (bits) => {
+    turn += 1;
+    let n = 0;
+    for (let w = 0; w < bits.length; w++) {
+      for (let v = bits[w]; v !== 0; v &= v - 1) {
+        const book = (w << 5) + 31 - Math.clz32(v & -v);
+        for (let k = groups.starts[book]; k < groups.starts[book + 1]; k++) {
+          if (seen[groups.ids[k]] !== turn) {
+            seen[groups.ids[k]] = turn;
+            n += 1;
+          }
+        }
+      }
+    }
+    return n;
+  };
+}
+function narrow(target, by) {
+  for (let i = 0; i < target.length; i++) target[i] &= by[i];
+}
+function without(target, by) {
+  for (let i = 0; i < target.length; i++) target[i] &= ~by[i];
+}
+function included(index, pick) {
+  if (pick.include.length === 0) return null;
+  const out = index.of(pick.include[0].term, pick.include[0].lang).slice();
+  for (const v of pick.include.slice(1)) {
+    const bits = index.of(v.term, v.lang);
+    for (let i = 0; i < out.length; i++) out[i] = pick.all ? out[i] & bits[i] : out[i] | bits[i];
+  }
+  return out;
+}
+function facetCounts(index, rest, picks, lang, groups = null) {
+  const count = counter(groups);
+  const kinds = new Set(TAG_TERMS.map((t) => t.kind));
+  const inOf = new Map([...picks].map(([kind, pick]) => [kind, included(index, pick)]));
+  const list = rest.slice();
+  for (const [kind, pick] of picks) {
+    const inc = inOf.get(kind);
+    if (inc) narrow(list, inc);
+    for (const v of pick.exclude) without(list, index.of(v.term, v.lang));
+  }
+  const out = {};
+  for (const kind of kinds) {
+    const others = rest.slice();
+    for (const [k, pick] of picks) {
+      if (k === kind) continue;
+      const inc2 = inOf.get(k);
+      if (inc2) narrow(others, inc2);
+      for (const v of pick.exclude) without(others, index.of(v.term, v.lang));
+    }
+    const own = picks.get(kind);
+    const inc = inOf.get(kind) ?? null;
+    for (const term of TAG_TERMS) {
+      if (term.kind !== kind) continue;
+      const on = own?.include.find((v) => v.term === term);
+      const off = own?.exclude.find((v) => v.term === term);
+      const books = others.slice();
+      for (const v of own?.exclude ?? []) if (v !== off) without(books, index.of(v.term, v.lang));
+      if (inc && (own?.all || off)) narrow(books, inc);
+      narrow(books, index.of(term, on?.lang ?? off?.lang ?? lang));
+      out[term.id] = count(books);
+    }
+  }
+  return { total: count(list), counts: out };
+}
+function facetTotals(index) {
+  return Object.fromEntries(TAG_TERMS.map((t) => [t.id, countBits(index.of(t, "ja"))]));
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   DEFAULT_KEPT_RULES,
   DEFAULT_SCORE_PARAMS,
   DEFAULT_TAG_LABEL_MODE,
+  FacetIndex,
   QUERY_FIELDS,
   QUERY_LIMITS,
   QUERY_STATUSES,
@@ -1760,6 +1951,9 @@ function libraryOverview(books, states, opts) {
   bookHasTag,
   bookLanguages,
   bookTags,
+  facetCounts,
+  facetGroups,
+  facetTotals,
   figureKey,
   figureMatches,
   figureSortValue,
@@ -1771,11 +1965,15 @@ function libraryOverview(books, states, opts) {
   languagesMatch,
   lastMonths,
   libraryOverview,
+  newBits,
   normalizeLangCode,
+  panelLabel,
+  panelPicks,
   parseQuery,
   pickFigure,
   queryLabelLang,
   seriesFigures,
+  setBit,
   shortLangCode,
   termGroupName,
   termOfGroupName,
@@ -1783,6 +1981,7 @@ function libraryOverview(books, states, opts) {
   termRaises,
   usesBookState,
   usesRegex,
+  withoutPanel,
   worksFigure
 });
 /**

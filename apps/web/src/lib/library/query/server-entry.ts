@@ -35,6 +35,10 @@ export {
 // The Library's Overview tab (docs/design/library-overview.md): the same counting on both sides.
 export { libraryOverview, lastMonths } from '../overview';
 
+// The Filters panel (2026-12-27): the same reading of the search and the same counting.
+export { panelLabel, panelPicks, withoutPanel } from './filter-panel';
+export { FacetIndex, facetCounts, facetGroups, facetTotals, newBits, setBit } from '../facets';
+
 // One tag across languages and lang: (2026-12-07): the same terms, guard and names on both sides.
 export {
   TAG_TERMS,

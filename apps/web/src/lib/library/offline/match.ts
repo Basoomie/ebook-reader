@@ -8,6 +8,7 @@ import type { Matcher, ParsedQuery, QueryTerm, TextField } from '$lib/library/qu
 import type { CatalogBook } from '$lib/library/types';
 import type { CountUnit } from '$lib/library/count-unit';
 import type { BookState } from '$lib/sync/book-state';
+import { foldForSearch } from '$lib/library/query/fold';
 import { figureMatches, type FigureKey } from '$lib/library/series-figures';
 import { languagesMatch } from '$lib/library/languages';
 import { bookTags, termOfLabel, type TagTerm } from '$lib/library/tag-terms';
@@ -32,10 +33,7 @@ import { bookTags, termOfLabel, type TagTerm } from '$lib/library/tag-terms';
  *   without the figure never match, negated or not.
  */
 
-/** The server's fold (catalog/fold.ts, foldForSearch). */
-export function foldForSearch(text: string): string {
-  return text.normalize('NFKC').toLowerCase();
-}
+export { foldForSearch };
 
 export interface MatchContext {
   states: ReadonlyMap<string, BookState>;

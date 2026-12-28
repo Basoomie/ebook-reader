@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CollectionItem } from '$lib/collections/collections';
 import { LibraryApiError } from '$lib/library/api';
 import { parseQuery } from '$lib/library/query/parse';
+import { termOfLabel } from '$lib/library/tag-terms';
 import type { CatalogBookDetail } from '$lib/library/types';
 import type { BookState } from '$lib/sync/book-state';
 import type { LocalRecord } from '$lib/sync/sync-db';
@@ -675,5 +676,49 @@ describe('OfflineCatalog.names (search suggestions)', () => {
     expect(await catalog.names({ field: 'illustrator', text: '' })).toEqual([
       { name: 'しの', count: 1 }
     ]);
+  });
+});
+
+describe('the Filters panel offline', () => {
+  const shelf = [
+    book('a', { tags: ['恋愛', 'マンガ'], authors: ['A'], series: { name: 'S', index: 1 } }),
+    book('b', {
+      tags: ['恋愛', 'ファンタジー', 'マンガ'],
+      authors: ['A', 'B'],
+      series: { name: 'S', index: 2 }
+    }),
+    book('c', { tags: ['ファンタジー', '小説'], authors: ['B'] }),
+    book('d', { tags: ['Fantasy', 'Novel'], authors: ['C'], libraryId: 'lib2' })
+  ];
+
+  it('counts what this device lists for each tick, on every tab', async () => {
+    const c = new OfflineCatalog(async () => data({ books: shelf }));
+    const filters = [
+      {},
+      { library: 'lib1' },
+      { q: 'author:A' },
+      { q: 'tag:=マンガ' },
+      { group: { by: 'series' as const, name: 'S' } }
+    ];
+    for (const filter of filters) {
+      for (const by of [null, 'series', 'author'] as const) {
+        if (by && 'group' in filter) continue;
+        const { counts } = await c.facets(filter, by);
+        for (const label of ['恋愛', 'ファンタジー', '歴史']) {
+          const term = termOfLabel(label)!.term;
+          const query = { ...filter, q: `${'q' in filter ? filter.q : ''} tag:=${label}`.trim() };
+          const expected = by
+            ? (await c.groups({ ...query, by })).groups.length
+            : await c.count(query);
+          expect(counts[term.id], `${label} ${by} ${JSON.stringify(filter)}`).toBe(expected);
+        }
+      }
+    }
+  });
+
+  it('shows the labels most books of the picked library carry', async () => {
+    const c = new OfflineCatalog(async () => data({ books: shelf }));
+    expect((await c.facets({}, null)).lang).toBe('ja');
+    expect((await c.facets({ library: 'lib2' }, null)).lang).toBe('en');
   });
 });

@@ -17,6 +17,10 @@ describe('the editions switch', () => {
     const a: EditionsAnswer = { kind: 'ja', books: [], manga: [], novels: [], missing: [] };
     expect(editionParts(a, links)).toEqual([]);
     expect(editionParts(null, links)).toEqual([]);
+    // The server's answer while editions are off.
+    const off = { kind: null, books: [], manga: [], novels: [], missing: [] };
+    expect(editionParts(off, links)).toEqual([]);
+    expect(missingEditions(off, [])).toEqual([]);
   });
 
   it('orders 日本語, English, Manga, with every copy of an edition as a choice', () => {

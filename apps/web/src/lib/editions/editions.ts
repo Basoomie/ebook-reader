@@ -23,8 +23,8 @@ export interface EditionSeries {
 }
 
 export interface EditionsAnswer {
-  /** This book's own kind: its library's language, or 'manga'. */
-  kind: string;
+  /** This book's own kind: its library's language, or 'manga'; null while editions are off. */
+  kind: string | null;
   books: EditionBook[];
   manga: EditionSeries[];
   novels: (EditionSeries & { lang: string })[];
@@ -67,7 +67,7 @@ export interface EditionLinks {
  * present in the libraries; none when this book has no other edition.
  */
 export function editionParts(answer: EditionsAnswer | null, links: EditionLinks): EditionPart[] {
-  if (!answer) return [];
+  if (!answer?.kind) return [];
   const own = answer.kind === 'manga' ? 'manga' : langKey(answer.kind);
   const parts = new Map<string, EditionPart['targets']>();
   const add = (key: string, label: string, href: string) => {
@@ -99,7 +99,7 @@ export function missingEditions(
   answer: EditionsAnswer | null,
   parts: EditionPart[]
 ): { label: string; title: string }[] {
-  if (!answer) return [];
+  if (!answer?.kind) return [];
   const shown = new Set(parts.map((p) => p.key));
   const own = answer.kind === 'manga' ? 'manga' : langKey(answer.kind);
   const out: { label: string; title: string }[] = [];

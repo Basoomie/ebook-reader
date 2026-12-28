@@ -5,10 +5,16 @@
    * All rights reserved.
    */
 
+  import { createEventDispatcher } from 'svelte';
+
   /** An empty list's words and, when there is one, the other search to try ("Did you mean"). */
   export let text: string;
   export let suggestion = '';
   export let href = '';
+  /** Filters are ticked: offer to clear them. */
+  export let clearable = false;
+
+  const dispatch = createEventDispatcher<{ clear: void }>();
 </script>
 
 <div class="py-8 text-c-muted">
@@ -23,4 +29,12 @@
       </p>
     {/if}
   </div>
+  {#if clearable}
+    <button
+      type="button"
+      class="c-btn c-btn-secondary mt-4 px-4"
+      data-testid="nothing-clear-filters"
+      on:click={() => dispatch('clear')}>Clear filters</button
+    >
+  {/if}
 </div>
