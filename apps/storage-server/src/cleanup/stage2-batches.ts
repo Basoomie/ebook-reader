@@ -95,7 +95,7 @@ export const LIST_FIELDS =
  */
 export const EDIT_LIST_FIELDS = `${LIST_FIELDS},pubdate,rating`;
 
-interface Current {
+export interface Current {
   uuid: string | null;
   title: string;
   authors: string[];
