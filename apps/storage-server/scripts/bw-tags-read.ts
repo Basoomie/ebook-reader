@@ -55,7 +55,13 @@ async function main() {
           html = null;
         }
       if (html === null) missing += 1;
-      const page = html === null ? null : parseBwDetail(html);
+      const d = html === null ? null : parseBwDetail(html);
+      // Both lists together, as they were measured (2026-12-27/28).
+      const page = d && {
+        tags: [
+          ...new Set([...(d.genreTags ?? []), ...d.tags].map((t) => t.trim()).filter((t) => t)),
+        ],
+      };
       const list =
         html && /<ul class="t-c-detail-about-genre__tag-list">([\s\S]*?)<\/ul>/.exec(html);
       const listed = list ? (list[1].match(/<a\b/g) ?? []).length : null;

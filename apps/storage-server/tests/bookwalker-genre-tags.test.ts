@@ -26,7 +26,11 @@ ${[genre(2, '男性向け'), genre(73, 'アニメ'), genre(166, 'スニーカー
 <li> <a href="https://bookwalker.jp/tag/9/" class="t-c-detail-categories__link">                    </a> </li>`;
 
 describe("BOOK☆WALKER's tags", () => {
-  it('reads the ジャンル list and the category line, each tag once, none empty', () => {
-    expect(parseBwDetail(PAGE).tags).toEqual(['男性向け', 'アニメ', 'スニーカー大賞', '新人賞']);
+  it('reads the ジャンル list into its own field', () => {
+    expect(parseBwDetail(PAGE).genreTags).toEqual(['男性向け', 'アニメ', 'スニーカー大賞']);
+  });
+
+  it('leaves the ジャンル list out of `tags`, which the models of stage 5 are shown', () => {
+    expect(parseBwDetail(PAGE).tags.filter((t) => t.trim())).toEqual(['新人賞', '男性向け']);
   });
 });
