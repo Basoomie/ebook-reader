@@ -525,6 +525,17 @@ describe('OfflineCatalog', () => {
     expect((await catalog.groups({ by: 'tag', scope: 'status:completed' })).total).toBe(0);
   });
 
+  it("a picked library narrows a collection's lists, counts and groups (2026-12-28)", async () => {
+    const list = { collection: 'list1', library: 'lib2' };
+    expect((await catalog.books(list)).books.map((b) => b.id)).toEqual(['o']);
+    expect(await catalog.count(list)).toBe(1);
+    expect(await catalog.bookIds(list)).toEqual(['o']);
+    const authors = await catalog.groups({ by: 'author', ...list });
+    expect(authors.groups.map((g) => [g.name, g.bookCount])).toEqual([['A', 1]]);
+    expect(await catalog.count({ scope: 'status:completed', library: 'lib1' })).toBe(1);
+    expect(await catalog.count({ scope: 'status:completed', library: 'lib2' })).toBe(0);
+  });
+
   it('collection cards: built-ins, smart and manual, with errors per card', async () => {
     const { cards } = await catalog.collectionCards();
     const byId = new Map(cards.map((c) => [c.id, c]));
