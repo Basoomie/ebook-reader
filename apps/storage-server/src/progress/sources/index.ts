@@ -1,5 +1,6 @@
 /** Registers every progress source (the stall alert lists them; run-stall-alert.md). */
 import './arrivals';
+import './audience';
 import './audio';
 import './calibre';
 import './fetch';

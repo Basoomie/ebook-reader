@@ -40,6 +40,8 @@ export type QueryTerm =
   | (TermBase & { type: 'bookmeter'; values: ('read' | 'reading' | 'stacked' | 'wish')[] })
   /** hardcover: the books on these Hardcover shelves (Hardcover shelf sync, 2026-12-08). */
   | (TermBase & { type: 'hardcover'; values: ('read' | 'reading' | 'wish' | 'paused' | 'dnf')[] })
+  /** audience: whom the book is for (audience/service.ts); bl and tl are its genre. */
+  | (TermBase & { type: 'audience'; values: ('male' | 'female' | 'bl' | 'tl' | 'unknown')[] })
   /** lang: the book's languages, three-letter codes; `none`: no language; `only`: no other. */
   | (TermBase & { type: 'lang'; codes: string[]; none: boolean; only: boolean });
 

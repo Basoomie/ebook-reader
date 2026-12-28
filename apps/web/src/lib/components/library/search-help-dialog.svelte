@@ -16,6 +16,10 @@
     ['tag:=SF', 'Exactly this tag (= works for title:, author:, illustrator: and series: too)'],
     ['tag:SF tag:BL', 'Books with both tags'],
     ['tag:SF,BL', 'Books with either tag'],
+    [
+      'audience:female',
+      'For female readers (also male, bl, tl, unknown; commas for either). Light novels and manga, plus all BL and TL'
+    ],
     ['chars:<150000', 'Fewer than 150,000 characters (also >, <=, >=, 50k-150k)'],
     ['level:20-29', 'Natively level 20 to 29 (also <, >, <=, >=, level:25)'],
     ['rating:>=4', 'Readers rated it 4 stars or higher on the stores (rating:4 = 4.0-4.9)'],

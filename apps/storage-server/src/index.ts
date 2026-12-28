@@ -74,6 +74,7 @@ import { NotificationService } from './notifications/service';
 import { NotificationWatcher } from './notifications/watcher';
 import { NativelyLevels } from './natively/levels';
 import { EditionLinks } from './editions/service';
+import { Audience } from './audience/service';
 import { StoreRatings } from './ratings/service';
 import { BookReviews } from './reviews/service';
 import { startReadersSay } from './reviews/readers-say-start';
@@ -406,6 +407,15 @@ const ratings = database.ok
   : null;
 if (cleanup && ratings) cleanup.onAnswerArrived(() => ratings.answerArrived());
 
+// Whom each book is for (2026-12-28): worked out from what the cleanup saved, after every index.
+const audience = database.ok
+  ? new Audience({
+      db: database.db,
+      cleanup: cleanupDb?.ok ? cleanupDb.db : null,
+      cache: config.calibre.cacheDir ? path.join(config.calibre.cacheDir, 'cleanup') : null,
+    })
+  : null;
+
 // A book's editions in other languages and its manga adaptations (2026-12-08): rebuilt from the
 // keys after every index; RanobeDB answers asked through the cleanup's fetch queue.
 // EDITIONS=0 turns it off.
@@ -550,6 +560,7 @@ if (database.ok && config.calibre.dir) {
       natively,
       editions,
       ratings,
+      audience,
       holdIngest: (libraryId) => cleanup?.holdsIngest(libraryId) ?? false,
       wantsIngest: (libraryId) => cleanup?.wantsIngest(libraryId) ?? false,
       // Calibre metadata editing: what the index saw change, sorted out (whose change it was).
@@ -956,6 +967,7 @@ const app = createApp({
   natively,
   editions,
   ratings,
+  audience,
   bookmeter,
   hardcover,
   reviews,
@@ -965,6 +977,7 @@ cleanup?.start();
 natively?.start();
 editions?.start();
 ratings?.start();
+audience?.start();
 reviews?.start();
 bookmeter?.start();
 hardcover?.start();
@@ -1001,6 +1014,7 @@ function shutdown(signal: string): void {
   void natively?.stop();
   editions?.stop();
   ratings?.stop();
+  audience?.stop();
   reviews?.stop();
   bookmeter?.stop();
   hardcover?.stop();

@@ -12,6 +12,8 @@
  *
  *   include (any)  tag:=恋愛,学園      include (all)  tag:=恋愛 tag:=学園      leave out  -tag:=異世界
  *
+ * The Audience rows (2026-12-28) edit `audience:` the same way: audience:female,bl  -audience:bl.
+ *
  * A term of the search belongs to the panel when it is an exact tag term (`tag:=`) whose every
  * value is a stage-5 label of one kind (genre, story, …). Everything else stays as typed. Several
  * terms of one kind are "all of them" when each names one tag; a mix such as `tag:=A,B tag:=C`
@@ -20,11 +22,17 @@
 
 import { foldForSearch } from './fold';
 import { parseQuery, type ParsedQuery, type QueryTerm } from './parse';
+import { AUDIENCE_TERMS, type AudienceTerm } from '../audience';
 import { TAG_TERMS, type TagTerm, type TermKind, type TermLang } from '../tag-terms';
 
-/** One tag of the panel, with the label the search names it by. */
-export interface PanelValue {
-  term: TagTerm;
+export type PanelTerm = TagTerm | AudienceTerm;
+export type PanelKind = TermKind | 'audience';
+/** Every row the panel can show: the stage-5 terms, then the Audience rows. */
+export const PANEL_TERMS: readonly PanelTerm[] = [...TAG_TERMS, ...AUDIENCE_TERMS];
+
+/** One row of the panel, with the label the search names it by. */
+export interface PanelValue<T extends PanelTerm = PanelTerm> {
+  term: T;
   lang: TermLang;
 }
 
@@ -37,11 +45,11 @@ export interface PanelPick {
   owned: QueryTerm[];
 }
 
-export type PanelPicks = ReadonlyMap<TermKind, PanelPick>;
+export type PanelPicks = ReadonlyMap<PanelKind, PanelPick>;
 
-const BY_FOLD: ReadonlyMap<string, PanelValue> = new Map(
+const BY_FOLD: ReadonlyMap<string, PanelValue<TagTerm>> = new Map(
   TAG_TERMS.flatMap((term) =>
-    (['ja', 'en'] as const).map((lang): [string, PanelValue] => [
+    (['ja', 'en'] as const).map((lang): [string, PanelValue<TagTerm>] => [
       foldForSearch(term[lang]),
       { term, lang }
     ])
@@ -49,12 +57,18 @@ const BY_FOLD: ReadonlyMap<string, PanelValue> = new Map(
 );
 
 /** The stage-5 label a tag name is, in any width or case. */
-export function panelLabel(name: string): PanelValue | undefined {
+export function panelLabel(name: string): PanelValue<TagTerm> | undefined {
   return BY_FOLD.get(foldForSearch(name));
 }
 
 /** The labels an exact tag term names, or null when it isn't the panel's. */
 function valuesOf(term: QueryTerm): PanelValue[] | null {
+  if (term.type === 'audience') {
+    return AUDIENCE_TERMS.filter((t) => term.values.includes(t.word)).map((t) => ({
+      term: t,
+      lang: 'ja'
+    }));
+  }
   if (term.type !== 'field' || term.field !== 'tag') return null;
   const out: PanelValue[] = [];
   for (const m of term.matchers) {
@@ -74,7 +88,7 @@ function merge(lists: PanelValue[][]): PanelValue[] {
 /** What the panel shows as picked, per kind (only kinds with a pick). */
 export function panelPicks(query: ParsedQuery): PanelPicks {
   const found = new Map<
-    TermKind,
+    PanelKind,
     { on: [QueryTerm, PanelValue[]][]; off: [QueryTerm, PanelValue[]][] }
   >();
   for (const term of query.terms) {
@@ -85,7 +99,7 @@ export function panelPicks(query: ParsedQuery): PanelPicks {
     if (!entry) found.set(kind, (entry = { on: [], off: [] }));
     entry[term.negated ? 'off' : 'on'].push([term, values]);
   }
-  const picks = new Map<TermKind, PanelPick>();
+  const picks = new Map<PanelKind, PanelPick>();
   for (const [kind, { on, off }] of found) {
     const single = on.every(([, values]) => values.length === 1);
     const shown = single ? on : on.slice(-1);
@@ -117,15 +131,17 @@ export function pickedCount(picks: PanelPicks): number {
 }
 
 function valueText(v: PanelValue): string {
+  if (v.term.kind === 'audience') return v.term.word;
   const label = v.term[v.lang];
   return /[\s,]/.test(label) ? `"${label}"` : label;
 }
 
-function pickText(p: Pick<PanelPick, 'include' | 'exclude' | 'all'>): string {
+function pickText(kind: PanelKind, p: Pick<PanelPick, 'include' | 'exclude' | 'all'>): string {
+  const field = kind === 'audience' ? 'audience:' : 'tag:=';
   const out: string[] = [];
-  if (p.all) out.push(...p.include.map((v) => `tag:=${valueText(v)}`));
-  else if (p.include.length) out.push(`tag:=${p.include.map(valueText).join(',')}`);
-  if (p.exclude.length) out.push(`-tag:=${p.exclude.map(valueText).join(',')}`);
+  if (p.all) out.push(...p.include.map((v) => `${field}${valueText(v)}`));
+  else if (p.include.length) out.push(`${field}${p.include.map(valueText).join(',')}`);
+  if (p.exclude.length) out.push(`-${field}${p.exclude.map(valueText).join(',')}`);
   return out.join(' ');
 }
 
@@ -146,7 +162,7 @@ function replaceTerms(text: string, spans: readonly QueryTerm[], insert: string)
 
 function edit(
   text: string,
-  kind: TermKind,
+  kind: PanelKind,
   change: (pick: PanelPick) => Pick<PanelPick, 'include' | 'exclude' | 'all'>
 ): string | null {
   const parsed = parseQuery(text);
@@ -157,7 +173,7 @@ function edit(
     all: false,
     owned: []
   };
-  return replaceTerms(text, pick.owned, pickText(change(pick)));
+  return replaceTerms(text, pick.owned, pickText(kind, change(pick)));
 }
 
 /**
@@ -165,7 +181,7 @@ function edit(
  * label to write; a tag already in the search keeps the label it has. Null: the search doesn't
  * parse.
  */
-export function togglePanelTag(text: string, term: TagTerm, lang: TermLang): string | null {
+export function togglePanelTag(text: string, term: PanelTerm, lang: TermLang): string | null {
   return edit(text, term.kind, ({ include, exclude, all }) => {
     const on = include.find((v) => v.term === term);
     const off = exclude.some((v) => v.term === term);
@@ -180,7 +196,7 @@ export function togglePanelTag(text: string, term: TagTerm, lang: TermLang): str
 }
 
 /** Any of a kind's included tags, or all of them. */
-export function setPanelMode(text: string, kind: TermKind, all: boolean): string | null {
+export function setPanelMode(text: string, kind: PanelKind, all: boolean): string | null {
   return edit(text, kind, (p) => ({ ...p, all }));
 }
 

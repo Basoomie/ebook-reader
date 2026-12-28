@@ -91,7 +91,7 @@ describe('suggestions', () => {
   });
 
   it('every example and fixed value parses', () => {
-    for (const field of ['chars', 'level', 'status', 'favorite', 'on']) {
+    for (const field of ['chars', 'level', 'status', 'favorite', 'on', 'audience']) {
       for (const s of fixedValueSuggestions(valueCtx(`${field}:|`))!) {
         expect(parseQuery(`${field}:${s.insert}`).ok).toBe(true);
       }

@@ -70,6 +70,8 @@ import { createNativelyRouter } from '../natively/routes';
 import { createEditionsRouter } from '../editions/routes';
 import type { EditionLinks } from '../editions/service';
 import type { NativelyLevels } from '../natively/levels';
+import { createAudienceRouter } from '../audience/routes';
+import type { Audience } from '../audience/service';
 import { createRatingsRouter } from '../ratings/routes';
 import { createReviewsRouter } from '../reviews/routes';
 import type { BookReviews } from '../reviews/service';
@@ -158,6 +160,8 @@ export interface ApiOptions {
   editions?: EditionLinks | null;
   /** Store ratings (2026-11-25). Without it their routes answer 503. */
   ratings?: StoreRatings | null;
+  /** Whom each book is for (2026-12-28). Without it its routes answer 503. */
+  audience?: Audience | null;
   /** Bookmeter sync (2026-11-25). Without it its routes answer 503. */
   bookmeter?: BookmeterSync | null;
   /** Hardcover shelf sync (2026-12-08). Without it its routes answer 503. */
@@ -205,6 +209,7 @@ export function createApiRouter({
   natively = null,
   editions = null,
   ratings = null,
+  audience = null,
   bookmeter = null,
   hardcover = null,
   reviews = null,
@@ -362,6 +367,8 @@ export function createApiRouter({
     router.use(createEditionsRouter(editions));
     // Store ratings on the book page (2026-11-25).
     router.use(createRatingsRouter(ratings));
+    // Whom each book is for (2026-12-28).
+    router.use(createAudienceRouter(audience));
     // Book reviews on the book page (2026-12-02).
     router.use(createReviewsRouter(reviews));
     // Bookmeter sync (2026-11-25): the user's 読書メーター lists.

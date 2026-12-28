@@ -17,10 +17,12 @@
  * Other kinds' picks and the kind's other left-out tags always narrow it.
  */
 
-import type { PanelPick, PanelPicks } from './query/filter-panel';
-import { TAG_TERMS, type TagTerm, type TermLang } from './tag-terms';
+import { PANEL_TERMS, type PanelPick, type PanelPicks, type PanelTerm } from './query/filter-panel';
+import { answerIs, AUDIENCE_GENRES, AUDIENCE_TERMS } from './audience';
+import type { TermLang } from './tag-terms';
 
-const TERM_AT: ReadonlyMap<TagTerm, number> = new Map(TAG_TERMS.map((t, i) => [t, i]));
+/** The stage-5 terms first (the server numbers them so), then the Audience rows. */
+const TERM_AT: ReadonlyMap<PanelTerm, number> = new Map(PANEL_TERMS.map((t, i) => [t, i]));
 
 export type Bits = Uint32Array;
 
@@ -48,8 +50,18 @@ export function countBits(bits: Bits): number {
 export class FacetIndex {
   private readonly found: Record<TermLang, Bits>[];
 
+  /** Whom the books are for is known: the Audience rows get their numbers. */
+  hasAudience = false;
+
   constructor(readonly size: number) {
-    this.found = TAG_TERMS.map(() => ({ ja: newBits(size), en: newBits(size) }));
+    this.found = PANEL_TERMS.map(() => ({ ja: newBits(size), en: newBits(size) }));
+    // BL and TL are the genres themselves.
+    for (const t of AUDIENCE_TERMS) {
+      const genre = AUDIENCE_GENRES[t.word];
+      if (!genre) continue;
+      const { ja } = this.found[TERM_AT.get(genre) as number];
+      this.found[TERM_AT.get(t) as number] = { ja, en: ja };
+    }
   }
 
   /** The book carries the term: both labels find it. */
@@ -63,7 +75,25 @@ export class FacetIndex {
     setBit(this.found[term][lang], book);
   }
 
-  of(term: TagTerm, lang: TermLang): Bits {
+  /** Every book's audience anew (book number, answer), or null: not known on this server. */
+  setAudience(answers: Iterable<readonly [number, number]> | null): void {
+    const rows = AUDIENCE_TERMS.filter((t) => !AUDIENCE_GENRES[t.word]);
+    this.hasAudience = answers !== null;
+    const bits = rows.map((t) => {
+      const b = newBits(this.size);
+      this.found[TERM_AT.get(t) as number] = { ja: b, en: b };
+      return b;
+    });
+    for (const [book, value] of answers ?? [])
+      rows.forEach((t, i) => answerIs(value, t.word) && setBit(bits[i], book));
+  }
+
+  /** The rows with numbers. */
+  terms(): readonly PanelTerm[] {
+    return this.hasAudience ? PANEL_TERMS : PANEL_TERMS.filter((t) => t.kind !== 'audience');
+  }
+
+  of(term: PanelTerm, lang: TermLang): Bits {
     return this.found[TERM_AT.get(term) as number][lang];
   }
 }
@@ -146,7 +176,7 @@ export function facetCounts(
   groups: FacetGroups | null = null
 ): { total: number; counts: Record<string, number> } {
   const count = counter(groups);
-  const kinds = new Set(TAG_TERMS.map((t) => t.kind));
+  const kinds = new Set(index.terms().map((t) => t.kind));
   const inOf = new Map([...picks].map(([kind, pick]) => [kind, included(index, pick)]));
   const list = rest.slice();
   for (const [kind, pick] of picks) {
@@ -165,7 +195,7 @@ export function facetCounts(
     }
     const own = picks.get(kind);
     const inc = inOf.get(kind) ?? null;
-    for (const term of TAG_TERMS) {
+    for (const term of PANEL_TERMS) {
       if (term.kind !== kind) continue;
       const on = own?.include.find((v) => v.term === term);
       const off = own?.exclude.find((v) => v.term === term);
@@ -191,5 +221,5 @@ export interface FacetAnswer {
 }
 
 export function facetTotals(index: FacetIndex): Record<string, number> {
-  return Object.fromEntries(TAG_TERMS.map((t) => [t.id, countBits(index.of(t, 'ja'))]));
+  return Object.fromEntries(index.terms().map((t) => [t.id, countBits(index.of(t, 'ja'))]));
 }

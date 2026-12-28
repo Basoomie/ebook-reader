@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { audienceText } from './audience';
 import { formatBookCharCount } from './char-counts';
 import { formatSeriesIndex } from './format';
 import type { CatalogBookDetail } from './types';
@@ -33,7 +34,11 @@ export interface DetailRow {
 }
 
 /** The "About this book" rows; rows without a value are left out. */
-export function detailRows(book: CatalogBookDetail, libraryName: string): DetailRow[] {
+export function detailRows(
+  book: CatalogBookDetail,
+  libraryName: string,
+  english = false
+): DetailRow[] {
   const source = book.sources.find((s) => !s.missingAt) ?? book.sources[0];
   const length =
     book.countUnit === 'words'
@@ -53,6 +58,11 @@ export function detailRows(book: CatalogBookDetail, libraryName: string): Detail
       value: book.series
         ? `${book.series.name}${book.series.index !== null ? ` · #${formatSeriesIndex(book.series.index)}` : ''}`
         : ''
+    },
+    {
+      jp: '対象',
+      label: 'Audience',
+      value: book.audience ? audienceText(book.audience, book.tags, english) : ''
     },
     { jp: '出版', label: 'Publisher', value: book.publisher ?? '' },
     { jp: '刊行', label: 'Published', value: formatDate(book.publishedAt) },

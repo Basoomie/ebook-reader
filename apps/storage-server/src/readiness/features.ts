@@ -3,6 +3,7 @@ import type { AiCore } from '../ai/core';
 import { providerOf } from '../ai/providers';
 import type { Provider } from '../ai/types';
 import type { CatalogOptions } from '../api/catalog-routes';
+import { audienceKnown } from '../audience/store';
 import type { AudioOptions } from '../audio/routes';
 import { readBookmeterSettings } from '../bookmeter/settings';
 import type { CleanupOptions } from '../cleanup/routes';
@@ -62,6 +63,7 @@ export const FEATURE_IDS = [
   'summaries',
   'reviews',
   'ratings',
+  'audience',
   'fetch',
   'bookmeter',
   'hardcover',
@@ -333,6 +335,27 @@ function ratings(d: ReadinessDeps): FeatureReadiness {
     inUse: on,
     needed: on ? fetchMissing(d.cleanup) : [],
     optional,
+  });
+}
+
+/** Whom each book is for: read from the store pages the library cleanup saved. */
+function audience(d: ReadinessDeps): FeatureReadiness {
+  const books = d.db.prepare('SELECT 1 FROM book_audience WHERE auto IS NOT NULL LIMIT 1').get();
+  const needed: Missing[] = [];
+  if (books && !audienceKnown(d.db))
+    needed.push({
+      id: 'audience-pages',
+      text: 'No store page has been read yet: whom the books are for comes from the library cleanup’s online lookups. Until then the Library shows no Audience filter.',
+      href: '/cleanup',
+    });
+  return feature({
+    id: 'audience',
+    name: 'Audience',
+    what: 'Whom each light novel and manga is for, to filter the Library by.',
+    href: '/library',
+    inUse: !!books,
+    needed,
+    optional: [],
   });
 }
 
@@ -886,6 +909,7 @@ export function readiness(d: ReadinessDeps): FeatureReadiness[] {
     summaries,
     reviews,
     ratings,
+    audience,
     fetch: fetchFeature,
     bookmeter,
     hardcover,
