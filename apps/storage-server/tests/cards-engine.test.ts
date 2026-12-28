@@ -2169,6 +2169,43 @@ describe('a run through the shared layer', () => {
     expect(settle(['two1'], ['two2'])).toEqual([['two1', 'vague', 'time'], 1]);
   });
 
+  it('the worth check: the story of one case that carries a general lesson is asked again as the lesson, not dropped', () => {
+    const card = (id: string): Card => ({
+      ...({} as Card),
+      id,
+      front: id,
+      back: 'b',
+      cites: [],
+      chapter: 1,
+    });
+    const v = (id: string, learns: string): WorthVerdict => ({
+      id,
+      about: 'episode',
+      stranger: '',
+      names: '',
+      vague: '',
+      missing: '',
+      ideas: ['one'],
+      learns,
+      gaps: '',
+      context: 'none',
+      same_as: '',
+      obvious: false,
+      keep: false,
+      reason: 'the story of one company',
+    });
+    const plan = planWorth(
+      [card('lesson'), card('none')],
+      new Map([
+        ['lesson', v('lesson', 'Hiding a cost only moves it to later.')],
+        ['none', v('none', '')],
+      ]),
+    );
+    expect(plan.mend.map((m) => [m.card.id, m.worthy])).toEqual([['lesson', false]]);
+    expect(plan.mend[0].off).toContain('Hiding a cost only moves it to later.');
+    expect(plan.out.map((l) => l.text)).toEqual(['none']);
+  });
+
   it('the dictionary: numbered senses, a pointer to another entry is no meaning, a missing word is none', async () => {
     const sense = (definition: string) => ({ definition });
     expect(

@@ -79,6 +79,10 @@ export function planWorth(
         ? `it asks ${v.ideas.length} separate ideas (${v.ideas.join('; ')}): one card for each`
         : '',
       v.keep ? '' : [v.gaps, v.stranger && `who is ${v.stranger}?`].filter(Boolean).join('; '),
+      // One case's story with a general lesson: the lesson is the card, the case its example.
+      !v.keep && v.about === 'episode' && v.learns && !v.obvious && !v.gaps && !v.stranger
+        ? `it asks what happened in one case: ask what the case shows in general (${v.learns}), in the book's own words for it and only as far as the facts say it, and keep the case as the example`
+        : '',
     ].filter(Boolean);
     const why = `not worth a card: ${v.reason || v.gaps || 'no reason given'}`;
     const mendable = v.keep || (!!v.learns && !v.obvious && v.about !== 'setup');
