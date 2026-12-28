@@ -105,8 +105,9 @@ export function scoreAiGate(
       // The number goes with the series: it is confirmed only when both are.
       const confirmed =
         f === 'ix'
-          ? isConfirmed(b.ai.se) && (gateValue('se', b.ai) === null || isConfirmed(b.ai.ix))
-          : isConfirmed(b.ai[f]);
+          ? isConfirmed('se', b.ai.se) &&
+            (gateValue('se', b.ai) === null || isConfirmed('ix', b.ai.ix))
+          : isConfirmed(f, b.ai[f]);
       if (!ok) bookRight = false;
       for (const g of groups) {
         const s = g.fields[f];
