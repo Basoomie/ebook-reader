@@ -25,10 +25,13 @@ import {
   STAGE5_RULES_VERSION,
   byKind,
   mangaOwn,
+  pairOnly,
+  strongPairTerms,
   ownTerms,
   tagChange,
   type OwnTerms,
 } from '../stage5/decide';
+import { gateRefuses, pairUnmeasured, type PairGate } from '../stage5/gate';
 import { catalogTerms } from '../stage5/catalogs/rules';
 import type { CatalogResult } from '../stage5/catalogs/lookup';
 import { adaptationText, stage5Evidence, type Stage5Item } from '../stage5/evidence';
@@ -382,6 +385,8 @@ export class ArrivalStage5 {
               ev.evidence,
               found ?? undefined,
               ev.evidence.format ?? formats.get(uuid) ?? null,
+              // As the library's stage 5 (rules 17): the manga library's books only.
+              manga === 'all' ? strongPairTerms(pa, pb) : undefined,
             );
       }
       out.push({
@@ -458,6 +463,14 @@ export class ArrivalStage5 {
     );
     const formats = this.formats(view, uuids);
     const heldOf = this.held(view.libraryId);
+    // The stronger pair's terms on manga wait for the library's own gate of them (rules 17).
+    // And for its step to be On: a daily run writes in Preview too, and nothing of this rule may
+    // reach Calibre before the user has seen its list.
+    const stage = getStage(this.db, view.libraryId, 5);
+    const pair =
+      stage.mode === 'on'
+        ? (stage.progress as { gate?: { pair?: PairGate } }).gate?.pair
+        : undefined;
     const ownOf = this.db.prepare(
       `SELECT value_json FROM ai_values WHERE stage = 'calibre5' AND item_key = ? AND field = ?`,
     );
@@ -486,12 +499,25 @@ export class ArrivalStage5 {
           | undefined;
         const own = r ? (JSON.parse(r.value_json) as OwnTerms) : null;
         const held = heldOf(uuid);
+        const pairOff = pairUnmeasured(
+          new Set([
+            ...b.tags,
+            ...Object.keys(own?.terms ?? {}).map((id) => vocab.byId.get(id)?.ja ?? id),
+          ]),
+        );
         const ids = own
           ? Object.keys(own.terms).filter((id) => {
               const k = vocab.byId.get(id)?.kind;
               if (!k) return false;
               if (held.genres && (k === 'genre' || k === 'subject')) return false;
               if (held.tags && k === 'tag') return false;
+              if (pairOnly(own.terms[id]))
+                return (
+                  !!pair &&
+                  !pairOff &&
+                  !(k === 'tag' ? pair.held.tags : pair.held.genres) &&
+                  !gateRefuses(pair, b.calibreId, id)
+                );
               return true;
             })
           : null;

@@ -389,7 +389,11 @@
       ]}
       on:pick={(e) => setMode(stage, asMode(e.detail))}
     />
-    <StepHint>{NEW_BOOKS_EITHER_WAY}</StepHint>
+    <StepHint>
+      {NEW_BOOKS_EITHER_WAY}{gate?.pair
+        ? ' One exception: what only the two stronger models gave a manga is added only while this is On.'
+        : ''}
+    </StepHint>
   </StepBlock>
 
   <StepBlock title="Run it again">

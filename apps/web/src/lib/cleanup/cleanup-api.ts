@@ -213,6 +213,13 @@ export interface Stage5Gate {
     below: string[];
     held: { genres: boolean; tags: boolean };
   };
+  /** Manga library: what only the two stronger models agreed on, on its own labels. */
+  pair?: {
+    genres: Stage5SetScore;
+    tags: Stage5SetScore;
+    below: string[];
+    held: { genres: boolean; tags: boolean };
+  };
   passed: boolean;
   notAsked: number;
 }
