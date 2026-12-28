@@ -339,6 +339,22 @@ describe('a new light novel the rules have no clue for', () => {
     expect(t.filled).toEqual({ a: 'M' });
   });
 
+  it('a "nothing found" page is read: the book can stand below it, among the closest ones', async () => {
+    const t = await setup();
+    await t.tick();
+    const there = t.book('a');
+    const other = t.book('b');
+    t.said[there] = 'men';
+    t.said[other] = 'men';
+    t.run();
+    await t.tick();
+    const below = page({ title: there, author: '山田太郎', shelf: MEN });
+    t.answer((q) => (there.includes(q) ? NONE.replace('</html>', '') + below : NONE), 404);
+    await t.tick();
+    expect(t.filled).toEqual({ a: 'M' });
+    expect(t.why('b')).toBe('no results');
+  });
+
   it('a refusal (403) makes the site wait and pause, and no book loses its turn', async () => {
     const t = await setup();
     await t.tick();

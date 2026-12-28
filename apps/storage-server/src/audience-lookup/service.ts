@@ -191,14 +191,16 @@ export class AudienceLookup {
       .pluck()
       .get(id) as number | null;
     if (answered && (at ?? 0) < r.fresh_after) return q.requeue(id, PRIORITY, now);
-    const page = state === 'done' ? q.readAnswer(id) : null;
-    if (!answered || (state === 'done' && !page)) {
+    // "Nothing found" (404) is read too: BookLive still shows the closest books below it, and 34 of
+    // the 1,629 measured answers stood there (2026-12-28).
+    const page = answered ? q.readAnswer(id) : null;
+    if (!page) {
       // Failed, or its page is gone from the cache: asked again, never "not found".
       const next = now + Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.min(r.tries, 10));
       q.requeue(id, PRIORITY, now, next);
       return this.set(b.id, { tries: r.tries + 1, next_at: next });
     }
-    const a = booklive(b, page ? parseHits(page.toString('utf8')) : []);
+    const a = booklive(b, parseHits(page.toString('utf8')));
     if (a.value) this.set(b.id, { state: 'ask', booklive: a.value });
     else this.done(b.id, null, a.why, now);
   }
