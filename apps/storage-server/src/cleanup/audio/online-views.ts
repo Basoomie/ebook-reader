@@ -10,6 +10,7 @@ import { backoffKey } from '../stage4/queue';
 import { slotStateRow } from '../stage4/fetch-slots';
 import { fetchRequestCounts, lastAttempts } from '../stage4/fetch-figures';
 import { ungzRecord, type AudioStage4Progress, type UnitInputs } from './stage4-online';
+import { found, listDb, recordingText } from '../list-search';
 
 /**
  * Requests per decided unit, per site, from the reference sample's stand-in run (stop 1): the
@@ -213,12 +214,20 @@ export function onlineList(
     where = `analysis_id = ? AND class = 'review' AND review_reason = ?`;
     params.push(list.slice(7));
   } else throw new Error('No such list');
+  where += found.text(
+    'name',
+    `json_extract(inputs_json, '$.facts.title')`,
+    `json_extract(inputs_json, '$.facts.authors')`,
+    recordingText('audio_online_units.unit_key'),
+  );
   const total = (
-    db.prepare(`SELECT COUNT(*) AS n FROM audio_online_units WHERE ${where}`).get(...params) as {
+    listDb(db)
+      .prepare(`SELECT COUNT(*) AS n FROM audio_online_units WHERE ${where}`)
+      .get(...params) as {
       n: number;
     }
   ).n;
-  const rows = db
+  const rows = listDb(db)
     .prepare(
       `SELECT id, unit_key, name, seconds, labeled, kind, state, class, source, store_id, review_reason,
          detail, error, inputs_json, copy_keys FROM audio_online_units WHERE ${where}

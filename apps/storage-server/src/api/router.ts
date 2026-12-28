@@ -333,7 +333,14 @@ export function createApiRouter({
     router.use(createSentenceAudioRouter(db, audio));
     router.use(createReadAloudRouter(db, audio));
     router.use(createSpeakerRouter(db, audio));
-    router.use(createOcrRouter(db, () => audio.ocr ?? null, catalog));
+    router.use(
+      createOcrRouter(
+        db,
+        () => audio.ocr ?? null,
+        catalog,
+        () => cleanup.service?.listSearch ?? null,
+      ),
+    );
     router.use(createAudioClipRouter(db, audio));
     // The /cleanup page (WP20a).
     router.use(createCleanupRouter(cleanup));

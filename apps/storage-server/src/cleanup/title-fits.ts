@@ -11,6 +11,7 @@
  * no book yet (a new file not added) is a row of its own. Reading only: the table is unchanged.
  */
 import type Database from 'better-sqlite3';
+import { found, listDb } from './list-search';
 
 export interface TitleFitRow {
   id: number;
@@ -39,10 +40,22 @@ export function listTitleFits(
        LEFT JOIN calibre_arrival_files a ON a.id = f.arrival_file_id
        WHERE f.library_id = ?
        GROUP BY COALESCE(f.calibre_uuid, a.calibre_uuid, 'fit:' || f.id)`;
+  const ofBook = found.bookOrText(
+    ['COALESCE(f.calibre_uuid, a.calibre_uuid)'],
+    ['f.original', 'f.written'],
+  );
   const total = (
-    db.prepare(`SELECT COUNT(*) AS n FROM (${newest})`).get(libraryId) as { n: number }
+    listDb(db)
+      .prepare(
+        ofBook
+          ? `SELECT COUNT(*) AS n FROM calibre_title_fits f
+             LEFT JOIN calibre_arrival_files a ON a.id = f.arrival_file_id
+             WHERE f.id IN (${newest})${ofBook}`
+          : `SELECT COUNT(*) AS n FROM (${newest})`,
+      )
+      .get(libraryId) as { n: number }
   ).n;
-  const rows = db
+  const rows = listDb(db)
     .prepare(
       `SELECT f.id, f.stage, f.original, f.written, f.step, f.rules_json,
          COALESCE(f.calibre_id, a.calibre_id) AS calibre_id,
@@ -51,7 +64,7 @@ export function listTitleFits(
        FROM calibre_title_fits f
        LEFT JOIN proposed_changes p ON p.id = f.change_id
        LEFT JOIN calibre_arrival_files a ON a.id = f.arrival_file_id
-       WHERE f.id IN (${newest}) ORDER BY f.id DESC LIMIT ? OFFSET ?`,
+       WHERE f.id IN (${newest})${ofBook} ORDER BY f.id DESC LIMIT ? OFFSET ?`,
     )
     .all(libraryId, limit, offset) as {
     id: number;

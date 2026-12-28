@@ -5,6 +5,7 @@
  */
 import type Database from 'better-sqlite3';
 import type { SeriesChoice } from './series-order';
+import { found, hasWords, inFound, listDb, whenSearching } from '../list-search';
 
 export interface SeriesOrderRow {
   calibreUuid: string;
@@ -125,19 +126,25 @@ export function listSeriesGuesses(
   offset: number,
   limit: number,
 ): { total: number; series: GuessSeries[] } {
+  // A series with a book the search finds, whole.
+  const ofSeries = whenSearching(
+    ` AND series_key IN (SELECT o.series_key FROM stage4_series_order o
+        WHERE o.library_id = stage4_series_order.library_id
+          AND (${inFound('o.calibre_uuid')} OR ${hasWords(['o.series', 'o.title'])}))`,
+  );
   const total = (
-    db
+    listDb(db)
       .prepare(
         `SELECT COUNT(DISTINCT series_key) AS n FROM stage4_series_order INDEXED BY stage4_series_order_flagged
-         WHERE library_id = ? AND (guess = 1 OR review IS NOT NULL)`,
+         WHERE library_id = ? AND (guess = 1 OR review IS NOT NULL)${ofSeries}`,
       )
       .get(libraryId) as { n: number }
   ).n;
   const keys = (
-    db
+    listDb(db)
       .prepare(
         `SELECT DISTINCT series_key FROM stage4_series_order INDEXED BY stage4_series_order_flagged
-         WHERE library_id = ? AND (guess = 1 OR review IS NOT NULL) ORDER BY series_key LIMIT ? OFFSET ?`,
+         WHERE library_id = ? AND (guess = 1 OR review IS NOT NULL)${ofSeries} ORDER BY series_key LIMIT ? OFFSET ?`,
       )
       .all(libraryId, limit, offset) as { series_key: string }[]
   ).map((r) => r.series_key);
@@ -210,18 +217,18 @@ export function listOtherGuesses(
        AND NOT EXISTS (SELECT 1 FROM stage4_series_order o
          WHERE o.library_id = ? AND o.calibre_uuid = substr(v.item_key, length(?) + 2))
        AND EXISTS (SELECT 1 FROM ai_values a WHERE a.stage = 'calibre4' AND a.item_key = v.item_key
-         AND a.field = 'asked' AND a.value_json = 'true')`;
+         AND a.field = 'asked' AND a.value_json = 'true')${found.book("substr(v.item_key, instr(v.item_key, ':') + 1)")}`;
   const lo = `${libraryId}:`;
   const hi = `${libraryId};`;
   const total = (
-    db
+    listDb(db)
       .prepare(`SELECT COUNT(DISTINCT v.item_key) AS n ${base}`)
       .get(lo, hi, libraryId, libraryId) as {
       n: number;
     }
   ).n;
   const keys = (
-    db
+    listDb(db)
       .prepare(`SELECT DISTINCT v.item_key ${base} ORDER BY v.item_key LIMIT ? OFFSET ?`)
       .all(lo, hi, libraryId, libraryId, limit, offset) as { item_key: string }[]
   ).map((r) => r.item_key);
