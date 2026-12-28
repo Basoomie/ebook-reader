@@ -5,6 +5,7 @@
    * All rights reserved.
    */
 
+  import LibrarySizes from '$lib/components/library/library-sizes.svelte';
   import LibrarySyncStatus from '$lib/components/library/library-sync-status.svelte';
   import SettingsGroup from '$lib/components/settings/settings-group.svelte';
   import SettingRow from '$lib/components/settings/setting-row.svelte';
@@ -12,6 +13,11 @@
   import { pagePath } from '$lib/data/env';
   import { LibraryApi } from '$lib/library/api';
   import { summarizeCharCounts } from '$lib/library/char-counts';
+  import {
+    librarySizeRows,
+    loadingSizeRows,
+    type LibrarySizeRow
+  } from '$lib/library/library-sizes';
   import { getLibraryStore, type LibraryConnection } from '$lib/library/library-db';
   import { libraryRequestTimeoutSeconds$, libraryServerCheckSeconds$ } from '$lib/library/settings';
   import { notifySyncConnectionChanged } from '$lib/sync/sync-service';
@@ -22,7 +28,7 @@
 
   /**
    * Settings > Data, "Library server" and "Record sync" (WP19a: moved here from the bottom
-   * of the Library page): the server, this device's name, character counts, the request
+   * of the Library page): the server, this device's name, character counts, library sizes, the request
    * timeout, the quick server check and Disconnect; then record sync. Connecting stays on
    * the Library page (it asks for a pairing code).
    */
@@ -31,6 +37,8 @@
 
   let connection: LibraryConnection | null | undefined;
   let charCounts = '';
+  /** Every library's size; 'error' = the sizes couldn't be read; null = nothing to show. */
+  let sizes: LibrarySizeRow[] | 'error' | null = null;
 
   onMount(async () => {
     connection = (await store.getConnection()) ?? null;
@@ -40,6 +48,10 @@
       const api = new LibraryApi(connection.serverUrl, connection.token, timeout);
       const enabled = (await api.libraries()).libraries.filter((l) => l.enabled);
       charCounts = summarizeCharCounts(enabled);
+      if (enabled.length) {
+        sizes = loadingSizeRows(enabled);
+        sizes = await api.metadataLibraries().then(librarySizeRows, () => 'error' as const);
+      }
     } catch {
       // No counts shown; the Library page reports connection problems.
     }
@@ -58,6 +70,7 @@
     void refreshSetupBadge(true);
     connection = null;
     charCounts = '';
+    sizes = null;
   }
 </script>
 
@@ -83,6 +96,11 @@
           <span data-testid="connection-char-counts"
             >{charCounts.replace(/^Character counts:\s*/, '')}</span
           >
+        </SettingRow>
+      {/if}
+      {#if sizes}
+        <SettingRow id="library-sizes" layout="info" testid="library-sizes">
+          <LibrarySizes {sizes} />
         </SettingRow>
       {/if}
       <SettingRow id="request-timeout" settingKey="libraryRequestTimeoutSeconds" let:labelId>

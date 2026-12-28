@@ -1445,6 +1445,12 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
   // Data
   { id: 'server-address', section: 'data-server', title: 'Server', keywords: 'address url' },
   {
+    id: 'library-sizes',
+    section: 'data-server',
+    title: 'Library sizes',
+    keywords: 'storage disk space gb calibre'
+  },
+  {
     id: 'request-timeout',
     section: 'data-server',
     title: 'Wait for the server',

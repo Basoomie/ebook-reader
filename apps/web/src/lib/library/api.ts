@@ -997,7 +997,7 @@ export class LibraryApi {
     return body.token;
   }
 
-  /** The Calibre libraries whose metadata can be downloaded. */
+  /** The Calibre libraries whose metadata can be downloaded, with their sizes. */
   async metadataLibraries(options?: RequestOptions): Promise<MetadataLibrary[]> {
     return (await (await this.get('/metadata-export/libraries', options)).json()).libraries;
   }
