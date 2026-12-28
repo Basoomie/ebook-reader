@@ -23,6 +23,7 @@ import { WORDS_BUNDLE, readWordsBuild } from '../counts/words-bundle';
 import { stage2LangOf } from './stage2-lang';
 import { stage3LangOf, type Stage3Lang } from './stage3-lang';
 import { BatchService, REMOVAL_STAGES } from './batches';
+import { withBookNames } from './book-names';
 import { EditService } from './edits/edits';
 import { ChangeAttribution } from './edits/attribution';
 import { CoverArchive, coverArchiveDir } from './edits/cover-archive';
@@ -1540,6 +1541,11 @@ export class CleanupService {
    */
   readerBookIds(libraryId: string, calibreIds: number[]): Record<string, string | null> {
     return calibreReaderBookIds(this.opts.main, libraryId, calibreIds);
+  }
+
+  /** A page's rows with their books' titles, authors and publishers (book-names.ts). */
+  withBookNames<T extends object>(libraryId: string | null, rows: T[]) {
+    return withBookNames({ main: this.opts.main, cleanup: this.db }, libraryId, rows);
   }
 
   libraryName(libraryId: string): string {
