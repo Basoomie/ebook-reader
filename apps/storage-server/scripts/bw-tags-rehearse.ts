@@ -204,24 +204,11 @@ async function main() {
         return r ? (JSON.parse(r.value_json) as OwnTerms) : null;
       };
       const terms = (o: OwnTerms | null) => JSON.stringify(Object.entries(o?.terms ?? {}).sort());
-      const subset = all.filter((b) => next.has(b.calibre_uuid) || labeledUuid.has(b.calibre_uuid));
-      const run = async () => {
-        const full = priv.decidedList;
-        priv.decidedList = { key: full!.key, rows: subset };
-        p5.cursor = 0;
-        while (!(await priv.decideStep(p4, p5, () => false)).finished);
-        priv.decidedList = full;
-        priv.union = null;
-        p5.decided = ((p5.decided as number) ?? 0) + 1;
-        await priv.gateStep(p4, p5);
-        const gate = structuredClone(p5.gate) as Record<string, unknown>;
-        p5.cursor = 0;
-        p5.counts = undefined;
-        p5.proposed = 0;
-        while (!(await priv.proposeStep(p4, p5, () => false)).finished);
+      const subset = all;
+      const openNow = () => {
         const pauses = listFieldPauses(db, LIB, 5);
         const held = stage5Holds(db, LIB, pauses, settings.tagList);
-        const open = new Map(
+        return new Map(
           (
             db
               .prepare(
@@ -240,6 +227,23 @@ async function main() {
             { ...r, held: held(r.calibre_uuid, r.new_json, r.evidence_json) },
           ]),
         );
+      };
+      const liveOpen = openNow();
+      const run = async () => {
+        const full = priv.decidedList;
+        priv.decidedList = { key: full!.key, rows: subset };
+        p5.cursor = 0;
+        while (!(await priv.decideStep(p4, p5, () => false)).finished);
+        priv.decidedList = full;
+        priv.union = null;
+        p5.decided = ((p5.decided as number) ?? 0) + 1;
+        await priv.gateStep(p4, p5);
+        const gate = structuredClone(p5.gate) as Record<string, unknown>;
+        p5.cursor = 0;
+        p5.counts = undefined;
+        p5.proposed = 0;
+        while (!(await priv.proposeStep(p4, p5, () => false)).finished);
+        const open = openNow();
         return {
           own: new Map(subset.map((b) => [b.calibre_uuid, ownOf(b.calibre_uuid)])),
           open,
@@ -247,11 +251,42 @@ async function main() {
         };
       };
       const live = new Map(subset.map((b) => [b.calibre_uuid, terms(ownOf(b.calibre_uuid))]));
+      const liveOwn = new Map(subset.map((b) => [b.calibre_uuid, ownOf(b.calibre_uuid)]));
       const was = await run();
-      const notAsLive = subset
+      // Live (its rules) against this code with the evidence as stored: the rules' effect alone.
+      const tagsNow = (u: string) => analysis.snapshotBook(LIB, u)?.tags ?? null;
+      const rulesAlone = subset
         .filter((b) => live.get(b.calibre_uuid) !== terms(was.own.get(b.calibre_uuid)!))
-        .map((b) => b.calibre_id);
-      log(`  before: ${was.open.size} open changes; decided unlike live: ${notAsLive.length}`);
+        .map((b) => {
+          const u = b.calibre_uuid;
+          const e = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, `${LIB}:${u}`)?.evidence;
+          return {
+            id: b.calibre_id,
+            uuid: u,
+            title: e?.title ?? null,
+            labeled: labeledUuid.has(u),
+            before: liveOwn.get(u)?.terms ?? null,
+            after: was.own.get(u)?.terms ?? null,
+            calibreTags: tagsNow(u),
+            description: e?.description ?? null,
+            notes: e?.store_notes ?? null,
+          };
+        });
+      const openDiff = (x: typeof liveOpen, y: typeof liveOpen) =>
+        [...new Set([...x.keys(), ...y.keys()])]
+          .filter(
+            (u) => x.get(u)?.new_json !== y.get(u)?.new_json || x.get(u)?.held !== y.get(u)?.held,
+          )
+          .map((u) => ({
+            id: (y.get(u) ?? x.get(u))!.calibre_id,
+            tags: (y.get(u) ?? x.get(u))!.old_json,
+            before: x.get(u)?.new_json ?? null,
+            after: y.get(u)?.new_json ?? null,
+          }));
+      const rulesOpen = openDiff(liveOpen, was.open);
+      log(
+        `  live: ${liveOpen.size} open; these rules, evidence as stored: ${was.open.size} open, terms differ ${rulesAlone.length}, open changes differ ${rulesOpen.length}`,
+      );
       runner.putItems(
         STAGE5_SPEC,
         [...next].map(([uuid, evidence]) => ({
@@ -299,7 +334,10 @@ async function main() {
         questions: next.size,
         openBefore: was.open.size,
         openAfter: now.open.size,
-        notAsLive,
+        openLive: liveOpen.size,
+        rulesAlone,
+        rulesOpen,
+        bothOpen: openDiff(liveOpen, now.open),
         drifted,
         gateBefore: was.gate,
         gateAfter: now.gate,
