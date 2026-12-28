@@ -3187,7 +3187,7 @@
     {/if}
 
     <div
-      class="flex flex-wrap items-end justify-between gap-3 border-b pb-3"
+      class="c-tabs-row flex flex-wrap items-end justify-between gap-3 border-b pb-3"
       style="border-color: var(--c-gold)"
     >
       {#if collectionId === null || (collectionTabs && !collectionGone)}
@@ -3223,7 +3223,7 @@
       {:else}
         <span />
       {/if}
-      <div class="flex flex-wrap items-center gap-2 text-sm sm:ml-auto sm:justify-end">
+      <div class="c-tools flex flex-wrap items-center gap-2 text-sm sm:ml-auto sm:justify-end">
         {#if tab === 'overview'}
           <button
             type="button"
@@ -3280,7 +3280,7 @@
       </div>
     </div>
 
-    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-3 pt-3">
+    <div class="c-chips-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-3 pt-3">
       <div
         class="c-strip -mx-1 flex max-w-full gap-2 px-1 sm:flex-wrap"
         role="group"
@@ -4012,6 +4012,41 @@
     font-weight: 600;
     line-height: 1.25rem;
     text-align: center;
+  }
+  /* The tabs with Sort to Upload, and the chips with the Library picker, are one line each
+     (2026-12-27). From 1536 px the page is narrower (1,088 px) than just below it, so only there
+     they stand closer together. */
+  @media (min-width: 1536px) {
+    .c-tabs-row {
+      column-gap: 0.5rem;
+    }
+    .c-tabs-row > nav > a {
+      gap: 0.375rem;
+      padding-inline: 0.5rem;
+    }
+    .c-tabs-row > nav .c-count {
+      padding-inline: 0.375rem;
+    }
+    .c-tools {
+      column-gap: 0.25rem;
+    }
+    .c-tools > :global(.c-btn-ghost),
+    .c-tools > :global(div > .c-btn-ghost) {
+      padding-inline: 0.5rem;
+    }
+    .c-tools > .c-btn-primary {
+      padding-inline: 0.75rem;
+    }
+    .c-chips-row {
+      column-gap: 0.5rem;
+    }
+    .c-chips-row > div {
+      column-gap: 0.375rem;
+    }
+    .c-chips-row .c-chip,
+    .c-chips-row .c-filters-btn {
+      padding-inline: 0.75rem;
+    }
   }
   /* The sheet: one height whatever is folded; the rows run to its edges. */
   :global(.c-filters-sheet) {
