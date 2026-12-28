@@ -237,6 +237,14 @@ describe('NativelyLevels', () => {
     // The default max age, 7 days, is 7 * 86400 ms with msPerSecond 1.
     ins.run('aa11', 10, now - 8 * 86400);
     ins.run('bb22', 20, now - 1000);
+    // Both have a learners' rating row, so the first pass has nothing to read: without one it read
+    // bb22 too, and a slow PC reached that read before the refresh below.
+    for (const id of ['aa11', 'bb22'])
+      e.db
+        .prepare(
+          "INSERT INTO store_ratings (site, site_id, state, checked_at) VALUES ('natively', ?, 'none', 1)",
+        )
+        .run(id);
     const stub = stubNatively({ aa11: 12, bb22: 22 });
     const s = service(e.db, stub.fetch);
     s.start();
