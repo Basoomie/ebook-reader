@@ -214,8 +214,10 @@
           .filter(Boolean)
           .join(' · ')
       ]}
-      library={lib()}
-      calibreId={item.book === null ? null : num(item.calibre_id) || null}
+      library={nameOf(item)?.now?.library_id ?? lib()}
+      calibreId={item.book === null
+        ? null
+        : (nameOf(item)?.now?.calibre_id ?? num(item.calibre_id)) || null}
       href={readerBookHref(item)}
     />
   {:else if there}

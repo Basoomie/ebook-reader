@@ -2252,6 +2252,8 @@ export interface BookName {
   title: string;
   authors: string[];
   publisher: string | null;
+  /** Where the book is today, when a move took it from where the row knew it. */
+  now?: { library_id: string; calibre_id: number };
 }
 
 export interface Proposal {

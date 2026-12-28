@@ -350,8 +350,8 @@
             book={{
               title: rowTitle(item),
               lines: [batchByLine(item)],
-              library: item.library_id ?? open.libraryId,
-              calibreId: item.book === null ? null : item.calibre_id
+              library: item.book?.now?.library_id ?? item.library_id ?? open.libraryId,
+              calibreId: item.book === null ? null : (item.book?.now?.calibre_id ?? item.calibre_id)
             }}
             field={changeField(item.field, open.stage)}
             old={valueText(item.field, item.old)}
@@ -399,8 +399,8 @@
                 : batchEntryState(item.state),
               item.detail ?? item.review_reason ?? ''
             ]}
-            library={item.library_id ?? open.libraryId}
-            calibreId={item.book === null ? null : item.calibre_id}
+            library={item.book?.now?.library_id ?? item.library_id ?? open.libraryId}
+            calibreId={item.book === null ? null : (item.book?.now?.calibre_id ?? item.calibre_id)}
             testid="cleanup-batch-book"
           />
         {/if}

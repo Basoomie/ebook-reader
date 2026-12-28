@@ -14,6 +14,8 @@ export interface BookName {
   title: string;
   authors: string[];
   publisher: string | null;
+  /** Where the book is today, when that is not where the row knew it (a move between libraries). */
+  now?: { library_id: string; calibre_id: number };
 }
 
 type Dbs = { main: Database.Database; cleanup: Database.Database };
@@ -29,7 +31,7 @@ export function bookNames(
   if (wanted.length === 0) return out;
 
   const inReader = main.prepare(
-    `SELECT b.id, b.title, b.publisher FROM book_sources s INDEXED BY book_sources_calibre
+    `SELECT b.id, b.title, b.publisher, s.calibre_id, s.missing_at FROM book_sources s INDEXED BY book_sources_calibre
        JOIN books b ON b.id = s.book_id
      WHERE s.kind = 'calibre' AND s.library_id = ? AND s.calibre_uuid = ?`,
   );
@@ -39,12 +41,25 @@ export function bookNames(
        WHERE ba.book_id = ? ORDER BY ba.position`,
     )
     .pluck();
-  const reader = (library: string, uuid: string): BookName | null => {
+  const reader = (library: string, uuid: string, elsewhere = false): BookName | null => {
     const r = inReader.get(library, uuid) as
-      | { id: string; title: string; publisher: string | null }
+      | {
+          id: string;
+          title: string;
+          publisher: string | null;
+          calibre_id: number | null;
+          missing_at: number | null;
+        }
       | undefined;
     if (!r?.title) return null;
-    return { title: r.title, authors: authors.all(r.id) as string[], publisher: r.publisher };
+    return {
+      title: r.title,
+      authors: authors.all(r.id) as string[],
+      publisher: r.publisher,
+      ...(elsewhere && r.calibre_id && r.missing_at === null
+        ? { now: { library_id: library, calibre_id: r.calibre_id } }
+        : {}),
+    };
   };
   // Each move of the book, whichever of its uuids the row has: the places it can be under today.
   const moves = cleanup.prepare(
@@ -61,9 +76,9 @@ export function bookNames(
   const moved = (uuid: string): BookName | null => {
     for (const m of moves.all({ lib: libraryId, uuid }) as Record<string, string | null>[]) {
       const name =
-        reader(m.to_library_id!, m.to_uuid!) ??
-        (m.back_uuid ? reader(m.from_library_id!, m.back_uuid) : null) ??
-        reader(m.from_library_id!, m.from_uuid!);
+        reader(m.to_library_id!, m.to_uuid!, true) ??
+        (m.back_uuid ? reader(m.from_library_id!, m.back_uuid, true) : null) ??
+        reader(m.from_library_id!, m.from_uuid!, true);
       if (name) return name;
     }
     return null;

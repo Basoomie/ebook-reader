@@ -23,6 +23,8 @@ beforeAll(async () => {
   id.moved = await env.lib.addBook({ title: '移した本', authors: ['丁'] });
   await made.setup();
   lib = env.libraryId();
+  // Where the book of the old number is today, for its cover and its link.
+  names.old.now = { library_id: lib, calibre_id: id.moved };
   auth = { Authorization: `Bearer ${env.userToken()}` };
   for (const r of env.db.prepare('SELECT calibre_id, calibre_uuid FROM book_sources').all() as {
     calibre_id: number;
@@ -99,7 +101,7 @@ const names = {
   removed: { title: '消した本', authors: ['丙'], publisher: null },
   moved: { title: '移した本', authors: ['丁'], publisher: null },
   // The number of before a move.
-  old: { title: '移した本', authors: ['丁'], publisher: null },
+  old: { title: '移した本', authors: ['丁'], publisher: null, now: {} as object },
   // A book without an EPUB: the reader has none of those.
   comic: { title: '漫画の圧縮', authors: ['戊'], publisher: null },
   nobody: null,
