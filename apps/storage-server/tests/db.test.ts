@@ -38,6 +38,7 @@ describe('migrations', () => {
       'ai_state',
       'ai_waits',
       'api_tokens',
+      'audience_extra',
       'audience_facts',
       'audience_lookup_state',
       'audience_lookups',

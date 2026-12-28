@@ -66,7 +66,7 @@ export interface LookupDeps {
   /** The light novels the rules have no clue for; null before the Audience's first run. */
   noClue: () => ReadonlySet<string> | null;
   /** Gives the Audience these books' answers (with what each lookup was told). */
-  fill: (answers: { bookId: string; side: Side; note: string }[]) => void;
+  fill: (answers: { bookId: string; side: Side; note: string }[]) => Promise<void>;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -143,7 +143,7 @@ export class AudienceLookup {
     this.askAgain(s, now);
     for (const r of this.rows('search')) if (r.next_at <= now) this.search(r, now);
     await this.ask(now);
-    if (s.mode === 'on') this.save(noClue, now);
+    if (s.mode === 'on') await this.save(noClue, now);
   }
 
   private rows(state: LookupRow['state']): LookupRow[] {
@@ -246,7 +246,7 @@ export class AudienceLookup {
   }
 
   /** Fills the agreed answers. One that no longer fits (a volume says otherwise) is dropped. */
-  private save(noClue: ReadonlySet<string>, now: number): void {
+  private async save(noClue: ReadonlySet<string>, now: number): Promise<void> {
     const out: Parameters<LookupDeps['fill']>[0] = [];
     for (const r of this.d.db
       .prepare('SELECT * FROM audience_lookups WHERE value IS NOT NULL AND saved_at IS NULL')
@@ -264,7 +264,7 @@ export class AudienceLookup {
         });
     }
     if (!out.length) return;
-    this.d.fill(out);
+    await this.d.fill(out);
     for (const o of out) this.set(o.bookId, { saved_at: now });
     this.log(`Audience: ${out.length} new light novels filled (BookLive and both models agree)`);
   }

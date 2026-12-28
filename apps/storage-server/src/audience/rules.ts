@@ -13,6 +13,8 @@
  * 4. No clue of its own: the value every known volume of the series (or of the same title and
  *    author) has.
  * 5. Comic Gene and コミック百合姫 stay not known: their shelves are wrong for their readers.
+ * 6. A light novel without any clue, in its series or of the same title neither (`noClue`), may
+ *    have an extra answer (extra.ts). Sources that disagree and children's titles never do.
  */
 import { authorNames, nameKey, unitKeyOf } from './works';
 import { F, K, M } from './sides';
@@ -383,11 +385,15 @@ export const isText = (b: { tags: readonly string[] }): boolean =>
 /** Whether the book has an audience at all: light novels, manga, and every BL and TL book. */
 export const hasAudience = (b: AudienceBook): boolean => isText(b) || isLove(b);
 
-/** Every book's audience (books without one are left out). */
+/**
+ * Every book's audience (books without one are left out). `noClue` gets the light novels that are
+ * not known because nothing speaks about them.
+ */
 export function audiences(
   books: readonly AudienceBook[],
   works: ReadonlyMap<string, WorkFacts>,
   imprints: Imprints,
+  noClue?: Set<string>,
 ): Map<string, AudienceValue> {
   const items = itemsOf(books);
   const groups = new Map<string, Item[]>();
@@ -419,6 +425,14 @@ export function audiences(
   for (const it of items) {
     if (!hasAudience(it.book)) continue;
     let bits = own.get(it) as number | null;
+    if (
+      noClue &&
+      it.format === 'LN' &&
+      bits === null &&
+      !(it.imprint && neverLabeled(it.imprint)) &&
+      (it.group === null || groups.get(it.group)!.every((x) => own.get(x) === null))
+    )
+      noClue.add(it.book.id);
     if (bits === null && it.group !== null && !(it.imprint && neverLabeled(it.imprint))) {
       const known = groups
         .get(it.group)!

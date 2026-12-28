@@ -10,6 +10,7 @@ import type Database from 'better-sqlite3';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CHECKED_LIST } from '../src/audience/checked-list';
 import { createAudienceRouter } from '../src/audience/routes';
 import {
   audiences,
@@ -108,6 +109,41 @@ const PAGE = (...tags: string[]) =>
       .join('')}</section>`,
   );
 const url = (title: string) => `https://bookwalker.jp/de-${title}/`;
+
+describe('extra answers', () => {
+  it('are asked for only where nothing speaks about a light novel or its series', () => {
+    const s = (id: string, series: string, over = {}) =>
+      book(id, { series, seriesName: series, ...over });
+    const noClue = new Set<string>();
+    audiences(
+      [
+        s('a1', 'A'),
+        s('a2', 'A'),
+        s('known', 'B', on('女性向け')),
+        s('b2', 'B'),
+        s('c1', 'C', on('女性向け')),
+        s('c2', 'C', MEN),
+        s('mixed series', 'C'),
+        book('sources differ', { ...on('女性向け'), ...amazon('少年マンガ') }),
+        book('children', on('こども')),
+        book('manga', { tags: ['マンガ'] }),
+        book('novel', { tags: ['小説'] }),
+        book('english', { english: true }),
+      ],
+      new Map(),
+      imprints,
+      noClue,
+    );
+    expect([...noClue]).toEqual(['a1', 'a2']);
+  });
+
+  it('the shipped list is whole: 1,883 for men, 534 for women', () => {
+    const count = (v: number) => [...CHECKED_LIST.values()].filter((x) => x === v).length;
+    expect([count(1), count(2), CHECKED_LIST.size]).toEqual([1883, 534, 2417]);
+    for (const id of CHECKED_LIST.keys())
+      expect(id).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  });
+});
 
 describe('from the saved records to the library', () => {
   // title, series, its page's shelf
@@ -277,6 +313,52 @@ describe('from the saved records to the library', () => {
     await service.run();
     expect(await titles('audience:male')).toEqual(['M1']);
     expect(e.db.prepare('SELECT COUNT(*) FROM book_audience WHERE mine > 0').pluck().get()).toBe(0);
+  });
+
+  it('fills a book without any clue from the list, until the rules or you say otherwise', async () => {
+    const uuid = (title: string) =>
+      e.db
+        .prepare("SELECT calibre_uuid FROM book_sources WHERE book_id = ? AND kind = 'calibre'")
+        .pluck()
+        .get(idOf(title)) as string;
+    await lib.addBook(fixture('U2', 'Quiet', ['ライトノベル'], 21));
+    await lib.addBook(fixture('U3', 'Quiet', ['ライトノベル'], 22));
+    await e.indexer.tick();
+    const log: string[] = [];
+    // M1 has a value of its own: its listed one is never used.
+    const list = new Map([
+      [uuid('U2'), 1 as const],
+      [uuid('M1'), 2 as const],
+    ]);
+    const listed = new Audience({ db: e.db, cleanup, cache, list, log: (l) => log.push(l) });
+    await listed.run();
+    expect(await titles('audience:male')).toEqual(['M1', 'U2']);
+    expect(await titles('audience:unknown')).toEqual(['U1', 'U3']); // no clue for its series
+
+    // A lookup's answer sits beside the list's, and counts where the list has none.
+    expect([...listed.noClue()!].sort()).toEqual(['U1', 'U2', 'U3'].map(idOf).sort());
+    await listed.addLookedUp(
+      ['U1', 'U2'].map((t) => ({ bookId: idOf(t), value: 2 as const, note: '{}' })),
+    );
+    // Another Calibre uuid (moved to another library) keeps the answer.
+    const old = uuid('U2');
+    e.db.prepare('UPDATE book_sources SET calibre_uuid = ? WHERE calibre_uuid = ?').run('new', old);
+    await listed.run();
+    e.db.prepare('UPDATE book_sources SET calibre_uuid = ? WHERE calibre_uuid = ?').run(old, 'new');
+    expect(await titles('audience:male')).toEqual(['M1', 'U2']);
+    expect(await titles('audience:female')).toContain('U1');
+
+    await put('U2', 4, false);
+    await listed.run();
+    expect(await titles('audience:unknown')).toEqual(['U2', 'U3']);
+    await put('U2', null, true);
+
+    log.length = 0;
+    saveRecord('U3', '女性向け');
+    await listed.run();
+    expect(await titles('audience:female')).toEqual(expect.arrayContaining(['U2', 'U3']));
+    expect(await titles('audience:male')).toEqual(['M1']);
+    expect(log.join()).toContain(`otherwise than the extra answer: ${idOf('U2')}`);
   });
 
   it('refuses what is no audience, and a book without one', async () => {

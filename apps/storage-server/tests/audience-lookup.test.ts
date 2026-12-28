@@ -86,7 +86,7 @@ async function setup() {
     settings: () => set,
     blocked: () => set.blocked,
     noClue: () => noClue,
-    fill: (answers) => answers.forEach((a) => (filled[a.bookId] = a.side)),
+    fill: async (answers) => answers.forEach((a) => (filled[a.bookId] = a.side)),
     now: () => now,
     log: () => {},
   });

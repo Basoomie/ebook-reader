@@ -12,6 +12,7 @@ import type { Worker } from 'worker_threads';
 import { bookListVersion, noteFiguresWrite } from '../catalog/catalog-version';
 import { ownCode, startOwnWorker } from '../own-code';
 import { setAudienceProgress } from '../progress/sources/audience';
+import { saveListed, saveLookedUp, type LookedUp } from './extra';
 import type { Fact } from './read';
 import { formatOf, UNKNOWN, AUDIENCE_RULES_VERSION, type AudienceValue } from './rules';
 import { runAudience, type RunAnswer } from './run';
@@ -30,6 +31,8 @@ export interface AudienceOptions {
   cache: string | null;
   now?: () => number;
   log?: (line: string) => void;
+  /** Instead of the checked list (tests). */
+  list?: ReadonlyMap<string, 1 | 2>;
 }
 
 export interface BookAudience {
@@ -61,6 +64,8 @@ export class Audience {
   private lastAt = 0;
   /** The last run that looked at every record. */
   private fullAt = 0;
+  /** The light novels the last run found nothing about (their lookups: src/audience-lookup/). */
+  private unknown: ReadonlySet<string> | null = null;
   private progress: { done: number; total: number } | null = null;
 
   constructor(private readonly opts: AudienceOptions) {
@@ -103,6 +108,19 @@ export class Audience {
     this.timer.unref?.();
   }
 
+  /** The light novels nothing speaks about; null before the first run. */
+  noClue(): ReadonlySet<string> | null {
+    return this.unknown;
+  }
+
+  /** New light novels' looked-up answers: saved, then shown by a run of its own. */
+  async addLookedUp(answers: readonly LookedUp[]): Promise<void> {
+    saveLookedUp(this.db, answers, this.now());
+    // A run under way may have read the answers before these came.
+    await this.running?.catch(() => {});
+    await this.run();
+  }
+
   /** Works every book out again (one run at a time). */
   run(): Promise<void> {
     this.running ??= this.runOnce().finally(() => {
@@ -117,27 +135,34 @@ export class Audience {
     this.lastAt = started;
     const seen = bookListVersion(this.db);
     const full = started - this.fullAt >= DAY_MS;
-    const { changes, inherited } = await this.answers(full);
+    const { changes, inherited, listed, overruled, noClue } = await this.answers(full);
     if (full) this.fullAt = started;
+    if (listed.length) saveListed(this.db, listed, started);
     await saveAnswers(this.db, changes, inherited);
     noteDone(this.db, AUDIENCE_RULES_VERSION, this.now());
     this.seen = seen;
+    this.unknown = new Set(noClue);
     noteFiguresWrite(this.db);
     if (changes.length || inherited.length)
       this.log(
         `Audience: ${changes.length} books changed, ${inherited.length} new volumes follow your ` +
           `choice (${Math.round((this.now() - started) / 1000)} s)`,
       );
+    if (overruled.length)
+      this.log(
+        `Audience: the rules now say otherwise than the extra answer: ${overruled.join(', ')}`,
+      );
   }
 
   private answers(full: boolean): Promise<RunAnswer> {
-    const { db, cleanup, cache } = this.opts;
+    const { db, cleanup, cache, list } = this.opts;
     const save = (facts: Fact[]) => saveFacts(db, facts);
     // In-memory databases (tests) have no file a thread could open.
-    if (db.memory || cleanup?.memory) return runAudience({ ttsu: db, cleanup, cache, save, full });
+    if (db.memory || cleanup?.memory)
+      return runAudience({ ttsu: db, cleanup, cache, list, save, full });
     return new Promise((resolve, reject) => {
       const worker = startOwnWorker(ownCode(__filename, 'worker'), {
-        workerData: { ttsu: db.name, cleanup: cleanup?.name ?? null, cache, full },
+        workerData: { ttsu: db.name, cleanup: cleanup?.name ?? null, cache, list, full },
       });
       worker.unref();
       this.worker = worker;

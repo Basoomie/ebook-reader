@@ -2468,6 +2468,22 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
     `,
   },
   {
+    version: 54,
+    name: 'whom a book is for: answers where the rules have no clue',
+    // src/audience/extra.ts (2026-12-28). source: 'list' = the checked list the server ships with,
+    // 'lookup' = a new arrival's own lookup; value 1 male, 2 female; note: what a lookup was told.
+    sql: `
+      CREATE TABLE audience_extra (
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        source  TEXT NOT NULL CHECK (source IN ('list', 'lookup')),
+        value   INTEGER NOT NULL CHECK (value IN (1, 2)),
+        at      INTEGER NOT NULL,
+        note    TEXT CHECK (note IS NULL OR json_valid(note)),
+        PRIMARY KEY (book_id, source)
+      ) WITHOUT ROWID;
+    `,
+  },
+  {
     version: 55,
     name: 'whom new light novels are for: their lookups',
     // src/audience-lookup/ (2026-12-28). One row per new book the Audience rules have no clue for.
