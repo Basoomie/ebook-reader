@@ -6,6 +6,7 @@
 
 /** Shapes of the storage server's /api/v1 catalog responses (WP2, WP6, WP3b). */
 
+import type { AudienceValue } from './audience';
 import type { SeriesFigure } from './series-figures';
 
 /** Character counts of a library's books (servers before WP3b don't send them). */
@@ -102,6 +103,13 @@ export interface CatalogBook {
    * before ttsu.db 32 and from offline copies stored before it.
    */
   nativelyLevel?: NativelyLevel | null;
+  /**
+   * Whom it is for (audience.ts): 1 male readers, 2 female readers, 3 both, 4 not known; null: it
+   * has none (a plain novel, nonfiction). Missing before ttsu.db 53 and from offline copies
+   * stored before it. `audienceMine`: you set it.
+   */
+  audience?: AudienceValue | null;
+  audienceMine?: boolean;
   /**
    * Store ratings (ttsu.db 33): the stores' pooled stars (Amazon and BOOK☆WALKER; `avg` to one
    * decimal), how many rated it and the Rating sort's score (x1000). Null without one; missing

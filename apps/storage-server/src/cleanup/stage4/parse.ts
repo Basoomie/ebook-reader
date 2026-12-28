@@ -130,6 +130,8 @@ export interface BwDetail {
   image: unknown;
   keywords: string;
   tags: string[];
+  /** The ジャンル list (男性向け, 異世界系作品, …). Absent on records parsed before. */
+  genreTags?: string[];
   /**
    * The page's credits with their roles (「原作」, 「漫画」, 「キャラクター原案」, 「著者」, …), in page
    * order (manga D2, 2026-11-28: Amazon gives a comic's 原作 writer and its キャラクター原案 the same
@@ -168,15 +170,30 @@ export function parseBwDetail(body: Buffer | string): BwDetail {
     }
   }
   const kw = /<meta name="keywords" content="([^"]*)"/.exec(h);
+  // The category line's tags (the label it is sold under): what stage 5's models are shown.
   const tags = [
     ...h.matchAll(/href="https:\/\/bookwalker\.jp\/tag\/\d+\/[^"]*"[^>]*>([^<]+)</g),
   ].map((x) => x[1]);
+  // The ジャンル list's tags, where an <svg> icon comes before the name. Kept apart from `tags`:
+  // shown to stage 5's models they gave new wrong terms (scripts/bw-tags-paid-test.ts, 2026-12-28).
+  const genreTags = [
+    ...new Set(
+      [
+        ...h.matchAll(
+          /href="https:\/\/bookwalker\.jp\/tag\/\d+\/[^"]*"[^>]*data-ga-category="genre"[^>]*>([\s\S]*?)<\/a>/g,
+        ),
+      ]
+        .map((x) => textOf(x[1]).trim())
+        .filter((t) => t !== ''),
+    ),
+  ];
   return {
     title: typeof d.name === 'string' ? d.name : '',
     description: typeof d.description === 'string' ? d.description : '',
     image: d.image ?? null,
     keywords: kw ? unescapeHtml(kw[1]) : '',
     tags,
+    genreTags,
     credits: parseBwCredits(h),
   };
 }

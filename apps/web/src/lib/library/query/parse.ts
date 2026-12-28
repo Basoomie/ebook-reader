@@ -39,6 +39,8 @@
  *                                            YYYY-MM-DD (a year or month is all its days)
  *   bookmeter:= read|reading|stacked|wish    the books on your 読書メーター lists ("," = any
  *                                            of; Bookmeter sync)
+ *   audience:= male|female|bl|tl|unknown    whom the book is for ("," = any of; the panel's
+ *                                            Japanese names work too)
  *   hardcover:= read|reading|wish|paused|dnf the books on your Hardcover shelves ("," = any
  *                                            of; Hardcover shelf sync)
  *   lang    := ["="] code ("," code)*        the book's languages (Calibre's Languages): any
@@ -51,6 +53,7 @@
  * Unknown field names and slashes inside a word are plain text ("Re:ゼロ", "1/2").
  */
 
+import { audienceWord, type AudienceWord } from '../audience';
 import { normalizeLangCode } from '../languages';
 
 export const QUERY_LIMITS = {
@@ -133,6 +136,7 @@ export type QueryTerm =
    * lang: the book's languages, three-letter codes (languages.ts); `none`: a book without one.
    * Any of them; `only`: the book has no language outside them (and, unless `none`, has one).
    */
+  | (TermBase & { type: 'audience'; values: AudienceWord[] })
   | (TermBase & { type: 'lang'; codes: string[]; none: boolean; only: boolean });
 
 export interface ParsedQuery {
@@ -177,12 +181,13 @@ const FIELDS = [
   'bookmeter',
   'hardcover',
   'added',
-  'lang'
+  'lang',
+  'audience'
 ] as const;
 type Field = (typeof FIELDS)[number];
 
 const FIELD_RE =
-  /^(title|author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang)[:：]/i;
+  /^(title|author|illustrator|series|tag|chars|words|level|ratings|rating|readers|kept|myrating|status|favorite|on|bookmeter|hardcover|added|lang|audience)[:：]/i;
 /** Characters FIELD_RE needs to see: the longest field name and its colon. */
 const FIELD_LOOKAHEAD = Math.max(...FIELDS.map((f) => f.length)) + 1;
 
@@ -580,6 +585,26 @@ function parseLangs(
   return { codes, none, only };
 }
 
+const AUDIENCE_HELP = 'male, female, bl, tl or unknown.';
+
+/** audience: whom the book is for, in English or as the panel names it (女性向け). */
+function parseAudience(raw: string, start: number, end: number): AudienceWord[] {
+  const typed = raw
+    .replace(/^=/, '')
+    .split(',')
+    .map((w) => w.trim().replace(/^"(.*)"$/, '$1'))
+    .filter(Boolean);
+  if (typed.length === 0)
+    throw new QueryError(`audience: needs a value: ${AUDIENCE_HELP}`, start, end);
+  const values: AudienceWord[] = [];
+  for (const w of typed) {
+    const word = audienceWord(w);
+    if (!word) throw new QueryError(`“${w}” isn't an audience. Use ${AUDIENCE_HELP}`, start, end);
+    if (!values.includes(word)) values.push(word);
+  }
+  return values;
+}
+
 function parseWordList(raw: string): string[] {
   return raw
     .split(',')
@@ -604,12 +629,15 @@ function parseField(s: Scanner, field: Field, negated: boolean, start: number): 
     field === 'bookmeter' ||
     field === 'hardcover' ||
     field === 'added' ||
+    field === 'audience' ||
     field === 'lang'
   ) {
     const raw = s.readBare(false);
     const end = s.pos;
     if (field === 'lang')
       return { type: 'lang', negated, start, end, ...parseLangs(raw, start, end) };
+    if (field === 'audience')
+      return { type: 'audience', negated, start, end, values: parseAudience(raw, start, end) };
     if (field === 'chars')
       return { type: 'chars', negated, start, end, ...parseRange(raw, start, end) };
     if (field === 'words')

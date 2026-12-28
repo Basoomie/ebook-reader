@@ -56,8 +56,12 @@ import type { Format } from '../stage4/rules-v3';
  *   1, 「異世界の竜神に敗れて支配された人類」, was to be tagged 異世界).
  * 13 (2026-12-28): Wikipedia's 「サイエンス・ファンタジー」 is no ファンタジー (catalogs/rules.ts: AGRAVITY
  *   BOYS 1-7 were to be tagged ファンタジー).
+ * 14 (2026-12-28): アニメ化 is not taken from the models for a book its own text calls the novel of
+ *   an anime (`novelOfAnime`), and a store tag that only says アニメ states no adaptation
+ *   (evidence.ts `adaptationText`): BOOK☆WALKER gives it to novels made from an anime too
+ *   (SMガールズ セイバーマリオネットR, フリクリ). RanobeDB's tie-in stays.
  */
-export const STAGE5_RULES_VERSION = 13;
+export const STAGE5_RULES_VERSION = 14;
 
 export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs';
 
@@ -73,6 +77,23 @@ export interface OwnTerms {
 
 const ANIME_WORDS = /アニメ/;
 const MANGA_WORDS = /コミカライズ|漫画化|マンガ化/;
+
+/**
+ * The text says this book is the novel of an anime (「TVアニメ「ユリ熊嵐」を完全ノベライズ」, 「人気OVA
+ * シリーズ、ついに小説化」), all in one sentence. Not the novel of a manga or game that also has an
+ * anime (ブルーロック: 「テレビアニメがスタートする大人気サッカー漫画、待望のノベライズ」), and not what
+ * else the author writes (オーフェン: 「アニメノベライズ、PCゲームの脚本などにも活動の場を広げている」), nor a
+ * giveaway of the anime (【推しの子】 ～一番星のスピカ～).
+ */
+const NOVEL_OF_ANIME =
+  /(?:アニメ(?!化)|OVA).*(?:小説化|小説版|ノベライズ|ノベライゼーション|ノベル化)/;
+const OTHER_ORIGIN_OR_AUTHOR = /漫画|マンガ|コミック|連載|ゲーム|活動|活躍|特典/;
+
+export const novelOfAnime = (text: string): boolean =>
+  text
+    .normalize('NFKC')
+    .split(/[。!?\n]/)
+    .some((s) => NOVEL_OF_ANIME.test(s) && !OTHER_ORIGIN_OR_AUTHOR.test(s));
 
 export interface OwnInputs {
   primary: Stage5Answer | null;
@@ -103,7 +124,8 @@ export function ownTerms(i: OwnInputs): OwnTerms {
       const as = new Set(a[k]);
       oneModel += a[k].filter((x) => !bs.has(x)).length + b[k].filter((x) => !as.has(x)).length;
     }
-    if (a.anime && b.anime && ANIME_WORDS.test(i.adaptationText)) add('anime', 'models');
+    if (a.anime && b.anime && ANIME_WORDS.test(i.adaptationText) && !novelOfAnime(i.adaptationText))
+      add('anime', 'models');
     if (a.manga && b.manga && MANGA_WORDS.test(i.adaptationText)) add('manga', 'models');
   }
   // Rules 11: both leads from the models say nothing about the book's lead.

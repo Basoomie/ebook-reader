@@ -39,6 +39,9 @@ export { libraryOverview, lastMonths } from '../overview';
 export { panelLabel, panelPicks, withoutPanel } from './filter-panel';
 export { FacetIndex, facetCounts, facetGroups, facetTotals, newBits, setBit } from '../facets';
 
+// The Audience filter (2026-12-28).
+export { AUDIENCE_TERMS, answerIs, audienceWord } from '../audience';
+
 // One tag across languages and lang: (2026-12-07): the same terms, guard and names on both sides.
 export {
   TAG_TERMS,

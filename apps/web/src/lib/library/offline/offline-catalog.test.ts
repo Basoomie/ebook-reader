@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { AUDIENCE_TERMS } from '$lib/library/audience';
 import { describe, expect, it, vi } from 'vitest';
 import type { CollectionItem } from '$lib/collections/collections';
 import { LibraryApiError } from '$lib/library/api';
@@ -525,6 +526,17 @@ describe('OfflineCatalog', () => {
     expect((await catalog.groups({ by: 'tag', scope: 'status:completed' })).total).toBe(0);
   });
 
+  it("a picked library narrows a collection's lists, counts and groups (2026-12-28)", async () => {
+    const list = { collection: 'list1', library: 'lib2' };
+    expect((await catalog.books(list)).books.map((b) => b.id)).toEqual(['o']);
+    expect(await catalog.count(list)).toBe(1);
+    expect(await catalog.bookIds(list)).toEqual(['o']);
+    const authors = await catalog.groups({ by: 'author', ...list });
+    expect(authors.groups.map((g) => [g.name, g.bookCount])).toEqual([['A', 1]]);
+    expect(await catalog.count({ scope: 'status:completed', library: 'lib1' })).toBe(1);
+    expect(await catalog.count({ scope: 'status:completed', library: 'lib2' })).toBe(0);
+  });
+
   it('collection cards: built-ins, smart and manual, with errors per card', async () => {
     const { cards } = await catalog.collectionCards();
     const byId = new Map(cards.map((c) => [c.id, c]));
@@ -728,6 +740,22 @@ describe('the Filters panel offline', () => {
         }
       }
     }
+  });
+
+  it('counts the Audience rows as its own list, and hides them without answers', async () => {
+    const books = shelf.map((b, i) => ({
+      ...b,
+      audience: ([1, 2, 3, null] as const)[i],
+      ...(i === 1 ? { tags: [...b.tags, 'ボーイズラブ'] } : {})
+    }));
+    const c = new OfflineCatalog(async () => data({ books }));
+    const { counts } = await c.facets({}, null);
+    const words = Object.fromEntries(AUDIENCE_TERMS.map((t) => [t.word, counts[t.id]]));
+    expect(words).toEqual({ male: 2, female: 2, bl: 1, tl: 0, unknown: 0 });
+    for (const [word, n] of Object.entries(words))
+      expect(await c.count({ q: `audience:${word}` }), word).toBe(n);
+    const old = new OfflineCatalog(async () => data({ books: shelf }));
+    expect((await old.facets({}, null)).counts['audience-male']).toBeUndefined();
   });
 
   it('shows the labels most books of the picked library carry', async () => {

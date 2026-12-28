@@ -610,6 +610,9 @@ export class OfflineCatalog {
         if (t.lang && (!query.library || b.libraryId === query.library)) labels[t.lang] += 1;
       }
     });
+    // Copies kept before the audiences were worked out have none: no Audience rows then.
+    const answers = books.map((b, i): [number, number] => [i, b.audience ?? 0]);
+    index.setAudience(answers.some(([, v]) => v) ? answers : null);
     // The list without the panel's tags; a grouped tab reads the typed search its own way.
     const inList = new Set(this.listed(data, { ...query, q: undefined }).map((b) => b.id));
     const ctx = this.context(data, {

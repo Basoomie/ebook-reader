@@ -110,7 +110,15 @@ export function stage5Evidence(i: EvidenceInputs): Stage5Item {
   };
 }
 
-/** Where an adaptation statement must be (description, store notes, categories). */
+/**
+ * Where an adaptation statement must be (description, store notes, categories). A category counts
+ * only where it says アニメ化 (2013年アニメ化作品): アニメ alone is a shelf, on novels made from an
+ * anime too.
+ */
 export function adaptationText(e: Stage5Item): string {
-  return [e.description ?? '', ...e.store_notes, ...e.store_categories].join('\n');
+  return [
+    e.description ?? '',
+    ...e.store_notes,
+    ...e.store_categories.filter((c) => !/アニメ(?!化)/.test(c)),
+  ].join('\n');
 }

@@ -8,6 +8,7 @@ import type { Matcher, ParsedQuery, QueryTerm, TextField } from '$lib/library/qu
 import type { CatalogBook } from '$lib/library/types';
 import type { CountUnit } from '$lib/library/count-unit';
 import type { BookState } from '$lib/sync/book-state';
+import { answerIs, AUDIENCE_GENRES } from '$lib/library/audience';
 import { foldForSearch } from '$lib/library/query/fold';
 import { figureMatches, type FigureKey } from '$lib/library/series-figures';
 import { languagesMatch } from '$lib/library/languages';
@@ -197,6 +198,13 @@ function termMatches(book: CatalogBook, term: QueryTerm, ctx: MatchContext): boo
       const lists = ctx.hardcoverLists?.(book.id);
       return !!lists && term.values.some((v) => lists.has(v));
     }
+    case 'audience':
+      return term.values.some((v) => {
+        const genre = AUDIENCE_GENRES[v];
+        return genre
+          ? bookTags(book.tags).some((t) => t.term === genre || t.tag === genre.ja)
+          : answerIs(book.audience, v);
+      });
     case 'lang':
       // A copy made before the list carried languages has none: only lang:none matches it.
       return languagesMatch(book.languages, term);

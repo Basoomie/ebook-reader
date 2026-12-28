@@ -60,6 +60,8 @@ export interface IndexerOptions {
   natively?: { wake(): void } | null;
   /** Editions in other languages (2026-12-08): built again after an index. */
   editions?: { wake(): void } | null;
+  /** Whom each book is for (2026-12-28). */
+  audience?: { wake(): void } | null;
   /** Store ratings (2026-11-25): newly linked books get their cached figures. */
   ratings?: { wake(): void } | null;
   /** The picture reader's page facts (2026-12-23): new and changed books are read after a poll. */
@@ -232,6 +234,7 @@ export class CalibreIndexer {
         this.opts.natively?.wake();
         this.opts.editions?.wake();
         this.opts.ratings?.wake();
+        this.opts.audience?.wake();
         this.opts.pages?.wake();
       }
     })();

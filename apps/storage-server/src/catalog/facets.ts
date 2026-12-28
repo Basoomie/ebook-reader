@@ -8,6 +8,7 @@
  * ticking tags one after another only counts bits.
  */
 import type Database from 'better-sqlite3';
+import { audienceKnown } from '../audience/store';
 import { bookListVersion, catalogVersion } from './catalog-version';
 import {
   collectionMemberSql,
@@ -28,6 +29,7 @@ type Bits = Uint32Array;
 interface FacetIndex {
   addTerm(book: number, term: number): void;
   addLabel(book: number, term: number, lang: TermLang): void;
+  setAudience(answers: Iterable<readonly [number, number]> | null): void;
 }
 interface FacetGroups {
   starts: Int32Array;
@@ -67,6 +69,8 @@ const bundle = require(QUERY_BUNDLE) as FacetsBundle;
 export interface FacetJob {
   /** The book list's version (ratings and counts don't move it): which books each tag finds is kept for it. */
   catalog: string;
+  /** Every write that sorts and filters read (ratings, audiences). */
+  figures: string;
   /** The user's newest record too: the books the search finds are kept for it. */
   version: string;
   /** The books of the search without the panel's own tags: (id, group id). */
@@ -117,12 +121,14 @@ export function planFacets(
     by === 'author'
       ? 'JOIN book_authors ga ON ga.book_id = b.id JOIN authors gn ON gn.id = ga.author_id'
       : '';
+  const figuresVersion = catalogVersion(db);
   const gid = by === 'author' ? 'ga.author_id' : by === 'series' ? 'b.series_id' : 'NULL';
   return {
     regex: usesRegex(parsed) || (scope !== null && usesRegex(scope)),
     job: {
       catalog: bookListVersion(db),
-      version: `${catalogVersion(db)}:${userRevision}`,
+      figures: figuresVersion,
+      version: `${figuresVersion}:${userRevision}`,
       sql: `SELECT b.id, ${gid} ${SQL_BOOK_FROM} ${join}
              ${conds.length ? `WHERE ${conds.map((c) => c.sql).join(' AND ')}` : ''}`,
       params: conds.flatMap((c) => c.params),
@@ -139,6 +145,8 @@ interface Loaded {
   at: Map<string, number>;
   index: FacetIndex;
   totals: Record<string, number>;
+  /** The `figures` version the audiences were read at. */
+  audienceAt: string | null;
   /** Labels of each language per library ('' = every library). */
   labels: Map<string, Record<TermLang, number>>;
   /** The books of the last few searches. */
@@ -200,7 +208,8 @@ function load(db: Database.Database, catalog: string): Loaded {
     catalog,
     at,
     index,
-    totals: bundle.facetTotals(index),
+    totals: {},
+    audienceAt: null,
     labels,
     rests: new Map(),
   };
@@ -208,9 +217,29 @@ function load(db: Database.Database, catalog: string): Loaded {
   return next;
 }
 
+/** Whom the books are for, read again after every write that can change it (yours included). */
+function loadAudience(db: Database.Database, data: Loaded, figures: string): void {
+  if (data.audienceAt === figures) return;
+  const rows: [number, number][] = [];
+  const known = audienceKnown(db);
+  if (known) {
+    for (const [id, value] of db
+      .prepare('SELECT book_id, value FROM book_audience WHERE value IS NOT NULL')
+      .raw()
+      .iterate() as IterableIterator<[string, number]>) {
+      const book = data.at.get(id);
+      if (book !== undefined) rows.push([book, value]);
+    }
+  }
+  data.index.setAudience(known ? rows : null);
+  data.totals = bundle.facetTotals(data.index);
+  data.audienceAt = figures;
+}
+
 /** Runs a job (search-worker.ts; in tests on the given connection). */
 export function computeFacets(db: Database.Database, job: FacetJob): FacetAnswer {
   const data = load(db, job.catalog);
+  loadAudience(db, data, job.figures);
   const key = JSON.stringify([job.sql, job.params]);
   let hit = data.rests.get(key);
   if (!hit || hit.version !== job.version) {

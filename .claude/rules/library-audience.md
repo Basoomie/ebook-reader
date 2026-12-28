@@ -1,0 +1,23 @@
+---
+paths:
+  - 'apps/storage-server/src/audience/**'
+  - 'apps/storage-server/scripts/audience-labels.ts'
+  - 'apps/web/src/lib/library/audience*'
+  - 'apps/web/src/lib/library/facets*'
+  - 'apps/web/src/lib/library/query/**'
+  - 'apps/web/src/lib/components/library/book-audience.svelte'
+  - 'apps/web/src/lib/components/library/filter-panel.svelte'
+---
+
+# Whom a book is for: the Library's Audience filter (2026-12-28)
+
+The user: "build it but dont include the subheading "Light novels and manga, plus all BL and TL"", on the approved prototype (https://claude.ai/artifact/MEEKmWUPsfwUuXJg35UezA). Design, measurements and decisions: `docs/design/readers-filter.md`.
+
+- **Values** (`book_audience`, ttsu.db 53): 1 male, 2 female, 3 both, 4 not known; no row (or `auto` NULL) = no audience. Light novels, manga, and every BL / TL book in any format have one; BL and TL novels are always female. No 少年 / 青年 / 少女 / 女性 split (the user: "Keep male ／ female"). Never written to Calibre; a book's library decides nothing.
+- **Where it comes from**: only what the cleanup already saved: `evidence_records` (online), stage 5's `ai_items` evidence, `manga_catalog_units`, and the BOOK☆WALKER / MyAnimeList pages in the fetch cache. It never asks a store and never spends anything. Each record or page is read once; its few facts stay in `audience_facts` under a stamp. Raise `FACTS_VERSION` (read.ts) when clues.ts reads something else, `AUDIENCE_RULES_VERSION` when a rule changes.
+- **Rules** (`rules.ts`, the measured v7): its header says them. The one-sided imprints are a FROZEN list (`labels.ts`, written by `scripts/audience-labels.ts` from database copies), so a new book never changes what an imprint means. A change of a rule or the list is measured on copies first, every changed book looked at.
+- **Runs** (`service.ts`): in a worker thread with read-only connections, 45 s after the start, after an index that changed books (at most every 10 min), and once a day a full look at every record (rewritten ones keep their row). The main thread is the only writer, 500 rows at a time.
+- **Yours wins** (`mine`): for the whole series = every present volume of the same format, `mine_series` 1; a volume that arrives later takes the newest such answer in its first run. `mine` 0 = this one volume is automatic although its series is yours.
+- **Search**: `audience:male|female|bl|tl|unknown` (also 男性向け 女性向け BL TL 不明; commas = any, `-` = not). male and female both find value 3. bl and tl are the genre tags. `readers:` is something else (読書メーター's count).
+- **Panel**: the Audience rows are `AUDIENCE_TERMS`, appended to `TAG_TERMS` as `PANEL_TERMS` (`query/filter-panel.ts`); the server numbers stage-5 terms by `TAG_TERMS`, so never put anything between them. Fixed row order, no Any / All, no subheading. Hidden while the server has no answers (`audienceKnown`: a finished run that read store pages) and for offline copies without the field.
+- **Accepted differences from the prototype**: the window uses the app's one modal frame (heading style, one-line title); Change needs the server.

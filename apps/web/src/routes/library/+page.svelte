@@ -239,8 +239,8 @@
    * Connection panel and the migration link moved to Settings > Data.
    *
    * WP8b: ?collection=<id> shows one collection (a built-in, a saved search or a list)
-   * across all libraries; the search box filters inside it. A list shows its own order
-   * (from the local mirror, so moves show at once) and can be reordered.
+   * across all libraries, or in one with &lib=; the search box filters inside it. A list
+   * shows its own order (from the local mirror, so moves show at once) and can be reordered.
    *
    * 2026-11-24: a collection shows its books' series, authors and tags too
    * (?collection=<id>&tab=series[&group=<name>]), counted inside the collection: as the
@@ -506,7 +506,8 @@
     isList && collectionId ? (collectionItems.get(collectionId) ?? []).map((i) => i.bookId) : [];
   $: collectionName = builtin?.name ?? userCollection?.name ?? null;
   $: collectionGone = collectionId !== null && collectionsLoaded && !builtin && !userCollection;
-  $: canReorder = isList && !appliedQuery && books.length > 1 && sortValue.key === 'list';
+  $: canReorder =
+    isList && !appliedQuery && !appliedLibrary && books.length > 1 && sortValue.key === 'list';
   $: if (!canReorder && reorderMode && !savingOrder) reorderMode = false;
   $: showingGroups = tabInfo.by !== null && group === null;
   /** A collection shows its series, authors and tags as tabs, or as sections (Group by). */
@@ -1120,14 +1121,15 @@
 
   /**
    * The open collection's books as list filters: a built-in's or smart collection's search,
-   * or a manual collection's id (null: no collection, or not known yet).
+   * or a manual collection's id (null: no collection, or not known yet), in the picked library.
    */
-  function collectionFilter(): { scope?: string; collection?: string } | null {
+  function collectionFilter(): { scope?: string; collection?: string; library?: string } | null {
     if (collectionId === null) return null;
+    const library = appliedLibrary || undefined;
     const scope = builtinCollection(collectionId)?.query ?? smartQuery();
-    if (scope) return { scope };
+    if (scope) return { scope, library };
     const c = collectionList.find((x) => x.id === collectionId);
-    return c?.type === 'manual' ? { collection: c.id } : null;
+    return c?.type === 'manual' ? { collection: c.id, library } : null;
   }
 
   /**
@@ -1523,7 +1525,12 @@
     const filter = collectionFilter();
     if (!a || !filter || !collectionName) return;
     try {
-      const ids = isList ? listIds : await a.bookIds({ ...filter });
+      let ids = listIds;
+      if (!isList || appliedLibrary) {
+        const found = await a.bookIds({ ...filter });
+        const inLibrary = new Set(found);
+        ids = isList ? listIds.filter((id) => inLibrary.has(id)) : found;
+      }
       await startTierList({ name: collectionName, items: ids.slice(0, TIER_MAX_ITEMS) });
     } catch (error) {
       showMessage('No tier list made', describe(error));
@@ -1625,7 +1632,10 @@
     const params = $page.url.searchParams;
     appliedQuery = params.get('q') ?? '';
     fromHome = params.get('from') === 'home';
-    appliedLibrary = params.has('lib') ? (params.get('lib') ?? '') : $libraryFilter$;
+    // A collection opens with every library's books; only its own address picks one. The
+    // Library's remembered pick would hide books from it unasked.
+    appliedLibrary =
+      params.has('lib') || params.get('collection') ? (params.get('lib') ?? '') : $libraryFilter$;
     const requestedTab = TABS.find((t) => t.id === params.get('tab')) ?? TABS[0];
     // A collection's Overview with the setting off: its books.
     const requested =
@@ -1864,7 +1874,7 @@
     loadFacets();
     const filter = collectionFilter();
     if (collectionId !== null && !filter) return;
-    // A collection spans every library; the Library follows the picked one.
+    // Both follow the picked library (a collection opens with all of them).
     const base = filter ?? { library: appliedLibrary || undefined };
     const q = appliedQuery || undefined;
     const { by, openGroup, tabsKey, chipsKey } = sideCountKeys();
@@ -2239,8 +2249,7 @@
   }
 
   /**
-   * A collection's books: a built-in or saved search is a search across all libraries
-   * (with the search box inside it); a list is looked up in its own order, a chunk of
+   * A collection's books, in the picked library: a built-in or saved search is a search (with the search box inside it); a list is looked up in its own order, a chunk of
    * ids at a time, until a page is full.
    */
   async function loadCollectionPage(
@@ -2257,6 +2266,7 @@
         {
           q: appliedQuery || undefined,
           scope,
+          library: appliedLibrary || undefined,
           sort: serverSort(sortValue, sortContext),
           cursor: reset ? undefined : (nextCursor ?? undefined)
         },
@@ -2280,6 +2290,7 @@
         {
           q: appliedQuery || undefined,
           collection: c.id,
+          library: appliedLibrary || undefined,
           sort,
           cursor: reset ? undefined : (nextCursor ?? undefined)
         },
@@ -2296,7 +2307,7 @@
     while (consumed < ids.length && found.length < minBooks) {
       const chunk = ids.slice(consumed, consumed + LOOKUP_CHUNK);
       const result = await a.lookup(chunk, appliedQuery || undefined, { signal });
-      found.push(...result.books);
+      found.push(...result.books.filter((b) => !appliedLibrary || b.libraryId === appliedLibrary));
       consumed += chunk.length;
     }
     listConsumed = consumed;
@@ -2484,6 +2495,7 @@
         if (target.group.plain) params.set('plain', '1');
       }
       if (target.q) params.set('q', target.q);
+      if (target.lib) params.set('lib', target.lib);
       if (target.sort) params.set('sort', target.sort);
       if (keepFromHome) params.set('from', 'home');
       return `${pagePath}/library?${params.toString()}`;
@@ -2565,11 +2577,19 @@
 
   function pickLibrary(event: Event) {
     const value = (event.target as HTMLSelectElement).value;
-    $libraryFilter$ = value;
-    goto(urlFor({ tab, group, q: appliedQuery, lib: value, sort: addressSort() }), {
-      keepFocus: true,
-      noScroll: true
-    });
+    // Remembered for the Library only: a pick in a collection stays with that visit.
+    if (collectionId === null) $libraryFilter$ = value;
+    goto(
+      urlFor({
+        tab,
+        group,
+        q: appliedQuery,
+        lib: value,
+        collection: collectionId,
+        sort: addressSort()
+      }),
+      { keepFocus: true, noScroll: true }
+    );
   }
 
   function groupHref(g: CatalogGroup) {
@@ -2755,13 +2775,15 @@
 
   $: emptyText = appliedQuery
     ? `Nothing matches "${appliedQuery}".`
-    : isList
-      ? 'Nothing in this collection yet. Add books with ⋯ on a book, or with Select.'
-      : collectionId !== null
-        ? 'No books match.'
-        : showingGroups
-          ? `No ${tabInfo.label.toLowerCase()} yet.`
-          : 'No books yet.';
+    : collectionId !== null && appliedLibrary
+      ? `No books from ${libraryNames.get(appliedLibrary) ?? 'this library'} here.`
+      : isList
+        ? 'Nothing in this collection yet. Add books with ⋯ on a book, or with Select.'
+        : collectionId !== null
+          ? 'No books match.'
+          : showingGroups
+            ? `No ${tabInfo.label.toLowerCase()} yet.`
+            : 'No books yet.';
 </script>
 
 <svelte:head>
@@ -2919,7 +2941,11 @@
                         ? 'c-btn-primary'
                         : 'c-btn-secondary'} c-btn-sm px-3 text-sm"
                       disabled={!canReorder || selectMode}
-                      title={appliedQuery ? 'Clear the search to reorder' : undefined}
+                      title={appliedQuery
+                        ? 'Clear the search to reorder'
+                        : appliedLibrary
+                          ? 'Show all libraries to reorder'
+                          : undefined}
                       data-testid="reorder-mode"
                       on:click={() => (reorderMode = !reorderMode)}
                     >
@@ -3333,10 +3359,16 @@
           </button>
         {/each}
       </div>
-      {#if enabledLibraries.length > 1 && collectionId === null}
+      {#if enabledLibraries.length > 1 && !collectionGone}
         <label class="ml-auto flex items-center gap-2 text-sm">
           <span class="text-c-muted">Library</span>
-          <select class="c-input text-sm" value={appliedLibrary} on:change={pickLibrary}>
+          <select
+            class="c-input text-sm"
+            value={appliedLibrary}
+            disabled={reorderMode}
+            data-testid="library-picker"
+            on:change={pickLibrary}
+          >
             <option value="">All libraries</option>
             {#each enabledLibraries as lib (lib.id)}
               <option value={lib.id}>{lib.name}</option>
@@ -3382,7 +3414,7 @@
       <LibraryOverview
         api={offline ? undefined : api}
         {offline}
-        libraryId={collectionId === null ? appliedLibrary : ''}
+        libraryId={appliedLibrary}
         {libraryNames}
         filter={collectionId === null ? null : collectionFilter()}
         hrefFor={(query) =>
