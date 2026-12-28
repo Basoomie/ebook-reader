@@ -84,7 +84,8 @@ export function heldRelatives(books: readonly CollideBook[]): Map<number, string
     if (!b.now.name) continue;
     const k = seriesKey(b.now.name);
     if (!k) continue;
-    if (!have.has(k)) have.set(k, b.now.name);
+    // A series called only 「シリーズ」 is no relative of 「シリーズ日本近現代史」.
+    if (!have.has(k) && k !== 'シリーズ') have.set(k, b.now.name);
     const stem = stemOf(b.title);
     if (stem.length < 2) continue;
     const m = byStem.get(stem) ?? new Map<string, string>();

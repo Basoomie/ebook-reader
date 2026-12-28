@@ -135,9 +135,11 @@ describe("a series only the new arrivals' four models give (rules 41)", () => {
     const library = [
       at('むこうぶち 高レート裏麻雀列伝 （7）', 'むこうぶち 高レート裏麻雀列伝', 7),
       at('別の本', null, null),
+      at('ようするに、怪異ではない。', 'シリーズ', 1),
     ];
     const ok = [
       fill('ホタルの嫁入り 1', 'ホタルの嫁入り', 1),
+      fill('シリーズ日本近現代史 1 幕末・維新', 'シリーズ日本近現代史', 1),
       fill('むこうぶち 高レート裏麻雀列伝 （6）', 'むこうぶち 高レート裏麻雀列伝', 6),
       fill('むこうぶち 1', 'むこうぶち', 1, false),
     ];

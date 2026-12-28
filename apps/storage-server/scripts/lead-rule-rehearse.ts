@@ -6,7 +6,7 @@
  * fetched or written to Calibre.
  *
  *   ts-node -T scripts/lead-rule-rehearse.ts --db <copy> --main <ttsu.db copy> --cache <dir with calibre/>
- *     --dbdir <dir with cleanup/reference-sample/> --out <report.json>
+ *     --dbdir <dir with cleanup/reference-sample/> --out <report.json> [--library <id>]
  */
 import Database from 'better-sqlite3';
 import { writeFileSync } from 'fs';
@@ -29,7 +29,9 @@ const arg = (n: string) => {
 const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);
 // The two libraries this stage has decided: japanese-library and manga-library (the English
 // library's stage is stage5/en; it has no analysis here and the catalogs' walk never ends on it).
-const LIBS = ['6efee4ba-c851-4f7b-9804-998f52a5d024', 'd14fd244-7ce4-4406-8e72-96f0477e1091'];
+const LIBS = arg('library')
+  ? [arg('library')!]
+  : ['6efee4ba-c851-4f7b-9804-998f52a5d024', 'd14fd244-7ce4-4406-8e72-96f0477e1091'];
 
 interface Row {
   calibre_id: number;
