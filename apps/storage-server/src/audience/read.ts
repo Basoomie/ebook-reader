@@ -52,6 +52,8 @@ export interface ReadDeps {
   /** Pages read at once. */
   pages?: number;
   progress?: (done: number, total: number) => void;
+  /** Instead of the checked list (tests). */
+  list?: ReadonlyMap<string, 1 | 2>;
 }
 
 interface SourceRow {

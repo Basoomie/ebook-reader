@@ -12,6 +12,7 @@ import type { Worker } from 'worker_threads';
 import { bookListVersion, noteFiguresWrite } from '../catalog/catalog-version';
 import { ownCode, startOwnWorker } from '../own-code';
 import { setAudienceProgress } from '../progress/sources/audience';
+import { saveListed } from './extra';
 import type { Fact } from './read';
 import { formatOf, UNKNOWN, AUDIENCE_RULES_VERSION, type AudienceValue } from './rules';
 import { runAudience, type RunAnswer } from './run';
@@ -30,6 +31,8 @@ export interface AudienceOptions {
   cache: string | null;
   now?: () => number;
   log?: (line: string) => void;
+  /** Instead of the checked list (tests). */
+  list?: ReadonlyMap<string, 1 | 2>;
 }
 
 export interface BookAudience {
@@ -117,8 +120,9 @@ export class Audience {
     this.lastAt = started;
     const seen = bookListVersion(this.db);
     const full = started - this.fullAt >= DAY_MS;
-    const { changes, inherited } = await this.answers(full);
+    const { changes, inherited, listed, overruled } = await this.answers(full);
     if (full) this.fullAt = started;
+    if (listed.length) saveListed(this.db, listed, started);
     await saveAnswers(this.db, changes, inherited);
     noteDone(this.db, AUDIENCE_RULES_VERSION, this.now());
     this.seen = seen;
@@ -128,16 +132,21 @@ export class Audience {
         `Audience: ${changes.length} books changed, ${inherited.length} new volumes follow your ` +
           `choice (${Math.round((this.now() - started) / 1000)} s)`,
       );
+    if (overruled.length)
+      this.log(
+        `Audience: the rules now say otherwise than the extra answer: ${overruled.join(', ')}`,
+      );
   }
 
   private answers(full: boolean): Promise<RunAnswer> {
-    const { db, cleanup, cache } = this.opts;
+    const { db, cleanup, cache, list } = this.opts;
     const save = (facts: Fact[]) => saveFacts(db, facts);
     // In-memory databases (tests) have no file a thread could open.
-    if (db.memory || cleanup?.memory) return runAudience({ ttsu: db, cleanup, cache, save, full });
+    if (db.memory || cleanup?.memory)
+      return runAudience({ ttsu: db, cleanup, cache, list, save, full });
     return new Promise((resolve, reject) => {
       const worker = startOwnWorker(ownCode(__filename, 'worker'), {
-        workerData: { ttsu: db.name, cleanup: cleanup?.name ?? null, cache, full },
+        workerData: { ttsu: db.name, cleanup: cleanup?.name ?? null, cache, list, full },
       });
       worker.unref();
       this.worker = worker;

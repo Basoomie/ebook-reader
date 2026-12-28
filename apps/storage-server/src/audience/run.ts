@@ -3,11 +3,16 @@ import type { AudienceBook, AudienceValue } from './rules';
 import { audiences, formatOf } from './rules';
 import { IMPRINTS } from './labels';
 import { readLibrary, type ReadDeps } from './read';
+import { readExtra, type Listed } from './extra';
 import type { Change, Inherited } from './store';
 
 export interface RunAnswer {
   changes: Change[];
   inherited: Inherited[];
+  /** Books of the checked list without a row yet. */
+  listed: Listed[];
+  /** Books whose extra answer gave way to the rules', which now say something else. */
+  overruled: string[];
 }
 
 interface Saved {
@@ -24,7 +29,13 @@ export const volumesKey = (b: Pick<AudienceBook, 'series' | 'tags'>): string | n
 
 export async function runAudience(deps: ReadDeps): Promise<RunAnswer> {
   const { books, works } = await readLibrary(deps);
-  const now = audiences(books, works, IMPRINTS);
+  const noClue = new Set<string>();
+  const now = audiences(books, works, IMPRINTS, noClue);
+  const { extra, listed } = readExtra(deps.ttsu, deps.list);
+  for (const id of noClue) {
+    const value = extra.get(id);
+    if (value !== undefined) now.set(id, value);
+  }
   const saved = new Map(
     (
       deps.ttsu
@@ -33,7 +44,13 @@ export async function runAudience(deps: ReadDeps): Promise<RunAnswer> {
     ).map((r) => [r.book_id, r]),
   );
   const changes: Change[] = [];
-  for (const [id, auto] of now) if (saved.get(id)?.auto !== auto) changes.push([id, auto]);
+  const overruled: string[] = [];
+  for (const [id, auto] of now) {
+    const before = saved.get(id)?.auto;
+    if (before === auto) continue;
+    changes.push([id, auto]);
+    if (before && before === extra.get(id)) overruled.push(id);
+  }
   for (const [id, r] of saved) if (r.auto !== null && !now.has(id)) changes.push([id, null]);
 
   // A volume that came after you set its series gets your answer (the newest one).
@@ -53,5 +70,5 @@ export async function runAudience(deps: ReadDeps): Promise<RunAnswer> {
       if (from && now.has(b.id) && (saved.get(b.id)?.mine ?? null) === null)
         inherited.push([b.id, from.mine as AudienceValue, from.mine_at ?? 0]);
     }
-  return { changes, inherited };
+  return { changes, inherited, listed, overruled };
 }
