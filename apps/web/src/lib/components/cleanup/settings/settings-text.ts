@@ -131,6 +131,10 @@ const HELP: Record<string, string> = {
     'A book you add yourself in Calibre is left alone until this long after you last touched it, then a run cleans it. This is also how often the cleanup looks for such books.',
   'arrivals.catalogWaitMinutes':
     'A new manga’s genres come from Wikipedia, MyAnimeList and AniList. When a site is slow or refuses, the run goes on after this long and the next daily run adds the genres that were missing.',
+  'arrivals.audienceLookup':
+    'A new light novel that nothing says the readers of is looked up on BookLive. If BookLive has an answer, two AI models judge the book without being told it, and the book is filled only when all three agree; otherwise it stays “not known”. It never replaces an answer, and yours always wins. About 0.2 cents a book. Preview: everything is asked and shown in the run’s report, but no book is filled.',
+  'arrivals.audienceAgainDays':
+    'A new book can reach BookLive after it reached you, so one that wasn’t found is asked for once more after this many days.',
   'arrivals.addBatchSize':
     'How many new files are handed to the helper that writes to Calibre in one go. Smaller batches mean less to redo when something stops half-way.',
   'arrivals.addLeaseSeconds':
@@ -177,6 +181,7 @@ const HELP: Record<string, string> = {
     'A Japanese book database asked for the record behind an ISBN, to catch ids that belong to another volume.',
   'fetch.sites.myanimelist': 'Manga genres from MyAnimeList.',
   'fetch.sites.jawiki': 'Manga genres from Japanese Wikipedia.',
+  'fetch.sites.booklive': 'Whom a new light novel is for, when nothing else says.',
   'fetch.sites.anilist':
     'Finds the Japanese title of a manga series whose folder is named in English or romaji.',
   'fetch.sites.amazon-us-search':
@@ -276,6 +281,9 @@ const HELP: Record<string, string> = {
   'models.stage5.upgradePrimary':
     'For the daily run’s new books these two models suggest the genres and tags instead of the library’s pair; a term is applied only when both give it.',
   'models.stage5.upgradeSecondary': 'The other of that pair.',
+  'models.audience.primary':
+    'One of the two models that judge whom a new light novel is for. The lookup was tested with claude-sonnet-5-5 and gpt-6.1-sol; how often another model is right was never measured.',
+  'models.audience.secondary': 'The other of the two.',
   'gate.defaultPercent':
     'Before a kind of value (authors, series…) is written to your library, the cleanup’s answers for the test books with known right answers must be right at least this often; otherwise that kind of value is paused. Higher is stricter.',
   'gate.fieldPercent.title':

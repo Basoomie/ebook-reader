@@ -41,7 +41,9 @@ export const ALLOWED_HOSTS: readonly string[] = [
   'www.amazon.com',
   'www.goodreads.com',
   'openlibrary.org',
-  'labs.j-novel.club'
+  'labs.j-novel.club',
+  // Whom a new light novel is for (1.11.0, 2026-12-28): BookLive's search.
+  'booklive.jp'
 ];
 
 /** Hosts allowed only under one path (a shared host: only this site's folder on it). */

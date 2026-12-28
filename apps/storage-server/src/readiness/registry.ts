@@ -392,6 +392,15 @@ const CLEANUP: SettingEntry[] = [
     href: cleanup('arrivals'),
   },
   {
+    key: 'cleanup.arrivals.audienceLookup',
+    label: 'Look up whom new light novels are for',
+    role: 'optional',
+    startsAs: 'Off',
+    why: 'It asks BookLive and two paid AI models (about 0.2 cents a book), so you switch it on.',
+    href: cleanup('audience-lookup'),
+    features: ['audience'],
+  },
+  {
     key: 'cleanup.arrivals.openWorkingStage',
     label: 'Open the working stage by itself',
     role: 'works',

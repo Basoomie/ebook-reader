@@ -363,6 +363,13 @@ export interface BookArrivalSettings {
   handCheckMinutes: number;
   /** How long a run waits for the catalogs' genres of its new manga (a later run finishes them). */
   catalogWaitMinutes: number;
+  /**
+   * Whom a new light novel is for, when the Audience rules have no clue (audience-lookup/):
+   * BookLive and two models, filled only when all three agree. preview: asked, nothing filled.
+   */
+  audienceLookup: 'off' | 'preview' | 'on';
+  /** Days until a book BookLive didn't have is asked for once more. */
+  audienceAgainDays: number;
   /** Files added to Calibre per add batch (one calibredb add each). */
   addBatchSize: number;
   /** Seconds the sidecar may hold an add batch (extended by every report). */
@@ -505,6 +512,9 @@ export const CALIBRE_FETCH_SITES = [
   // search, and Japanese Wikipedia's API. Fetcher 1.9.0 and later only.
   'myanimelist',
   'jawiki',
+  // Whom a new light novel is for (audience-lookup/, 2026-12-28): BookLive's search. Fetcher
+  // 1.11.0 and later only.
+  'booklive',
 ] as const;
 /** The Japanese audiobook library's sites (WP21c): Audible JP, kikubon, audiobook.jp, samples. */
 export const JAPANESE_AUDIO_FETCH_SITES = [
@@ -889,6 +899,9 @@ export const MODEL_TASKS = [
   'stage5en.secondary',
   'stage5en.upgradePrimary',
   'stage5en.upgradeSecondary',
+  // Whom a new light novel is for (audience-lookup/, 2026-12-28; the measured pair).
+  'audience.primary',
+  'audience.secondary',
 ] as const;
 
 export const DEFAULT_SETTINGS: CleanupSettings = {
@@ -922,6 +935,8 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     'stage5en.secondary': 'gpt-6-luna',
     'stage5en.upgradePrimary': 'claude-sonnet-5-5',
     'stage5en.upgradeSecondary': 'gpt-6.1-sol',
+    'audience.primary': 'claude-sonnet-5-5',
+    'audience.secondary': 'gpt-6.1-sol',
   },
   pacing: {
     readMbPerSecond: 40,
@@ -1051,6 +1066,8 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     settleMinutes: 30,
     handCheckMinutes: 60,
     catalogWaitMinutes: 60,
+    audienceLookup: 'off',
+    audienceAgainDays: 30,
     addBatchSize: 50,
     addLeaseSeconds: 300,
     openWorkingStage: true,
@@ -1145,6 +1162,8 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       // series without a refusal); Wikipedia's API asks for one request at a time.
       myanimelist: { enabled: true, intervalSeconds: 3, inFlight: 1 },
       jawiki: { enabled: true, intervalSeconds: 1, inFlight: 1 },
+      // The measured pace (about 3,500 searches without a refusal).
+      booklive: { enabled: true, intervalSeconds: 3, inFlight: 1 },
       // The audiobook cleanup (WP21c): its own sites, never paced or backed off with Amazon's.
       // Paces of the audiobook plan section 6 (the probes' and the reference sample's).
       audible: { enabled: true, intervalSeconds: 3, inFlight: 1 },
@@ -1765,6 +1784,19 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
           v.catalogWaitMinutes,
           0,
           1440,
+        ),
+        audienceLookup: (() => {
+          const m = v.audienceLookup;
+          if (m !== 'off' && m !== 'preview' && m !== 'on')
+            throw new SettingsError('Whom new light novels are for must be off, preview or on');
+          return m;
+        })(),
+        audienceAgainDays: num(
+          'A book BookLive didn’t have is asked for again after (days)',
+          v.audienceAgainDays,
+          1,
+          3650,
+          true,
         ),
         addBatchSize: num('Books added per batch', v.addBatchSize, 1, 500, true),
         addLeaseSeconds: num('Seconds per add batch', v.addLeaseSeconds, 30, 3600, true),

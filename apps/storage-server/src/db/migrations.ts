@@ -2467,6 +2467,38 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 55,
+    name: 'whom new light novels are for: their lookups',
+    // src/audience-lookup/ (2026-12-28). One row per new book the Audience rules have no clue for.
+    // fresh_after: an answer in the fetch cache counts when it is newer; again: 1 = asked once more
+    // after "not there"; booklive / value: M or F; run_id: the daily run that read it (cleanup.db).
+    // audience_lookup_state.since: books that came before it was first switched on aren't new.
+    sql: `
+      CREATE TABLE audience_lookups (
+        book_id     TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+        state       TEXT NOT NULL CHECK (state IN ('search', 'ask', 'done')),
+        fresh_after INTEGER NOT NULL,
+        tries       INTEGER NOT NULL DEFAULT 0,
+        next_at     INTEGER NOT NULL DEFAULT 0,
+        again       INTEGER NOT NULL DEFAULT 0 CHECK (again IN (0, 1)),
+        booklive    TEXT CHECK (booklive IN ('M', 'F')),
+        answers     TEXT CHECK (answers IS NULL OR json_valid(answers)),
+        value       TEXT CHECK (value IN ('M', 'F')),
+        why         TEXT,
+        run_id      INTEGER,
+        saved_at    INTEGER,
+        created_at  INTEGER NOT NULL,
+        done_at     INTEGER
+      ) WITHOUT ROWID;
+      CREATE INDEX audience_lookups_state ON audience_lookups(state);
+      CREATE INDEX audience_lookups_run ON audience_lookups(run_id);
+      CREATE TABLE audience_lookup_state (
+        id    INTEGER PRIMARY KEY CHECK (id = 1),
+        since INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

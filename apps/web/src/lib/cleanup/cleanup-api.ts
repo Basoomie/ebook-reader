@@ -888,6 +888,9 @@ export interface BookArrivalSettings {
   handCheckMinutes: number;
   /** Left out by a server older than 2026-12-28. */
   catalogWaitMinutes?: number;
+  /** Whom new light novels are for; left out by a server without it. */
+  audienceLookup?: 'off' | 'preview' | 'on';
+  audienceAgainDays?: number;
   addBatchSize: number;
   addLeaseSeconds: number;
   /**

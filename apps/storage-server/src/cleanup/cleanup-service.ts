@@ -75,6 +75,7 @@ import { found, listDb, ListSearch } from './list-search';
 export const WAITING_FOR_STAGE4 = "Waiting for stage 4's analysis and AI check";
 import { AiCore, type AiCoreDeps } from '../ai/core';
 import { AiRunner } from '../ai/runner';
+import { audienceOfRun } from '../audience-lookup/report';
 import {
   CLEANUP_AI_FEATURES,
   CLEANUP_AI_SOURCE,
@@ -1541,6 +1542,12 @@ export class CleanupService {
    */
   readerBookIds(libraryId: string, calibreIds: number[]): Record<string, string | null> {
     return calibreReaderBookIds(this.opts.main, libraryId, calibreIds);
+  }
+
+  /** Whom a run's new light novels are for, as looked up since (audience-lookup/); in its report. */
+  withAudience<T extends { report?: unknown }>(runId: number, run: T): T {
+    const audience = run.report ? audienceOfRun(this.opts.main, this.db, runId) : null;
+    return audience ? { ...run, report: { ...(run.report as object), audience } } : run;
   }
 
   /** A page's rows with their books' titles, authors and publishers (book-names.ts). */
