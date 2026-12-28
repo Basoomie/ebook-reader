@@ -1314,6 +1314,27 @@ describe('wp20g: a run end to end', () => {
         )
         .get(`arrivals:${first.id}`),
     ).toEqual({ n: 1 });
+    // The held title counts as this run's writing, and is read back like the run's own.
+    applyOpen();
+    for (let round = 0; round < 6; round++) {
+      await steps();
+      applyOpen();
+      await env.index();
+    }
+    const run = env.service.arrivals.currentRun()!;
+    expect(run.id).toBe(later.id);
+    const report = env.service.arrivals.report(run.id, run.p, 'on');
+    expect({
+      phase: run.p.phase,
+      books: report.added + report.hand,
+      written: report.written.s2,
+      readBack: report.check?.fields,
+    }).toEqual({
+      phase: expect.not.stringMatching(/^(write|check)/),
+      books: 0,
+      written: 1,
+      readBack: 1,
+    });
     env.service.arrivals.stopRun();
   });
 

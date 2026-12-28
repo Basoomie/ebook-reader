@@ -578,6 +578,15 @@ export interface RunProgress {
   cost: number;
 }
 
+/** A field a run wrote to Calibre, as the check step reads it back. */
+interface WrittenChange {
+  calibre_id: number;
+  calibre_uuid: string;
+  field: string;
+  new_json: string;
+  updated_at: number;
+}
+
 /** How many kept copies a run's report names; the total is always given. */
 const KEPT_CHANGED_NAMED = 100;
 
@@ -5108,7 +5117,11 @@ export class BookArrivals {
          WHERE stage = ? AND library_id = ? AND analysis_id = ? GROUP BY state`,
       )
       .all(stage, libraryId, arrivalAnalysisId(run.id)) as { state: string; n: number }[];
-    w.applied = counts.find((x) => x.state === 'applied')?.n ?? 0;
+    // With the changes earlier runs held and this run wrote (2026-12-27: run 119 wrote one and
+    // its report said "nothing to write").
+    w.applied =
+      (counts.find((x) => x.state === 'applied')?.n ?? 0) +
+      this.earlierWritten(run.id, w.batches).length;
     w.failed = counts.find((x) => x.state === 'skipped')?.n ?? 0;
     // What stays proposed is held (a field its gate paused): said in the run and its report.
     w.held = counts.find((x) => x.state === 'proposed')?.n ?? 0;
@@ -5198,6 +5211,19 @@ export class BookArrivals {
       .map((id) => arrivalAnalysisId(id));
   }
 
+  /** The changes earlier runs held that this run's batches wrote (the run's own are not among them). */
+  private earlierWritten(runId: number, batches: string[]): WrittenChange[] {
+    if (batches.length === 0) return [];
+    return this.db
+      .prepare(
+        `SELECT calibre_id, calibre_uuid, field, new_json, updated_at FROM proposed_changes
+         WHERE id IN (SELECT change_id FROM batch_items
+                      WHERE batch_id IN (${batches.map(() => '?').join(', ')}))
+           AND state = 'applied' AND analysis_id LIKE 'arrivals:%' AND analysis_id <> ?`,
+      )
+      .all(...batches, arrivalAnalysisId(runId)) as WrittenChange[];
+  }
+
   /**
    * The books whose stage-2 changes an earlier On run still holds (proposed, undecided, in no
    * batch), by run: what a later run would write as they were proposed.
@@ -5240,18 +5266,19 @@ export class BookArrivals {
       return 'more';
     }
     const id = arrivalAnalysisId(run.id);
-    const applied = this.db
+    const own = this.db
       .prepare(
         `SELECT calibre_id, calibre_uuid, field, new_json, updated_at FROM proposed_changes INDEXED BY proposed_changes_counts
          WHERE stage IN (2, 4, 5) AND library_id = ? AND analysis_id = ? AND state = 'applied'`,
       )
-      .all(libraryId, id) as {
-      calibre_id: number;
-      calibre_uuid: string;
-      field: string;
-      new_json: string;
-      updated_at: number;
-    }[];
+      .all(libraryId, id) as WrittenChange[];
+    const applied = [
+      ...own,
+      ...this.earlierWritten(
+        run.id,
+        ['s2', 's4', 's5'].flatMap((k) => p.writes[k]?.batches ?? []),
+      ),
+    ];
     const file = snapshotFile(this.deps.cacheDir, libraryId);
     const st = fs.existsSync(file) ? fs.statSync(file) : null;
     const lastWrite = applied.reduce((m, r) => Math.max(m, r.updated_at), 0);
