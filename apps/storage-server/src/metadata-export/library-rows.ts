@@ -196,6 +196,15 @@ export class LibraryRows {
     return (this.db.prepare('SELECT COUNT(*) AS n FROM books').get() as { n: number }).n;
   }
 
+  /** The size of every book file, all formats, as Calibre recorded it (no covers, no trash). */
+  bytes(): number {
+    return (
+      this.db.prepare('SELECT COALESCE(SUM(uncompressed_size), 0) AS n FROM data').get() as {
+        n: number;
+      }
+    ).n;
+  }
+
   /** The exported books' ids in Calibre's order, and the chosen ones the copy doesn't hold. */
   bookIds(): { ids: number[]; missing: { id: number; uuid: string }[] } {
     const chosen = this.source.books;

@@ -28,6 +28,8 @@ export interface ExportLibrary {
   name: string;
   /** Every book in Calibre, the ones without an EPUB too; null = not read from Calibre yet. */
   books: number | null;
+  /** The size of its book files in every format, from Calibre's records; null = not read yet. */
+  bytes: number | null;
   /** When the server read it from Calibre (ms). */
   copiedAt: number | null;
   /** Calibre has changed since, and the server hasn't taken it in yet. */
@@ -100,7 +102,7 @@ export class MetadataExport {
       }));
   }
 
-  /** The libraries the dialog offers. */
+  /** The libraries the dialog offers, and Settings › Data › "Library sizes". */
   async libraries(): Promise<ExportLibrary[]> {
     const sources = this.sources();
     if (!sources.length) return [];
@@ -110,7 +112,8 @@ export class MetadataExport {
     return sources.map((s, i) => ({
       id: s.id,
       name: s.name,
-      books: counts[i],
+      books: counts[i]?.books ?? null,
+      bytes: counts[i]?.bytes ?? null,
       copiedAt: s.copiedAt,
       behind: getIndexState(this.db, s.id).behindSince !== null,
     }));

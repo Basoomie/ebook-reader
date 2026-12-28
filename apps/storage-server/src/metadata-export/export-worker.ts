@@ -1,5 +1,5 @@
 /**
- * The metadata download's thread: counts the books of the libraries' copies, or writes the
+ * The metadata download's thread: counts the books of the libraries' copies and their size, or writes the
  * table file, so a whole library is never read on the server's main thread.
  */
 import { parentPort, workerData } from 'worker_threads';
@@ -21,6 +21,10 @@ export interface CountJob {
   files: string[];
 }
 export type ExportJob = TableJob | CountJob;
+export interface LibraryCount {
+  books: number;
+  bytes: number;
+}
 
 export interface TableResult {
   books: number;
@@ -29,7 +33,7 @@ export interface TableResult {
 }
 export type ExportMessage =
   | { type: 'progress'; done: number; total: number }
-  | { type: 'counts'; counts: (number | null)[] }
+  | { type: 'counts'; counts: (LibraryCount | null)[] }
   | { type: 'table'; result: TableResult }
   | { type: 'error'; message: string };
 
@@ -89,12 +93,12 @@ export async function writeTable(
   }
 }
 
-function countBooks(files: readonly string[]): (number | null)[] {
+function countBooks(files: readonly string[]): (LibraryCount | null)[] {
   return files.map((file) => {
     try {
       const rows = new LibraryRows({ id: '', name: '', file, copiedAt: null });
       try {
-        return rows.count();
+        return { books: rows.count(), bytes: rows.bytes() };
       } finally {
         rows.close();
       }

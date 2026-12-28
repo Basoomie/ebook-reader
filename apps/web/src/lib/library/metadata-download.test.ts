@@ -16,7 +16,7 @@ describe('Calibre metadata download', () => {
   });
 
   it('says how old the server’s copy is, and when Calibre is ahead of it', () => {
-    const library = { id: 'a', name: 'a', books: 55885, copiedAt: 5, behind: false };
+    const library = { id: 'a', name: 'a', books: 55885, bytes: 1, copiedAt: 5, behind: false };
     const time = (ms: number) => `at ${ms}`;
     expect(libraryLine(library, time)).toBe('55,885 books · read from Calibre at 5');
     expect(libraryLine({ ...library, behind: true }, time)).toBe(
