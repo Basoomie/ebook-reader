@@ -269,11 +269,28 @@ export interface AiValue {
   source: string;
   flagged: boolean;
   reason: string | null;
+  /** The stronger pair's agreed value is also what E's two models both answered. */
+  allFour?: boolean;
 }
 export type Stage4AiValues = Partial<Record<AiFieldKey, AiValue>> & {
   /** Both models say the Amazon result is this book (the description case). */
   amazonIsBook?: boolean;
 };
+
+/** `allFour` for a value the stronger pair settled: E's two answers say the same. */
+function allFourOf(
+  f: AiFieldKey,
+  source: string,
+  value: unknown,
+  primary: unknown,
+  secondary: unknown,
+): { allFour?: boolean } {
+  if (source !== 'upgrade_models') return {};
+  const none = (x: unknown) => x === null || x === undefined;
+  if (none(value) || none(primary) || none(secondary)) return { allFour: false };
+  const field = STAGE4_AI_FIELDS[f] as unknown as { same(a: unknown, b: unknown): boolean };
+  return { allFour: field.same(value, primary) && field.same(value, secondary) };
+}
 
 /** The decided values of a book as stored (ai_values 'calibre4'); null when none. */
 export function storedAiValues(
@@ -282,7 +299,8 @@ export function storedAiValues(
 ): (Stage4AiValues & { asked: boolean }) | null {
   const rows = db
     .prepare(
-      'SELECT field, value_json, source, flagged, reason FROM ai_values WHERE stage = ? AND item_key = ?',
+      `SELECT field, value_json, source, flagged, reason, primary_json, secondary_json
+       FROM ai_values WHERE stage = ? AND item_key = ?`,
     )
     .all('calibre4', itemKey) as {
     field: string;
@@ -290,6 +308,8 @@ export function storedAiValues(
     source: string;
     flagged: number;
     reason: string | null;
+    primary_json: string | null;
+    secondary_json: string | null;
   }[];
   if (!rows.length) return null;
   const out: Stage4AiValues & { asked: boolean } = { asked: false };
@@ -303,6 +323,13 @@ export function storedAiValues(
         source: r.source,
         flagged: !!r.flagged,
         reason: r.reason,
+        ...allFourOf(
+          r.field as AiFieldKey,
+          r.source,
+          value,
+          r.primary_json === null ? null : JSON.parse(r.primary_json),
+          r.secondary_json === null ? null : JSON.parse(r.secondary_json),
+        ),
       };
   }
   return out;
@@ -315,8 +342,15 @@ export function outcomeValues(
 ): Stage4AiValues & { asked: boolean } {
   const out: Stage4AiValues & { asked: boolean } = { asked, amazonIsBook: o.amazonIsBook };
   for (const f of AI_FIELD_KEYS) {
-    const d = (o[f] as FieldOutcome<unknown>).decision;
-    out[f] = { value: d.value, source: d.source, flagged: d.flagged, reason: d.reason };
+    const x = o[f] as FieldOutcome<unknown>;
+    const d = x.decision;
+    out[f] = {
+      value: d.value,
+      source: d.source,
+      flagged: d.flagged,
+      reason: d.reason,
+      ...allFourOf(f, d.source, d.value, x.primary, x.secondary),
+    };
   }
   return out;
 }
@@ -325,6 +359,27 @@ export function outcomeValues(
 export const ASKED_FIELD = 'asked';
 export const AMAZON_FIELD = 'amazon_is_book';
 
-/** Automatic after the AI: the rules' value or both models' (or the user's). */
-export const isConfirmed = (v: AiValue | undefined) =>
-  !!v && !v.flagged && (v.source === 'rules' || v.source === 'both_models' || v.source === 'user');
+/**
+ * The fields whose value the stronger pair (setup J, the new arrivals') may fill in: only where
+ * all four models gave it, and never an empty one. Measured on the labeled books
+ * (scripts/strong-pair-labeled.ts, 2026-12-27; text / manga): series 62 of 62 / 26 of 26, number
+ * 99 of 100 / 34 of 34, format 102 of 102 / 36 of 36 right. Left out: title (83 of 88 on text),
+ * authors (40 of 43 on manga), illustrators, and what the stronger pair alone says (a number
+ * right 12 of 14 times).
+ */
+const STRONG_FIELDS: ReadonlySet<AiFieldKey> = new Set<AiFieldKey>(['se', 'ix', 'fmt']);
+
+/** A value only the new arrivals' setup J gives as settled: written into an empty field only. */
+export const isStrongFill = (f: AiFieldKey, v: AiValue | undefined): boolean => {
+  if (!v || v.flagged || v.source !== 'upgrade_models' || !v.allFour) return false;
+  if (!STRONG_FIELDS.has(f)) return false;
+  if (f === 'se') return !!(v.value as { name?: unknown } | null)?.name;
+  if (f === 'ix') return typeof (v.value as { n?: unknown } | null)?.n === 'number';
+  return !!v.value;
+};
+
+/** Automatic after the AI: the rules' value or both models' (or the user's), or isStrongFill's. */
+export const isConfirmed = (f: AiFieldKey, v: AiValue | undefined) =>
+  !!v &&
+  !v.flagged &&
+  (v.source === 'rules' || v.source === 'both_models' || v.source === 'user' || isStrongFill(f, v));

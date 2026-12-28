@@ -15,6 +15,16 @@ import {
 } from '$lib/library/api';
 import { parseQuery, type ParsedQuery, type TextField } from '$lib/library/query/parse';
 import { MAX_SUGGESTIONS, rankNames, type NameCount } from '$lib/library/query/suggest';
+import { panelLabel, panelPicks, withoutPanel } from '$lib/library/query/filter-panel';
+import {
+  FacetIndex,
+  facetCounts,
+  facetGroups,
+  facetTotals,
+  newBits,
+  setBit,
+  type FacetAnswer
+} from '$lib/library/facets';
 import type { BookSortKey, GroupSortKey, ServerSort } from '$lib/library/sort';
 import type {
   CatalogBook,
@@ -43,6 +53,7 @@ import {
   bookTags,
   labelView,
   queryLabelLang,
+  TAG_TERMS,
   termById,
   termGroupName,
   termOfGroupName,
@@ -575,6 +586,65 @@ export class OfflineCatalog {
     const n = this.listed(data, query).length;
     checkAborted(options);
     return n;
+  }
+
+  /** The Filters panel's numbers (the server's catalog/facets.ts), from this device's books. */
+  async facets(
+    query: BookListQuery,
+    tab: GroupBy | null,
+    options?: RequestOptions
+  ): Promise<FacetAnswer> {
+    const data = await this.data();
+    const parsed = parseOrThrow(query.q);
+    const picks = panelPicks(parsed);
+    const rest = withoutPanel(parsed, picks);
+    const books = this.visible(data, {});
+    const by = tab === 'tag' ? null : tab;
+    const index = new FacetIndex(books.length);
+    const labels: LabelCounts = { ja: 0, en: 0 };
+    books.forEach((b, i) => {
+      for (const t of bookTags(b.tags)) {
+        const label = panelLabel(t.tag);
+        if (t.term) index.addTerm(i, TAG_TERMS.indexOf(t.term));
+        else if (label) index.addLabel(i, TAG_TERMS.indexOf(label.term), label.lang);
+        if (t.lang && (!query.library || b.libraryId === query.library)) labels[t.lang] += 1;
+      }
+    });
+    // The list without the panel's tags; a grouped tab reads the typed search its own way.
+    const inList = new Set(this.listed(data, { ...query, q: undefined }).map((b) => b.id));
+    const ctx = this.context(data, {
+      seriesTab: by === 'series',
+      library: by ? query.library : undefined
+    });
+    const found = newBits(books.length);
+    const pairs: [number, number][] = [];
+    const groupAt = new Map<string | null, number>();
+    books.forEach((b, i) => {
+      if (!inList.has(b.id) || !matchesQuery(b, rest, ctx)) return;
+      setBit(found, i);
+      if (!by) return;
+      for (const key of groupKeys(b, by)) {
+        if (by === 'author' && (key === null || !groupNameMatches(key, rest, 'author'))) continue;
+        if (!groupAt.has(key)) groupAt.set(key, groupAt.size);
+        pairs.push([i, groupAt.get(key) as number]);
+      }
+    });
+    const scope = query.scope ? parseOrThrow(query.scope) : { terms: [] };
+    const lang =
+      queryLabelLang({ terms: [...rest.terms, ...scope.terms] }) ??
+      (labels.en > labels.ja ? 'en' : 'ja');
+    checkAborted(options);
+    return {
+      lang,
+      ...facetCounts(
+        index,
+        found,
+        picks,
+        lang,
+        by ? facetGroups(books.length, pairs, groupAt.size) : null
+      ),
+      totals: facetTotals(index)
+    };
   }
 
   /** Next in your series: the books' ids in the row's order (this device's books only). */

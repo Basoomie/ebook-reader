@@ -307,7 +307,7 @@ describe('a run’s automatic series changes are held like the library’s', () 
       db
         .prepare('SELECT class c, review_reason r FROM proposed_changes WHERE calibre_uuid = ?')
         .get(u) as { c: string; r: string | null };
-    return { ai, view, cls, logs };
+    return { ai, view, cls, logs, db, series };
   };
 
   it('holds a number another book keeps and a second spelling; copies and free numbers go through', () => {
@@ -334,6 +334,24 @@ describe('a run’s automatic series changes are held like the library’s', () 
     expect(logs.join('\n')).toContain('5 series changes held');
     // Again: nothing more.
     expect(ai.holdSeries(view)).toBe(0);
+  });
+
+  it('what only the four models agree on goes through when the title prints it (rules 41)', () => {
+    const { ai, view, cls, db, series } = make();
+    const ins = db.prepare(
+      `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source, class, state, analysis_id, evidence_json, created_at, updated_at)
+       VALUES (4, ?, ?, ?, 'series', 'null', ?, 'test', 'auto', 'proposed', 'arrivals:7', '{"strongFill":true}', 1, 1)`,
+    );
+    const add = (id: number, title: string, name: string, index: number) => {
+      ins.run(LIB, id, `s-${id}`, JSON.stringify({ name, index }));
+      series.set(`s-${id}`, { title, name: null, index: null });
+    };
+    for (const n of [1, 2, 3, 4]) add(400 + n, `ホタルの嫁入り ${n}`, 'ホタルの嫁入り', n);
+    add(410, '一日目', 'Sword Art Online', 2);
+    ai.holdSeries(view);
+    for (const n of [1, 2, 3, 4]) expect(cls(`s-${400 + n}`)).toEqual({ c: 'auto', r: null });
+    expect(cls('s-410').c).toBe('review');
+    expect(cls('s-410').r).toContain('does not print');
   });
 });
 

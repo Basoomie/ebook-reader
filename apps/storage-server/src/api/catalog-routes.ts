@@ -34,6 +34,7 @@ import {
 } from '../catalog/queries';
 import { bookListVersion, catalogVersion } from '../catalog/catalog-version';
 import { BOOK_SORT_KEYS, GROUP_SORT_KEYS, parseBookSort, parseGroupSort } from '../catalog/sort';
+import { planFacets } from '../catalog/facets';
 import { asksForSuggestion } from '../catalog/did-you-mean';
 import { InvalidQueryError } from '../catalog/query-parser';
 import { catalogTimeZone, setCatalogTimeZone } from '../catalog/search-sql';
@@ -344,6 +345,24 @@ export function createCatalogRouter(db: Database.Database, catalog: CatalogOptio
           listHasAnyOf(db, user, { ...filter, query: c.query }, c.ids, tab),
         );
         res.json({ query: best?.query ?? null });
+      } catch (err) {
+        searchErrors(err);
+      }
+    }),
+  );
+
+  // The Filters panel's numbers (facets.ts): what each tag would leave of this list. `tab`: the
+  // Series or Authors tab counts series or authors, as its header does.
+  router.get(
+    '/facets',
+    asyncHandler(async (req, res) => {
+      const user = askingUser(res);
+      const filter = listFilter(req);
+      const tab = req.query.tab === undefined ? null : groupBy(req.query.tab);
+      await figuresFor(user.id, { ...filter, by: tab ?? undefined });
+      try {
+        const plan = planFacets(db, user, filter, tab, userRevision(db, user.id));
+        res.json(await (catalog.search ?? fallbackRunner).facets(plan));
       } catch (err) {
         searchErrors(err);
       }

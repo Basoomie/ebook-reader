@@ -210,8 +210,8 @@ for (const L of labels) {
     const conf =
       !!ai &&
       (f === 'ix'
-        ? isConfirmed(ai.se) && (gateValue('se', ai) === null || isConfirmed(ai.ix))
-        : isConfirmed(ai[f]));
+        ? isConfirmed('se', ai.se) && (gateValue('se', ai) === null || isConfirmed('ix', ai.ix))
+        : isConfirmed(f, ai[f]));
     const okD = fieldRight(f, dv, gold);
     const okA = fieldRight(f, after[f], gold);
     if (okD !== null)

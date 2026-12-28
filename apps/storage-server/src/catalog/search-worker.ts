@@ -12,6 +12,7 @@ import { registerRegexp } from './regexp';
 import { computeFigures, type FiguresJob } from './series-figures';
 import { suggestionCandidates, type SuggestionJob } from './did-you-mean';
 import { computeOverview, type OverviewJob } from './overview';
+import { computeFacets, type FacetJob } from './facets';
 
 interface Job {
   id: number;
@@ -20,6 +21,7 @@ interface Job {
   figures?: FiguresJob;
   overview?: OverviewJob;
   suggestions?: SuggestionJob;
+  facets?: FacetJob;
 }
 
 const db = new Database((workerData as { file: string }).file, {
@@ -45,6 +47,10 @@ parentPort!.on('message', (job: Job) => {
   try {
     if (job.suggestions) {
       parentPort!.postMessage({ id: job.id, rows: suggestionCandidates(db, job.suggestions) });
+      return;
+    }
+    if (job.facets) {
+      parentPort!.postMessage({ id: job.id, figures: computeFacets(db, job.facets) });
       return;
     }
     if (job.overview) {

@@ -103,7 +103,7 @@ import {
   type CalibreCoverNow,
   type Stage4Proposal,
 } from './proposals';
-import { storedAiValues, type Stage4AiValues } from './ai-decide';
+import { isConfirmed, storedAiValues, type Stage4AiValues } from './ai-decide';
 import { FetchQueue, LABELED_PRIORITY } from './queue';
 import {
   bookmeterReaskKey,
@@ -3928,7 +3928,7 @@ export class Stage4Analysis {
       const a = ai?.[f];
       if (!a) return rulesAuto ? 'store' : 'models';
       if (a.source === 'user') return 'user';
-      if (a.flagged || (a.source !== 'rules' && a.source !== 'both_models')) return 'guess';
+      if (!isConfirmed(f, a)) return 'guess';
       if (a.source === 'rules') return rulesAuto ? 'store' : 'guess';
       return rulesAuto ? 'store' : 'models';
     };
@@ -3985,7 +3985,7 @@ export class Stage4Analysis {
       ? 'file'
       : tAi.source === 'user'
         ? 'user'
-        : tAi.flagged || (tAi.source !== 'rules' && tAi.source !== 'both_models')
+        : !isConfirmed('t', tAi)
           ? 'guess'
           : tAi.source === 'both_models'
             ? 'models'

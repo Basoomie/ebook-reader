@@ -57,6 +57,7 @@ import {
 } from '../stage1';
 import type { Stage2Analysis } from '../stage2';
 import type { Stage2Batches } from '../stage2-batches';
+import { readBack, type WrittenChange } from './read-back';
 import { COPY_GONE, type BatchService } from '../batches';
 import { calibreNameBytes, NAME_MAX_BYTES } from '../stage2-rules';
 import { fitTitle, UNKNOWN_ID } from '../title-fit';
@@ -578,14 +579,11 @@ export interface RunProgress {
   cost: number;
 }
 
-/** A field a run wrote to Calibre, as the check step reads it back. */
-interface WrittenChange {
-  calibre_id: number;
-  calibre_uuid: string;
-  field: string;
-  new_json: string;
-  updated_at: number;
-}
+/**
+ * How long the check step waits for a copy of Calibre's metadata.db that holds the run's last
+ * write, after that write; then it says what the copy shows (a run never waits for good).
+ */
+const READ_BACK_WAIT_MS = 10 * 60_000;
 
 /** How many kept copies a run's report names; the total is always given. */
 const KEPT_CHANGED_NAMED = 100;
@@ -5216,7 +5214,7 @@ export class BookArrivals {
     if (batches.length === 0) return [];
     return this.db
       .prepare(
-        `SELECT calibre_id, calibre_uuid, field, new_json, updated_at FROM proposed_changes
+        `SELECT id, calibre_id, calibre_uuid, field, new_json, updated_at FROM proposed_changes
          WHERE id IN (SELECT change_id FROM batch_items
                       WHERE batch_id IN (${batches.map(() => '?').join(', ')}))
            AND state = 'applied' AND analysis_id LIKE 'arrivals:%' AND analysis_id <> ?`,
@@ -5256,11 +5254,11 @@ export class BookArrivals {
   }
 
   /** Every field the run wrote compared with Calibre's metadata.db as the reader copied it. */
-  private checkStep(
+  private async checkStep(
     run: RunRow & { p: RunProgress },
     p: RunProgress,
     libraryId: string,
-  ): 'more' | 'wait' {
+  ): Promise<'more' | 'wait'> {
     if (run.mode !== 'on') {
       this.next(run.id, p, 'move');
       return 'more';
@@ -5268,7 +5266,7 @@ export class BookArrivals {
     const id = arrivalAnalysisId(run.id);
     const own = this.db
       .prepare(
-        `SELECT calibre_id, calibre_uuid, field, new_json, updated_at FROM proposed_changes INDEXED BY proposed_changes_counts
+        `SELECT id, calibre_id, calibre_uuid, field, new_json, updated_at FROM proposed_changes INDEXED BY proposed_changes_counts
          WHERE stage IN (2, 4, 5) AND library_id = ? AND analysis_id = ? AND state = 'applied'`,
       )
       .all(libraryId, id) as WrittenChange[];
@@ -5291,26 +5289,25 @@ export class BookArrivals {
       );
       return 'wait';
     }
-    const books = this.snapshotBooks(libraryId);
-    const differ: { calibreId: number; field: string }[] = [];
-    let same = 0;
-    for (const r of applied) {
-      const b = books.get(r.calibre_id);
-      const v = JSON.parse(r.new_json) as unknown;
-      let ok = true;
-      if (!b) ok = false;
-      else if (r.field === 'title') ok = typeof v === 'string' && b.title === v;
-      else if (r.field === 'tags') {
-        const ch = v as { add?: string[]; remove?: string[] };
-        const tags = new Set(b.tags.map((t) => t.toLowerCase()));
-        ok =
-          (ch.add ?? []).every((t) => tags.has(t.toLowerCase())) &&
-          (ch.remove ?? []).every((t) => !tags.has(t.toLowerCase()));
-      }
-      if (ok) same++;
-      else differ.push({ calibreId: r.calibre_id, field: r.field });
+    const r = await readBack(this.db, libraryId, file, applied);
+    // The copy was being made while the last write went in: it shows a book as it was before.
+    if (r.stale && Date.now() - lastWrite < READ_BACK_WAIT_MS) {
+      this.deps.wantIngest(libraryId);
+      waitFor(
+        p,
+        'index',
+        "Waiting for the reader's index to copy Calibre's metadata.db after the writes",
+      );
+      return 'wait';
     }
-    p.check = { fields: applied.length, same, differ: differ.slice(0, 200) };
+    if (r.differ.length)
+      this.deps.log?.(
+        `New arrivals: run ${run.id}: ${r.differ.length} of ${r.fields} written values differ in Calibre: ${r.differ
+          .slice(0, 20)
+          .map((d) => `${d.field} of #${d.calibreId}`)
+          .join(', ')}`,
+      );
+    p.check = { fields: r.fields, same: r.same, differ: r.differ.slice(0, 200) };
     this.next(run.id, p, 'move');
     return 'more';
   }

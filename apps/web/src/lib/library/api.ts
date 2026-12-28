@@ -7,6 +7,7 @@
 import type { BookOcr, OcrKind } from '$lib/ocr/ocr-text';
 import type { EditionsAnswer } from '$lib/editions/editions';
 import type { OverviewData } from './overview';
+import type { FacetAnswer } from './facets';
 import type {
   CatalogBookDetail,
   CatalogGroupPage,
@@ -1037,6 +1038,17 @@ export class LibraryApi {
     if (query.limit) params.set('limit', String(query.limit));
     for (const name of query.names ?? []) params.append('names', name);
     return (await this.get(`/groups?${params.toString()}`, options)).json();
+  }
+
+  /** The Filters panel's numbers for this list (`tab`: a grouped tab counts its groups). */
+  async facets(
+    query: BookListQuery,
+    tab: GroupBy | null,
+    options?: RequestOptions
+  ): Promise<FacetAnswer> {
+    const params = listParams(query);
+    if (tab) params.set('tab', tab);
+    return (await this.get(`/facets?${params.toString()}`, options)).json();
   }
 
   /** "Did you mean": the search to offer for one that found nothing in this list, or null. */

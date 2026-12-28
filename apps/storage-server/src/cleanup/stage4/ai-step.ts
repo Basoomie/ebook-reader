@@ -44,7 +44,7 @@ import { oneTimePassesDone, type Stage4Analysis, type Stage4Progress } from './a
 import { SCORED_FIELDS, FIELD_NAMES } from './score';
 import { STAGE4_RULES_VERSION } from './stage4-rules';
 import { chooseSpellings, heldRespellings, seriesKey, type RespellBook } from './series-spelling';
-import { heldNumberCollisions, type CollideBook } from './series-collisions';
+import { heldNumberCollisions, heldRelatives, type CollideBook } from './series-collisions';
 import { crossBookHolds, type OpenProposal } from './rules28';
 import {
   addSeriesChecks,
@@ -1088,13 +1088,12 @@ export class Stage4Ai {
    * Returns how many were held.
    */
   private holdNumberCollisions(p: Stage4Progress, analysisId: string): number {
-    const open = new Map<
-      string,
-      { id: number; auto: boolean; name: string | null; index: number | null }
-    >();
+    const open = new Map<string, NonNullable<CollideBook['proposal']>>();
     for (const r of this.db
       .prepare(
-        `SELECT id, calibre_uuid, class, new_json FROM proposed_changes INDEXED BY proposed_changes_counts
+        `SELECT id, calibre_uuid, class, new_json,
+                json_extract(evidence_json, '$.strongFill') AS strong
+         FROM proposed_changes INDEXED BY proposed_changes_counts
          WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'series' AND analysis_id = ?`,
       )
       .all(p.libraryId, analysisId) as {
@@ -1102,6 +1101,7 @@ export class Stage4Ai {
       calibre_uuid: string;
       class: string;
       new_json: string | null;
+      strong: number | null;
     }[]) {
       const v = r.new_json
         ? (JSON.parse(r.new_json) as { name?: string | null; index?: number | null } | null)
@@ -1111,6 +1111,7 @@ export class Stage4Ai {
         auto: r.class === 'auto',
         name: v?.name ?? null,
         index: v?.index ?? null,
+        strong: !!r.strong,
       });
     }
     if (![...open.values()].some((o) => o.auto)) return 0;
@@ -1123,6 +1124,7 @@ export class Stage4Ai {
         proposal: open.get(uuid) ?? null,
       });
     const holds = heldNumberCollisions(books);
+    for (const [id, why] of heldRelatives(books)) if (!holds.has(id)) holds.set(id, why);
     if (!holds.size) return 0;
     const hold = this.db.prepare(
       `UPDATE proposed_changes SET class = 'review', review_reason = ?, updated_at = ? WHERE id = ? AND class = 'auto'`,
@@ -1133,7 +1135,9 @@ export class Stage4Ai {
       for (const [id, why] of holds) held += hold.run(why, now, id).changes;
     })();
     if (held)
-      this.deps.log?.(`Stage 4: ${held} series changes held (two books would share a number)`);
+      this.deps.log?.(
+        `Stage 4: ${held} series changes held (two books on one number, or beside a related series)`,
+      );
     return held;
   }
 

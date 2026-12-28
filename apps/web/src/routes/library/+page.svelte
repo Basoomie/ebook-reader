@@ -97,7 +97,7 @@
     type CoverBlurContext,
     type CoverRules
   } from '$lib/library/cover-blur';
-  import { coverGrid } from '$lib/library/cover-size';
+  import { autoColumns, coverGrid, coverSize, sizeForColumns } from '$lib/library/cover-size';
   import {
     authorHref,
     formatGroupLength,
@@ -216,6 +216,17 @@
   import { describeQuery } from '$lib/library/query/describe';
   import { searchReadsAsOn$, searchSuggestionsOn$ } from '$lib/library/search-settings';
   import type { NameListQuery } from '$lib/library/api';
+  import FilterPanel from '$lib/components/library/filter-panel.svelte';
+  import Modal from '$lib/components/modal/modal.svelte';
+  import type { FacetAnswer } from '$lib/library/facets';
+  import { clearPanel, panelPicks, pickedCount } from '$lib/library/query/filter-panel';
+  import {
+    FILTERS_BESIDE_QUERY,
+    FILTERS_GAP,
+    FILTERS_WIDTH,
+    filtersOpen$,
+    fitPanel
+  } from '$lib/library/filter-panel-place';
 
   /**
    * Library (WP6, WP7a): browse and search the Calibre catalog and open a book through
@@ -328,6 +339,29 @@
   let sideCountsController: AbortController | undefined;
   let tabCountsPending = false;
   let sideCountsTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The numbers are the last search's: their room is kept until the new ones come. */
+  let tabCountsOld = false;
+  let chipCountsOld = false;
+  // The Filters panel (2026-12-27): beside the books, or a sheet over them on a narrow screen.
+  let filtersBeside = true;
+  let facets: FacetAnswer | null = null;
+  let facetsFailed = false;
+  let facetsKey: string | null = null;
+  let facetsController: AbortController | undefined;
+  /** The list's count from the last request (null: not from it). */
+  let facetsTotal: Promise<number | null> | null = null;
+  let lastFilterAt = 0;
+  let quietTimer: ReturnType<typeof setTimeout> | undefined;
+  let filterProblem = '';
+  let filtersButton: HTMLButtonElement | undefined;
+  let filtersPanel: HTMLElement | undefined;
+  /** Where the panel and the list start. */
+  let listArea: HTMLElement | undefined;
+  /** The address of the last tick: the next tick takes its place, so Back leaves them all. */
+  let filterAddress = '';
+  /** The list's last known count, for the sheet's button while the next is counted. */
+  let lastCount: number | null = null;
+  let windowWidth = 0;
   /** Opened from a Home row's "See all" (`from=home`): the back link goes to Home. */
   let fromHome = false;
   let searchInput: HTMLInputElement | undefined;
@@ -482,7 +516,24 @@
   $: chipsDisabled = !parseQuery(queryInput).ok;
   $: grid = $libraryView$ !== 'list';
   $: infoLine = $libraryInfoLine$;
-  $: gridLayout = coverGrid($libraryCoverSize$);
+  // Beside the panel automatic covers keep their size: fewer fit in a row, not smaller ones.
+  $: gridLayout = coverGrid(
+    filtersDocked && !coverSize($libraryCoverSize$) && gridWidth > 0 && windowWidth > 0
+      ? sizeForColumns(gridWidth, autoColumns(windowWidth))
+      : $libraryCoverSize$
+  );
+  $: listWidth = filtersDocked ? Math.max(0, gridWidth - FILTERS_WIDTH - FILTERS_GAP) : gridWidth;
+  // The Overview has no list, and the Tags tab lists the tags themselves.
+  $: filtersOffered =
+    tab !== 'overview' && !(tabInfo.by === 'tag' && group === null) && !collectionGone;
+  $: filtersShown = $filtersOpen$ && filtersOffered && !!connection;
+  $: filtersDocked = filtersShown && filtersBeside;
+  $: filterCount = (() => {
+    const typed = parseQuery(queryInput);
+    return typed.ok ? pickedCount(panelPicks(typed.query)) : 0;
+  })();
+  $: if (resultCount !== null) lastCount = resultCount;
+  $: filterNoun = countWord(tabInfo.by !== null && group === null ? tabInfo.by : null, 2);
   let gridWidth = 0;
   // WP19a: load the next page near the end of the list (else a "Load more" button).
   $: autoLoad = browser && $libraryAutoLoad$ && canLoadWhenVisible();
@@ -535,7 +586,15 @@
     if (pinTarget) setPinnedToHome(pinTarget, !pinnedHere);
   }
 
+  let besideQuery: MediaQueryList | undefined;
+  function onBesideChange() {
+    filtersBeside = besideQuery?.matches ?? true;
+  }
+
   onMount(async () => {
+    besideQuery = window.matchMedia(FILTERS_BESIDE_QUERY);
+    onBesideChange();
+    besideQuery.addEventListener('change', onBesideChange);
     // Offline, this visit reads this device's books once (not once per request).
     freshOfflineCatalog();
     void loadMirror();
@@ -571,9 +630,14 @@
     }
     clearTimeout(collectionsTimer);
     clearTimeout(sideCountsTimer);
+    clearTimeout(quietTimer);
     stopListeners.forEach((off) => off());
     listController?.abort();
     sideCountsController?.abort();
+    facetsController?.abort();
+    besideQuery?.removeEventListener('change', onBesideChange);
+    // A sheet belongs to this visit; the panel beside the books stays open for Back.
+    if (!filtersBeside) $filtersOpen$ = false;
     opening?.controller.abort();
   });
 
@@ -1605,6 +1669,7 @@
     // WP19c: back from a book's details: the list as it was, at the same place.
     if (lastNavigation === 'popstate' && (await restoreSnapshot())) {
       void loadSideCounts();
+      loadFacets();
       return;
     }
     if (tab === 'overview') {
@@ -1627,7 +1692,9 @@
       void loadSideCounts();
       return;
     }
-    // The tab and chip numbers are asked once the list's first page is there.
+    // The tab and chip numbers are asked once the list's first page is there; the open Filters
+    // panel's come from the server's search worker, at the same time as the list.
+    loadFacets();
     return loadPage(true);
   }
 
@@ -1736,8 +1803,12 @@
 
   /** The word after the count: "books", "series", "authors", "tags". */
   function countNoun(n: number): string {
-    if (!isGroupContext(sortContext)) return n === 1 ? 'book' : 'books';
-    const by = TABS.find((t) => t.id === tab)?.by;
+    if (!isGroupContext(sortContext)) return countWord(null, n);
+    return countWord(TABS.find((t) => t.id === tab)?.by ?? null, n);
+  }
+
+  function countWord(by: GroupBy | null, n: number): string {
+    if (by === null) return n === 1 ? 'book' : 'books';
     if (by === 'series') return 'series';
     if (by === 'author') return n === 1 ? 'author' : 'authors';
     return n === 1 ? 'tag' : 'tags';
@@ -1771,7 +1842,8 @@
 
   /**
    * When the URL names another search, tab or group: the numbers of the previous one go
-   * at once (they would be wrong while the new list loads); loadSideCounts asks again.
+   * out of sight at once (they would be wrong while the new list loads; their room stays, so
+   * the page doesn't move); loadSideCounts asks again.
    */
   function dropStaleSideCounts() {
     const { tabsKey, chipsKey } = sideCountKeys();
@@ -1780,15 +1852,16 @@
     sideCountsController = undefined;
     if (tabsKey !== tabCountsKey) {
       tabCountsKey = null;
-      tabCounts = {};
+      tabCountsOld = true;
     }
     chipCountsKey = null;
-    chipCounts = new Map();
+    chipCountsOld = true;
   }
 
   async function loadSideCounts() {
     const a = source();
     if (!a || !parseQuery(appliedQuery).ok) return;
+    loadFacets();
     const filter = collectionFilter();
     if (collectionId !== null && !filter) return;
     // A collection spans every library; the Library follows the picked one.
@@ -1809,10 +1882,10 @@
     sideCountsController = controller;
     const options = { signal: controller.signal };
     chipCountsKey = chipsKey;
-    chipCounts = new Map();
+    chipCountsOld = true;
     if (loadTabs) {
       tabCountsKey = tabsKey;
-      tabCounts = {};
+      tabCountsOld = true;
       tabCountsPending = true;
     }
     const current = () => sideCountsController === controller;
@@ -1827,11 +1900,13 @@
           ([all, series, authors, tags]) => {
             if (!current()) return;
             tabCounts = { all, series, authors, tags };
+            tabCountsOld = false;
             tabCountsPending = false;
           },
           () => {
             // No numbers on the tabs; asked again with the next search.
             if (!current()) return;
+            tabCounts = {};
             tabCountsKey = null;
             tabCountsPending = false;
           }
@@ -1852,9 +1927,12 @@
         chipCounts = new Map(
           entries.filter((e): e is readonly [ChipId, number] => typeof e[1] === 'number')
         );
+        chipCountsOld = false;
       },
       () => {
-        if (current()) chipCountsKey = null;
+        if (!current()) return;
+        chipCounts = new Map();
+        chipCountsKey = null;
       }
     );
     await Promise.all([tabsDone, chipsDone]);
@@ -1869,8 +1947,124 @@
       if (destroyed) return;
       tabCountsKey = null;
       chipCountsKey = null;
+      facetsKey = null;
       void loadSideCounts();
+      loadFacets();
     }, 4000);
+  }
+
+  // ---- the Filters panel --------------------------------------------------
+
+  /** What the panel's numbers are asked for; null: they aren't (closed, no list of books). */
+  function facetsRequest() {
+    const by = TABS.find((t) => t.id === tab)?.by ?? null;
+    const groupTab = group === null ? by : null;
+    if (!$filtersOpen$ || tab === 'overview' || groupTab === 'tag') return null;
+    if (!parseQuery(appliedQuery).ok) return null;
+    const filter = collectionFilter();
+    if (collectionId !== null && !filter) return null;
+    const query: BookListQuery = {
+      q: appliedQuery || undefined,
+      ...(filter ?? { library: appliedLibrary || undefined }),
+      group: group ?? undefined
+    };
+    return { query, groupTab, key: JSON.stringify([offline, query, groupTab]) };
+  }
+
+  /** The panel's numbers, asked only while it is open. The old ones stay until they come. */
+  function loadFacets() {
+    const a = source();
+    const asked = facetsRequest();
+    if (!a || !asked || asked.key === facetsKey) return;
+    facetsKey = asked.key;
+    facetsController?.abort();
+    const controller = new AbortController();
+    facetsController = controller;
+    facetsTotal = a.facets(asked.query, asked.groupTab, { signal: controller.signal }).then(
+      (answer) => {
+        if (facetsController !== controller) return null;
+        facets = answer;
+        facetsFailed = false;
+        return answer.total;
+      },
+      (error) => {
+        if (facetsController !== controller || controller.signal.aborted) return null;
+        logger.warn(`Library: no numbers for the filters: ${(error as Error).message}`);
+        // No wrong numbers: the tags still work without any. Asked again with the next search.
+        facets = null;
+        facetsFailed = true;
+        facetsKey = null;
+        return null;
+      }
+    );
+  }
+
+  /**
+   * The list's count from the panel's answer, so a tick doesn't count the books twice. Null: the
+   * panel is closed, its numbers failed or take too long (the first ones after new books).
+   */
+  function countFromFacets(): Promise<number | null> {
+    if (!facetsTotal || facetsRequest()?.key !== facetsKey) return Promise.resolve(null);
+    return Promise.race([
+      facetsTotal,
+      new Promise<null>((resolve) => {
+        setTimeout(() => resolve(null), 1500);
+      })
+    ]);
+  }
+
+  /** The tab and chip numbers, once the ticking pauses: they are ten searches of their own. */
+  function sideCountsWhenQuiet() {
+    clearTimeout(quietTimer);
+    const wait = lastFilterAt + 1200 - Date.now();
+    if (wait > 0) quietTimer = setTimeout(sideCountsWhenQuiet, wait);
+    else void loadSideCounts();
+  }
+
+  async function openFilters(open: boolean) {
+    $filtersOpen$ = open;
+    filterProblem = '';
+    if (open) loadFacets();
+    if (!filtersBeside) return;
+    await tick();
+    (open ? filtersPanel : filtersButton)?.focus({ preventScroll: true });
+  }
+
+  /** A tick in the panel: the new search text, applied at once like a chip. */
+  function onFilter(next: string) {
+    const parsed = parseQuery(next);
+    if (!parsed.ok) {
+      filterProblem = parsed.error.message;
+      return;
+    }
+    filterProblem = '';
+    lastFilterAt = Date.now();
+    queryInput = next;
+    queryError = '';
+    // Scrolled down the list: back to its start, which is what changed. The panel stays put.
+    if (filtersDocked && listArea && filtersPanel) {
+      const above = listArea.getBoundingClientRect().top - stickyTop(filtersPanel);
+      if (above < 0) window.scrollBy(0, above);
+    }
+    const here = `${$page.url.pathname}${$page.url.search}`;
+    void go(next.trim(), filterAddress !== '' && here === filterAddress).then(() => {
+      filterAddress = `${$page.url.pathname}${$page.url.search}`;
+    });
+  }
+
+  function stickyTop(node: HTMLElement): number {
+    return parseFloat(getComputedStyle(node).top) || 0;
+  }
+
+  function clearFilters() {
+    const next = clearPanel(queryInput);
+    if (next !== null) onFilter(next);
+  }
+
+  function onFiltersKeydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    event.stopPropagation();
+    void openFilters(false);
   }
 
   /**
@@ -1886,6 +2080,12 @@
     countController = controller;
     counting = true;
     try {
+      const known = await countFromFacets();
+      if (countController !== controller) return;
+      if (known !== null) {
+        resultCount = known;
+        return;
+      }
       const n = await a.count(
         collectionId !== null
           ? {
@@ -1952,7 +2152,7 @@
       const by = TABS.find((t) => t.id === tab)?.by ?? null;
       if (collectionId !== null && by === null && group === null) {
         await loadCollectionPage(reset, scope, minBooks, controller.signal);
-        if (reset && listController === controller) void loadSideCounts();
+        if (reset && listController === controller) sideCountsWhenQuiet();
         return;
       }
       // A collection's series, authors and tags count only its books.
@@ -1993,7 +2193,7 @@
         nextCursor = result.nextCursor;
       }
       // After the first page: a pattern search's counts then queue behind its list.
-      if (reset && listController === controller) void loadSideCounts();
+      if (reset && listController === controller) sideCountsWhenQuiet();
       // The offline Library's copies of this device's books (at most once a minute).
       if (reset && !asked && api) {
         noteReachable();
@@ -2307,8 +2507,8 @@
     return $page.url.searchParams.get('sort');
   }
 
-  function go(q: string) {
-    goto(
+  function go(q: string, replaceState = false) {
+    return goto(
       urlFor({
         // A search from the Overview lists its books.
         tab: tab === 'overview' && q ? 'all' : tab,
@@ -2318,7 +2518,7 @@
         collection: collectionId,
         sort: addressSort()
       }),
-      { keepFocus: true, noScroll: true }
+      { keepFocus: true, noScroll: true, replaceState }
     );
   }
 
@@ -2569,6 +2769,7 @@
 </svelte:head>
 
 <svelte:window
+  bind:innerWidth={windowWidth}
   on:dragenter={onWindowDragEnter}
   on:dragover={onWindowDragOver}
   on:dragleave={onWindowDragLeave}
@@ -2913,25 +3114,32 @@
             on:pick={(event) => pickSuggestion(event.detail)}
           />
         </div>
-        {#if reading.kind === 'reads' && !queryError}
-          <p class="pt-2 text-sm text-c-muted" data-testid="query-reads-as">
-            Reads as: {reading.text}
-          </p>
-        {:else if reading.kind === 'error' && !queryError && queryInput.trim() !== appliedQuery}
-          <p class="pt-2 text-sm text-c-seal" data-testid="query-reads-as-error">
-            {reading.error.message}
-          </p>
-        {/if}
-        {#if queryError}
-          <p
-            id="library-query-error"
-            class="pt-2 text-sm font-medium text-c-seal"
-            role="alert"
-            data-testid="query-error"
-          >
-            {queryError}
-          </p>
-        {/if}
+        <!-- One line is kept for it beside the title, so a tick or a chip moves nothing. -->
+        <div class:c-reads={$searchReadsAsOn$}>
+          {#if reading.kind === 'reads' && !queryError}
+            <p
+              class="c-reads-as pt-2 text-sm text-c-muted"
+              title="Reads as: {reading.text}"
+              data-testid="query-reads-as"
+            >
+              Reads as: {reading.text}
+            </p>
+          {:else if reading.kind === 'error' && !queryError && queryInput.trim() !== appliedQuery}
+            <p class="pt-2 text-sm text-c-seal" data-testid="query-reads-as-error">
+              {reading.error.message}
+            </p>
+          {/if}
+          {#if queryError}
+            <p
+              id="library-query-error"
+              class="pt-2 text-sm font-medium text-c-seal"
+              role="alert"
+              data-testid="query-error"
+            >
+              {queryError}
+            </p>
+          {/if}
+        </div>
         <div class="flex flex-wrap items-center justify-end gap-x-4 text-sm">
           {#if appliedQuery && collectionId === null && !queryError}
             <button
@@ -2979,7 +3187,7 @@
     {/if}
 
     <div
-      class="flex flex-wrap items-end justify-between gap-3 border-b pb-3"
+      class="c-tabs-row flex flex-wrap items-end justify-between gap-3 border-b pb-3"
       style="border-color: var(--c-gold)"
     >
       {#if collectionId === null || (collectionTabs && !collectionGone)}
@@ -3005,6 +3213,7 @@
                 <span
                   class="c-count"
                   class:c-count-current={t.id === tab}
+                  class:invisible={tabCountsOld}
                   data-testid="tab-count-{t.id}">{tabCounts[t.id]?.toLocaleString('en')}</span
                 >
               {/if}
@@ -3014,7 +3223,7 @@
       {:else}
         <span />
       {/if}
-      <div class="flex flex-wrap items-center gap-2 text-sm sm:ml-auto sm:justify-end">
+      <div class="c-tools flex flex-wrap items-center gap-2 text-sm sm:ml-auto sm:justify-end">
         {#if tab === 'overview'}
           <button
             type="button"
@@ -3037,7 +3246,7 @@
               on:change={(ev) => onSort(ev.detail)}
             />
           {/if}
-          <LibraryDisplayMenu {gridWidth} />
+          <LibraryDisplayMenu gridWidth={listWidth} />
           {#if !showingGroups && !reorderMode}
             <button
               class="c-btn {selectMode ? 'c-btn-primary' : 'c-btn-ghost'} px-3"
@@ -3071,12 +3280,38 @@
       </div>
     </div>
 
-    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-3 pt-3">
+    <div class="c-chips-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-3 pt-3">
       <div
         class="c-strip -mx-1 flex max-w-full gap-2 px-1 sm:flex-wrap"
         role="group"
         aria-label="Filters"
       >
+        {#if filtersOffered}
+          <button
+            class="c-btn c-btn-secondary c-filters-btn px-3.5 text-sm"
+            aria-expanded={filtersShown}
+            aria-pressed={filtersDocked}
+            aria-label={filterCount ? `Filters, ${filterCount} picked` : 'Filters'}
+            data-testid="filters-button"
+            bind:this={filtersButton}
+            on:click={() => openFilters(!filtersShown)}
+          >
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"><path d="M1 3.5h14M3.5 8h9M6 12.5h4" /></svg
+            >
+            Filters
+            {#if filterCount}
+              <span class="c-filters-count" data-testid="filters-count">{filterCount}</span>
+            {/if}
+          </button>
+        {/if}
         {#each tab === 'overview' ? [] : CHIPS as chip (chip.id)}
           <button
             class="c-chip px-4"
@@ -3088,7 +3323,10 @@
             {#if chips.has(chip.id)}<Fa icon={faCheck} size="xs" />{/if}
             {chip.label}
             {#if chipCounts.has(chip.id)}
-              <span class="text-xs opacity-80" data-testid="chip-count-{chip.id}"
+              <span
+                class="text-xs opacity-80"
+                class:invisible={chipCountsOld}
+                data-testid="chip-count-{chip.id}"
                 >{chipCounts.get(chip.id)?.toLocaleString('en')}</span
               >
             {/if}
@@ -3166,283 +3404,405 @@
         restoreY={overviewRestoreY}
       />
     {:else}
-      {#if showingGroups && collectionSections}
-        {#if groups.length}
-          <div class="flex flex-col gap-8 pt-2" data-testid="group-sections">
-            {#each groups as g (groupKey(g))}
-              <section class="flex flex-col gap-3" data-testid="group-section">
-                <div
-                  class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b pb-2"
-                  style="border-color: var(--c-line)"
-                  use:loadWhenVisible={{
-                    enabled: !sectionBooks.has(groupKey(g)),
-                    onVisible: () => void loadSection(g)
-                  }}
-                >
-                  <h2 class="min-w-0 break-words text-lg font-bold">
-                    <a class="hover:underline" href={groupHref(g)} data-testid="group-section-title"
-                      >{#if g.by === 'tag' && termNameParts(g.name)}{termNameParts(
-                          g.name
-                        )?.[0]}<span class="ml-1 font-normal text-c-muted text-sm"
-                          >· {termNameParts(g.name)?.[1]}</span
-                        >{:else}{groupTitle(g)}{/if}</a
-                    >
-                    <span class="ml-2 text-sm font-normal text-c-muted"
-                      >{sectionInfo(g, states)}</span
-                    >
-                  </h2>
-                  {#if g.bookCount > sectionList(sectionBooks.get(groupKey(g))).length}
-                    <a class="c-link text-sm" href={groupHref(g)} data-testid="group-section-all"
-                      >See all {g.bookCount.toLocaleString('en')}</a
-                    >
-                  {/if}
-                </div>
-                {#if sectionBooks.get(groupKey(g)) === 'error'}
-                  <p class="flex flex-wrap items-center gap-3 text-sm" role="alert">
-                    <span class="font-medium">Couldn't load these books.</span>
-                    <button
-                      class="c-btn c-btn-secondary c-btn-sm px-3"
-                      on:click={() => retrySection(g)}>Retry</button
-                    >
-                  </p>
-                {:else if !Array.isArray(sectionBooks.get(groupKey(g)))}
-                  <p class="text-sm text-c-muted" data-testid="group-section-loading">Loading…</p>
-                {:else}
-                  <ul
-                    class={grid ? gridLayout.classes : ''}
-                    style={grid && gridLayout.style ? gridLayout.style : undefined}
-                    data-testid="group-section-books"
-                  >
-                    {#each sectionList(sectionBooks.get(groupKey(g))) as book (book.id)}
-                      {#if grid}
-                        <LibraryBookCard
-                          {...sectionBookProps(
-                            book,
-                            states,
-                            positions,
-                            revealed,
-                            blurCtx,
-                            onDevice,
-                            audioOnDevice,
-                            infoLine
-                          )}
-                          on:open={(ev) => open(ev.detail)}
-                          on:reveal={(ev) => reveal(ev.detail.id)}
-                          on:state={(ev) => openBookState(ev.detail)}
-                          on:collect={(ev) => openAddToCollection(ev.detail)}
-                          on:remove={(ev) => removeFromDevice(ev.detail)}
-                        />
-                      {:else}
-                        <LibraryBookRow
-                          {...sectionBookProps(
-                            book,
-                            states,
-                            positions,
-                            revealed,
-                            blurCtx,
-                            onDevice,
-                            audioOnDevice,
-                            infoLine
-                          )}
-                          libraryName={enabledLibraries.length > 1
-                            ? (libraryNames.get(book.libraryId) ?? '')
-                            : ''}
-                          on:open={(ev) => open(ev.detail)}
-                          on:reveal={(ev) => reveal(ev.detail.id)}
-                          on:state={(ev) => openBookState(ev.detail)}
-                          on:collect={(ev) => openAddToCollection(ev.detail)}
-                          on:remove={(ev) => removeFromDevice(ev.detail)}
-                        />
-                      {/if}
-                    {/each}
-                  </ul>
-                {/if}
-              </section>
-            {/each}
-          </div>
-        {:else if !loading && !loadError}
-          <NothingFound text={emptyText} suggestion={didYouMean} href={didYouMeanHref} />
-        {/if}
-      {:else if showingGroups}
-        {#if groups.length}
-          <ul
-            class={grid ? gridLayout.classes : ''}
-            style={grid && gridLayout.style ? gridLayout.style : undefined}
-            data-testid="group-list"
+      <div class="c-list-area" class:c-beside={filtersDocked} bind:this={listArea}>
+        {#if filtersDocked}
+          <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+          <aside
+            class="c-filters"
+            style="width: {FILTERS_WIDTH}px"
+            aria-labelledby="library-filters-title"
+            tabindex="-1"
+            data-testid="filters-panel"
+            bind:this={filtersPanel}
+            use:fitPanel={selectMode ? 72 : 0}
+            on:keydown={onFiltersKeydown}
           >
-            {#each groups as g (groupKey(g))}
-              <LibraryGroupCard
-                group={g}
-                href={groupHref(g)}
-                tiles={groupTiles(g, blurCtx, states, revealed)}
-                readCount={g.bookIds ? seriesReadCount(g.bookIds, states) : 0}
-                layout={grid ? 'grid' : 'list'}
-                {infoLine}
-                menu={g.name !== null}
-                figureText={groupFigureText(g, sortValue.key)}
-                on:reveal={(ev) => reveal(groupKey(ev.detail))}
+            <header>
+              <h2 id="library-filters-title">Filters</h2>
+              <button
+                type="button"
+                class="c-btn c-btn-ghost px-3 text-sm"
+                disabled={!filterCount}
+                data-testid="filters-clear"
+                on:click={clearFilters}>Clear</button
               >
-                <LibraryGroupMenu
-                  slot="menu"
-                  title={g.name ?? ''}
-                  variant={grid ? 'grid' : 'row'}
-                  pinned={!!groupPinTarget(g) &&
-                    isPinnedToHome($homeRows$, { type: g.by, ref: g.name ?? '' })}
-                  blurred={g.name !== null && hasCoverRule(coverRules, g.by, g.name)}
-                  tierListOff={g.bookCount > TIER_MAX_ITEMS
-                    ? `A tier list holds at most ${TIER_MAX_ITEMS} books`
-                    : ''}
-                  editSeriesOff={g.by === 'series' && connection
-                    ? offline
-                      ? 'Editing needs the library server, which can’t be reached right now'
-                      : ''
-                    : null}
-                  nextHidden={g.by === 'series' && $nextInSeriesOn$
-                    ? hiddenRecords($hiddenFromNext, g.name).length > 0
-                    : null}
-                  on:pin={() => toggleGroupPin(g)}
-                  on:tierList={() => tierListFromGroup(g)}
-                  on:editSeries={() => g.name !== null && void openSeriesEdit(g.name)}
-                  on:nextHide={() => toggleNextHidden(g)}
-                  on:blur={() => toggleGroupBlur(g)}
-                />
-              </LibraryGroupCard>
-            {/each}
-          </ul>
-        {:else if !loading && !loadError}
-          <NothingFound text={emptyText} suggestion={didYouMean} href={didYouMeanHref} />
-        {/if}
-      {:else if books.length}
-        <!-- svelte-ignore a11y-no-static-element-interactions -->
-        <ul
-          bind:this={listElement}
-          class={grid ? gridLayout.classes : ''}
-          style={grid && gridLayout.style ? gridLayout.style : undefined}
-          class:select-none={selectMode || reorderMode}
-          class:c-reordering={reorderMode}
-          data-testid="book-list"
-          on:pointerdown={onListPointerDown}
-          on:dragstart={onListDragStart}
-          on:keydown={onListKeydown}
-          on:focusin={onListFocusIn}
-          use:reorderDrag={{ enabled: reorderMode, onDrop: dropInList }}
-        >
-          {#each books as book (book.id)}
-            {#if grid}
-              <LibraryBookCard
-                {book}
-                sortKey={sortValue.key}
-                thumbnailUrl={book.thumbnail && api ? api.absolute(book.thumbnail) : ''}
-                state={states.get(book.id)}
-                progress={bookProgressLabel(
-                  book.id,
-                  states.get(book.id),
-                  positions.get(book.id) ?? [],
-                  book.charCount
-                )}
-                {infoLine}
-                blurred={bookBlurred(book, blurCtx, states, revealed)}
-                onDevice={onDevice.has(book.id)}
-                audioOnDevice={audioOnDevice.has(book.id)}
-                {selectMode}
-                reordering={reorderMode}
-                selected={selected.has(book.id)}
-                {authorLink}
-                progressFraction={bookProgressFraction(
-                  book.id,
-                  states.get(book.id),
-                  positions.get(book.id) ?? [],
-                  book.charCount
-                )}
-                on:open={(ev) => open(ev.detail)}
-                on:reveal={(ev) => reveal(ev.detail.id)}
-                on:toggle={(ev) => onToggle(ev.detail.book, ev.detail.shift)}
-                on:state={(ev) => openBookState(ev.detail)}
-                on:collect={(ev) => openAddToCollection(ev.detail)}
-                on:remove={(ev) => removeFromDevice(ev.detail)}
-                on:arrange={(ev) => listBookMenu(ev.detail)}
+              <button
+                type="button"
+                class="c-modal-x"
+                aria-label="Close filters"
+                data-testid="filters-close"
+                on:click={() => openFilters(false)}
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                  <path
+                    d="M6 6l12 12M18 6L6 18"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </button>
+            </header>
+            <div class="c-filters-body">
+              <FilterPanel
+                query={queryInput}
+                answer={facets}
+                failed={facetsFailed}
+                problem={filterProblem}
+                noun={filterNoun}
+                on:change={(ev) => onFilter(ev.detail)}
               />
-            {:else}
-              <LibraryBookRow
-                {book}
-                thumbnailUrl={book.thumbnail && api ? api.absolute(book.thumbnail) : ''}
-                onDevice={onDevice.has(book.id)}
-                audioOnDevice={audioOnDevice.has(book.id)}
-                state={states.get(book.id)}
-                progress={bookProgressLabel(
-                  book.id,
-                  states.get(book.id),
-                  positions.get(book.id) ?? [],
-                  book.charCount
-                )}
-                {infoLine}
-                blurred={bookBlurred(book, blurCtx, states, revealed)}
-                {selectMode}
-                reordering={reorderMode}
-                selected={selected.has(book.id)}
-                libraryName={enabledLibraries.length > 1
-                  ? (libraryNames.get(book.libraryId) ?? '')
-                  : ''}
-                {authorLink}
-                progressFraction={bookProgressFraction(
-                  book.id,
-                  states.get(book.id),
-                  positions.get(book.id) ?? [],
-                  book.charCount
-                )}
-                on:open={(ev) => open(ev.detail)}
-                on:reveal={(ev) => reveal(ev.detail.id)}
-                on:toggle={(ev) => onToggle(ev.detail.book, ev.detail.shift)}
-                on:state={(ev) => openBookState(ev.detail)}
-                on:collect={(ev) => openAddToCollection(ev.detail)}
-                on:remove={(ev) => removeFromDevice(ev.detail)}
-                on:arrange={(ev) => listBookMenu(ev.detail)}
+            </div>
+          </aside>
+        {/if}
+        <div class="min-w-0 grow">
+          {#if showingGroups && collectionSections}
+            {#if groups.length}
+              <div class="flex flex-col gap-8 pt-2" data-testid="group-sections">
+                {#each groups as g (groupKey(g))}
+                  <section class="flex flex-col gap-3" data-testid="group-section">
+                    <div
+                      class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b pb-2"
+                      style="border-color: var(--c-line)"
+                      use:loadWhenVisible={{
+                        enabled: !sectionBooks.has(groupKey(g)),
+                        onVisible: () => void loadSection(g)
+                      }}
+                    >
+                      <h2 class="min-w-0 break-words text-lg font-bold">
+                        <a
+                          class="hover:underline"
+                          href={groupHref(g)}
+                          data-testid="group-section-title"
+                          >{#if g.by === 'tag' && termNameParts(g.name)}{termNameParts(
+                              g.name
+                            )?.[0]}<span class="ml-1 font-normal text-c-muted text-sm"
+                              >· {termNameParts(g.name)?.[1]}</span
+                            >{:else}{groupTitle(g)}{/if}</a
+                        >
+                        <span class="ml-2 text-sm font-normal text-c-muted"
+                          >{sectionInfo(g, states)}</span
+                        >
+                      </h2>
+                      {#if g.bookCount > sectionList(sectionBooks.get(groupKey(g))).length}
+                        <a
+                          class="c-link text-sm"
+                          href={groupHref(g)}
+                          data-testid="group-section-all"
+                          >See all {g.bookCount.toLocaleString('en')}</a
+                        >
+                      {/if}
+                    </div>
+                    {#if sectionBooks.get(groupKey(g)) === 'error'}
+                      <p class="flex flex-wrap items-center gap-3 text-sm" role="alert">
+                        <span class="font-medium">Couldn't load these books.</span>
+                        <button
+                          class="c-btn c-btn-secondary c-btn-sm px-3"
+                          on:click={() => retrySection(g)}>Retry</button
+                        >
+                      </p>
+                    {:else if !Array.isArray(sectionBooks.get(groupKey(g)))}
+                      <p class="text-sm text-c-muted" data-testid="group-section-loading">
+                        Loading…
+                      </p>
+                    {:else}
+                      <ul
+                        class={grid ? gridLayout.classes : ''}
+                        style={grid && gridLayout.style ? gridLayout.style : undefined}
+                        data-testid="group-section-books"
+                      >
+                        {#each sectionList(sectionBooks.get(groupKey(g))) as book (book.id)}
+                          {#if grid}
+                            <LibraryBookCard
+                              {...sectionBookProps(
+                                book,
+                                states,
+                                positions,
+                                revealed,
+                                blurCtx,
+                                onDevice,
+                                audioOnDevice,
+                                infoLine
+                              )}
+                              on:open={(ev) => open(ev.detail)}
+                              on:reveal={(ev) => reveal(ev.detail.id)}
+                              on:state={(ev) => openBookState(ev.detail)}
+                              on:collect={(ev) => openAddToCollection(ev.detail)}
+                              on:remove={(ev) => removeFromDevice(ev.detail)}
+                            />
+                          {:else}
+                            <LibraryBookRow
+                              {...sectionBookProps(
+                                book,
+                                states,
+                                positions,
+                                revealed,
+                                blurCtx,
+                                onDevice,
+                                audioOnDevice,
+                                infoLine
+                              )}
+                              libraryName={enabledLibraries.length > 1
+                                ? (libraryNames.get(book.libraryId) ?? '')
+                                : ''}
+                              on:open={(ev) => open(ev.detail)}
+                              on:reveal={(ev) => reveal(ev.detail.id)}
+                              on:state={(ev) => openBookState(ev.detail)}
+                              on:collect={(ev) => openAddToCollection(ev.detail)}
+                              on:remove={(ev) => removeFromDevice(ev.detail)}
+                            />
+                          {/if}
+                        {/each}
+                      </ul>
+                    {/if}
+                  </section>
+                {/each}
+              </div>
+            {:else if !loading && !loadError}
+              <NothingFound
+                text={emptyText}
+                suggestion={didYouMean}
+                href={didYouMeanHref}
+                clearable={filtersOffered && filterCount > 0}
+                on:clear={clearFilters}
               />
             {/if}
-          {/each}
-        </ul>
-      {:else if !loading && !loadError && !queryError}
-        <NothingFound text={emptyText} suggestion={didYouMean} href={didYouMeanHref} />
-      {/if}
+          {:else if showingGroups}
+            {#if groups.length}
+              <ul
+                class={grid ? gridLayout.classes : ''}
+                style={grid && gridLayout.style ? gridLayout.style : undefined}
+                data-testid="group-list"
+              >
+                {#each groups as g (groupKey(g))}
+                  <LibraryGroupCard
+                    group={g}
+                    href={groupHref(g)}
+                    tiles={groupTiles(g, blurCtx, states, revealed)}
+                    readCount={g.bookIds ? seriesReadCount(g.bookIds, states) : 0}
+                    layout={grid ? 'grid' : 'list'}
+                    {infoLine}
+                    menu={g.name !== null}
+                    figureText={groupFigureText(g, sortValue.key)}
+                    on:reveal={(ev) => reveal(groupKey(ev.detail))}
+                  >
+                    <LibraryGroupMenu
+                      slot="menu"
+                      title={g.name ?? ''}
+                      variant={grid ? 'grid' : 'row'}
+                      pinned={!!groupPinTarget(g) &&
+                        isPinnedToHome($homeRows$, { type: g.by, ref: g.name ?? '' })}
+                      blurred={g.name !== null && hasCoverRule(coverRules, g.by, g.name)}
+                      tierListOff={g.bookCount > TIER_MAX_ITEMS
+                        ? `A tier list holds at most ${TIER_MAX_ITEMS} books`
+                        : ''}
+                      editSeriesOff={g.by === 'series' && connection
+                        ? offline
+                          ? 'Editing needs the library server, which can’t be reached right now'
+                          : ''
+                        : null}
+                      nextHidden={g.by === 'series' && $nextInSeriesOn$
+                        ? hiddenRecords($hiddenFromNext, g.name).length > 0
+                        : null}
+                      on:pin={() => toggleGroupPin(g)}
+                      on:tierList={() => tierListFromGroup(g)}
+                      on:editSeries={() => g.name !== null && void openSeriesEdit(g.name)}
+                      on:nextHide={() => toggleNextHidden(g)}
+                      on:blur={() => toggleGroupBlur(g)}
+                    />
+                  </LibraryGroupCard>
+                {/each}
+              </ul>
+            {:else if !loading && !loadError}
+              <NothingFound
+                text={emptyText}
+                suggestion={didYouMean}
+                href={didYouMeanHref}
+                clearable={filtersOffered && filterCount > 0}
+                on:clear={clearFilters}
+              />
+            {/if}
+          {:else if books.length}
+            <!-- svelte-ignore a11y-no-static-element-interactions -->
+            <ul
+              bind:this={listElement}
+              class={grid ? gridLayout.classes : ''}
+              style={grid && gridLayout.style ? gridLayout.style : undefined}
+              class:select-none={selectMode || reorderMode}
+              class:c-reordering={reorderMode}
+              data-testid="book-list"
+              on:pointerdown={onListPointerDown}
+              on:dragstart={onListDragStart}
+              on:keydown={onListKeydown}
+              on:focusin={onListFocusIn}
+              use:reorderDrag={{ enabled: reorderMode, onDrop: dropInList }}
+            >
+              {#each books as book (book.id)}
+                {#if grid}
+                  <LibraryBookCard
+                    {book}
+                    sortKey={sortValue.key}
+                    thumbnailUrl={book.thumbnail && api ? api.absolute(book.thumbnail) : ''}
+                    state={states.get(book.id)}
+                    progress={bookProgressLabel(
+                      book.id,
+                      states.get(book.id),
+                      positions.get(book.id) ?? [],
+                      book.charCount
+                    )}
+                    {infoLine}
+                    blurred={bookBlurred(book, blurCtx, states, revealed)}
+                    onDevice={onDevice.has(book.id)}
+                    audioOnDevice={audioOnDevice.has(book.id)}
+                    {selectMode}
+                    reordering={reorderMode}
+                    selected={selected.has(book.id)}
+                    {authorLink}
+                    progressFraction={bookProgressFraction(
+                      book.id,
+                      states.get(book.id),
+                      positions.get(book.id) ?? [],
+                      book.charCount
+                    )}
+                    on:open={(ev) => open(ev.detail)}
+                    on:reveal={(ev) => reveal(ev.detail.id)}
+                    on:toggle={(ev) => onToggle(ev.detail.book, ev.detail.shift)}
+                    on:state={(ev) => openBookState(ev.detail)}
+                    on:collect={(ev) => openAddToCollection(ev.detail)}
+                    on:remove={(ev) => removeFromDevice(ev.detail)}
+                    on:arrange={(ev) => listBookMenu(ev.detail)}
+                  />
+                {:else}
+                  <LibraryBookRow
+                    {book}
+                    thumbnailUrl={book.thumbnail && api ? api.absolute(book.thumbnail) : ''}
+                    onDevice={onDevice.has(book.id)}
+                    audioOnDevice={audioOnDevice.has(book.id)}
+                    state={states.get(book.id)}
+                    progress={bookProgressLabel(
+                      book.id,
+                      states.get(book.id),
+                      positions.get(book.id) ?? [],
+                      book.charCount
+                    )}
+                    {infoLine}
+                    blurred={bookBlurred(book, blurCtx, states, revealed)}
+                    {selectMode}
+                    reordering={reorderMode}
+                    selected={selected.has(book.id)}
+                    libraryName={enabledLibraries.length > 1
+                      ? (libraryNames.get(book.libraryId) ?? '')
+                      : ''}
+                    {authorLink}
+                    progressFraction={bookProgressFraction(
+                      book.id,
+                      states.get(book.id),
+                      positions.get(book.id) ?? [],
+                      book.charCount
+                    )}
+                    on:open={(ev) => open(ev.detail)}
+                    on:reveal={(ev) => reveal(ev.detail.id)}
+                    on:toggle={(ev) => onToggle(ev.detail.book, ev.detail.shift)}
+                    on:state={(ev) => openBookState(ev.detail)}
+                    on:collect={(ev) => openAddToCollection(ev.detail)}
+                    on:remove={(ev) => removeFromDevice(ev.detail)}
+                    on:arrange={(ev) => listBookMenu(ev.detail)}
+                  />
+                {/if}
+              {/each}
+            </ul>
+          {:else if !loading && !loadError && !queryError}
+            <NothingFound
+              text={emptyText}
+              suggestion={didYouMean}
+              href={didYouMeanHref}
+              clearable={filtersOffered && filterCount > 0}
+              on:clear={clearFilters}
+            />
+          {/if}
 
-      <!-- WP19a: the next page loads when the end comes near; the button is the fallback
-         (setting off, no IntersectionObserver) and Retry after a failed page. -->
-      <div
-        use:loadWhenVisible={{
-          enabled: autoLoad && !!nextCursor && !loading && !moreError && !loadError,
-          onVisible: () => {
-            if (!loading && nextCursor) void loadPage(false);
-          }
-        }}
-        data-testid="load-sentinel"
-      />
-      {#if loading}
-        <p class="c-rule-text py-8 text-sm text-c-muted" data-testid="loading-more">Loading…</p>
-      {:else if moreError}
-        <div class="flex flex-wrap items-center justify-center gap-3 py-6" role="alert">
-          <span class="font-medium" data-testid="load-more-error">Couldn't load more.</span>
-          <button
-            class="c-btn c-btn-secondary px-6"
-            data-testid="load-more-retry"
-            on:click={() => loadPage(false)}
-          >
-            Retry
-          </button>
+          <!-- WP19a: the next page loads when the end comes near; the button is the fallback
+             (setting off, no IntersectionObserver) and Retry after a failed page. -->
+          <div
+            use:loadWhenVisible={{
+              enabled: autoLoad && !!nextCursor && !loading && !moreError && !loadError,
+              onVisible: () => {
+                if (!loading && nextCursor) void loadPage(false);
+              }
+            }}
+            data-testid="load-sentinel"
+          />
+          {#if loading}
+            <p class="c-rule-text py-8 text-sm text-c-muted" data-testid="loading-more">Loading…</p>
+          {:else if moreError}
+            <div class="flex flex-wrap items-center justify-center gap-3 py-6" role="alert">
+              <span class="font-medium" data-testid="load-more-error">Couldn't load more.</span>
+              <button
+                class="c-btn c-btn-secondary px-6"
+                data-testid="load-more-retry"
+                on:click={() => loadPage(false)}
+              >
+                Retry
+              </button>
+            </div>
+          {:else if nextCursor && !autoLoad}
+            <div class="flex justify-center py-6">
+              <button
+                class="c-btn c-btn-secondary px-6"
+                data-testid="load-more"
+                on:click={() => loadPage(false)}
+              >
+                Load more
+              </button>
+            </div>
+          {/if}
         </div>
-      {:else if nextCursor && !autoLoad}
-        <div class="flex justify-center py-6">
-          <button
-            class="c-btn c-btn-secondary px-6"
-            data-testid="load-more"
-            on:click={() => loadPage(false)}
-          >
-            Load more
-          </button>
-        </div>
-      {/if}
+      </div>
     {/if}
   {/if}
 </div>
+
+{#if filtersShown && !filtersBeside}
+  <Modal
+    title="Filters"
+    testid="filters-sheet"
+    panelClass="c-filters-sheet"
+    on:close={() => openFilters(false)}
+  >
+    <div class="c-filters-inset">
+      <FilterPanel
+        query={queryInput}
+        answer={facets}
+        failed={facetsFailed}
+        problem={filterProblem}
+        noun={filterNoun}
+        on:change={(ev) => onFilter(ev.detail)}
+      />
+    </div>
+    <svelte:fragment slot="footer">
+      <button
+        type="button"
+        class="c-btn c-btn-secondary"
+        style="flex: 0 0 auto"
+        disabled={!filterCount}
+        data-testid="filters-clear"
+        on:click={clearFilters}>Clear</button
+      >
+      <button
+        type="button"
+        class="c-btn c-btn-primary"
+        data-testid="filters-show"
+        on:click={() => openFilters(false)}
+      >
+        {lastCount === 0
+          ? `No ${filterNoun} match`
+          : lastCount === null
+            ? `Show ${filterNoun}`
+            : `Show ${lastCount.toLocaleString('en')} ${countNoun(lastCount)}`}
+      </button>
+    </svelte:fragment>
+  </Modal>
+{/if}
 
 {#if dragBox}
   <div
@@ -3591,6 +3951,126 @@
 {/if}
 
 <style>
+  /* The Filters panel (2026-12-27): beside the list it stays in view while the list scrolls. */
+  .c-list-area.c-beside {
+    display: flex;
+    align-items: flex-start;
+    gap: 28px;
+  }
+  .c-filters {
+    position: sticky;
+    top: calc(4rem + 12px);
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    border: var(--c-border-width) solid var(--c-line-strong);
+    border-radius: 12px;
+    background: var(--c-raised);
+  }
+  @media (min-width: 1280px) {
+    .c-filters {
+      top: calc(3.5rem + 12px);
+    }
+  }
+  .c-filters:focus {
+    outline: none;
+  }
+  .c-filters > header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.5rem 0.375rem 0.5rem 1rem;
+  }
+  .c-filters h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 650;
+  }
+  .c-filters-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: 0.75rem;
+    border-top: 1px solid var(--c-line);
+    scrollbar-width: thin;
+    scrollbar-color: var(--c-line-strong) transparent;
+  }
+  .c-filters-btn {
+    flex: none;
+    min-height: var(--c-chip-h);
+  }
+  .c-filters-count {
+    min-width: 1.25rem;
+    padding: 0 0.3125rem;
+    border-radius: 999px;
+    background: var(--c-sel-bg);
+    color: var(--c-sel-ink);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.25rem;
+    text-align: center;
+  }
+  /* The tabs with Sort to Upload, and the chips with the Library picker, are one line each
+     (2026-12-27). From 1536 px the page is narrower (1,088 px) than just below it, so only there
+     they stand closer together. */
+  @media (min-width: 1536px) {
+    .c-tabs-row {
+      column-gap: 0.5rem;
+    }
+    .c-tabs-row > nav > a {
+      gap: 0.375rem;
+      padding-inline: 0.5rem;
+    }
+    .c-tabs-row > nav .c-count {
+      padding-inline: 0.375rem;
+    }
+    .c-tools {
+      column-gap: 0.25rem;
+    }
+    .c-tools > :global(.c-btn-ghost),
+    .c-tools > :global(div > .c-btn-ghost) {
+      padding-inline: 0.5rem;
+    }
+    .c-tools > .c-btn-primary {
+      padding-inline: 0.75rem;
+    }
+    .c-chips-row {
+      column-gap: 0.5rem;
+    }
+    .c-chips-row > div {
+      column-gap: 0.375rem;
+    }
+    .c-chips-row .c-chip,
+    .c-chips-row .c-filters-btn {
+      padding-inline: 0.75rem;
+    }
+  }
+  /* The sheet: one height whatever is folded; the rows run to its edges. */
+  :global(.c-filters-sheet) {
+    height: 88vh;
+    height: 88dvh;
+  }
+  .c-filters-inset {
+    margin: 0 -1.375rem;
+  }
+  @media (max-width: 639px) {
+    .c-filters-inset {
+      margin: 0 -1.125rem;
+    }
+  }
+  @media (min-width: 640px) {
+    .c-reads {
+      min-height: 1.8125rem;
+    }
+    .c-reads-as {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
   /* Session 5: the series page's tools: the toggles in one row, their open panels below it
      (the story so far first, above the volumes). */
   /* A card's ⋮ result: above the phone's bottom bar (3.5rem, below sm), else near the edge. */

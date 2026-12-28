@@ -55,7 +55,7 @@ import {
 import type { Stage4Analysis, Stage4Progress } from '../stage4/analysis';
 import { FIELD_NAMES, SCORED_FIELDS } from '../stage4/score';
 import { sameTitle } from '../stage4/bookmeter-same';
-import { heldNumberCollisions, type CollideBook } from '../stage4/series-collisions';
+import { heldNumberCollisions, heldRelatives, type CollideBook } from '../stage4/series-collisions';
 import { balanced, chooseSpellings, seriesKey } from '../stage4/series-spelling';
 import { orderSeries, type SeriesBook } from '../stage4/series-order';
 import { writeSeriesOrder, type SeriesOrderRow } from '../stage4/series-order-store';
@@ -470,7 +470,9 @@ export class ArrivalStage4Ai {
     const open = new Map<string, NonNullable<CollideBook['proposal']>>();
     for (const r of this.db
       .prepare(
-        `SELECT id, calibre_uuid, class, new_json FROM proposed_changes INDEXED BY proposed_changes_counts
+        `SELECT id, calibre_uuid, class, new_json,
+                json_extract(evidence_json, '$.strongFill') AS strong
+         FROM proposed_changes INDEXED BY proposed_changes_counts
          WHERE stage = 4 AND library_id = ? AND state = 'proposed' AND field = 'series' AND analysis_id = ?`,
       )
       .all(view.libraryId, view.analysisId) as {
@@ -478,6 +480,7 @@ export class ArrivalStage4Ai {
       calibre_uuid: string;
       class: string;
       new_json: string | null;
+      strong: number | null;
     }[]) {
       const v = r.new_json
         ? (JSON.parse(r.new_json) as { name?: string | null; index?: number | null } | null)
@@ -487,6 +490,7 @@ export class ArrivalStage4Ai {
         auto: r.class === 'auto',
         name: v?.name ?? null,
         index: v?.index ?? null,
+        strong: !!r.strong,
       });
     }
     if (![...open.values()].some((o) => o.auto)) return 0;
@@ -507,6 +511,7 @@ export class ArrivalStage4Ai {
       books,
       (a, b) => !!(sameTitle(a.title, b.title) ?? sameTitle(b.title, a.title)),
     );
+    for (const [id, why] of heldRelatives(books)) if (!holds.has(id)) holds.set(id, why);
     for (const b of books) {
       const p = b.proposal;
       if (!p?.auto || !p.name || holds.has(p.id)) continue;

@@ -21,6 +21,7 @@ import { registerRegexp } from './regexp';
 import { computeFigures, type FiguresAnswer, type FiguresJob } from './series-figures';
 import { suggestionCandidates, type Candidate, type SuggestionJob } from './did-you-mean';
 import { computeOverview, type OverviewAnswer, type OverviewJob } from './overview';
+import { computeFacets, type FacetAnswer, type PlannedFacets } from './facets';
 import { ownCode, startOwnWorker } from '../own-code';
 
 export class RegexTimeoutError extends Error {}
@@ -117,6 +118,28 @@ export class SearchRunner {
         () => void this.stopWorker(new Error('counting the Overview took too long')),
       );
       worker.postMessage({ id, overview: job });
+    });
+  }
+
+  /** The Filters panel's numbers (facets.ts). A pattern keeps the search's own time limit. */
+  facets(plan: PlannedFacets): Promise<FacetAnswer> {
+    if (!this.opts.file) {
+      return Promise.resolve().then(() => computeFacets(this.opts.db, plan.job));
+    }
+    if (this.closed) return Promise.reject(new Error('the search runner is closed'));
+    const worker = this.ensureWorker();
+    const id = this.nextId++;
+    return new Promise<FacetAnswer>((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      if (plan.regex) this.startTimer(id, this.timeoutMs, () => this.timeout());
+      else {
+        this.startTimer(
+          id,
+          FIGURES_TIMEOUT_MS,
+          () => void this.stopWorker(new Error("counting the filters' books took too long")),
+        );
+      }
+      worker.postMessage({ id, facets: plan.job });
     });
   }
 
