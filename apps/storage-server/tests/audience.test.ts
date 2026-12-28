@@ -137,9 +137,9 @@ describe('extra answers', () => {
     expect([...noClue]).toEqual(['a1', 'a2']);
   });
 
-  it('the shipped list is whole: 1,883 for men, 534 for women', () => {
+  it('the shipped list is whole: 1,884 for men, 534 for women', () => {
     const count = (v: number) => [...CHECKED_LIST.values()].filter((x) => x === v).length;
-    expect([count(1), count(2), CHECKED_LIST.size]).toEqual([1883, 534, 2417]);
+    expect([count(1), count(2), CHECKED_LIST.size]).toEqual([1884, 534, 2418]);
     for (const id of CHECKED_LIST.keys())
       expect(id).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
   });

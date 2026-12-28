@@ -1,7 +1,8 @@
 /**
  * Light novels nothing in the saved records speaks about, each looked up on BookLive and read one
  * by one (2026-12-28, docs/design/readers-filter.md "The checked list"; the user: "List and
- * automatic"). Calibre uuids; written once from audience-list-final.json, never edited by hand: a
+ * automatic"). Calibre uuids; written once from audience-list-final.json, plus one volume that
+ * joined its checked series the day after (a8425ceb), never edited by hand: a
  * wrong one is corrected on the book's page. Used only through `audience_extra` (extra.ts).
  */
 const MEN = `
@@ -1265,6 +1266,7 @@ a7c6e5fb-f69d-4ec1-abce-c29c2252fddc
 a81cfd48-4eed-4389-a2d8-86e5d9f5eaac
 a8252441-9a66-4f7d-8b1a-b252a4531007
 a82a6cf3-f5fb-42ab-ba76-3ed97b540beb
+a8425ceb-7b12-4200-933b-d26510cb5692
 a875262e-7934-4d80-afc4-14944d6b895f
 a8dc3602-1c6b-44f6-8512-4dd3336fa103
 a8dfe6a9-93ea-4f88-98b9-afe1a83492e2
