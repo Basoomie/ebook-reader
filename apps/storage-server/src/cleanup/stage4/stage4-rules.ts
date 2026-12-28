@@ -153,7 +153,14 @@ import {
 // and series it already has right against another way to write them, and takes no shop link of a
 // 読書メーター listing that nothing proves (converted-books.ts importNamesKept, storeHeldOnImport).
 // Holds only, on imports only.
-export const STAGE4_RULES_VERSION = 40;
+// 41 (2026-12-27, the new arrivals' answers written): what the stronger pair of setup J settles is
+// no best guess where E's two models say the same: a series with its number and a format fill an
+// empty field (ai-decide.ts isStrongFill). Until then every such value was held (isConfirmed was
+// written before setup J: ホタルの嫁入り 1-4 got no series and no format).
+// A series is written only when the book's own title prints it with its number right after it, and
+// never beside a related series of the library (series-collisions.ts heldRelatives, titlePrints):
+// the four models also agreed on names nothing shows (「Sword Art Online」 2 for 「一日目」).
+export const STAGE4_RULES_VERSION = 41;
 
 /**
  * A booklet on its own, not one attached to the book (小冊子付き, 小冊子つき). Rules 27: also named in

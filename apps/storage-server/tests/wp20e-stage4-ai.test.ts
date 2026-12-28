@@ -8,7 +8,12 @@
 import { describe, expect, it } from 'vitest';
 import { cleanupRunner, makeAiCore } from './helpers/ai-env';
 import { evidenceForm } from '../src/ai/evidence-check';
-import { decideStage4Ai, decisionRows, storedAiValues } from '../src/cleanup/stage4/ai-decide';
+import {
+  decideStage4Ai,
+  decisionRows,
+  isConfirmed,
+  storedAiValues,
+} from '../src/cleanup/stage4/ai-decide';
 import { scoreAiGate } from '../src/cleanup/stage4/ai-gate';
 import {
   STAGE4_SCHEMA,
@@ -395,6 +400,79 @@ describe('proposals from the decided values', () => {
       class: 'auto',
       new: 'novel',
       source: 'ai:both_models',
+    });
+  });
+  describe("what the new arrivals' four models agree on (rules 41)", () => {
+    const four = (value: unknown, allFour = true) => ({
+      ...v(value, 'upgrade_models'),
+      allFour,
+    });
+    const settled = (allFour = true) => ({
+      asked: true,
+      se: four({ name: 'ホタルの嫁入り' }, allFour),
+      ix: four({ n: 4 }, allFour),
+      fmt: four('manga', allFour),
+    });
+    const at = (ps: ReturnType<typeof proposeStage4>, field: string) =>
+      ps.find((p) => p.field === field);
+
+    it('fills an empty series, number and format (ホタルの嫁入り 1-4 had none)', () => {
+      const ps = proposeStage4(input(settled()));
+      expect(at(ps, 'series')).toMatchObject({
+        class: 'auto',
+        new: { name: 'ホタルの嫁入り', index: 4 },
+        source: 'ai:upgrade_models',
+      });
+      expect(at(ps, 'format')).toMatchObject({ class: 'auto', new: 'manga' });
+    });
+    it('never replaces the series or the number Calibre has', () => {
+      for (const extras of [
+        { series: '別の作品', seriesIndex: 4 },
+        { series: 'ホタルの嫁入り', seriesIndex: 3 },
+      ]) {
+        const ps = proposeStage4({
+          ...input(settled()),
+          extras: { ...extras, comments: null } as never,
+        });
+        expect(at(ps, 'series')?.class).toBe('review');
+      }
+    });
+    it('holds what only the stronger pair says, and a number with a held one', () => {
+      const ps = proposeStage4(input(settled(false)));
+      expect(at(ps, 'series')?.class).toBe('review');
+      expect(at(ps, 'format')?.class).toBe('review');
+      const number = proposeStage4(input({ ...settled(), ix: four({ n: 4 }, false) }));
+      expect(at(number, 'series')?.class).toBe('review');
+    });
+    it('holds a title, authors and illustrators as before', () => {
+      const ps = proposeStage4(
+        input({ asked: true, t: four('別の題'), au: four(['別人']), il: four(['別の人']) }),
+      );
+      for (const f of ['title', 'authors', 'illustrator']) expect(at(ps, f)?.class).toBe('review');
+    });
+    it('is read back from the stored answers: all four, or only the stronger pair', () => {
+      const s = initCleanupDatabase(makeTempDir('rules41'));
+      if (!s.ok) throw new Error(s.error);
+      const row = (field: string, value: unknown, cheap: unknown) => ({
+        itemKey: 'l:u',
+        field,
+        decision: { value, source: 'upgrade_models' as const, flagged: false, reason: null },
+        rules: null,
+        primary: value,
+        secondary: cheap,
+        evidenceHash: 'h',
+      });
+      writeDecisions(
+        s.db,
+        'calibre4',
+        [row('se', { name: 'A' }, { name: 'A' }), row('ix', { n: 12 }, { n: 23 })],
+        'J',
+        1,
+      );
+      const ai = storedAiValues(s.db, 'l:u')!;
+      expect(isConfirmed('se', ai.se)).toBe(true);
+      expect(isConfirmed('ix', ai.ix)).toBe(false);
+      s.db.close();
     });
   });
   it('never proposes again a cover the cleanup wrote that is still as written (series-order stop 1)', () => {

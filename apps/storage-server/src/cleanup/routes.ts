@@ -3138,11 +3138,13 @@ export function createCleanupRouter(options: CleanupOptions): Router {
         run,
       );
       // The reader's book of each row that names a Calibre book ("Open in the library").
+      const rows = withReaderBookIds(listed.items as object[], library, (lib, ids) =>
+        service.readerBookIds(lib, ids),
+      );
       const page = {
         ...listed,
-        items: withReaderBookIds(listed.items, library, (lib, ids) =>
-          service.readerBookIds(lib, ids),
-        ),
+        // These rows record only that a book was added, not which: its title and authors.
+        items: req.params.list === 'hand' ? service.withBookNames(library, rows) : rows,
       };
       // Manga part B: a matched book's library by name (the other library's copies).
       const names = new Map<string, string>();
@@ -3306,11 +3308,15 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   list('/cleanup/batches/:id', (req, res) => {
     const service = serviceOr503(options);
     const offset = Math.max(0, Number(req.query.offset) || 0);
+    const batch = batchView(service, req.params.id);
+    const items = service.batches.items(req.params.id, offset, 200).map(proposalView);
+    // With a search (?q=): how many of its entries it found.
+    const foundItems = service.batches.itemsFound(req.params.id) ?? undefined;
+    // Each entry with its book's title and authors: many steps record only the Calibre number.
     res.json({
-      batch: batchView(service, req.params.id),
-      items: service.batches.items(req.params.id, offset, 200).map(proposalView),
-      // With a search (?q=): how many of its entries it found.
-      found: service.batches.itemsFound(req.params.id) ?? undefined,
+      batch,
+      items: service.withBookNames(batch.libraryId, items),
+      found: foundItems,
     });
   });
 

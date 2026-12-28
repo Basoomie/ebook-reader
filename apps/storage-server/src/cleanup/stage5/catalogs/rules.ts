@@ -47,6 +47,16 @@ const DESCRIPTION_WORDS: Rule[] = [
 ];
 /** A person's name that holds 百合 (夜王 6's 小百合, the author 吉田真百合, 百合若大臣): no genre. */
 const YURI_IN_A_NAME = /[小早真紗茉]百合|百合[子香恵絵奈若]/gu;
+/**
+ * What comes FROM another world (rules 12, 2026-12-28): ゴンロン・エッグ's 「異世界の竜神に敗れて支配された
+ * 人類」 names the invaders of our world, nobody goes to another one. Only creatures and invaders:
+ * 「異世界の貴族」, 「異世界の住人」 and the genre's own 「異世界ファンタジー」 say nothing of the kind.
+ */
+const FROM_ANOTHER_WORLD =
+  /異世界の(竜神|竜族|怪物|化け物|魔物|侵略者|侵入者|憑依生命体|生命体|軍勢|敵)/gu;
+/** Someone is sent, called or reborn: then such a mention tells of the world they are in. */
+const CROSSING =
+  /転生|転移|召喚|召還|生まれ変わ|飛ばされ|迷い込|目覚め|目を覚ま|異界|別世界|平行世界|並行世界/;
 /** The category every manga carries; it says nothing about the story. */
 const GENERIC_CATEGORY = /コミック・ラノベ・BL|コミック・アニメ・BL/;
 
@@ -121,7 +131,8 @@ export function fromPublisher(
   // A blurb that calls the book anti-harem names a harem only to set it apart (霜月さんはモブが好き:
   // 「アンチハーレム青春ラブコメ」, the harem is another character's): none of its ハーレム count.
   const raw = (description ?? '').replace(/『[^』]*』/g, '').replace(YURI_IN_A_NAME, '');
-  const desc = /アンチハーレム/.test(raw) ? raw.replace(/ハーレム/g, '') : raw;
+  const harem = /アンチハーレム/.test(raw) ? raw.replace(/ハーレム/g, '') : raw;
+  const desc = CROSSING.test(harem) ? harem : harem.replace(FROM_ANOTHER_WORLD, '');
   return new Set([...fromWords(WORDS, cats), ...fromWords(DESCRIPTION_WORDS, desc)]);
 }
 

@@ -1,5 +1,5 @@
 /**
- * Every book whose own text stage 5's rules 12 call the novel of an anime (`novelOfAnime`), with
+ * Every book whose own text stage 5's rules 13 call the novel of an anime (`novelOfAnime`), with
  * the sentence, where its アニメ化 comes from now, and the tag in Calibre's terms; and every book
  * that keeps アニメ化 though its text speaks of a novelization. Reads a cleanup.db copy only.
  *

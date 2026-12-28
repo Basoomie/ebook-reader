@@ -8,7 +8,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CleanupBatch, CleanupStage, Proposal } from './cleanup-api';
 import { CleanupApi } from './cleanup-api';
 import {
+  batchByLine,
   batchCountsText,
+  bookByLine,
   batchKindText,
   heldRowLines,
   listsFields,
@@ -287,6 +289,20 @@ describe('cleanup wording', () => {
     expect(rowKind(p({}), 1)).toBe('bare');
     expect(rowTitle(p({ evidence: { title: '本' } }))).toBe('本');
     expect(rowTitle(p({}))).toBe('Calibre #7');
+    // An opened batch's rows: the server names the book; what the step recorded comes first.
+    const book = { title: '名', authors: ['甲', '乙'], publisher: '社' };
+    expect(rowTitle(p({ book }))).toBe('名');
+    expect(rowTitle(p({ book, evidence: { title: '本' } }))).toBe('本');
+    expect(batchByLine(p({ book }))).toBe('甲 & 乙 · 社');
+    expect(bookByLine({ ...book, publisher: null })).toBe('甲 & 乙');
+    // Nobody knows it: said to be gone only when the reader has had time to read it.
+    const now = Date.parse('2026-12-27T12:00:00Z');
+    expect(rowTitle(p({ book: null }))).toBe('Book 7 in Calibre');
+    expect(batchByLine(p({ book: null, updated_at: now - 3 * 86400_000 }), now)).toBe(
+      'No longer in your library, so its title is not known'
+    );
+    expect(batchByLine(p({ book: null, updated_at: now - 60_000 }), now)).toContain('not read');
+    expect(batchByLine(p({ book: null, evidence: { title: '本' } }), now)).toBe('');
     expect(
       heldRowLines(
         p({ evidence: { title: 'T', targetLibraryId: 'manga', holdDetail: 'why' } }),

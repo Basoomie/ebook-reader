@@ -5,6 +5,7 @@
  */
 
 import type {
+  BookName,
   CleanupBatch,
   CleanupStage,
   CopyProposalEvidence,
@@ -306,10 +307,41 @@ export function rowKind(
   return item.field ? 'field' : 'bare';
 }
 
-/** A row's book title from what the step recorded, or its Calibre number. */
+/** A row's book title from what the step recorded, else the library's, else its Calibre number. */
 export function rowTitle(item: Proposal): string {
   const t = (item.evidence as { title?: unknown } | null)?.title;
-  return typeof t === 'string' && t !== '' ? t : `Calibre #${item.calibre_id}`;
+  if (typeof t === 'string' && t !== '') return t;
+  return (
+    item.book?.title ||
+    (item.book === null ? unnamedBook(item.calibre_id) : `Calibre #${item.calibre_id}`)
+  );
+}
+
+/** What a book is called when nobody knows its title any more: its number in Calibre. */
+export function unnamedBook(calibreId: unknown): string {
+  return `Book ${calibreId} in Calibre`;
+}
+
+/** The small line under a book's title: its authors and publisher; '' when neither is known. */
+export function bookByLine(book: BookName | null | undefined): string {
+  return [(book?.authors ?? []).join(' & '), book?.publisher ?? ''].filter(Boolean).join(' · ');
+}
+
+/**
+ * Why a row shows a number for a title. `fresh`: the row is so new that the reader may simply not
+ * have read the book yet, so it is not said to be gone.
+ */
+export function unnamedLine(fresh: boolean): string {
+  return fresh
+    ? 'The reader has not read this book yet, so its title is not known'
+    : 'No longer in your library, so its title is not known';
+}
+
+/** The line under an opened batch's row: who made the book, or why its title is not known. */
+export function batchByLine(item: Proposal, now = Date.now()): string {
+  if (item.book || item.book === undefined) return bookByLine(item.book);
+  if ((item.evidence as { title?: unknown } | null)?.title) return '';
+  return unnamedLine(now - (item.updated_at ?? 0) < 24 * 3600_000);
 }
 
 /**

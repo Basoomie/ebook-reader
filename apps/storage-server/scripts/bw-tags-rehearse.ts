@@ -312,7 +312,8 @@ async function main() {
         })),
         STAGE5_EVIDENCE_VERSION,
       );
-      const now = await run();
+      // No tags given: only the rules are measured (live against this code).
+      const now = next.size ? await run() : was;
       const titleOf = (uuid: string) => next.get(uuid)?.title ?? null;
       const oldTags = new Map(changed.map((r) => [r.uuid, r]));
       const decisions = subset

@@ -46,7 +46,7 @@ import {
 } from './desc';
 import { IMAGE_ONLY_MAX_CHARS, type Format, type RefRecord } from './rules-v3';
 import { mangaCreditRole, type Stage4Decision } from './stage4-rules';
-import { isConfirmed, type AiFieldKey, type Stage4AiValues } from './ai-decide';
+import { isConfirmed, isStrongFill, type AiFieldKey, type Stage4AiValues } from './ai-decide';
 import { MANGA_FORMATS } from '../format-gate';
 import {
   authorCredited,
@@ -479,6 +479,16 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
         ? 'A best guess: listed, not written'
         : 'A best guess would replace the value Calibre has';
     }
+    // What only the new arrivals' four models agree on (isStrongFill) goes into an empty field;
+    // it never replaces what Calibre has.
+    if (
+      p.class === 'auto' &&
+      !emptyValue(current) &&
+      (p.evidence as { strongFill?: unknown } | undefined)?.strongFill
+    ) {
+      p.class = 'review';
+      p.reason = 'A best guess would replace the value Calibre has';
+    }
     if (
       p.class === 'auto' &&
       input.applied.has(appliedField) &&
@@ -509,14 +519,17 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
         value: rulesValue as V | null,
         auto: rulesAuto,
         unconfirmed: false,
+        strong: false,
         reason: rulesAuto ? null : rulesReason,
         ai: null as { source: string; flagged: boolean; reason: string | null } | null,
       };
-    const confirmed = isConfirmed(a);
+    const confirmed = isConfirmed(k, a);
     return {
       value: (a.value ?? null) as V | null,
       auto: true,
       unconfirmed: !confirmed,
+      // Only the new arrivals' four models say so: it fills an empty field (ai-decide.ts).
+      strong: isStrongFill(k, a),
       reason: confirmed
         ? null
         : `Unconfirmed (${aiSourceText(a.source)}): ${a.reason ?? 'the models do not settle it'}`,
@@ -527,7 +540,10 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       } | null,
     };
   };
-  const withAi = (p: Stage4Proposal, x: { unconfirmed: boolean; ai: unknown }): Stage4Proposal =>
+  const withAi = (
+    p: Stage4Proposal,
+    x: { unconfirmed: boolean; strong?: boolean; ai: unknown },
+  ): Stage4Proposal =>
     x.ai
       ? {
           ...p,
@@ -535,6 +551,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
             ...(p.evidence ?? {}),
             ai: x.ai,
             ...(x.unconfirmed ? { unconfirmed: true } : {}),
+            ...(x.strong ? { strongFill: true } : {}),
           },
         }
       : p;
@@ -571,7 +588,8 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
         : ffmt0;
   // Rules 27: a manga's or image-only book's credits (illustrator-credits.ts).
   const mangaFmt = ffmt.value !== null && MANGA_FORMATS.has(ffmt.value);
-  const mangaSure = mangaFmt && ffmt.auto && !ffmt.unconfirmed;
+  // The credits rules below change names Calibre has: not on the strength of a strong fill.
+  const mangaSure = mangaFmt && ffmt.auto && !ffmt.unconfirmed && !ffmt.strong;
   const bwCredits = ownBookwalkerCredits(record, d);
   // Rules 28: the roles a BOOK☆WALKER page of the same work gives (its 合本 too), for design-only
   // credits (エイルン・ラストコード: only the 【合本版】's page lists 汐山このむ as メカデザイン).
@@ -1352,6 +1370,7 @@ export function proposeStage4(input: ProposalInput): Stage4Proposal[] {
       : fse.unconfirmed || (newSeries.name !== null && fix.unconfirmed);
     const both = {
       unconfirmed,
+      strong: fse.strong || fix.strong,
       ai: fse.ai || fix.ai ? { series: fse.ai, number: fix.ai } : null,
     };
     push(
