@@ -184,14 +184,12 @@
                       aria-label="Edit {t.label}"
                       data-testid="tag-chip-edit"
                       on:click={() => edit(g.id, t)}
-                      >{t.label}{#if second(t)}<span class="text-c-muted">
-                          · {second(t)}</span
+                      >{t.label}{#if second(t)}<span class="ml-1 text-c-muted">· {second(t)}</span
                         >{/if}</button
                     >
                   {:else}
                     <span
-                      >{t.label}{#if second(t)}<span class="text-c-muted">
-                          · {second(t)}</span
+                      >{t.label}{#if second(t)}<span class="ml-1 text-c-muted">· {second(t)}</span
                         >{/if}</span
                     >
                   {/if}
@@ -208,7 +206,7 @@
             </ul>
             <div class="mt-3 flex flex-wrap justify-end gap-2">
               <input
-                class="c-input min-w-0 flex-1 sm:max-w-[18rem]"
+                class="c-input min-w-0 flex-1 basis-full sm:max-w-[18rem] sm:basis-0"
                 placeholder={g.id === 'yours' ? `Add a tag to ${g.title}` : 'Japanese name'}
                 aria-label={g.id === 'yours'
                   ? `Add a tag to ${g.title}`
@@ -220,7 +218,7 @@
               />
               {#if g.id !== 'yours'}
                 <input
-                  class="c-input min-w-0 flex-1 sm:max-w-[18rem]"
+                  class="c-input min-w-0 flex-1 basis-full sm:max-w-[18rem] sm:basis-0"
                   placeholder="English name"
                   aria-label="English name of a new tag in {g.title}"
                   value={draftsEn[g.id] ?? ''}
