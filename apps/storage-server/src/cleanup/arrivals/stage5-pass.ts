@@ -43,6 +43,7 @@ import {
   YOUR_TAGS_EVIDENCE_VERSION,
   YOUR_TAGS_STAGE,
   withYourTags,
+  yourTagsFromRanobedb,
   yourTagsOf,
   yourTagsSpec,
   type YourTagsSpec,
@@ -376,7 +377,8 @@ export class ArrivalStage5 {
   ): number {
     const STAGE5_SPEC = spec;
     const runner = this.deps.runner;
-    const yours = yourTagsSpec(getSettings(this.db).tagList, 'ja');
+    const tagList = getSettings(this.db).tagList;
+    const yours = yourTagsSpec(tagList, 'ja');
     const out = [];
     // A manga's terms only from the sources (stage5/decide.ts mangaOwn, 2026-12-06).
     const manga = mangaBooks(this.db, view.libraryId);
@@ -406,6 +408,10 @@ export class ArrivalStage5 {
       const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
       const pb = b?.state === 'answered' ? (b.answer as Stage5Answer) : null;
       const mine = yourTagsOf(runner, yours, YOUR_ROLES, k);
+      // RanobeDB lists novels: its tags were checked on novels only, so a manga takes none.
+      if (!inManga(manga, uuid))
+        for (const id of yourTagsFromRanobedb(tagList, 'ja', ev.evidence.ranobedb_tags))
+          mine.add(id);
       let own = ownTerms({
         primary: pa,
         secondary: pb,

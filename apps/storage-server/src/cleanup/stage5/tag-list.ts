@@ -42,6 +42,8 @@ export interface AddedTag {
   hint?: string;
   /** Its id where that is not its Japanese name (a renamed tag keeps the id it was asked under). */
   id?: string;
+  /** RanobeDB's tag names that mean it, where they are not just its English name. */
+  ranobedb?: string[];
 }
 
 export type TagLang = 'ja' | 'en';
@@ -53,7 +55,13 @@ export interface UserTag {
   ja: string | null;
   en: string | null;
   hint: string | null;
+  /** RanobeDB's tag names (lower case) that mean it: the ones set, else its English name. */
+  ranobedb: string[];
 }
+
+/** The site names of a tag the user added (the user, 2026-12-28: "RanobeDB's tags count."). */
+export const ranobedbNames = (a: AddedTag): string[] =>
+  (a.ranobedb ?? (a.en ? [a.en] : [])).map((n) => n.trim().toLowerCase()).filter(Boolean);
 
 export const addedId = (a: AddedTag): string => a.id ?? (a.label !== '' ? a.label : (a.en ?? ''));
 /** The name the lists show: the Japanese one, else the English one. */
@@ -67,6 +75,7 @@ export function userTags(list: TagListSetting): UserTag[] {
     ja: a.label !== '' ? a.label : null,
     en: a.en ? a.en : null,
     hint: a.hint ? a.hint : null,
+    ranobedb: ranobedbNames(a),
   }));
 }
 
@@ -247,7 +256,10 @@ export function changeTagList(
     if (ja === '' && en === '') throw new TagListError('A tag needs a name');
     nameFree(next, custom, ja, 'ja', id);
     nameFree(next, custom, en, 'en', id);
-    next.added[i] = addedTag(change.group, id, ja, en, hint);
+    next.added[i] = {
+      ...addedTag(change.group, id, ja, en, hint),
+      ...(was.ranobedb ? { ranobedb: was.ranobedb } : {}),
+    };
     return { tagList: next, customTags: custom };
   }
   const label = tagName(change.add ?? change.remove ?? '', change.add !== undefined && !!change.en);
@@ -398,15 +410,22 @@ export function validTagList(value: unknown): TagListSetting {
       throw new TagListError('Each added tag needs a group and a name');
     const label = a.label.trim();
     const id = typeof a.id === 'string' && a.id !== '' ? a.id : label !== '' ? label : en;
-    added.push(
-      addedTag(
+    const rdb = a.ranobedb;
+    if (
+      rdb !== undefined &&
+      !(Array.isArray(rdb) && rdb.length <= 20 && rdb.every((n) => typeof n === 'string'))
+    )
+      throw new TagListError('A tag’s RanobeDB names are a short list of names');
+    added.push({
+      ...addedTag(
         a.group as VocabGroup,
         id,
         label,
         en,
         typeof a.hint === 'string' ? a.hint.trim() : '',
       ),
-    );
+      ...(rdb ? { ranobedb: (rdb as string[]).map((n) => n.trim()).filter(Boolean) } : {}),
+    });
   }
   return { removed: removed.map((r) => r.trim()), added };
 }

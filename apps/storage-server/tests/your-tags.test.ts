@@ -21,6 +21,7 @@ import {
   withYourNames,
   withYourTags,
   withoutPaused,
+  yourTagsFromRanobedb,
   yourTagsOf,
   yourTagsSpec,
   YOUR_ROLES,
@@ -35,7 +36,7 @@ describe('the list: two names per tag', () => {
   it('a tag stored before has its one name as the Japanese one and its id', () => {
     const old = validTagList({ removed: [], added: [{ group: 'tag', label: 'ヤンデレ' }] });
     expect(userTags(old)).toEqual([
-      { id: 'ヤンデレ', group: 'tag', ja: 'ヤンデレ', en: null, hint: null },
+      { id: 'ヤンデレ', group: 'tag', ja: 'ヤンデレ', en: null, hint: null, ranobedb: [] },
     ]);
     expect(tagsFor(old, 'en')).toEqual([]);
     expect(tagsFor(old, 'ja').map((t) => t.name)).toEqual(['ヤンデレ']);
@@ -47,8 +48,22 @@ describe('the list: two names per tag', () => {
     let l = add(DEFAULT_TAG_LIST, { add: 'ヤンデレ', en: 'Yandere', hint: ' obsessive  love ' });
     l = add(l, { add: '', en: 'Slow burn' });
     expect(userTags(l)).toEqual([
-      { id: 'ヤンデレ', group: 'tag', ja: 'ヤンデレ', en: 'Yandere', hint: 'obsessive love' },
-      { id: 'Slow burn', group: 'tag', ja: null, en: 'Slow burn', hint: null },
+      {
+        id: 'ヤンデレ',
+        group: 'tag',
+        ja: 'ヤンデレ',
+        en: 'Yandere',
+        hint: 'obsessive love',
+        ranobedb: ['yandere'],
+      },
+      {
+        id: 'Slow burn',
+        group: 'tag',
+        ja: null,
+        en: 'Slow burn',
+        hint: null,
+        ranobedb: ['slow burn'],
+      },
     ]);
     expect(tagsFor(l, 'ja').map((t) => t.name)).toEqual(['ヤンデレ']);
     expect(tagsFor(l, 'en').map((t) => t.name)).toEqual(['Yandere', 'Slow burn']);
@@ -60,7 +75,14 @@ describe('the list: two names per tag', () => {
     l = changeTagList(l, [], { group: 'tag', edit: 'ヤンデレ', en: 'Yandere' }).tagList;
     l = changeTagList(l, [], { group: 'genre', edit: 'ヤンデレ', ja: '病んデレ' }).tagList;
     expect(userTags(l)).toEqual([
-      { id: 'ヤンデレ', group: 'genre', ja: '病んデレ', en: 'Yandere', hint: null },
+      {
+        id: 'ヤンデレ',
+        group: 'genre',
+        ja: '病んデレ',
+        en: 'Yandere',
+        hint: null,
+        ranobedb: ['yandere'],
+      },
     ]);
     // Stored and read back the same.
     expect(validTagList(JSON.parse(JSON.stringify(l)))).toEqual(l);
@@ -172,6 +194,36 @@ describe("the user's tags in a question of their own", () => {
       fantasy: ['models'],
       ヤンデレ: ['list'],
     });
+  });
+});
+
+describe('a tag you added, stated by RanobeDB', () => {
+  const list = add(add(DEFAULT_TAG_LIST, { add: 'ツンデレ', en: 'Tsundere' }), { add: '溺愛' });
+  it('is the book’s when the series has a tag of its English name', () => {
+    const got = yourTagsFromRanobedb(list, 'ja', [{ name: 'Tsundere' }, { name: 'Comedy' }]);
+    expect([...got]).toEqual(['ツンデレ']);
+  });
+  it('never for a tag without an English name, a book of the other language or no tags', () => {
+    expect(yourTagsFromRanobedb(list, 'ja', [{ name: '溺愛' }]).size).toBe(0);
+    expect(yourTagsFromRanobedb(list, 'ja', null).size).toBe(0);
+    const en = add(DEFAULT_TAG_LIST, { add: '', en: 'Tsundere' });
+    expect(yourTagsFromRanobedb(en, 'ja', [{ name: 'tsundere' }]).size).toBe(0);
+  });
+  it('by the names set for it, kept through a rename and a save', () => {
+    const set = validTagList({
+      removed: [],
+      added: [
+        { group: 'tag', label: '逆ハーレム', en: 'Reverse harem', ranobedb: ['Otome Harem'] },
+      ],
+    });
+    expect(yourTagsFromRanobedb(set, 'ja', [{ name: 'reverse harem' }]).size).toBe(0);
+    expect([...yourTagsFromRanobedb(set, 'ja', [{ name: 'otome harem' }])]).toEqual(['逆ハーレム']);
+    const renamed = changeTagList(set, [], {
+      group: 'tag',
+      edit: '逆ハーレム',
+      en: 'Reverse Harem',
+    });
+    expect(renamed.tagList.added[0].ranobedb).toEqual(['Otome Harem']);
   });
 });
 

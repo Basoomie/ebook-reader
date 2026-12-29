@@ -195,6 +195,27 @@ export function yourTagsOf(
   return out;
 }
 
+/**
+ * The user's tags RanobeDB states for the book's series (the user, 2026-12-28: "RanobeDB's tags
+ * count."): a tag on the list with a name in the book's language, whose RanobeDB names (its
+ * English name unless others are set) include one of the series' tags. As for the list's starting
+ * tags, RanobeDB alone is enough. Checked on the 79 novels it tags with the user's three tags:
+ * 60 confirmed, none found wrong (docs/design/tag-list-all-libraries.md, proof 5.2).
+ */
+export function yourTagsFromRanobedb(
+  list: TagListSetting,
+  lang: TagLang,
+  tags: readonly { name?: unknown }[] | null | undefined,
+): Set<string> {
+  const out = new Set<string>();
+  if (!tags?.length) return out;
+  const names = new Set(
+    tags.map((t) => (typeof t.name === 'string' ? t.name.trim().toLowerCase() : '')),
+  );
+  for (const t of tagsFor(list, lang)) if (t.ranobedb.some((n) => names.has(n))) out.add(t.id);
+  return out;
+}
+
 /** The ids of the stage's own terms taken off the list (a format stays: a book has one). */
 export function removedTermIds(list: TagListSetting): Set<string> {
   const off = new Set(list.removed.map((l) => l.toLowerCase()));

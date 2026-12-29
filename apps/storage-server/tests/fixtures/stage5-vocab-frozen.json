@@ -1,0 +1,589 @@
+{
+  "GENRES": [
+    {
+      "id": "fantasy",
+      "ja": "ファンタジー",
+      "en": "Fantasy"
+    },
+    {
+      "id": "isekai",
+      "ja": "異世界",
+      "en": "Isekai",
+      "hint": "transported to or reborn in another world"
+    },
+    {
+      "id": "romance",
+      "ja": "恋愛",
+      "en": "Romance"
+    },
+    {
+      "id": "romcom",
+      "ja": "ラブコメ",
+      "en": "Romantic comedy"
+    },
+    {
+      "id": "comedy",
+      "ja": "コメディ",
+      "en": "Comedy"
+    },
+    {
+      "id": "action",
+      "ja": "バトル・アクション",
+      "en": "Action"
+    },
+    {
+      "id": "adventure",
+      "ja": "冒険",
+      "en": "Adventure"
+    },
+    {
+      "id": "school",
+      "ja": "学園",
+      "en": "School",
+      "hint": "school setting"
+    },
+    {
+      "id": "slice",
+      "ja": "日常",
+      "en": "Slice of life",
+      "hint": "slice of life"
+    },
+    {
+      "id": "drama",
+      "ja": "ヒューマンドラマ",
+      "en": "Drama"
+    },
+    {
+      "id": "youth",
+      "ja": "青春",
+      "en": "Coming of age",
+      "hint": "coming of age"
+    },
+    {
+      "id": "mystery",
+      "ja": "ミステリー・サスペンス",
+      "en": "Mystery & suspense"
+    },
+    {
+      "id": "horror",
+      "ja": "ホラー・怪異",
+      "en": "Horror & supernatural"
+    },
+    {
+      "id": "scifi",
+      "ja": "SF",
+      "en": "Sci-fi"
+    },
+    {
+      "id": "historical",
+      "ja": "歴史・時代",
+      "en": "Historical"
+    },
+    {
+      "id": "war",
+      "ja": "戦記・ミリタリー",
+      "en": "War & military"
+    },
+    {
+      "id": "yuri",
+      "ja": "百合",
+      "en": "Girls' love",
+      "hint": "girls love"
+    },
+    {
+      "id": "bl",
+      "ja": "ボーイズラブ",
+      "en": "Boys' love"
+    },
+    {
+      "id": "tl",
+      "ja": "ティーンズラブ",
+      "en": "Teens' love",
+      "hint": "women's erotic romance"
+    },
+    {
+      "id": "ecchi",
+      "ja": "お色気",
+      "en": "Ecchi",
+      "hint": "suggestive, not explicit"
+    },
+    {
+      "id": "adult",
+      "ja": "官能",
+      "en": "Adult",
+      "hint": "sexually explicit"
+    },
+    {
+      "id": "sports",
+      "ja": "スポーツ",
+      "en": "Sports"
+    }
+  ],
+  "SUBJECTS": [
+    {
+      "id": "nf_business",
+      "ja": "ビジネス・経済",
+      "en": "Business & economics"
+    },
+    {
+      "id": "nf_selfhelp",
+      "ja": "自己啓発",
+      "en": "Self-help"
+    },
+    {
+      "id": "nf_psych",
+      "ja": "心理",
+      "en": "Psychology"
+    },
+    {
+      "id": "nf_relationships",
+      "ja": "恋愛・人間関係",
+      "en": "Love & relationships"
+    },
+    {
+      "id": "nf_history",
+      "ja": "歴史",
+      "en": "History"
+    },
+    {
+      "id": "nf_philosophy",
+      "ja": "哲学・思想",
+      "en": "Philosophy"
+    },
+    {
+      "id": "nf_religion",
+      "ja": "宗教",
+      "en": "Religion"
+    },
+    {
+      "id": "nf_science",
+      "ja": "科学・技術",
+      "en": "Science & technology"
+    },
+    {
+      "id": "nf_society",
+      "ja": "社会",
+      "en": "Society"
+    },
+    {
+      "id": "nf_criticism",
+      "ja": "評論・文学研究",
+      "en": "Criticism & literary studies"
+    },
+    {
+      "id": "nf_essay",
+      "ja": "エッセイ",
+      "en": "Essays"
+    },
+    {
+      "id": "nf_living",
+      "ja": "暮らし・健康・料理",
+      "en": "Health & lifestyle"
+    },
+    {
+      "id": "nf_hobby",
+      "ja": "趣味・実用",
+      "en": "Hobbies & how-to"
+    },
+    {
+      "id": "nf_study",
+      "ja": "学習・資格",
+      "en": "Study & qualifications"
+    }
+  ],
+  "TAGS": [
+    {
+      "id": "male_lead",
+      "ja": "男性主人公",
+      "en": "Male protagonist"
+    },
+    {
+      "id": "female_lead",
+      "ja": "女性主人公",
+      "en": "Female protagonist"
+    },
+    {
+      "id": "reincarnation",
+      "ja": "転生",
+      "en": "Reincarnation"
+    },
+    {
+      "id": "harem",
+      "ja": "ハーレム",
+      "en": "Harem"
+    },
+    {
+      "id": "magic",
+      "ja": "魔法",
+      "en": "Magic"
+    },
+    {
+      "id": "op_lead",
+      "ja": "最強主人公",
+      "en": "Overpowered protagonist"
+    },
+    {
+      "id": "villainess",
+      "ja": "悪役令嬢",
+      "en": "Villainess"
+    },
+    {
+      "id": "otome_game",
+      "ja": "乙女ゲーム",
+      "en": "Otome game"
+    },
+    {
+      "id": "game_world",
+      "ja": "ゲーム要素",
+      "en": "Game elements",
+      "hint": "game systems, levels, RPG"
+    },
+    {
+      "id": "dungeon",
+      "ja": "ダンジョン",
+      "en": "Dungeon"
+    },
+    {
+      "id": "sword_sorcery",
+      "ja": "剣と魔法",
+      "en": "Sword and sorcery"
+    },
+    {
+      "id": "dark",
+      "ja": "ダーク",
+      "en": "Dark"
+    },
+    {
+      "id": "modern",
+      "ja": "現代",
+      "en": "Modern day"
+    },
+    {
+      "id": "nobility",
+      "ja": "貴族",
+      "en": "Nobility"
+    },
+    {
+      "id": "heartwarming",
+      "ja": "ほのぼの",
+      "en": "Heartwarming"
+    },
+    {
+      "id": "family",
+      "ja": "家族",
+      "en": "Family"
+    },
+    {
+      "id": "strong_heroine",
+      "ja": "強いヒロイン",
+      "en": "Strong female lead"
+    },
+    {
+      "id": "monsters",
+      "ja": "モンスター",
+      "en": "Monsters"
+    },
+    {
+      "id": "revenge",
+      "ja": "復讐",
+      "en": "Revenge"
+    },
+    {
+      "id": "time_travel",
+      "ja": "タイムトラベル",
+      "en": "Time travel"
+    },
+    {
+      "id": "survival",
+      "ja": "サバイバル",
+      "en": "Survival"
+    },
+    {
+      "id": "magic_academy",
+      "ja": "魔法学園",
+      "en": "Magic academy"
+    },
+    {
+      "id": "gender_bender",
+      "ja": "性転換",
+      "en": "Gender bender"
+    },
+    {
+      "id": "superpowers",
+      "ja": "超能力",
+      "en": "Superpowers"
+    },
+    {
+      "id": "animals",
+      "ja": "動物",
+      "en": "Animals"
+    },
+    {
+      "id": "childhood_friend",
+      "ja": "幼なじみ",
+      "en": "Childhood friend"
+    },
+    {
+      "id": "dragons",
+      "ja": "ドラゴン",
+      "en": "Dragons"
+    },
+    {
+      "id": "knights",
+      "ja": "騎士",
+      "en": "Knights"
+    },
+    {
+      "id": "demons",
+      "ja": "悪魔・魔族・魔王",
+      "en": "Demons and demon lords"
+    },
+    {
+      "id": "business",
+      "ja": "商売・経営",
+      "en": "Business"
+    },
+    {
+      "id": "cooking",
+      "ja": "料理・グルメ",
+      "en": "Food and cooking"
+    },
+    {
+      "id": "elf",
+      "ja": "エルフ",
+      "en": "Elves"
+    },
+    {
+      "id": "mecha",
+      "ja": "ロボット・メカ",
+      "en": "Mecha"
+    },
+    {
+      "id": "witch",
+      "ja": "魔女",
+      "en": "Witches"
+    },
+    {
+      "id": "maid",
+      "ja": "メイド",
+      "en": "Maids"
+    },
+    {
+      "id": "princess",
+      "ja": "姫",
+      "en": "Princesses"
+    },
+    {
+      "id": "marriage",
+      "ja": "結婚",
+      "en": "Marriage"
+    },
+    {
+      "id": "vampire",
+      "ja": "吸血鬼",
+      "en": "Vampires"
+    },
+    {
+      "id": "monster_girls",
+      "ja": "モンスター娘",
+      "en": "Monster girls"
+    },
+    {
+      "id": "slow_life",
+      "ja": "スローライフ",
+      "en": "Slow life"
+    },
+    {
+      "id": "crime",
+      "ja": "犯罪",
+      "en": "Crime"
+    },
+    {
+      "id": "personal_growth",
+      "ja": "成長",
+      "en": "Personal growth"
+    },
+    {
+      "id": "friendship",
+      "ja": "友情",
+      "en": "Friendship"
+    }
+  ],
+  "ADAPTATIONS": [
+    {
+      "id": "anime",
+      "ja": "アニメ化",
+      "en": "Anime adaptation"
+    },
+    {
+      "id": "manga",
+      "ja": "コミカライズ",
+      "en": "Manga adaptation"
+    }
+  ],
+  "FORMAT_TAGS": {
+    "light novel": {
+      "id": "fmt_light_novel",
+      "ja": "ライトノベル",
+      "en": "Light novel"
+    },
+    "novel": {
+      "id": "fmt_novel",
+      "ja": "小説",
+      "en": "Novel"
+    },
+    "nonfiction": {
+      "id": "fmt_nonfiction",
+      "ja": "ノンフィクション",
+      "en": "Nonfiction"
+    },
+    "manga": {
+      "id": "fmt_manga",
+      "ja": "マンガ",
+      "en": "Manga"
+    },
+    "image-only": {
+      "id": "fmt_image_only",
+      "ja": "画像のみ",
+      "en": "Image-only"
+    }
+  },
+  "RANOBEDB_MAP": {
+    "fantasy": ["fantasy"],
+    "high fantasy": ["fantasy"],
+    "dark fantasy": ["fantasy", "dark"],
+    "historical fantasy": ["fantasy"],
+    "romantic fantasy": ["fantasy"],
+    "isekai": ["isekai"],
+    "reincarnation": ["isekai", "reincarnation"],
+    "romance": ["romance"],
+    "comedy": ["comedy"],
+    "action": ["action"],
+    "adventure": ["adventure"],
+    "school": ["school"],
+    "high school": ["school"],
+    "school life": ["school"],
+    "academy": ["school"],
+    "slice of life": ["slice"],
+    "drama": ["drama"],
+    "mystery": ["mystery"],
+    "thriller": ["mystery"],
+    "horror": ["horror"],
+    "supernatural": ["horror"],
+    "sci-fi": ["scifi"],
+    "historical": ["historical"],
+    "period piece": ["historical"],
+    "war": ["war"],
+    "military": ["war"],
+    "girls love": ["yuri"],
+    "boys love": ["bl"],
+    "ecchi": ["ecchi"],
+    "hentai": ["adult"],
+    "male protagonist": ["male_lead"],
+    "female protagonist": ["female_lead"],
+    "past life": ["reincarnation"],
+    "reincarnated as the villain": ["reincarnation", "villainess"],
+    "harem": ["harem"],
+    "magic": ["magic"],
+    "op protagonist": ["op_lead"],
+    "overpowered": ["op_lead"],
+    "op power": ["op_lead"],
+    "villainess": ["villainess"],
+    "otome game": ["otome_game"],
+    "game elements": ["game_world"],
+    "rpg": ["game_world"],
+    "vrmmo": ["game_world"],
+    "dungeon": ["dungeon"],
+    "dungeon diving": ["dungeon"],
+    "sword and sorcery": ["sword_sorcery"],
+    "dark": ["dark"],
+    "modern day": ["modern"],
+    "nobility": ["nobility"],
+    "aristocracy": ["nobility"],
+    "heartwarming": ["heartwarming"],
+    "family": ["family"],
+    "strong female lead": ["strong_heroine"],
+    "monsters": ["monsters"],
+    "revenge": ["revenge"],
+    "time travel": ["time_travel"],
+    "survival": ["survival"],
+    "magic academy": ["magic_academy"],
+    "gender bender": ["gender_bender"],
+    "superpowers": ["superpowers"],
+    "animals": ["animals"],
+    "childhood friend": ["childhood_friend"],
+    "dragons": ["dragons"],
+    "knights": ["knights"],
+    "demons": ["demons"],
+    "demon lord": ["demons"],
+    "business": ["business"],
+    "cooking": ["cooking"],
+    "food": ["cooking"],
+    "elf": ["elf"],
+    "mecha": ["mecha"],
+    "witch": ["witch"],
+    "maid": ["maid"],
+    "princess": ["princess"],
+    "marriage": ["marriage"],
+    "political marriage": ["marriage"],
+    "contract marriage": ["marriage"],
+    "vampire": ["vampire"],
+    "monster girls": ["monster_girls"],
+    "slow life": ["slow_life"],
+    "crime": ["crime"],
+    "personal growth": ["personal_growth"],
+    "friendship": ["friendship"],
+    "anime tie-in": ["anime"],
+    "manga tie-in": ["manga"]
+  },
+  "MAL_IDS": {
+    "Action": "action",
+    "Adventure": "adventure",
+    "Comedy": "comedy",
+    "Drama": "drama",
+    "Fantasy": "fantasy",
+    "Horror": "horror",
+    "Mystery": "mystery",
+    "Suspense": "mystery",
+    "Romance": "romance",
+    "Sci-Fi": "scifi",
+    "Slice of Life": "slice",
+    "Sports": "sports",
+    "Ecchi": "ecchi",
+    "Erotica": "adult",
+    "Girls Love": "yuri",
+    "Boys Love": "bl",
+    "Gourmet": "cooking",
+    "Harem": "harem",
+    "Reverse Harem": "harem",
+    "Isekai": "isekai",
+    "Reincarnation": "reincarnation",
+    "Gag Humor": "comedy"
+  },
+  "ANI_GENRES": {
+    "Action": "action",
+    "Adventure": "adventure",
+    "Comedy": "comedy",
+    "Drama": "drama",
+    "Ecchi": "ecchi",
+    "Fantasy": "fantasy",
+    "Horror": "horror",
+    "Mystery": "mystery",
+    "Romance": "romance",
+    "Sci-Fi": "scifi",
+    "Slice of Life": "slice",
+    "Sports": "sports",
+    "Thriller": "mystery"
+  },
+  "ANI_TAGS": {
+    "Isekai": "isekai",
+    "Reincarnation": "reincarnation",
+    "Female Harem": "harem",
+    "Male Harem": "harem",
+    "Yuri": "yuri",
+    "Boys' Love": "bl",
+    "Cooking": "cooking",
+    "Food": "cooking",
+    "Zombie": "horror"
+  }
+}

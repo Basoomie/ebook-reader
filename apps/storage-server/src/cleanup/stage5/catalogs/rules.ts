@@ -7,6 +7,8 @@
  * Measured on 218 labeled units (two blind samples): 154 get a term, 94.4 % right against the
  * frozen labels, the rest mostly gaps in the labels, not wrong terms.
  */
+import { STARTING_TAGS } from '../starting-tags';
+import { siteMap } from '../vocab';
 import type { AniHit, MalPage } from './parse';
 
 type Rule = [RegExp, string[]];
@@ -60,58 +62,13 @@ const CROSSING =
 /** The category every manga carries; it says nothing about the story. */
 const GENERIC_CATEGORY = /コミック・ラノベ・BL|コミック・アニメ・BL/;
 
-const MAL_IDS: Record<string, string> = {
-  Action: 'action',
-  Adventure: 'adventure',
-  Comedy: 'comedy',
-  Drama: 'drama',
-  Fantasy: 'fantasy',
-  Horror: 'horror',
-  Mystery: 'mystery',
-  Suspense: 'mystery',
-  Romance: 'romance',
-  'Sci-Fi': 'scifi',
-  'Slice of Life': 'slice',
-  Sports: 'sports',
-  Ecchi: 'ecchi',
-  Erotica: 'adult',
-  'Girls Love': 'yuri',
-  'Boys Love': 'bl',
-  Gourmet: 'cooking',
-  // No School: both sites call a kindergarten one (クレヨンしんちゃん); 学園 only as the publisher or
-  // Wikipedia says it (2026-12-06).
-  Harem: 'harem',
-  'Reverse Harem': 'harem',
-  Isekai: 'isekai',
-  Reincarnation: 'reincarnation',
-  'Gag Humor': 'comedy',
-};
-const ANI_GENRES: Record<string, string> = {
-  Action: 'action',
-  Adventure: 'adventure',
-  Comedy: 'comedy',
-  Drama: 'drama',
-  Ecchi: 'ecchi',
-  Fantasy: 'fantasy',
-  Horror: 'horror',
-  Mystery: 'mystery',
-  Romance: 'romance',
-  'Sci-Fi': 'scifi',
-  'Slice of Life': 'slice',
-  Sports: 'sports',
-  Thriller: 'mystery',
-};
-const ANI_TAGS: Record<string, string> = {
-  Isekai: 'isekai',
-  Reincarnation: 'reincarnation',
-  'Female Harem': 'harem',
-  'Male Harem': 'harem',
-  Yuri: 'yuri',
-  "Boys' Love": 'bl',
-  Cooking: 'cooking',
-  Food: 'cooking',
-  Zombie: 'horror',
-};
+// No School from MyAnimeList or AniList: both call a kindergarten one (クレヨンしんちゃん); 学園 only
+// as the publisher or Wikipedia says it (2026-12-06). The names are the list's (starting-tags.ts).
+const one = (m: Record<string, string[]>): Record<string, string> =>
+  Object.fromEntries(Object.entries(m).map(([k, ids]) => [k, ids[0]]));
+export const MAL_IDS: Record<string, string> = one(siteMap(STARTING_TAGS, (e) => e.mal));
+export const ANI_GENRES: Record<string, string> = one(siteMap(STARTING_TAGS, (e) => e.aniGenre));
+export const ANI_TAGS: Record<string, string> = one(siteMap(STARTING_TAGS, (e) => e.aniTag));
 /** An AniList tag counts from this rank (percent of voters). */
 export const ANI_TAG_MIN_RANK = 60;
 
