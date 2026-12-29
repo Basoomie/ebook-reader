@@ -160,6 +160,8 @@ import {
   SUPPORT_SPEC,
   WRITE_SPEC,
   IDEA_WRITE_SPEC,
+  ONE_PASS_SPEC,
+  type OnePassAnswer,
   WORTH_SPEC,
   type WorthCard,
   type WorthEvidence,
@@ -177,7 +179,7 @@ import {
 import type { Card, CardSuggestion, Fact, LeftOut, CardTerm } from './types';
 
 /** The setups of the measuring step: the summaries' three, and the best model per job ("best"). */
-export type CardSetup = 'two' | 'mixed' | 'opus' | 'best' | 'ideas' | 'mix';
+export type CardSetup = 'two' | 'mixed' | 'opus' | 'best' | 'ideas' | 'mix' | 'one';
 export interface CardSetupConf {
   label: string;
   /** Who reads the book into facts (one or two). */
@@ -210,8 +212,26 @@ export interface CardSetupConf {
   terms?: { definer: ModelRole; checker: ModelRole };
   /** Who looks for evidence outside the book and words it, and who checks that. */
   evidence?: { writer: ModelRole; checker: ModelRole };
+  /** One request per chapter reads it and writes its cards (`runOnePass`); the fact checker checks them. */
+  onePass?: boolean;
 }
 export const CARD_SETUPS: Record<CardSetup, CardSetupConf> = {
+  // The price target of 2026-12-28: one request per chapter by the writer, every passage and every
+  // finished card checked against the book by the cheap checker, terms and evidence as in "ideas".
+  // Not yet measured.
+  one: {
+    label:
+      'Opus 5.5 reads each chapter and writes its cards in one request; GPT-6 Luna checks every passage and every card against the book; Opus 5.5 words the terms from a dictionary or Wikipedia; GPT-6.1 Sol checks the terms',
+    read: ['opus'],
+    factChecker: 'gpt-6-luna',
+    pairer: null,
+    writer: 'opus',
+    checker: 'gpt-6-luna',
+    ideas: true,
+    onePass: true,
+    terms: { definer: 'opus', checker: 'sol' },
+    evidence: { writer: 'opus', checker: 'sol' },
+  },
   two: {
     label: 'Sonnet 5.5 + GPT-6.1 Sol read; Sonnet writes; Sol checks the cards',
     read: ['sonnet', 'sol'],
@@ -3991,6 +4011,314 @@ export async function runCards(
       },
       kept: kept.length + own.length,
       quotesShown: quoted.shown,
+      leftOut: leftOut.length,
+      refusals,
+    },
+  };
+}
+
+/**
+ * A passage named by its first and last words, as the book has it. One that cannot be found keeps
+ * the words given, so that it is left out as a quote that is not in the book.
+ */
+export function passageOf(
+  book: CardBook,
+  chapter: number,
+  from: string,
+  to: string,
+  minForm: number,
+  maxChars = 1200,
+): RawFact {
+  const raw = (quote: string): RawFact => ({
+    kind: 'finding',
+    topic: '',
+    importance: 2,
+    text: quote,
+    quote,
+  });
+  const start = book.find(from, Math.min(minForm, 8), chapter);
+  if (!start || start.chapter !== chapter) return raw(to ? `${from} … ${to}` : from);
+  if (!to) return raw(start.text);
+  const end = book.findFrom(to, 4, start.position);
+  if (!end || end.chapter !== chapter || end.end < start.end || end.end - start.start > maxChars)
+    return raw(`${from} … ${to}`);
+  return raw(book.chapters[chapter].text.slice(start.start, end.end));
+}
+
+/**
+ * One pass per chapter (the price target of 2026-12-28): the writer reads a chapter and gives its
+ * cards with the passages they rest on, in one request. The passages are found in the book by the
+ * program, each passage's statement and each finished card are checked against the book by the
+ * fact checker, and the terms and evidence follow as in every other setup.
+ */
+export async function runOnePass(
+  d: EngineDeps,
+  b: CardBookInput,
+  conf: CardSetupConf,
+  tag: string,
+  options: Partial<CardOptions> = {},
+  progress: Progress = () => {},
+  lookup: TermLookup | null = null,
+  evidence: EvidenceLookup | null = null,
+): Promise<CardRun> {
+  if (conf.terms && !lookup) throw new Error('this setup explains terms: it needs a term lookup');
+  if (conf.evidence && !evidence)
+    throw new Error('this setup gives evidence from outside the book: it needs its lookup');
+  const o = { ...DEFAULT_CARD_OPTIONS, ...options, ideas: true };
+  const asked: Asked[] = [];
+  const dd: EngineDeps = {
+    ...d,
+    onAsk: (a) => {
+      asked.push(a);
+      d.onAsk?.(a);
+    },
+  };
+  const book = new CardBook(b.script, b.lang);
+  const chapters = chapterWindows(book, 1)
+    .flat()
+    .filter((c) => !o.onlyChapters || o.onlyChapters.includes(c));
+  const writer = conf.writer;
+  const checker = conf.factChecker ?? writer;
+  const refusals: CardRunReport['refusals'] = [];
+  const leftOut: LeftOut[] = [];
+
+  // 1. One request per chapter. With remarks, the first is asked alone: the others reuse its start.
+  let done = 0;
+  const step = `reading and writing (${writer})`;
+  progress(step, 0, chapters.length);
+  const one = async (ch: number): Promise<{ ch: number; a: OnePassAnswer }> => {
+    const a = await ask(dd, ONE_PASS_SPEC, writer, `${b.key}|${tag}#${ch}`, {
+      ...readChapterEvidence(b, book, ch),
+      remarks: o.remarks,
+    });
+    progress(step, ++done, chapters.length);
+    if (a.state === 'blocked') throw new Refused(ONE_PASS_SPEC.stage, a.model);
+    return { ch, a: usable(a, ONE_PASS_SPEC.stage) as unknown as OnePassAnswer };
+  };
+  const alone = o.remarks.length && chapters.length > 1 ? [await one(chapters[0])] : [];
+  const raws = [...alone, ...(await Promise.all(chapters.slice(alone.length).map(one)))];
+
+  // 2. The passages: found in the book by the program, their statements checked by the checker.
+  const read = checkRead(
+    writer,
+    modelOfRole(writer),
+    book,
+    [
+      {
+        chapters: raws.map((r) => ({
+          chapter: r.ch,
+          none: '' as NoItems,
+          items: r.a.facts.map((f) => passageOf(book, r.ch, f.from, f.to, o.minQuoteForm)),
+        })),
+      },
+    ],
+    new Map(),
+    o.minQuoteForm,
+    chapters,
+  );
+  leftOut.push(...read.leftOut);
+  // A passage is the book's own words, taken by the program: there is no statement of it to check.
+  const facts = inBookOrder(read.facts);
+
+  // 3. The cards, with the code checks every written card gets. "f3" is the chapter's third passage.
+  const idOf = (ch: number, name: string): string => {
+    const m = /^f?(\d+)$/i.exec(name.trim());
+    return m ? `${writer}:${ch}:${Number(m[1]) - 1}` : name;
+  };
+  const extra = new Map<string, { action: string; caution: string }>();
+  const answers: WriteAnswer[] = raws.map((r) => ({
+    cards: r.a.cards.map((c) => {
+      extra.set(`${c.front}\n${c.back}`, { action: c.action, caution: c.caution });
+      return {
+        ...c,
+        cites: c.cites.map((x) => idOf(r.ch, x)),
+        quote_from: idOf(r.ch, c.quote_from),
+      };
+    }),
+    no_card: [],
+  }));
+  for (const r of raws)
+    for (const n of r.a.no_card)
+      leftOut.push({
+        step: 'writer',
+        why: `the writer made no card: ${n.reason || 'no reason given'}`,
+        text: n.id,
+        back: '',
+        chapter: r.ch,
+      });
+  const code = checkWritten(answers, facts, book, b, o);
+  leftOut.push(...code.leftOut.filter((l) => l.step !== 'writer'));
+  const written = code.cards.map((c) => {
+    const x = extra.get(`${c.front}\n${c.back}`);
+    return { ...c, action: x?.action ?? '', ...(x?.caution ? { caution: x.caution } : {}) };
+  });
+
+  // 4. Each finished card against the book: what it says as one claim, what it tells the reader to
+  // do or beware as another, so that a wrong action costs the action and not the card.
+  const byId = new Map(facts.map((f) => [f.id, f]));
+  const claims: Fact[] = written.flatMap((c, i) => {
+    const cited = c.cites.map((id) => byId.get(id)).filter((f): f is Fact => !!f);
+    if (!cited.length) return [];
+    return [
+      {
+        ...cited[0],
+        id: `card:${i}`,
+        text: [`To the question "${c.front}" the answer is: ${c.back}`, c.context]
+          .filter(Boolean)
+          .join(' '),
+        quote: cited.map((f) => f.quote).join(' … '),
+        start: Math.min(...cited.filter((f) => f.chapter === cited[0].chapter).map((f) => f.start)),
+        end: Math.max(...cited.filter((f) => f.chapter === cited[0].chapter).map((f) => f.end)),
+      },
+    ].flatMap((f) =>
+      c.action || c.caution
+        ? [
+            f,
+            {
+              ...f,
+              id: `act:${i}`,
+              text: [
+                c.action ? `The book advises the reader: ${c.action}` : '',
+                c.caution ? `The book warns: ${c.caution}` : '',
+              ]
+                .filter(Boolean)
+                .join(' '),
+            },
+          ]
+        : [f],
+    );
+  });
+  const off = new Map<string, string>();
+  const said = await support(
+    dd,
+    b,
+    book,
+    claims,
+    checker,
+    `${checker}-checks-cards-one`,
+    o,
+    refusals,
+    progress,
+    off,
+    true,
+  );
+  const kept: Card[] = [];
+  written.forEach((c, i) => {
+    if (said.get(`card:${i}`) === 'supported') {
+      if (!(c.action || c.caution) || said.get(`act:${i}`) === 'supported') return kept.push(c);
+      leftOut.push({
+        step: 'action',
+        why: `the check found the book doesn't advise it: ${off.get(`act:${i}`) ?? 'no verdict'}`,
+        text: c.front,
+        back: [c.action, c.caution].filter(Boolean).join(' / '),
+        chapter: c.chapter,
+      });
+      const { caution: _c, ...rest } = c;
+      return kept.push({ ...rest, action: '' });
+    }
+    leftOut.push({
+      step: 'judge',
+      why: `the check found the card says what the book doesn't: ${off.get(`card:${i}`) ?? 'no verdict'}`,
+      text: c.front,
+      back: c.back,
+      chapter: c.chapter,
+    });
+  });
+
+  // 5. Terms and evidence, as in every setup.
+  const finishing = await explainCards(
+    dd,
+    b,
+    book,
+    kept,
+    conf,
+    { lookup, evidence },
+    `${tag}|${writer}`,
+    o,
+    refusals,
+    progress,
+  );
+  leftOut.push(...finishing.leftOut);
+  const none = { checked: 0, off: 0, statements: 0, kept: 0, saved: 0, unnamed: 0 };
+  return {
+    facts,
+    cards: withPages(book, [...finishing.cards, ...finishing.own], o.pageChars, b.printedPages),
+    leftOut,
+    rewordings: [],
+    rewrites: [],
+    asked,
+    report: {
+      setup: tag,
+      options: o,
+      chapters: book.chapters.length,
+      characters: book.characters,
+      windows: chapters.length,
+      read: {
+        [writer]: {
+          model: modelOfRole(writer),
+          extracted: read.extracted,
+          quoteNotFound: read.quoteNotFound,
+          facts: read.facts.length,
+          missedChapters: [],
+          windowsUnusable: 0,
+          secondLook: 0,
+          nothing: [],
+          notContent: [],
+        },
+      },
+      cross: {
+        confirmed: 0,
+        confirmedFirst: 0,
+        confirmedSecond: 0,
+        confirmedOut: 0,
+        checked: 0,
+        supported: 0,
+        partly: 0,
+        notSupported: 0,
+        noVerdict: 0,
+        facts: facts.length,
+      },
+      reworded: { refused: 0, statements: 0, supported: 0, saved: 0 },
+      standing: none,
+      cover: { facts: 0, missing: 0, cards: 0 },
+      worth: {
+        judged: 0,
+        removed: 0,
+        noVerdict: 0,
+        repeats: 0,
+        notRepeats: 0,
+        cleared: 0,
+        faulted: 0,
+        mended: 0,
+      },
+      more: { open: 0, points: 0, questions: 0, unanswered: [], answers: 0, kept: 0 },
+      actions: {
+        given: written.filter((c) => c.action).length,
+        inBook: kept.filter((c) => c.action).length,
+        kept: kept.filter((c) => c.action).length,
+      },
+      apply: { given: 0, quoted: 0, kept: 0 },
+      terms: finishing.terms,
+      evidence: finishing.evidence,
+      written: {
+        requests: raws.length,
+        unusable: 0,
+        cards: code.written,
+        noCard: raws.reduce((n, r) => n + r.a.no_card.length, 0),
+        unusedFacts: code.unused.length,
+        passedCode: code.cards.length,
+        examplesCleared: code.examplesCleared,
+      },
+      checked: {
+        answered: 0,
+        judged: claims.length,
+        rechecked: 0,
+        recheckedKept: 0,
+        extrasCleared: 0,
+      },
+      rewritten: { refused: written.length - kept.length, cards: 0, kept: 0, saved: 0 },
+      kept: finishing.cards.length + finishing.own.length,
+      quotesShown: 0,
       leftOut: leftOut.length,
       refusals,
     },

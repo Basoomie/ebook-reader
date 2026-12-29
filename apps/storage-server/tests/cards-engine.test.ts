@@ -24,6 +24,7 @@ import {
   finishRun,
   judgeWorth,
   runCards,
+  runOnePass,
   type CardBookInput,
 } from '../src/cards/engine';
 import { checkLines, evidenceFaults } from '../src/cards/evidence';
@@ -540,6 +541,45 @@ function standIn(log: Log, o: StandIn = {}): (p: 'anthropic' | 'openai') => Prov
     const name = input.schema?.name ?? '';
     const u = input.user;
     const sol = input.model === MODELS.sol;
+    if (name === 'chapter_cards') {
+      const card = (front: string, back: string, cites: string[], action = '') => ({
+        kind: 'finding',
+        front,
+        back,
+        cites,
+        quote_from: cites[0],
+        explanation: '',
+        example: '',
+        context: '',
+        references: [],
+        reverse: '',
+        action,
+        caution: '',
+      });
+      return {
+        facts: [
+          { from: 'Breathing through the nose filters', to: 'and warms the air' },
+          { from: 'this sentence is nowhere in the book', to: 'at all' },
+          { from: 'In the Stanford experiment, the author', to: 'by an average of 13 points.' },
+          { from: 'Olsson called it “miserable.”', to: '' },
+        ],
+        cards: [
+          card('What does breathing through the nose do to the air?', 'It filters and warms it.', [
+            'f1',
+          ]),
+          card('What filters the air we breathe?', 'Breathing through the mouth.', ['f1']),
+          card('What does a made-up passage say?', 'Something made up.', ['f2']),
+          card(
+            'What happened to the blood pressure of a man who plugged his nose for ten days?',
+            'It rose by an average of 13 points.',
+            ['f3'],
+            'Keep the nose free.',
+          ),
+          card('What did Olsson call it?', '“Miserable.”', ['f4'], 'Breathe through the mouth.'),
+        ],
+        no_card: [{ id: 'what Olsson called it', reason: 'story' }],
+      };
+    }
     if (name === 'chapter_facts' && u.includes('READ THIS:')) {
       // A chapter asked alone. Sol's are the chapters of its cut-off answer.
       const ch = Number(/^=== Chapter (\d+):/m.exec(u)?.[1]);
@@ -1554,6 +1594,38 @@ describe('a run through the shared layer', () => {
     });
     // The dictionary is asked first, and the term's card carries the book's own sentence.
     expect([...new Set(looked)]).toEqual(['nasal cavity', 'miasma', 'turbinate', 'sinus']);
+  });
+
+  it('one pass: a chapter is read and carded in one request; a passage not in the book and a card that says more than the book are left out', async () => {
+    const log: Log = { calls: [] };
+    const { runner } = env(log);
+    const run = await runOnePass(
+      { runner, pump: pumpOf(runner), runId: 'r1' },
+      { ...INPUT, key: 'one', title: 'One pass' },
+      { ...CARD_SETUPS.one, factChecker: 'opus', terms: undefined, evidence: undefined },
+      'one',
+      { ...OPTIONS, onlyChapters: [0] },
+    );
+    expect(run.cards.map((c) => [c.front, c.action])).toEqual([
+      ['What does breathing through the nose do to the air?', ''],
+      [
+        'What happened to the blood pressure of a man who plugged his nose for ten days?',
+        'Keep the nose free.',
+      ],
+      // An action the book doesn't give costs the action, not the card.
+      ['What did Olsson call it?', ''],
+    ]);
+    expect(run.cards[1].quote).toContain('plugged his nose for ten days');
+    expect(run.cards[1].quote).toContain('13 points');
+    expect(run.leftOut.map((l) => [l.step, l.text])).toEqual(
+      expect.arrayContaining([
+        ['quote', 'this sentence is nowhere in the book … at all'],
+        ['action', 'What did Olsson call it?'],
+        ['judge', 'What filters the air we breathe?'],
+        ['writer', 'what Olsson called it'],
+      ]),
+    );
+    expect(log.calls.filter((c) => c.schema === 'chapter_cards')).toHaveLength(1);
   });
 
   it('a definition the book gives that the article calls wrong gives way to the standard one', async () => {

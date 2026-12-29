@@ -49,7 +49,7 @@ import { parseCountsConfig } from '../config';
 import { countImportOptions } from '../counts/counter-bundle';
 import { initDatabase } from '../db/database';
 import { askedMetrics, Pump } from '../summaries/engine';
-import { modelOfRole } from '../summaries/specs';
+import { modelOfRole, type ModelRole } from '../summaries/specs';
 import { byHand } from './by-hand';
 import { healthEvidence } from './health-sources';
 import { wiktionaryEntry } from './dictionary';
@@ -69,6 +69,7 @@ import {
   finishRun,
   judgeWorth,
   runCards,
+  runOnePass,
   type CardRun,
   type CardSetup,
 } from './engine';
@@ -193,6 +194,19 @@ const CHECKED_BY: Partial<Record<CompareJob, string[]>> = {
   terms: [CARD_SETUPS.ideas.terms!.checker],
   actions: [CARD_SETUPS.ideas.checker],
 };
+
+/** Every role a setup gives a job to. */
+function setupRoles(conf: object): ModelRole[] {
+  return Object.entries(conf).flatMap(([k, v]): ModelRole[] =>
+    k === 'label' || v == null || typeof v === 'boolean' || typeof v === 'number'
+      ? []
+      : typeof v === 'string'
+        ? [v as ModelRole]
+        : Array.isArray(v)
+          ? (v as ModelRole[])
+          : setupRoles(v as object),
+  );
+}
 
 export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv): Promise<number> {
   const file = rest[0] && !rest[0].startsWith('--') ? path.resolve(rest[0]) : null;
@@ -336,7 +350,10 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
       ...(handFolder
         ? {
             keys: { read: () => 'by hand' },
-            providers: byHand(path.resolve(handFolder), CARD_MODELS),
+            // Every model a setup names can be stood in for (a setup may name one outside the role list).
+            providers: byHand(path.resolve(handFolder), [
+              ...new Set([...CARD_MODELS, ...setupRoles(CARD_SETUPS[setup]).map(modelOfRole)]),
+            ]),
           }
         : {}),
     });
@@ -542,7 +559,7 @@ export async function cardsTestRunCommand(rest: string[], env: NodeJS.ProcessEnv
             lookup,
             evidence,
           )
-        : await runCards(
+        : await (conf.onePass ? runOnePass : runCards)(
             deps,
             theBook,
             conf,

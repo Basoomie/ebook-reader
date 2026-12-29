@@ -2898,7 +2898,122 @@ Plainer words for the same thing are right. Give every card's id exactly once.`,
   request: WORTH_SPEC.request,
 };
 
+// ---------------------------------------------------------------------------------------------
+// One pass per chapter (2026-12-28, the price target: docs/design/anki-cards.md "The price
+// target"): the chapter is read and its cards are written in one request, with the passages they
+// rest on. The reader's remarks stand at the start, so every chapter's request reuses them.
+
+export interface OnePassEvidence extends ReadChapterEvidence {
+  remarks: Remark[];
+}
+export interface OnePassAnswer {
+  /** The passages the cards rest on, in the answer's order: a card cites them by "f1", "f2", … */
+  /** Where each passage starts and ends in the chapter: the program takes its text from the book. */
+  facts: { from: string; to: string }[];
+  cards: (WriteAnswer['cards'][number] & { action: string; caution: string })[];
+  no_card: { id: string; reason: string }[];
+}
+
+const onePassHead = (e: OnePassEvidence): string =>
+  `BOOK: ${e.title}\nAUTHOR: ${e.author}${remarksBlock(e.remarks)}`;
+
+export const ONE_PASS_SPEC: AiStageSpec<OnePassEvidence, ModelRole> = {
+  stage: 'cards.one-pass',
+  promptVersion: 'o1.1.medium',
+  tasks: CARD_TASKS,
+  system: `You make flashcards for spaced repetition from one chapter of a non-fiction book. You have the chapter's text and nothing else of the book. In one answer you give the ideas' cards and the passages each card rests on.
+
+First find the ideas: the things in this chapter that are worth knowing. Most of a chapter is not an idea of its own: it is the evidence, the story, the people and the study details around an idea, which go on that idea's card as its context, or nowhere. The reader wants cards they can use in life mixed in with the theory: when the chapter says how to do, notice, lessen or avoid something, that is an idea like any other.
+
+${WORTH_KNOWING}
+
+facts: for every card, the passages of the chapter it rests on. A passage is one to three sentences that stand together in the chapter, never joined from two places. Do not copy it out: give only where it starts and ends. from: its first six to ten words, copied exactly; to: its last six to ten words, copied exactly (a passage shorter than twelve words: all of it in from, and to empty). The program takes the text between them from the book, so both must be word for word as the chapter has them, and the passage must hold everything the card says. Give only passages a card uses. The first is f1, the second f2, and so on: a card cites them by these names.
+${NEVER_INVENT}
+
+${IDEA_CARD_RULES}
+- action: how the reader applies THIS card's answer in their own life, in at most 35 words, only when the chapter says how it is done and a person could do it tomorrow with this line alone; it never repeats the answer; else "". Knowledge of how the world works, figures and history get none.
+- caution: a danger, a limit or a person it isn't for that the chapter states about what this card tells the reader to do, in at most 45 words; else "". A warning never goes into the context or the action.
+- Every passage an action or a caution rests on is among the card's cites.
+
+no_card: the ideas you looked at and made no card of, each with the reason in a few words (story, a person, a study detail, obvious, said already, can't be made complete, not worth knowing); id: a few words that name the idea. There is no target number: a chapter may give many cards, few or none. Never make a card to have one.
+Write in the book's language. Plain text: no line breaks, no ids in the text.`,
+  userText: (e) =>
+    `${onePassHead(e)}\n\nTHE BOOK'S CHAPTERS:\n${contentsBlock(e.contents)}\n\nMAKE THE CARDS OF THIS CHAPTER:\n\n=== Chapter ${e.chapter.index}: ${e.chapter.title} ===\n${e.chapter.text}`,
+  sharedStart: (e) => (e.remarks.length ? onePassHead(e) : ''),
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['facts', 'cards', 'no_card'],
+    properties: {
+      facts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['from', 'to'],
+          properties: { from: { type: 'string' }, to: { type: 'string' } },
+        },
+      },
+      cards: {
+        type: 'array',
+        items: {
+          ...ideaCardSchema,
+          required: [...ideaCardSchema.required, 'action', 'caution'],
+          properties: {
+            ...ideaCardSchema.properties,
+            action: { type: 'string' },
+            caution: { type: 'string' },
+          },
+        },
+      },
+      no_card: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'reason'],
+          properties: { id: { type: 'string' }, reason: { type: 'string' } },
+        },
+      },
+    },
+  },
+  schemaName: 'chapter_cards',
+  parseAnswer: (raw) => {
+    const r = raw as { facts?: unknown; cards?: unknown };
+    if (!r || typeof r !== 'object' || !Array.isArray(r.cards)) return null;
+    const written = WRITE_SPEC.parseAnswer(raw) as unknown as WriteAnswer | null;
+    if (!written) return null;
+    // The extra lines, by the card's place among the cards the parser kept (same filter as its own).
+    const kept = (r.cards as Record<string, unknown>[]).filter(
+      (c) => c && typeof c === 'object' && FACT_KINDS.includes(c.kind as FactKind),
+    );
+    if (kept.length !== written.cards.length) return null;
+    return {
+      facts: (Array.isArray(r.facts) ? (r.facts as Record<string, unknown>[]) : []).map((f) => ({
+        from: str(f?.from),
+        to: str(f?.to),
+      })),
+      cards: written.cards.map((c, i) => ({
+        ...c,
+        action: str(kept[i].action),
+        caution: str(kept[i].caution),
+      })),
+      no_card: written.no_card,
+    } as unknown as Record<string, unknown>;
+  },
+  evidenceText: () => '',
+  onLimit: 'queue',
+  request: {
+    maxTokens: 48_000,
+    timeoutSeconds: 1800,
+    effort: 'medium',
+    stream: true,
+    expectedOutputTokens: 8_000,
+  },
+};
+
 export const CARD_SPECS = [
+  ONE_PASS_SPEC,
   NOTES_SPEC,
   NOTE_ANSWER_SPEC,
   NOTE_ANSWER_CHECK_SPEC,
