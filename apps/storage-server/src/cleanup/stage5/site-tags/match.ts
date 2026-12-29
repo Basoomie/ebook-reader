@@ -40,6 +40,13 @@ export function storyKeys(title: string): string[] {
   return [...out];
 }
 
+/** A catalog work's keys: its title, and the part before a subtitle between waves. */
+export function workKeys(title: string): string[] {
+  const whole = catalogKey(title);
+  const before = strip(title.split(/[~〜～]/)[0]);
+  return [...new Set([...(whole ? [whole] : []), ...(before.length >= STORY_MIN ? [before] : [])])];
+}
+
 export interface SiteBook {
   title: string;
   series: string | null;

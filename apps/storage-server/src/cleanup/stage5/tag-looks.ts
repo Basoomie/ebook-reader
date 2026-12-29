@@ -91,6 +91,7 @@ interface Job {
   part_done: number;
   part_total: number;
   part_at: number | null;
+  asked_json: string | null;
   note: string | null;
   created_at: number;
   updated_at: number;
@@ -297,7 +298,12 @@ export class TagLooks {
     const yours = new Set(
       (
         this.db
-          .prepare(`SELECT calibre_uuid FROM user_fields WHERE library_id = ? AND field = 'tags'`)
+          // Set by hand in the app. A change made in Calibre itself (once 129 books in one moment)
+          // is no reason to leave a book out: a look only adds.
+          .prepare(
+            `SELECT calibre_uuid FROM user_fields
+             WHERE library_id = ? AND field = 'tags' AND source = 'edit'`,
+          )
           .all(libraryId) as { calibre_uuid: string }[]
       ).map((r) => r.calibre_uuid),
     );
@@ -462,7 +468,11 @@ export class TagLooks {
       if (!spec) continue;
       const c = await this.count(lib);
       const asked = this.askedBefore(spec, lib.id);
-      const flags = [...only].flatMap((id) => c.flags.get(id) ?? []);
+      const before = this.askedOf(lib);
+      const flags = [...only].flatMap((id) => {
+        const f = c.flags.get(id);
+        return f ? [{ id, f }] : [];
+      });
       const every = Math.max(1, Math.floor(c.uuids.length / PRICE_SAMPLE));
       const each = this.pricePerBook(
         spec,
@@ -471,7 +481,7 @@ export class TagLooks {
       );
       for (let i = 0; i < c.uuids.length; i++) {
         let f = 0;
-        for (const x of flags) if (x[i] > f) f = x[i];
+        for (const x of flags) if (x.f[i] > f && !before.get(c.uuids[i])?.has(x.id)) f = x.f[i];
         if (!f || asked.has(c.uuids[i])) continue;
         out.all.books++;
         out.all.price += each;
@@ -485,13 +495,61 @@ export class TagLooks {
   }
 
   private askedBefore(spec: YourTagsSpec, libraryId: string): Set<string> {
+    return this.answered(spec, spec.promptVersion, libraryId);
+  }
+
+  /**
+   * The tags each book was asked about in finished looks, whichever tags were asked together: a
+   * new tag beside them is no reason to pay for them again. A tag a look found that the book does
+   * not have (it could not be written) is not among them.
+   */
+  private askedOf(lib: { id: string; lang: TagLang }): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>();
+    const now = new Map(
+      (
+        yourTagsSpec(this.list, lib.lang, new Set(userTags(this.list).map((t) => t.id)))?.asked ??
+        []
+      ).map((t) => [t.id, tagMeaning(t)]),
+    );
+    const spec = yourTagsSpec(this.list, lib.lang, new Set(now.keys()));
+    if (!spec) return out;
+    const found = this.db.prepare(
+      'SELECT calibre_uuid, found_json FROM tag_look_books WHERE look_id = ? AND library_id = ? AND found_json IS NOT NULL',
+    );
+    for (const j of this.db
+      .prepare(
+        `SELECT id, asked_json FROM tag_looks WHERE state = 'done' AND asked_json IS NOT NULL`,
+      )
+      .all() as { id: number; asked_json: string }[]) {
+      const q = (JSON.parse(j.asked_json) as Partial<Record<TagLang, AskedThen>>)[lib.lang];
+      const same = Object.entries(q?.tags ?? {}).flatMap(([id, m]) =>
+        now.get(id) === m ? [id] : [],
+      );
+      if (!q || !same.length) continue;
+      const got = new Map(
+        (found.all(j.id, lib.id) as { calibre_uuid: string; found_json: string }[]).map((r) => [
+          r.calibre_uuid,
+          Object.keys(JSON.parse(r.found_json) as object),
+        ]),
+      );
+      for (const uuid of this.answered(spec, q.version, lib.id)) {
+        const had = out.get(uuid) ?? new Set<string>();
+        for (const id of same) if (!got.get(uuid)?.includes(id)) had.add(id);
+        out.set(uuid, had);
+      }
+    }
+    return out;
+  }
+
+  /** The books both of today's models answered a question for. */
+  private answered(spec: YourTagsSpec, version: string, libraryId: string): Set<string> {
     const models = YOUR_ROLES.map((r) => this.deps.runner.modelOf(spec, r));
     const rows = this.db
       .prepare(
         `SELECT item_key FROM ai_requests WHERE stage = ? AND prompt_version = ? AND state = 'answered'
            AND model IN (?, ?) GROUP BY item_key HAVING COUNT(DISTINCT model) = ?`,
       )
-      .all(spec.stage, spec.promptVersion, ...models, new Set(models).size) as {
+      .all(spec.stage, version, ...models, new Set(models).size) as {
       item_key: string;
     }[];
     const pre = `${libraryId}:`;
@@ -759,11 +817,12 @@ export class TagLooks {
       for (const lib of this.parts(j)) {
         const names = this.namesOf(lib.tags);
         const may = this.limits(lib.id);
+        const before = this.askedOf(lib);
         for await (const slice of this.books(lib.id)) {
           if (this.stopped(j)) return true;
           this.db.transaction(() => {
             for (const b of slice) {
-              const left = may(b, lib.tags, names);
+              const left = may(b, lib.tags, names).filter((t) => !before.get(b.uuid)?.has(t.id));
               if (!left.length) continue;
               if (j.scope === 'word') {
                 const text = flat(`${b.title}\n${plainText(b.blurb)}`);
@@ -785,6 +844,9 @@ export class TagLooks {
   private waiting: {
     look: number;
     books: Map<string, LookedBook & { uuid: string; id: number; lib: string; may: Set<string> }>;
+    /** The works asked about so far, and those still open with how far each is. */
+    works: Set<string>;
+    open: Map<string, number>;
   } | null = null;
 
   private async readSites(j: Job): Promise<boolean> {
@@ -805,7 +867,7 @@ export class TagLooks {
       return false;
     }
     if (this.waiting?.look !== j.id) {
-      this.waiting = { look: j.id, books: new Map() };
+      this.waiting = { look: j.id, books: new Map(), works: new Set(), open: new Map() };
       // The works' own pages are a part of their own: its bar and time start here.
       this.set(j.id, { part_done: 0, part_total: 0, part_at: Date.now(), note: null });
       for (const lib of parts) {
@@ -818,9 +880,19 @@ export class TagLooks {
             return true;
           }
           const books: LookedBook[] = [];
-          const allowed = this.db.transaction(() => slice.map((b) => may(b, lib.tags, names)))();
+          const allowed = this.db.transaction(() =>
+            slice.map((b) => {
+              const left = may(b, lib.tags, names);
+              // RanobeDB's tags lie in the book's stored evidence; it lists novels only.
+              const ev =
+                left.length && !inManga(manga, b.uuid)
+                  ? this.deps.runner.evidenceOf<Stage5Item>(STAGE5_SPEC, `${lib.id}:${b.uuid}`)
+                  : null;
+              return { left, ranobedb: ev?.evidence.ranobedb_tags ?? null };
+            }),
+          )();
           for (const [i, b] of slice.entries()) {
-            const left = allowed[i];
+            const { left, ranobedb } = allowed[i];
             if (!left.length) continue;
             const key = `${lib.id}:${b.uuid}`;
             const kind = inManga(manga, b.uuid) ? ('manga' as const) : ('novel' as const);
@@ -833,21 +905,23 @@ export class TagLooks {
               lib: lib.id,
               may: new Set(left.map((t) => t.id)),
             });
-            // RanobeDB's tags lie in the book's stored evidence; it lists novels only.
-            if (kind === 'novel') {
-              const ev = this.deps.runner.evidenceOf<Stage5Item>(STAGE5_SPEC, key)?.evidence;
-              for (const id of yourTagsFromRanobedb(this.list, 'ja', ev?.ranobedb_tags))
+            if (ranobedb)
+              for (const id of yourTagsFromRanobedb(this.list, 'ja', ranobedb))
                 if (left.some((t) => t.id === id)) this.found(j, key, id, ['ranobedb']);
-            }
           }
           await this.find(j, tags, books);
         }
       }
-    } else await this.find(j, tags, [...this.waiting.books.values()]);
-    const open = this.waiting.books.size;
-    if (open) {
-      const total = Math.max(j.state === 'sites' ? this.job(j.id).part_total : 0, open);
-      this.set(j.id, { part_done: total - open, part_total: total });
+    } else {
+      this.waiting.open.clear();
+      await this.find(j, tags, [...this.waiting.books.values()]);
+    }
+    if (this.waiting.books.size) {
+      const { works, open } = this.waiting;
+      const far = [...open.values()].reduce((a, b) => a + b, 0);
+      const done = Math.floor((works.size - open.size + far) * 100);
+      if (done !== this.job(j.id).part_done || !j.part_total)
+        this.set(j.id, { part_done: done, part_total: works.size * 100 });
       return false;
     }
     this.waiting = null;
@@ -863,6 +937,10 @@ export class TagLooks {
         for (const [id, by] of got)
           if (this.waiting!.books.get(key)?.may.has(id)) this.found(j, key, id, by);
     })();
+    for (const [w, far] of r.open) {
+      this.waiting!.works.add(w);
+      this.waiting!.open.set(w, far);
+    }
     for (const b of books) if (!r.again.has(b.key)) this.waiting!.books.delete(b.key);
   }
 
@@ -902,6 +980,7 @@ export class TagLooks {
     let pending = 0;
     let moved = 0;
     let note: string | null = null;
+    const questions: Partial<Record<TagLang, AskedThen>> = {};
     const count = (state: string) =>
       (
         this.db
@@ -929,6 +1008,10 @@ export class TagLooks {
         }
       }
       this.versions.set(`${j.id}:${lang}`, spec.promptVersion);
+      questions[lang] = {
+        version: spec.promptVersion,
+        tags: Object.fromEntries(spec.asked.map((t) => [t.id, tagMeaning(t)])),
+      };
       const r = await runner.step(spec, runId, () => this.stopped(j));
       pending += r.pending;
       moved += r.sent + r.answered;
@@ -945,6 +1028,7 @@ export class TagLooks {
     });
     if (pending > 0) return moved > 0;
     await this.decide(j, parts);
+    this.set(j.id, { asked_json: JSON.stringify(questions) });
     this.versions.clear();
     this.go(j, 'write');
     return true;
@@ -1119,6 +1203,19 @@ export class TagLooks {
       this.set(j.id, { part_done: done, part_total: n.total ?? 0 });
   }
 
+  /** The tags some books have now, by uuid: what "Changes made" shows them going from. */
+  private tagsOf(libraryId: string, ids: number[]): Map<string, string[]> {
+    const file = this.deps.copyOf(libraryId);
+    if (!fs.existsSync(file)) return new Map();
+    const copy = new Sqlite(file, { readonly: true, fileMustExist: true });
+    try {
+      const q = this.bookQuery(copy, `b.id IN (${ids.map(() => '?').join(', ')})`);
+      return new Map((q.all(...ids) as Row[]).map((r) => [r.uuid ?? '', copied(r).tags]));
+    } finally {
+      copy.close();
+    }
+  }
+
   private queueNext(j: Job): boolean {
     const size = Math.min(BATCH, Math.max(1, getSettings(this.db).pacing.batchSize));
     const rows = this.db
@@ -1141,13 +1238,17 @@ export class TagLooks {
         .find((p) => p.id === lib)
         ?.tags.map((t) => [t.id, t.name]) ?? [],
     );
+    const had = this.tagsOf(
+      lib,
+      rows.map((r) => r.calibre_id),
+    );
     const now = Date.now();
     this.db.transaction(() => {
       const insert = this.db.prepare(
         `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json,
            new_json, source, evidence_json, class, review_reason, state, decided_by, decided_at,
            created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'tags', '[]', ?, 'user', ?, 'auto', NULL, 'proposed', 'user', ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, 'tags', ?, ?, 'user', ?, 'auto', NULL, 'proposed', 'user', ?, ?, ?)`,
       );
       const mark = this.db.prepare(
         `UPDATE tag_look_books SET state = ?, reason = ?, change_id = ?
@@ -1168,6 +1269,7 @@ export class TagLooks {
             lib,
             b.calibre_id,
             b.calibre_uuid,
+            JSON.stringify(had.get(b.calibre_uuid) ?? []),
             JSON.stringify({ add: add.sort(), remove: [] }),
             JSON.stringify({ title: b.title, edit: 'look', tagLook: j.id, sources: found }),
             now,
@@ -1187,6 +1289,14 @@ export class TagLooks {
     return true;
   }
 }
+
+/** A question asked before, with what each of its tags meant then. */
+interface AskedThen {
+  version: string;
+  tags: Record<string, string>;
+}
+const tagMeaning = (t: YourTagsSpec['asked'][number]) =>
+  JSON.stringify([t.group, t.name, t.hint ?? '']);
 
 interface Row {
   id: number;

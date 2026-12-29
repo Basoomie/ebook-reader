@@ -31,7 +31,15 @@ import {
   type SitePage,
   type SiteWork,
 } from './parse';
-import { bookKeys, catalogKey, otherAuthor, sameAuthor, storyKeys, type SiteBook } from './match';
+import {
+  bookKeys,
+  catalogKey,
+  otherAuthor,
+  sameAuthor,
+  storyKeys,
+  workKeys,
+  type SiteBook,
+} from './match';
 
 export type ListSite = 'kakuyomu' | 'anilist';
 /** Who stated a tag for a book. */
@@ -83,9 +91,10 @@ export interface SiteFinds {
   found: Map<string, Map<string, SiteSource[]>>;
   /** The books with such a work: the only ones to look at again. */
   again: Set<string>;
-  /** Works whose own page is still asked for, of all it needs. */
-  open: number;
-  total: number;
+  /** Works whose own page is still asked for, each with how far it is (0 to 1). */
+  open: Map<string, number>;
+  /** Works whose own page was needed. */
+  works: number;
 }
 
 interface TagIndex {
@@ -354,6 +363,15 @@ export class SiteTags {
     return res;
   }
 
+  /** How far a work's own pages are: one more answer may be needed than those asked for. */
+  private howFar(site: string, id: string): number {
+    const row = this.db
+      .prepare('SELECT st_json FROM site_work_details WHERE site = ? AND work_id = ?')
+      .get(site, id) as { st_json: string } | undefined;
+    const asked = Object.keys(row ? (parsed<Partial<Asked>>(row.st_json).req ?? {}) : {}).length;
+    return asked < 2 ? 0 : (asked - 1) / (asked + 1);
+  }
+
   private story(st: Asked, w: SiteWork, opened: number, priority: number, now: number) {
     const g = this.ask(
       st,
@@ -457,18 +475,14 @@ export class SiteTags {
           };
           if (site === 'kakuyomu')
             for (const k of w.titles.flatMap(storyKeys)) put(out.stories, k, w);
-          else
-            for (const x of w.titles) {
-              const k = catalogKey(x);
-              if (k) put(out.works, k, w);
-            }
+          else for (const k of w.titles.flatMap(workKeys)) put(out.works, k, w);
         }
     return out;
   }
 
   /**
    * The tags the stored lists state for these books. A work whose own page is needed (the author
-   * of a story, MangaUpdates' word on a manga) is asked for: call again until `open` is 0.
+   * of a story, MangaUpdates' word on a manga) is asked for: call again until `open` is empty.
    */
   async find(
     list: TagListSetting,
@@ -480,7 +494,7 @@ export class SiteTags {
     asking = true,
   ): Promise<SiteFinds> {
     const mine = tags.filter((t) => t.ja).map((t) => ({ t, ix: this.index(list, t) }));
-    const out: SiteFinds = { found: new Map(), again: new Set(), open: 0, total: 0 };
+    const out: SiteFinds = { found: new Map(), again: new Set(), open: new Map(), works: 0 };
     const { anilistMinRank: min, mangaUpdatesMinVotes: votes } = this.opts;
     const details = new Map<string, unknown>();
     const detail = <T>(site: 'kakuyomu' | 'mangaupdates', w: SiteWork): T | null | undefined => {
@@ -491,8 +505,8 @@ export class SiteTags {
             ? this.detail<T>(site, w, priority, now)
             : this.stored<T>(site, w.id);
         details.set(k, d);
-        out.total++;
-        if (d === undefined) out.open++;
+        out.works++;
+        if (d === undefined) out.open.set(k, this.howFar(site, w.id));
       }
       if (details.get(k) === undefined) open = true;
       return details.get(k) as T | null | undefined;
@@ -520,7 +534,7 @@ export class SiteTags {
               continue;
             }
             const mu = detail<{ categories: Record<string, number> }>('mangaupdates', w);
-            if (mu && (mangaUpdatesVotes(mu.categories, ix.mu) ?? 0) >= votes)
+            if (mu && (mangaUpdatesVotes(mu.categories, ix.mu) ?? -Infinity) >= votes)
               by.add('anilist+mangaupdates');
           }
         if (open) out.again.add(b.key);

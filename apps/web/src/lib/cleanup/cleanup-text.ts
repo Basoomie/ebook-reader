@@ -417,7 +417,7 @@ export function canUndo(batch: CleanupBatch, all: CleanupBatch[]): boolean {
   const done =
     batch.stage === 12
       ? (batch.counts?.written ?? 0) + (batch.counts?.removed ?? 0)
-      : writesFields(batch)
+      : writesFields(batch) || batch.look
         ? batch.counts?.written
         : batch.counts?.removed;
   if (!(done > 0)) return false;

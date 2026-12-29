@@ -6,7 +6,9 @@
  * decision in the copy. Nothing is asked, fetched or written to Calibre.
  *
  *   ts-node -T scripts/arrivals-genres-rehearse.ts --db <copy> --main <ttsu.db copy>
- *     --cache <dir with calibre/> --library <id> --out <report.json>
+ *     --cache <dir with calibre/> --library <id> --out <report.json> [--sites]
+ *
+ * --sites: with the user's tags of the free sites too, as far as the copy holds their lists.
  */
 import Database from 'better-sqlite3';
 import { writeFileSync } from 'fs';
@@ -17,6 +19,7 @@ import { Stage4Analysis, type Stage4Progress } from '../src/cleanup/stage4/analy
 import { FetchQueue } from '../src/cleanup/stage4/queue';
 import { MangaCatalogs } from '../src/cleanup/stage5/catalogs/store';
 import type { OwnTerms } from '../src/cleanup/stage5/decide';
+import { SiteTags } from '../src/cleanup/stage5/site-tags';
 import { cleanupAi } from './lib/cleanup-ai';
 
 const arg = (n: string) => process.argv[process.argv.indexOf(`--${n}`) + 1];
@@ -67,6 +70,7 @@ async function main() {
       runner,
       analysis,
       catalogs: on ? new MangaCatalogs(db, queue) : null,
+      sites: process.argv.includes('--sites') ? new SiteTags(db, queue) : null,
     });
     const prog = {
       ...emptyStage5Pass(),

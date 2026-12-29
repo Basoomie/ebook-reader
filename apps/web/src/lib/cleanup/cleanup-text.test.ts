@@ -250,6 +250,10 @@ describe('cleanup wording', () => {
     expect(batchKindText(s4)).toBe('Details from the stores');
     expect(batchCountsText(s4)).toBe('2,155 changes written');
     expect(canUndo(s4, [s4])).toBe(true);
+    // A look for your tags has its Undo in the list too.
+    const look = { tags: ['ヤンデレ'], cost: 0.1, batches: 1 };
+    const s10 = batch({ stage: 10, counts: { written: 4 }, look });
+    expect(canUndo(s10, [s10])).toBe(true);
   });
 
   it('names every kind of batch by its step, an undo by what it took back', () => {

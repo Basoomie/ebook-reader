@@ -9,7 +9,7 @@ import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { getSettings } from '../src/cleanup/settings';
 import { FetchQueue, type RequestSpec } from '../src/cleanup/stage4/queue';
 import { SiteTags, type LookedBook } from '../src/cleanup/stage5/site-tags';
-import { bookKeys, otherAuthor, sameAuthor } from '../src/cleanup/stage5/site-tags/match';
+import { bookKeys, otherAuthor, sameAuthor, workKeys } from '../src/cleanup/stage5/site-tags/match';
 import {
   mangaUpdatesVotes,
   parseAniListTag,
@@ -101,6 +101,16 @@ describe('which book a work is', () => {
       story: [],
     });
   });
+  it('a catalog title also counts without its subtitle between waves', () => {
+    const { catalog } = bookKeys({
+      title: '私たちの文化祭は始まらない',
+      series: '週に一度クラスメイトを買う話',
+      authors: [],
+    });
+    expect(workKeys('週に一度クラスメイトを買う話 ～ふたりの時間～')).toContain(catalog[1]);
+    // Too short before the wave to say which work it is.
+    expect(workKeys('恋人 ～ふたりの時間～')).toHaveLength(1);
+  });
   it('an author in another script proves nothing; all others is another work', () => {
     expect(sameAuthor(['赤金 武蔵'], ['赤金武蔵@書籍化'])).toBe(true);
     expect(otherAuthor(['甲野'], ['乙山'])).toBe(true);
@@ -189,7 +199,7 @@ describe('the lists, through the fetch queue', () => {
       });
     }
     return s.url.endsWith('/31')
-      ? j('漫画の題', [{ category: 'Yandere Character/s', votes_plus: 3, votes_minus: 0 }])
+      ? j('漫画の題', [{ category: 'Yandere Character/s', votes_plus: 0, votes_minus: 0 }])
       : j('一方の題', []);
   };
   const all = (s: RequestSpec) =>
@@ -211,10 +221,10 @@ describe('the lists, through the fetch queue', () => {
       book({ key: 'namesake', title: '他人の題' }),
     ];
     let r = await sites.find(list, tags, books, 0, now);
-    expect(r.open).toBeGreaterThan(0);
+    expect(r.open.size).toBeGreaterThan(0);
     // Only the books with a page still asked for are looked at again.
     expect([...r.again].sort()).toEqual(['both', 'k1-other', 'k2', 'one']);
-    for (let i = 0; i < 5 && r.open; i++) {
+    for (let i = 0; i < 5 && r.open.size; i++) {
       reply(all);
       r = await sites.find(list, tags, books, 0, now);
     }

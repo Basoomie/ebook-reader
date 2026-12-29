@@ -383,12 +383,12 @@ export class ArrivalStage5 {
     }
     const r = await sites.find(list, tags, books, 5);
     prog.siteTags = Object.fromEntries([...r.found].map(([k, m]) => [k, [...m.keys()]]));
-    if (late || (lists.ready && r.open === 0)) {
+    if (late || (lists.ready && r.open.size === 0)) {
       prog.sitesDone = true;
       return true;
     }
     prog.wait = lists.ready
-      ? `Checking your tags on the free sites (${r.total - r.open} of ${r.total} works)`
+      ? `Checking your tags on the free sites (${r.works - r.open.size} of ${r.works} works)`
       : `Reading the free sites' lists of your tags (${lists.done} of ${lists.total} pages)`;
     prog.waitFor = 'fetch';
     return false;

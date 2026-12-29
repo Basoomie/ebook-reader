@@ -974,7 +974,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
   customTags: ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'],
   tagList: DEFAULT_TAG_LIST,
   tagLooks: 'hand',
-  siteTags: { anilistMinRank: 60, mangaUpdatesMinVotes: 1, relistDays: 30, maxPages: 400 },
+  siteTags: { anilistMinRank: 60, mangaUpdatesMinVotes: 0, relistDays: 30, maxPages: 400 },
   gate: {
     defaultPercent: 95,
     fieldPercent: { title: 85 },
@@ -2299,7 +2299,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         mangaUpdatesMinVotes: num(
           'A tag on MangaUpdates counts from (votes)',
           v.mangaUpdatesMinVotes,
-          1,
+          0,
           1000,
           true,
         ),

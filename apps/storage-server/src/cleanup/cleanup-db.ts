@@ -4764,6 +4764,8 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         part_total      INTEGER NOT NULL DEFAULT 0,
         part_at         INTEGER,
         note            TEXT,
+        -- Per language: the question asked and what its tags meant then.
+        asked_json      TEXT CHECK (asked_json IS NULL OR json_valid(asked_json)),
         created_at      INTEGER NOT NULL,
         updated_at      INTEGER NOT NULL,
         finished_at     INTEGER

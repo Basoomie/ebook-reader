@@ -1622,6 +1622,11 @@ describe('the user’s edits through the apply sidecar', () => {
         look: { tags: [TAG], batches: 1, cost: job.cost },
         counts: { written: 1 },
       });
+      // The list of changes shows the tags the book had.
+      const { old_json: had } = env.cleanupDb
+        .prepare(`SELECT old_json FROM proposed_changes WHERE state = 'applied' AND field = 'tags'`)
+        .get() as { old_json: string };
+      expect((JSON.parse(had) as string[]).sort()).toEqual(before.get(ids.A));
       await env.index();
       await sortedOut();
       // The book's tags stay the cleanup's, and its history says what happened.
@@ -1636,6 +1641,18 @@ describe('the user’s edits through the apply sidecar', () => {
       expect(await post('/price', { tags: [TAG], libraries: libs })).toMatchObject({
         word: { books: 0, price: 0 },
       });
+      // Nor when another tag is added: only the books that use the new one's word.
+      comment(ids.C, 'ツンデレな姉の話。');
+      await env.index();
+      await sortedOut();
+      await addTag({ add: 'ツンデレ', en: 'Tsundere' });
+      const two = { tags: [TAG, 'ツンデレ'], libraries: libs };
+      const more = await post('/price', two);
+      expect(more.word.books).toBe(1);
+      asked = [];
+      await post('', { ...two, scope: 'word', price: more.word.price });
+      expect(await finish(w)).toMatchObject({ state: 'done', written: 0 });
+      expect(asked).toHaveLength(2);
 
       await request(env.app)
         .post(`/api/v1/cleanup/batches/${list.body.batches[0].id}/undo`)

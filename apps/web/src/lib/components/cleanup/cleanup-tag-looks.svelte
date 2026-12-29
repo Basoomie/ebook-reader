@@ -108,15 +108,17 @@
 </Row>
 {#if error}<p class="c-notice" role="alert">{error}</p>{/if}
 {#if status && job && working}
-  <CleanupStepWork bars={[lookBar(job)]} text={lookWait(status)} testid="tag-looks-work">
-    <button
-      type="button"
-      class="c-btn c-btn-secondary c-btn-sm"
-      disabled={busy || job.state === 'stopping'}
-      data-testid="tag-looks-stop"
-      on:click={stop}>{job.state === 'stopping' ? 'Stopping…' : 'Stop'}</button
-    >
-  </CleanupStepWork>
+  <div class="px-4 pb-4">
+    <CleanupStepWork bars={[lookBar(job)]} text={lookWait(status)} testid="tag-looks-work">
+      <button
+        type="button"
+        class="c-btn c-btn-secondary c-btn-sm"
+        disabled={busy || job.state === 'stopping'}
+        data-testid="tag-looks-stop"
+        on:click={stop}>{job.state === 'stopping' ? 'Stopping…' : 'Stop'}</button
+      >
+    </CleanupStepWork>
+  </div>
 {:else if end}
   <p class="px-4 pb-3 text-sm text-c-muted" data-testid="tag-looks-end">{end}</p>
 {/if}
