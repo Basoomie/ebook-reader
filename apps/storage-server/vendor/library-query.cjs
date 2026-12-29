@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: 67e783bc42ef6209
+ * build: 62630e55fd3a2a55
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -1928,7 +1928,9 @@ function libraryOverview(books, states, opts) {
     books: formatCountOf.get(term),
     query: queryOf(term)
   });
-  const textFormats = FORMAT_TERMS.filter((f) => !PICTURE_FORMATS.includes(startedAs(f.ja))).filter((f) => (formatCountOf.get(f) ?? 0) > 0).map(formatRow);
+  const textFormats = FORMAT_TERMS.filter(
+    (f) => !PICTURE_FORMATS.includes(startedAs(f.ja))
+  ).filter((f) => (formatCountOf.get(f) ?? 0) > 0).map(formatRow);
   if (noFormat > 0) textFormats.push({ label: "", books: noFormat, query: "" });
   const pictureFormats = FORMAT_TERMS.filter(
     (f) => PICTURE_FORMATS.includes(startedAs(f.ja))
