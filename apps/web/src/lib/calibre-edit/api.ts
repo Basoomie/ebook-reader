@@ -14,7 +14,7 @@ import type {
   HistoryEntry,
   SaveResult,
   SeriesView,
-  TagGroupId,
+  TagListChange,
   TagList
 } from './types';
 
@@ -231,7 +231,7 @@ export class CalibreEditApi {
     return this.call('GET', '/calibre-tags', undefined, options);
   }
 
-  changeTags(change: { group: TagGroupId; add?: string; remove?: string }): Promise<TagList> {
+  changeTags(change: TagListChange): Promise<TagList> {
     return this.call('PUT', '/calibre-tags', change);
   }
 

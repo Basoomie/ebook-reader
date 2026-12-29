@@ -11,12 +11,18 @@
    * per group (its count and a one-line preview) with Edit; open, the group's tags with ×, and
    * the Add field on the right. Removing asks first. Changing the list writes nothing to any
    * book. The list is the library server's (one for every device).
+   *
+   * Two names per tag (2026-12-28): a tag shows its Japanese and its English name, because a
+   * Japanese book gets the one and an English book the other. A tag you added opens its names,
+   * meaning and group (tag-edit-dialog.svelte); the built-in ones only show theirs.
    */
   import { onMount } from 'svelte';
   import Fa from 'svelte-fa';
   import { faXmark } from '@fortawesome/free-solid-svg-icons';
   import { CalibreEditApi, editUnreachable } from '$lib/calibre-edit/api';
-  import type { TagGroupId, TagList } from '$lib/calibre-edit/types';
+  import type { TagGroupId, TagList, TagListTag } from '$lib/calibre-edit/types';
+  import TagEditDialog from '$lib/components/calibre-edit/tag-edit-dialog.svelte';
+  import { dialogManager } from '$lib/data/dialog-manager';
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { removeTagFromListCopy, resetTagListCopy } from '$lib/confirm/confirm-copy';
   import { getLibraryStore } from '$lib/library/library-db';
@@ -36,6 +42,8 @@
   let error = '';
   let open = new Set<TagGroupId>();
   let drafts: Partial<Record<TagGroupId, string>> = {};
+  /** The English name typed beside a new tag (never for your own Calibre tags). */
+  let draftsEn: Partial<Record<TagGroupId, string>> = {};
   let busy = false;
   let groupError: Partial<Record<TagGroupId, string>> = {};
 
@@ -64,12 +72,14 @@
 
   async function add(id: TagGroupId) {
     const label = (drafts[id] ?? '').trim();
-    if (!api || !label) return;
+    const en = id === 'yours' ? '' : (draftsEn[id] ?? '').trim();
+    if (!api || (!label && !en)) return;
     busy = true;
     groupError = { ...groupError, [id]: '' };
     try {
-      list = await api.changeTags({ group: id, add: label });
+      list = await api.changeTags({ group: id, add: label, ...(en ? { en } : {}) });
       drafts = { ...drafts, [id]: '' };
+      draftsEn = { ...draftsEn, [id]: '' };
     } catch (err) {
       groupError = { ...groupError, [id]: (err as Error).message };
     } finally {
@@ -93,6 +103,22 @@
     } finally {
       busy = false;
     }
+  }
+
+  /** The other name of a tag, shown after its first one (a tag with one name shows that one). */
+  function second(t: TagListTag): string {
+    return t.ja && t.en && t.ja !== t.en ? t.en : '';
+  }
+
+  async function edit(id: TagGroupId, t: TagListTag) {
+    if (!api || !list) return;
+    const next = await dialogManager.open<TagList | undefined>(TagEditDialog, {
+      api,
+      tag: t,
+      group: id,
+      groups: list.groups.filter((g) => g.id !== 'yours').map((g) => ({ id: g.id, title: g.title }))
+    });
+    if (next) list = next;
   }
 
   async function reset() {
@@ -140,11 +166,32 @@
             >
           </div>
           {#if open.has(g.id)}
-            <p class="mt-2 text-xs text-c-muted">{NOTES[g.id]}</p>
+            <p class="mt-2 text-xs text-c-muted">
+              {NOTES[g.id]}{#if g.id !== 'yours'}
+                {' '}A Japanese book gets the Japanese name, an English book the English one. Select
+                a tag you added to change its names.{/if}
+            </p>
             <ul class="mt-2 flex flex-wrap gap-1.5">
-              {#each g.tags as t (t.label)}
+              {#each g.tags as t (t.id ?? t.label)}
                 <li class="c-chip c-chip-sm c-tagchip" data-testid="tag-chip">
-                  <span>{t.label}</span>
+                  {#if !t.builtIn && g.id !== 'yours'}
+                    <button
+                      type="button"
+                      class="c-tagchip-name"
+                      aria-label="Edit {t.label}"
+                      data-testid="tag-chip-edit"
+                      on:click={() => edit(g.id, t)}
+                      >{t.label}{#if second(t)}<span class="text-c-muted">
+                          · {second(t)}</span
+                        >{/if}</button
+                    >
+                  {:else}
+                    <span
+                      >{t.label}{#if second(t)}<span class="text-c-muted">
+                          · {second(t)}</span
+                        >{/if}</span
+                    >
+                  {/if}
                   <button
                     type="button"
                     class="c-tagchip-x"
@@ -159,17 +206,32 @@
             <div class="mt-3 flex flex-wrap justify-end gap-2">
               <input
                 class="c-input min-w-0 flex-1 sm:max-w-[18rem]"
-                placeholder="Add a tag to {g.title}"
-                aria-label="Add a tag to {g.title}"
+                placeholder={g.id === 'yours' ? `Add a tag to ${g.title}` : 'Japanese name'}
+                aria-label={g.id === 'yours'
+                  ? `Add a tag to ${g.title}`
+                  : `Japanese name of a new tag in ${g.title}`}
                 value={drafts[g.id] ?? ''}
                 data-testid="tag-add-input"
                 on:input={(e) => (drafts = { ...drafts, [g.id]: e.currentTarget.value })}
                 on:keydown={(e) => e.key === 'Enter' && (e.preventDefault(), add(g.id))}
               />
+              {#if g.id !== 'yours'}
+                <input
+                  class="c-input min-w-0 flex-1 sm:max-w-[18rem]"
+                  placeholder="English name"
+                  aria-label="English name of a new tag in {g.title}"
+                  value={draftsEn[g.id] ?? ''}
+                  data-testid="tag-add-input-en"
+                  on:input={(e) => (draftsEn = { ...draftsEn, [g.id]: e.currentTarget.value })}
+                  on:keydown={(e) => e.key === 'Enter' && (e.preventDefault(), add(g.id))}
+                />
+              {/if}
               <button
                 type="button"
                 class="c-btn c-btn-secondary"
-                disabled={busy || !(drafts[g.id] ?? '').trim()}
+                disabled={busy ||
+                  (!(drafts[g.id] ?? '').trim() &&
+                    (g.id === 'yours' || !(draftsEn[g.id] ?? '').trim()))}
                 data-testid="tag-add"
                 on:click={() => add(g.id)}>Add</button
               >
@@ -219,6 +281,16 @@
     margin: -0.625rem -0.25rem;
     border-radius: 999px;
     color: var(--c-muted);
+  }
+
+  .c-tagchip-name {
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
+
+  .c-tagchip-name:focus-visible {
+    outline: 2px solid var(--c-link);
+    outline-offset: 2px;
   }
 
   .c-tagchip-x:focus-visible {

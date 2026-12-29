@@ -141,8 +141,32 @@ export interface StoreCover {
 
 export type TagGroupId = 'format' | 'genre' | 'subject' | 'tag' | 'adaptation' | 'yours';
 
+/** A tag of "Tags you can pick": its Japanese and English names (either may be missing). */
+export interface TagListTag {
+  /** The name the lists show (the Japanese one, else the English one). */
+  label: string;
+  builtIn: boolean;
+  /** Absent for your own Calibre tags (patterns). */
+  id?: string;
+  ja?: string | null;
+  en?: string | null;
+  /** What the tag means, as the cleanup's AI models are told. */
+  hint?: string | null;
+}
+
+/** One change to the list (`edit`: the id of a tag you added, with its new names or group). */
+export interface TagListChange {
+  group: TagGroupId;
+  add?: string;
+  remove?: string;
+  edit?: string;
+  ja?: string;
+  en?: string;
+  hint?: string;
+}
+
 export interface TagList {
-  groups: { id: TagGroupId; title: string; tags: { label: string; builtIn: boolean }[] }[];
+  groups: { id: TagGroupId; title: string; tags: TagListTag[] }[];
   /** The library's tags that match the user's own tag patterns (TMW-collection-* → each). */
   yoursInLibrary: string[];
 }
