@@ -112,13 +112,14 @@ export interface SiteMaps extends CatalogNames {
 const STARTING_MAPS: SiteMaps = { ranobedb: RANOBEDB_MAP, ...STARTING_NAMES };
 
 /**
- * Every site's names → the starting tags they mean, with the names the user changed. The very
+ * Every site's names → the starting tags they mean, with the names the user changed (a site left
+ * out of the change keeps the tag's own, as `siteNamesOf` shows it; an empty list means none). The very
  * tables of the starting list while none is changed (so nothing is decided differently).
  */
 export function siteMaps(list: TagListSetting): SiteMaps {
   const set = list.sites;
   if (!set || !STARTING_TAGS.some((e) => set[e.id])) return STARTING_MAPS;
-  const entries = STARTING_TAGS.map((e) => ({ ...e, ...(set[e.id] ? fill(set[e.id]) : {}) }));
+  const entries = STARTING_TAGS.map((e) => ({ ...e, ...set[e.id] }));
   return {
     ranobedb: siteMap(entries, (e) => e.ranobedb?.map((n) => n.toLowerCase())),
     mal: siteMap(entries, (e) => e.mal),
@@ -126,13 +127,6 @@ export function siteMaps(list: TagListSetting): SiteMaps {
     aniTag: siteMap(entries, (e) => e.aniTag),
   };
 }
-/** A tag's changed names: a site left out has none. */
-const fill = (s: SiteNames): Required<SiteNames> => ({
-  ranobedb: s.ranobedb ?? [],
-  mal: s.mal ?? [],
-  aniGenre: s.aniGenre ?? [],
-  aniTag: s.aniTag ?? [],
-});
 
 export const addedId = (a: AddedTag): string => a.id ?? (a.label !== '' ? a.label : (a.en ?? ''));
 /** The name the lists show: the Japanese one, else the English one. */
@@ -342,6 +336,10 @@ export function changeTagList(
       const start = ALL_BUILT_IN.find((t) => t.id === change.edit);
       if (!start || change.sites === undefined)
         throw new TagListError('Only its catalog site names can be changed for this tag');
+      if (Object.values(FORMAT_TAGS).some((t) => t.id === start.id))
+        throw new TagListError(
+          'A format tag comes from the book’s decided format, not from a site',
+        );
       if (change.ja !== undefined || change.en !== undefined || change.hint !== undefined)
         throw new TagListError('This tag’s names are on your books: they can’t be changed here');
       setSites(next, start.id, change.sites);

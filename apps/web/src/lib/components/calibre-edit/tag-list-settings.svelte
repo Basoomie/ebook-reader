@@ -13,8 +13,8 @@
    * book. The list is the library server's (one for every device).
    *
    * Two names per tag (2026-12-28): a tag shows its Japanese and its English name, because a
-   * Japanese book gets the one and an English book the other. A tag you added opens its names,
-   * meaning and group (tag-edit-dialog.svelte); the built-in ones only show theirs.
+   * Japanese book gets the one and an English book the other. Every tag opens the same
+   * dialog (tag-edit-dialog.svelte, 2026-12-29); your own Calibre tags open none.
    */
   import { onMount } from 'svelte';
   import Fa from 'svelte-fa';

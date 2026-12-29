@@ -44,7 +44,7 @@
   // among both.
   const started = tag.builtIn;
   const sites = tag.sites ?? {};
-  const aniWas = [...(sites.aniGenre ?? []), ...(sites.aniTag ?? [])];
+  const aniWas = [...new Set([...(sites.aniGenre ?? []), ...(sites.aniTag ?? [])])];
   const text = (names: string[] | undefined) => (names ?? []).join(', ');
   const wasSites = { rdb: text(sites.ranobedb), mal: text(sites.mal), ani: text(aniWas) };
   const matched = [
@@ -56,6 +56,13 @@
         ]
       : [])
   ];
+  // A format tag comes from the book's decided format, never from a site's word.
+  const siteHint =
+    group === 'format'
+      ? 'Not used: a format tag comes from the format the cleanup decided for the book.'
+      : started
+        ? 'These fill themselves in. A novel gets this tag when RanobeDB lists one of its words; a manga when MyAnimeList and AniList both do.'
+        : 'This fills itself in. A Japanese novel gets this tag when RanobeDB lists one of these words for it.';
   let changing = false;
   let auto = false;
   let rdb = wasSites.rdb;
@@ -196,9 +203,7 @@
     {/if}
     <ModalSection
       title="Matched on catalog sites"
-      hint={changing
-        ? 'The words each site uses for this tag. Commas between them.'
-        : 'A book gets this tag when a site lists one of these for it. They fill themselves in.'}
+      hint={changing ? 'The words each site uses for this tag. Commas between them.' : siteHint}
     >
       {#if changing}
         <label class="block text-sm">
@@ -231,18 +236,20 @@
           </label>
         {/if}
         {#if tag.sitesSet}
-          <button
-            type="button"
-            class="c-btn c-btn-ghost c-btn-sm mt-3"
-            data-testid="tag-edit-sites-auto"
-            on:click={backToAutomatic}>Back to the automatic match</button
-          >
+          <div class="-ml-3 mt-3 flex">
+            <button
+              type="button"
+              class="c-btn c-btn-ghost c-btn-sm"
+              data-testid="tag-edit-sites-auto"
+              on:click={backToAutomatic}>Back to the automatic match</button
+            >
+          </div>
         {/if}
       {:else if auto}
         <p class="text-sm text-c-muted" data-testid="tag-edit-sites">
           Matched automatically again once you save.
         </p>
-      {:else}
+      {:else if group !== 'format'}
         <dl class="text-sm" data-testid="tag-edit-sites">
           {#each matched as m (m.site)}
             <div class="flex gap-2">
@@ -251,12 +258,14 @@
             </div>
           {/each}
         </dl>
-        <button
-          type="button"
-          class="c-btn c-btn-ghost c-btn-sm mt-2"
-          data-testid="tag-edit-sites-change"
-          on:click={() => (changing = true)}>Change</button
-        >
+        <div class="-ml-3 mt-2 flex">
+          <button
+            type="button"
+            class="c-btn c-btn-ghost c-btn-sm"
+            data-testid="tag-edit-sites-change"
+            on:click={() => (changing = true)}>Change</button
+          >
+        </div>
       {/if}
     </ModalSection>
   </form>

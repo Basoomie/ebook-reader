@@ -286,11 +286,33 @@ describe('the names catalog sites use for a starting tag', () => {
     );
     expect(stated.has('harem')).toBe(false);
   });
+  it('a site left out keeps the tag’s own names, an empty one has none: shown as they are read', () => {
+    const l = changeTagList(DEFAULT_TAG_LIST, [], {
+      group: 'tag',
+      edit: 'harem',
+      sites: { mal: [] },
+    }).tagList;
+    expect(siteNamesOf(l, 'harem').names).toEqual({
+      ranobedb: ['harem'],
+      aniTag: ['Female Harem', 'Male Harem'],
+    });
+    expect(siteMaps(l).ranobedb.harem).toEqual(['harem']);
+    expect(siteMaps(l).aniTag['Male Harem']).toEqual(['harem']);
+    expect(siteMaps(l).mal.Harem).toBeUndefined();
+  });
   it('a starting tag’s own names can’t be changed here', () => {
     expect(() =>
       changeTagList(DEFAULT_TAG_LIST, [], { group: 'tag', edit: 'harem', en: 'Harems', sites: {} }),
     ).toThrow(/on your books/);
     expect(() => changeTagList(DEFAULT_TAG_LIST, [], { group: 'tag', edit: 'harem' })).toThrow();
+    const manga = tagListView(DEFAULT_TAG_LIST, []).groups.find((g) => g.id === 'format')!.tags;
+    expect(() =>
+      changeTagList(DEFAULT_TAG_LIST, [], {
+        group: 'format',
+        edit: manga.find((t) => t.label === 'マンガ')!.id,
+        sites: { ranobedb: ['manga'] },
+      }),
+    ).toThrow(/decided format/);
   });
 });
 
