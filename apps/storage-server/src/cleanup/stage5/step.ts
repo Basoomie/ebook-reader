@@ -90,6 +90,7 @@ import {
 import { BY_ID, FORMAT_TAGS, GENRE_IDS, SUBJECT_IDS, TAG_IDS } from './vocab';
 import { CATALOG_RULES_VERSION } from './catalogs/lookup';
 import { catalogTerms } from './catalogs/rules';
+import { siteMaps } from './tag-list';
 import type { CatalogResult } from './catalogs/lookup';
 import { unitKeyOf, type MangaCatalogs } from './catalogs/store';
 
@@ -282,6 +283,9 @@ export function stage5RulesKey(
     stage4AiFinishedAt,
     s.gate.stage5,
     s.customTags,
+    // Not the sites' names a user changed in the list (tag-list.ts `siteMaps`): saving the list
+    // changes no book, so it must not make the library decide again by itself. New books use
+    // them at once; the library's own books the next time it decides.
     ...(rereadChanged ? [rereadChanged] : []),
     // Manga genres from the catalogs: only a library with manga books (the text libraries' keys
     // stay as they were).
@@ -1156,7 +1160,9 @@ export class Stage5 {
     const cats = this.deps.catalogs;
     const manga = cats ? this.mangaNow(p4) : null;
     const results = cats ? this.catalogResults(p4) : null;
-    const yourSpec = yourTagsSpec(getSettings(this.db).tagList, 'ja');
+    const tagList = getSettings(this.db).tagList;
+    const yourSpec = yourTagsSpec(tagList, 'ja');
+    const names = siteMaps(tagList);
     // Rules 15: a book a new-arrivals run added keeps that run's evidence, so a format its run did
     // not know (null) is read from stage 4's decision of now, as the format tag is (proposeStep).
     const formats = manga ? this.formatOf(p4) : null;
@@ -1177,13 +1183,16 @@ export class Stage5 {
           const c: CatalogResult | undefined = results.get(unitKeyOf(work, ev.evidence.authors));
           const own = mangaOwn(
             { terms: {}, asked: false, oneModel: 0 },
-            catalogTerms({
-              categories: [],
-              description: null,
-              wikiGenre: c?.wiki?.genre ?? null,
-              mal: c?.mal ?? null,
-              ani: c?.ani ?? null,
-            }),
+            catalogTerms(
+              {
+                categories: [],
+                description: null,
+                wikiGenre: c?.wiki?.genre ?? null,
+                mal: c?.mal ?? null,
+                ani: c?.ani ?? null,
+              },
+              names,
+            ),
             { title: ev.evidence.title, adaptationText: '' },
           );
           out.push({
@@ -1222,6 +1231,7 @@ export class Stage5 {
           primary: pa,
           secondary: pb,
           ranobedbTags: ev.evidence.ranobedb_tags,
+          ranobedbMap: names.ranobedb,
           storeCategories: ev.evidence.amazon_categories,
           adaptationText: adaptationText(ev.evidence),
           novelOfAnime: () => this.novelSeries(p4).isNovel(r.calibre_uuid, ev.evidence),
@@ -1245,6 +1255,7 @@ export class Stage5 {
             // The user's tags, as its run decided them (arrivals/stage5-pass.ts); the library
             // itself never proposes one (proposeStep).
             manga === 'all' ? yourTagsOf(runner, yourSpec, YOUR_ROLES, key) : undefined,
+            names,
           );
         } else if (!(manga && inManga(manga, r.calibre_uuid)))
           own = withYourTags(own, yourTagsOf(runner, yourSpec, YOUR_ROLES, key));

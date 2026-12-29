@@ -32,6 +32,7 @@ import {
   TagListError,
   changeTagList,
   tagListView,
+  type SiteNames,
   type TagGroup,
 } from '../stage5/tag-list';
 import { EditError } from './fields';
@@ -260,6 +261,12 @@ export function createEditRouter(options: CleanupOptions): Router {
         ja: typeof b.ja === 'string' ? b.ja : undefined,
         en: typeof b.en === 'string' ? b.en : undefined,
         hint: typeof b.hint === 'string' ? b.hint : undefined,
+        sites:
+          b.sites === null
+            ? null
+            : b.sites && typeof b.sites === 'object'
+              ? (b.sites as SiteNames)
+              : undefined,
       }),
     )();
     updateSettings(s.db, { tagList: next.tagList, customTags: next.customTags });

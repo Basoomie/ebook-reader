@@ -172,12 +172,12 @@
             <p class="mt-2 text-xs text-c-muted">
               {NOTES[g.id]}{#if g.id !== 'yours'}
                 {' '}A Japanese book gets the Japanese name, an English book the English one. Select
-                a tag you added to change its names.{/if}
+                a tag to see or change it.{/if}
             </p>
             <ul class="mt-2 flex flex-wrap gap-1.5">
               {#each g.tags as t (t.id ?? t.label)}
                 <li class="c-chip c-chip-sm c-tagchip" data-testid="tag-chip">
-                  {#if !t.builtIn && g.id !== 'yours'}
+                  {#if g.id !== 'yours' && t.id}
                     <button
                       type="button"
                       class="c-tagchip-name"

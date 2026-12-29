@@ -69,6 +69,18 @@ const one = (m: Record<string, string[]>): Record<string, string> =>
 export const MAL_IDS: Record<string, string> = one(siteMap(STARTING_TAGS, (e) => e.mal));
 export const ANI_GENRES: Record<string, string> = one(siteMap(STARTING_TAGS, (e) => e.aniGenre));
 export const ANI_TAGS: Record<string, string> = one(siteMap(STARTING_TAGS, (e) => e.aniTag));
+/** The names MyAnimeList and AniList use, each with the tags it means (the list's entries). */
+export interface CatalogNames {
+  mal: Readonly<Record<string, readonly string[]>>;
+  aniGenre: Readonly<Record<string, readonly string[]>>;
+  aniTag: Readonly<Record<string, readonly string[]>>;
+}
+/** The starting list's names (what every call used before the names could be changed). */
+export const STARTING_NAMES: CatalogNames = {
+  mal: siteMap(STARTING_TAGS, (e) => e.mal),
+  aniGenre: siteMap(STARTING_TAGS, (e) => e.aniGenre),
+  aniTag: siteMap(STARTING_TAGS, (e) => e.aniTag),
+};
 /** An AniList tag counts from this rank (percent of voters). */
 export const ANI_TAG_MIN_RANK = 60;
 
@@ -94,21 +106,26 @@ export function fromPublisher(
 }
 
 /** The ids MyAnimeList lists (genres and themes). */
-export function malIds(p: Pick<MalPage, 'genres' | 'themes'> | null): Set<string> {
-  return new Set(
-    [...(p?.genres ?? []), ...(p?.themes ?? [])]
-      .map((x) => MAL_IDS[x])
-      .filter((x): x is string => !!x),
-  );
+export function malIds(
+  p: Pick<MalPage, 'genres' | 'themes'> | null,
+  names: CatalogNames = STARTING_NAMES,
+): Set<string> {
+  const s = new Set<string>();
+  for (const x of [...(p?.genres ?? []), ...(p?.themes ?? [])])
+    for (const id of names.mal[x] ?? []) s.add(id);
+  return s;
 }
 
 /** The ids AniList lists (genres and the non-spoiler tags of rank ≥ ANI_TAG_MIN_RANK). */
-export function aniIds(h: Pick<AniHit, 'genres' | 'tags'> | null): Set<string> {
+export function aniIds(
+  h: Pick<AniHit, 'genres' | 'tags'> | null,
+  names: CatalogNames = STARTING_NAMES,
+): Set<string> {
   const s = new Set<string>();
   if (!h) return s;
-  for (const g of h.genres) if (ANI_GENRES[g]) s.add(ANI_GENRES[g]);
+  for (const g of h.genres) for (const id of names.aniGenre[g] ?? []) s.add(id);
   for (const t of h.tags)
-    if (t.rank >= ANI_TAG_MIN_RANK && ANI_TAGS[t.name]) s.add(ANI_TAGS[t.name]);
+    if (t.rank >= ANI_TAG_MIN_RANK) for (const id of names.aniTag[t.name] ?? []) s.add(id);
   return s;
 }
 
@@ -123,16 +140,19 @@ export interface CatalogInputs {
 }
 
 /** The ids a source states for the book, each with the source that states it (a first only). */
-export function catalogTerms(i: CatalogInputs): Map<string, CatalogSource> {
+export function catalogTerms(
+  i: CatalogInputs,
+  names: CatalogNames = STARTING_NAMES,
+): Map<string, CatalogSource> {
   const out = new Map<string, CatalogSource>();
   const put = (ids: Iterable<string>, s: CatalogSource) => {
     for (const id of ids) if (!out.has(id)) out.set(id, s);
   };
   put(fromPublisher(i.categories, i.description), 'publisher');
   put(fromWords(WORDS, wikiGenreWords(i.wikiGenre)), 'wikipedia');
-  const ani = aniIds(i.ani);
+  const ani = aniIds(i.ani, names);
   put(
-    [...malIds(i.mal)].filter((x) => ani.has(x)),
+    [...malIds(i.mal, names)].filter((x) => ani.has(x)),
     'catalogs',
   );
   // ラブコメ only where a source says ラブコメ (2026-12-06): romance and comedy listed side by side

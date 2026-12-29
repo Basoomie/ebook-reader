@@ -7,6 +7,8 @@ import {
   DEFAULT_TAG_LIST,
   changeTagList,
   effectiveVocab,
+  siteMaps,
+  siteNamesOf,
   tagListView,
   tagsFor,
   userTags,
@@ -15,6 +17,8 @@ import {
 } from '../src/cleanup/stage5/tag-list';
 import { addsPausedTerm, stage5LabelKinds } from '../src/cleanup/stage5/hold';
 import { STAGE5_SPEC } from '../src/cleanup/stage5/prompt';
+import { catalogTerms } from '../src/cleanup/stage5/catalogs/rules';
+import { RANOBEDB_MAP } from '../src/cleanup/stage5/vocab';
 import { STAGE5_EN_SPEC } from '../src/cleanup/stage5/en/prompt';
 import {
   removedTermIds,
@@ -93,7 +97,7 @@ describe('the list: two names per tag', () => {
       /needs a name/,
     );
     expect(() => changeTagList(l, [], { group: 'tag', edit: 'fantasy', en: 'X' })).toThrow(
-      /Only a tag you added/,
+      /Only its catalog site names/,
     );
   });
 
@@ -117,6 +121,8 @@ describe('the list: two names per tag', () => {
       ja: 'ヤンデレ',
       en: 'Yandere',
       hint: 'x',
+      sites: { ranobedb: ['yandere'] },
+      sitesSet: false,
     });
     const genres = tagListView(l, []).groups.find((g) => g.id === 'genre')!.tags;
     expect(genres.find((t) => t.id === 'school')).toMatchObject({ builtIn: true, en: 'School' });
@@ -212,9 +218,8 @@ describe('a tag you added, stated by RanobeDB', () => {
   it('by the names set for it, kept through a rename and a save', () => {
     const set = validTagList({
       removed: [],
-      added: [
-        { group: 'tag', label: '逆ハーレム', en: 'Reverse harem', ranobedb: ['Otome Harem'] },
-      ],
+      added: [{ group: 'tag', label: '逆ハーレム', en: 'Reverse harem' }],
+      sites: { 逆ハーレム: { ranobedb: ['Otome Harem'] } },
     });
     expect(yourTagsFromRanobedb(set, 'ja', [{ name: 'reverse harem' }]).size).toBe(0);
     expect([...yourTagsFromRanobedb(set, 'ja', [{ name: 'otome harem' }])]).toEqual(['逆ハーレム']);
@@ -223,7 +228,69 @@ describe('a tag you added, stated by RanobeDB', () => {
       edit: '逆ハーレム',
       en: 'Reverse Harem',
     });
-    expect(renamed.tagList.added[0].ranobedb).toEqual(['Otome Harem']);
+    expect(renamed.tagList.sites).toEqual({ 逆ハーレム: { ranobedb: ['otome harem'] } });
+    const auto = changeTagList(renamed.tagList, [], {
+      group: 'tag',
+      edit: '逆ハーレム',
+      sites: null,
+    });
+    expect(auto.tagList.sites).toBeUndefined();
+    expect(siteNamesOf(auto.tagList, '逆ハーレム')).toEqual({
+      names: { ranobedb: ['reverse harem'] },
+      set: false,
+    });
+  });
+});
+
+describe('the names catalog sites use for a starting tag', () => {
+  it('are the starting list’s own tables while nothing is changed', () => {
+    expect(siteMaps(DEFAULT_TAG_LIST)).toBe(siteMaps({ removed: ['ハーレム'], added: [] }));
+    expect(siteMaps(DEFAULT_TAG_LIST).ranobedb).toBe(RANOBEDB_MAP);
+    expect(siteNamesOf(DEFAULT_TAG_LIST, 'harem')).toEqual({
+      names: {
+        ranobedb: ['harem'],
+        mal: ['Harem', 'Reverse Harem'],
+        aniTag: ['Female Harem', 'Male Harem'],
+      },
+      set: false,
+    });
+  });
+  it('change only for the tag edited: Reverse Harem taken off ハーレム', () => {
+    const l = changeTagList(DEFAULT_TAG_LIST, [], {
+      group: 'tag',
+      edit: 'harem',
+      sites: { ranobedb: ['Harem'], mal: ['Harem'], aniTag: ['Female Harem', 'Male Harem'] },
+    }).tagList;
+    const m = siteMaps(l);
+    expect(m.mal['Reverse Harem']).toBeUndefined();
+    expect(m.mal.Harem).toEqual(['harem']);
+    expect(m.ranobedb.harem).toEqual(['harem']);
+    const { harem: _h, ...restNew } = m.mal;
+    const {
+      Harem: _a,
+      'Reverse Harem': _b,
+      ...restOld
+    } = siteMaps(DEFAULT_TAG_LIST).mal as Record<string, readonly string[]>;
+    expect(m.aniGenre).toEqual(siteMaps(DEFAULT_TAG_LIST).aniGenre);
+    expect(Object.keys(restNew).filter((k) => k !== 'Harem')).toEqual(Object.keys(restOld));
+    expect(validTagList(JSON.parse(JSON.stringify(l)))).toEqual(l);
+    const stated = catalogTerms(
+      {
+        categories: [],
+        description: null,
+        wikiGenre: null,
+        mal: { genres: [], themes: ['Reverse Harem'] },
+        ani: { genres: [], tags: [{ name: 'Male Harem', rank: 80 }] },
+      },
+      m,
+    );
+    expect(stated.has('harem')).toBe(false);
+  });
+  it('a starting tag’s own names can’t be changed here', () => {
+    expect(() =>
+      changeTagList(DEFAULT_TAG_LIST, [], { group: 'tag', edit: 'harem', en: 'Harems', sites: {} }),
+    ).toThrow(/on your books/);
+    expect(() => changeTagList(DEFAULT_TAG_LIST, [], { group: 'tag', edit: 'harem' })).toThrow();
   });
 });
 

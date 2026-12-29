@@ -140,6 +140,8 @@ export interface OwnInputs {
   secondary: Stage5Answer | null;
   /** The accepted RanobeDB match's series tags (null = no accepted match). */
   ranobedbTags: { name?: unknown; type?: unknown }[] | null;
+  /** RanobeDB's names → the tags they mean, where the list changed them (tag-list.ts `siteMaps`). */
+  ranobedbMap?: Readonly<Record<string, readonly string[]>>;
   /** The identified Amazon record's categories. */
   storeCategories: string[];
   /** The description, the store notes and the categories: where a statement must be. */
@@ -171,7 +173,8 @@ export function ownTerms(i: OwnInputs): OwnTerms {
   }
   // Rules 11: both leads from the models say nothing about the book's lead.
   if (LEADS.every((id) => terms[id]?.includes('models'))) for (const id of LEADS) delete terms[id];
-  if (i.ranobedbTags) for (const id of fromRanobedb(i.ranobedbTags)) add(id, 'ranobedb');
+  if (i.ranobedbTags)
+    for (const id of fromRanobedb(i.ranobedbTags, i.ranobedbMap)) add(id, 'ranobedb');
   for (const id of fromStoreCategories(i.storeCategories)) add(id, 'store');
   if (terms.anime && i.novelOfAnime()) delete terms.anime;
   return { terms, asked: !!(a && b), oneModel };

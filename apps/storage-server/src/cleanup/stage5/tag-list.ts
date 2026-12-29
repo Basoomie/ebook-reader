@@ -19,7 +19,19 @@
  */
 import { createHash } from 'crypto';
 import type { Format } from '../stage4/rules-v3';
-import { ADAPTATIONS, FORMAT_TAGS, GENRES, SUBJECTS, TAGS, type Kind, type Term } from './vocab';
+import { STARTING_NAMES, type CatalogNames } from './catalogs/rules';
+import { STARTING_TAGS } from './starting-tags';
+import {
+  ADAPTATIONS,
+  FORMAT_TAGS,
+  GENRES,
+  RANOBEDB_MAP,
+  SUBJECTS,
+  TAGS,
+  siteMap,
+  type Kind,
+  type Term,
+} from './vocab';
 
 export const TAG_GROUPS = ['format', 'genre', 'subject', 'tag', 'adaptation', 'yours'] as const;
 export type TagGroup = (typeof TAG_GROUPS)[number];
@@ -30,7 +42,21 @@ export interface TagListSetting {
   removed: string[];
   /** Tags added, each to a group. */
   added: AddedTag[];
+  /**
+   * The names catalog sites use for a tag (by the tag's id), where the user changed them: they
+   * replace the tag's own (a starting tag's from starting-tags.ts, an added tag's English name).
+   */
+  sites?: Record<string, SiteNames>;
 }
+
+/** The names each catalog site uses for one tag. */
+export interface SiteNames {
+  ranobedb?: string[];
+  mal?: string[];
+  aniGenre?: string[];
+  aniTag?: string[];
+}
+export const SITE_KEYS = ['ranobedb', 'mal', 'aniGenre', 'aniTag'] as const;
 
 export interface AddedTag {
   group: VocabGroup;
@@ -42,8 +68,6 @@ export interface AddedTag {
   hint?: string;
   /** Its id where that is not its Japanese name (a renamed tag keeps the id it was asked under). */
   id?: string;
-  /** RanobeDB's tag names that mean it, where they are not just its English name. */
-  ranobedb?: string[];
 }
 
 export type TagLang = 'ja' | 'en';
@@ -60,8 +84,55 @@ export interface UserTag {
 }
 
 /** The site names of a tag the user added (the user, 2026-12-28: "RanobeDB's tags count."). */
-export const ranobedbNames = (a: AddedTag): string[] =>
-  (a.ranobedb ?? (a.en ? [a.en] : [])).map((n) => n.trim().toLowerCase()).filter(Boolean);
+export const ranobedbNames = (a: AddedTag, list?: TagListSetting): string[] =>
+  (list?.sites?.[addedId(a)]?.ranobedb ?? (a.en ? [a.en] : []))
+    .map((n) => n.trim().toLowerCase())
+    .filter(Boolean);
+
+/** The names the sites use for a tag as the cleanup reads them, and whether the user set them. */
+export function siteNamesOf(list: TagListSetting, id: string): { names: SiteNames; set: boolean } {
+  const set = list.sites?.[id];
+  const start = STARTING_TAGS.find((e) => e.id === id);
+  if (start) {
+    const names: SiteNames = {};
+    for (const k of SITE_KEYS) {
+      const v = set?.[k] ?? start[k];
+      if (v?.length) names[k] = [...v];
+    }
+    return { names, set: !!set };
+  }
+  const a = list.added.find((x) => addedId(x) === id);
+  const rdb = a ? ranobedbNames(a, list) : [];
+  return { names: rdb.length ? { ranobedb: rdb } : {}, set: !!set };
+}
+
+export interface SiteMaps extends CatalogNames {
+  ranobedb: Readonly<Record<string, readonly string[]>>;
+}
+const STARTING_MAPS: SiteMaps = { ranobedb: RANOBEDB_MAP, ...STARTING_NAMES };
+
+/**
+ * Every site's names → the starting tags they mean, with the names the user changed. The very
+ * tables of the starting list while none is changed (so nothing is decided differently).
+ */
+export function siteMaps(list: TagListSetting): SiteMaps {
+  const set = list.sites;
+  if (!set || !STARTING_TAGS.some((e) => set[e.id])) return STARTING_MAPS;
+  const entries = STARTING_TAGS.map((e) => ({ ...e, ...(set[e.id] ? fill(set[e.id]) : {}) }));
+  return {
+    ranobedb: siteMap(entries, (e) => e.ranobedb?.map((n) => n.toLowerCase())),
+    mal: siteMap(entries, (e) => e.mal),
+    aniGenre: siteMap(entries, (e) => e.aniGenre),
+    aniTag: siteMap(entries, (e) => e.aniTag),
+  };
+}
+/** A tag's changed names: a site left out has none. */
+const fill = (s: SiteNames): Required<SiteNames> => ({
+  ranobedb: s.ranobedb ?? [],
+  mal: s.mal ?? [],
+  aniGenre: s.aniGenre ?? [],
+  aniTag: s.aniTag ?? [],
+});
 
 export const addedId = (a: AddedTag): string => a.id ?? (a.label !== '' ? a.label : (a.en ?? ''));
 /** The name the lists show: the Japanese one, else the English one. */
@@ -75,7 +146,7 @@ export function userTags(list: TagListSetting): UserTag[] {
     ja: a.label !== '' ? a.label : null,
     en: a.en ? a.en : null,
     hint: a.hint ? a.hint : null,
-    ranobedb: ranobedbNames(a),
+    ranobedb: ranobedbNames(a, list),
   }));
 }
 
@@ -178,6 +249,10 @@ export interface TagView {
   ja?: string | null;
   en?: string | null;
   hint?: string | null;
+  /** The names the catalog sites use for it, as the cleanup reads them. */
+  sites?: SiteNames;
+  /** The user changed those names (else they are the tag's own). */
+  sitesSet?: boolean;
 }
 
 export interface TagListView {
@@ -193,8 +268,11 @@ export function tagListView(list: TagListSetting, customTags: string[]): TagList
     title: GROUP_TITLES[id],
     tags: terms.map((t) => {
       const a = mine.get(`${id}:${t.id}`);
+      const s = siteNamesOf(list, t.id);
+      const sites = { sites: s.names, sitesSet: s.set };
       return a
         ? {
+            ...sites,
             label: addedName(a),
             builtIn: false,
             id: t.id,
@@ -202,7 +280,15 @@ export function tagListView(list: TagListSetting, customTags: string[]): TagList
             en: a.en ? a.en : null,
             hint: a.hint ? a.hint : null,
           }
-        : { label: t.ja, builtIn: true, id: t.id, ja: t.ja, en: t.en, hint: t.hint ?? null };
+        : {
+            ...sites,
+            label: t.ja,
+            builtIn: true,
+            id: t.id,
+            ja: t.ja,
+            en: t.en,
+            hint: t.hint ?? null,
+          };
     }),
   });
   const formats = [
@@ -240,14 +326,27 @@ export function changeTagList(
   customTags: string[],
   change: TagListChange,
 ): { tagList: TagListSetting; customTags: string[] } {
-  const next: TagListSetting = { removed: [...list.removed], added: [...list.added] };
+  const next: TagListSetting = {
+    removed: [...list.removed],
+    added: [...list.added],
+    ...(list.sites ? { sites: { ...list.sites } } : {}),
+  };
   let custom = [...customTags];
   if (!(TAG_GROUPS as readonly string[]).includes(change.group))
     throw new TagListError(`No such group: ${change.group}`);
   if (change.edit !== undefined) {
     if (change.group === 'yours') throw new TagListError('Your own Calibre tags have one name');
     const i = next.added.findIndex((a) => addedId(a) === change.edit);
-    if (i < 0) throw new TagListError('Only a tag you added can be changed');
+    if (i < 0) {
+      // A starting tag: only the names the sites use for it (its own names are on the books).
+      const start = ALL_BUILT_IN.find((t) => t.id === change.edit);
+      if (!start || change.sites === undefined)
+        throw new TagListError('Only its catalog site names can be changed for this tag');
+      if (change.ja !== undefined || change.en !== undefined || change.hint !== undefined)
+        throw new TagListError('This tag’s names are on your books: they can’t be changed here');
+      setSites(next, start.id, change.sites);
+      return { tagList: next, customTags: custom };
+    }
     const was = next.added[i];
     const id = addedId(was);
     const ja = change.ja !== undefined ? tagName(change.ja, true) : was.label;
@@ -256,10 +355,8 @@ export function changeTagList(
     if (ja === '' && en === '') throw new TagListError('A tag needs a name');
     nameFree(next, custom, ja, 'ja', id);
     nameFree(next, custom, en, 'en', id);
-    next.added[i] = {
-      ...addedTag(change.group, id, ja, en, hint),
-      ...(was.ranobedb ? { ranobedb: was.ranobedb } : {}),
-    };
+    next.added[i] = addedTag(change.group, id, ja, en, hint);
+    setSites(next, id, change.sites);
     return { tagList: next, customTags: custom };
   }
   const label = tagName(change.add ?? change.remove ?? '', change.add !== undefined && !!change.en);
@@ -308,6 +405,38 @@ export interface TagListChange {
   ja?: string;
   en?: string;
   hint?: string;
+  /** With `edit`: the names the sites use for it; null = back to the tag's own. */
+  sites?: SiteNames | null;
+}
+
+function siteList(raw: unknown, lower: boolean): string[] {
+  if (!Array.isArray(raw) || raw.length > 20 || raw.some((n) => typeof n !== 'string'))
+    throw new TagListError('A site’s names are a short list of names');
+  const out: string[] = [];
+  for (const n of raw as string[]) {
+    const name = lower ? n.trim().toLowerCase() : n.trim();
+    if ([...name].length > 60) throw new TagListError('A site’s name is at most 60 characters');
+    if (name !== '' && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+/** The changed names as stored: every site named (an empty list = no name on that site). */
+function cleanSites(raw: unknown): SiteNames {
+  if (!raw || typeof raw !== 'object') throw new TagListError('A tag’s site names are lists');
+  const r = raw as Record<string, unknown>;
+  const out: SiteNames = {};
+  for (const k of SITE_KEYS) if (r[k] !== undefined) out[k] = siteList(r[k], k === 'ranobedb');
+  return out;
+}
+
+function setSites(list: TagListSetting, id: string, sites: SiteNames | null | undefined): void {
+  if (sites === undefined) return;
+  const all = { ...(list.sites ?? {}) };
+  if (sites === null) delete all[id];
+  else all[id] = cleanSites(sites);
+  if (Object.keys(all).length) list.sites = all;
+  else delete list.sites;
 }
 
 const ALL_BUILT_IN: readonly Term[] = [
@@ -410,24 +539,25 @@ export function validTagList(value: unknown): TagListSetting {
       throw new TagListError('Each added tag needs a group and a name');
     const label = a.label.trim();
     const id = typeof a.id === 'string' && a.id !== '' ? a.id : label !== '' ? label : en;
-    const rdb = a.ranobedb;
-    if (
-      rdb !== undefined &&
-      !(Array.isArray(rdb) && rdb.length <= 20 && rdb.every((n) => typeof n === 'string'))
-    )
-      throw new TagListError('A tag’s RanobeDB names are a short list of names');
-    added.push({
-      ...addedTag(
+    added.push(
+      addedTag(
         a.group as VocabGroup,
         id,
         label,
         en,
         typeof a.hint === 'string' ? a.hint.trim() : '',
       ),
-      ...(rdb ? { ranobedb: (rdb as string[]).map((n) => n.trim()).filter(Boolean) } : {}),
-    });
+    );
   }
-  return { removed: removed.map((r) => r.trim()), added };
+  const out: TagListSetting = { removed: removed.map((r) => r.trim()), added };
+  const rawSites = (value as { sites?: unknown } | null)?.sites;
+  if (rawSites !== undefined && rawSites !== null) {
+    if (typeof rawSites !== 'object' || Object.keys(rawSites).length > 600)
+      throw new TagListError('The tags’ site names are one entry per tag');
+    for (const [id, s] of Object.entries(rawSites as Record<string, unknown>))
+      setSites(out, id, cleanSites(s));
+  }
+  return out;
 }
 
 export { KIND_OF };

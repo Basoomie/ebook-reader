@@ -107,12 +107,15 @@ export const RANOBEDB_MAP: Readonly<Record<string, readonly string[]>> = siteMap
 );
 
 /** A RanobeDB series' tags as our ids (romance + comedy also make romcom: section 7's table). */
-export function fromRanobedb(tags: readonly { name?: unknown; type?: unknown }[]): string[] {
+export function fromRanobedb(
+  tags: readonly { name?: unknown; type?: unknown }[],
+  map: Readonly<Record<string, readonly string[]>> = RANOBEDB_MAP,
+): string[] {
   const names = new Set(
     tags.map((t) => (typeof t.name === 'string' ? t.name.trim().toLowerCase() : '')),
   );
   const out = new Set<string>();
-  for (const n of names) for (const id of RANOBEDB_MAP[n] ?? []) out.add(id);
+  for (const n of names) for (const id of map[n] ?? []) out.add(id);
   if (names.has('romance') && names.has('comedy')) out.add('romcom');
   return [...out].sort();
 }

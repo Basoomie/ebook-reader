@@ -152,9 +152,24 @@ export interface TagListTag {
   en?: string | null;
   /** What the tag means, as the cleanup's AI models are told. */
   hint?: string | null;
+  /** The names the catalog sites use for it, as the cleanup reads them. */
+  sites?: TagSiteNames;
+  /** You changed those names (else they are matched automatically). */
+  sitesSet?: boolean;
 }
 
-/** One change to the list (`edit`: the id of a tag you added, with its new names or group). */
+/** The names each catalog site uses for one tag. */
+export interface TagSiteNames {
+  ranobedb?: string[];
+  mal?: string[];
+  aniGenre?: string[];
+  aniTag?: string[];
+}
+
+/**
+ * One change to the list (`edit`: a tag's id, with its new names or group for a tag you added,
+ * and for any tag `sites`: the names the catalog sites use for it, null = matched automatically).
+ */
 export interface TagListChange {
   group: TagGroupId;
   add?: string;
@@ -163,6 +178,7 @@ export interface TagListChange {
   ja?: string;
   en?: string;
   hint?: string;
+  sites?: TagSiteNames | null;
 }
 
 export interface TagList {

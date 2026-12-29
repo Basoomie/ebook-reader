@@ -32,12 +32,12 @@ import {
   type OwnTerms,
 } from '../stage5/decide';
 import { gateRefuses, pairUnmeasured, type PairGate } from '../stage5/gate';
-import { catalogTerms } from '../stage5/catalogs/rules';
+import { catalogTerms, type CatalogNames } from '../stage5/catalogs/rules';
 import type { CatalogResult } from '../stage5/catalogs/lookup';
 import { adaptationText, stage5Evidence, type Stage5Item } from '../stage5/evidence';
 import { NovelSeries } from '../stage5/novel-series';
 import { STAGE5_EVIDENCE_VERSION, STAGE5_SPEC, type Stage5Answer } from '../stage5/prompt';
-import { effectiveVocab, tagsFor } from '../stage5/tag-list';
+import { effectiveVocab, siteMaps, tagsFor } from '../stage5/tag-list';
 import {
   YOUR_ROLES,
   YOUR_TAGS_EVIDENCE_VERSION,
@@ -379,6 +379,7 @@ export class ArrivalStage5 {
     const runner = this.deps.runner;
     const tagList = getSettings(this.db).tagList;
     const yours = yourTagsSpec(tagList, 'ja');
+    const names = siteMaps(tagList);
     const out = [];
     // A manga's terms only from the sources (stage5/decide.ts mangaOwn, 2026-12-06).
     const manga = mangaBooks(this.db, view.libraryId);
@@ -416,6 +417,7 @@ export class ArrivalStage5 {
         primary: pa,
         secondary: pb,
         ranobedbTags: ev.evidence.ranobedb_tags,
+        ranobedbMap: names.ranobedb,
         storeCategories: ev.evidence.amazon_categories,
         adaptationText: adaptationText(ev.evidence),
         novelOfAnime: () => novels.isNovel(uuid, ev.evidence),
@@ -428,7 +430,7 @@ export class ArrivalStage5 {
         // library's stage 5 reads neither): only what its work's lookup states is added.
         const kind = converted.get(uuid);
         own = kind
-          ? this.convertedTerms(own, ev.evidence, kind === 'import' ? found : null)
+          ? this.convertedTerms(own, ev.evidence, kind === 'import' ? found : null, names)
           : mangaTerms(
               own,
               ev.evidence,
@@ -439,6 +441,7 @@ export class ArrivalStage5 {
               // The user's tags: written by the run itself, whatever the library's stage is set
               // to (propose). Another library's manga are held as a whole when a term is added.
               manga === 'all' ? mine : undefined,
+              names,
             );
       } else own = withYourTags(own, mine);
       out.push({
@@ -466,6 +469,7 @@ export class ArrivalStage5 {
     own: OwnTerms,
     ev: Stage5Item,
     found: CatalogResult | null | undefined,
+    names: CatalogNames,
   ): OwnTerms {
     const kept = mangaOwn(own, new Map(), {
       title: ev.title,
@@ -476,13 +480,16 @@ export class ArrivalStage5 {
     if (!found) return kept;
     const stated = mangaOwn(
       { terms: {}, asked: false, oneModel: 0 },
-      catalogTerms({
-        categories: [],
-        description: null,
-        wikiGenre: found.wiki?.genre ?? null,
-        mal: found.mal,
-        ani: found.ani,
-      }),
+      catalogTerms(
+        {
+          categories: [],
+          description: null,
+          wikiGenre: found.wiki?.genre ?? null,
+          mal: found.mal,
+          ani: found.ani,
+        },
+        names,
+      ),
       { title: ev.title, adaptationText: '' },
     );
     const terms = { ...stated.terms };

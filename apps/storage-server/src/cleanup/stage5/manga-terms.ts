@@ -3,7 +3,7 @@
  * (step.ts) and a new-arrivals run (arrivals/stage5-pass.ts): one place, so a run decides its new
  * manga as the library does.
  */
-import { catalogTerms } from './catalogs/rules';
+import { catalogTerms, type CatalogNames } from './catalogs/rules';
 import type { CatalogResult } from './catalogs/lookup';
 import { mangaOwn, type OwnTerms } from './decide';
 import { adaptationText, type Stage5Item } from './evidence';
@@ -17,16 +17,21 @@ export function mangaTerms(
   pair?: ReadonlySet<string>,
   /** The user's tags both models gave (your-tags.ts); the manga library's too. */
   list?: ReadonlySet<string>,
+  /** The sites' names for the tags, where the list changed them (tag-list.ts `siteMaps`). */
+  names?: CatalogNames,
 ): OwnTerms {
   return mangaOwn(
     own,
-    catalogTerms({
-      categories: ev.amazon_categories,
-      description: ev.description,
-      wikiGenre: found?.wiki?.genre ?? null,
-      mal: found?.mal ?? null,
-      ani: found?.ani ?? null,
-    }),
+    catalogTerms(
+      {
+        categories: ev.amazon_categories,
+        description: ev.description,
+        wikiGenre: found?.wiki?.genre ?? null,
+        mal: found?.mal ?? null,
+        ani: found?.ani ?? null,
+      },
+      names,
+    ),
     {
       title: ev.title,
       adaptationText: adaptationText(ev),
