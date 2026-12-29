@@ -420,7 +420,10 @@ export function termQuestion(t: CardTerm): string {
     .sort((x, y) => y.length - x.length)
     .reduce((q, n) => q.split(n.toLowerCase()).join(' '), text);
   if (wordCount(rest) > 8) return plainly;
-  return /^(e?s)?["”’')]*\s*(mean)?\s*\?$/.test(text.slice(end)) ? t.question : plainly;
+  // The field may follow ("… in finance?"): a word with several everyday meanings needs it.
+  return /^(e?s)?["”’')]*\s*(mean)?(\s+in\s+[a-z-]+(\s+[a-z-]+)?)?\s*\?$/.test(text.slice(end))
+    ? t.question
+    : plainly;
 }
 
 /** A term's own card, placed where the first card that uses it stands, with the book's sentence. */

@@ -2416,6 +2416,11 @@ describe('a run through the shared layer', () => {
       of('drift', 'In Slow Roads, what is a drift, and where do all drifts end (the long drift)?'),
     ).toBe('What does “drift” mean?');
     expect(of('drift', 'In Slow Roads, what is a drift?')).toBe('In Slow Roads, what is a drift?');
+    // A word with several everyday meanings keeps the field its question names.
+    expect(of('seal', 'What is a seal in zoology?')).toBe('What is a seal in zoology?');
+    expect(of('seal', 'What is a seal in the place where two pipes meet and why?')).toBe(
+      'What does “seal” mean?',
+    );
     expect(of('vagus nerve', 'What does the vagus nerve control?')).toBe(
       'What does “vagus nerve” mean?',
     );
