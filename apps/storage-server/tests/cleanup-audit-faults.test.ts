@@ -33,6 +33,7 @@ import { LangMovePass } from '../src/cleanup/move/lang-pass';
 import { MovePass } from '../src/cleanup/move/pass';
 import { BookmeterMore } from '../src/cleanup/stage4/bookmeter-more';
 import { getStage, pauseStage } from '../src/cleanup/stages';
+import { TagLooks } from '../src/cleanup/stage5/tag-looks';
 import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import type { CleanupService } from '../src/cleanup/cleanup-service';
 import { DiskLock } from '../src/cleanup/disk-lock';
@@ -189,6 +190,10 @@ describe("the batches list: a library's own batches, a page at a time", () => {
     };
     const service = {
       batches,
+      tagLooks: {
+        ofBatch: (b: Parameters<TagLooks['ofBatch']>[0]) =>
+          TagLooks.prototype.ofBatch.call(self as unknown as TagLooks, b),
+      },
       libraryOr: (id: unknown) => {
         if (id !== 'libA' && id !== 'libB')
           throw new Error('The cleanup does not work on that library');
