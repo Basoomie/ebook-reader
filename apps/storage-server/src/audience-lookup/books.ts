@@ -2,6 +2,7 @@
  * The new light novels the Audience rules can't answer, and what is known of each (the measured
  * setup, docs/design/audience-automatic.md). Reads by index only: a handful of books at a time.
  */
+import { canonicalTags } from '../cleanup/stage5/tag-names';
 import type Database from 'better-sqlite3';
 import { gunzipSync } from 'zlib';
 import { onlineFacts, stage5Facts, type OnlineRecord } from '../audience/clues';
@@ -88,7 +89,7 @@ export function newBooks(
   const waiting = new Set<string>();
   for (const r of rows) {
     if (!noClue.has(r.id)) continue;
-    if (formatOf(tags.all(r.id) as string[]) !== 'LN') continue;
+    if (formatOf(canonicalTags(tags.all(r.id) as string[])) !== 'LN') continue;
     if (!settled.has(r.lib)) settled.set(r.lib, runSettled(cleanup, r.lib, now));
     const at = read.get(`${r.lib}:${r.uuid}`) as number | undefined;
     if (settled.get(r.lib) && at !== undefined)
@@ -131,7 +132,7 @@ export function readNewBook(
   const tagsOf = main
     .prepare('SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = ?')
     .pluck();
-  const own = tagsOf.all(bookId) as string[];
+  const own = canonicalTags(tagsOf.all(bookId) as string[]);
   const tags = new Set(own);
   const others = new Set<Side>();
   if (r.series_id !== null)
@@ -143,7 +144,7 @@ export function readNewBook(
                           AND s.missing_at IS NULL)`,
       )
       .all(r.series_id, bookId) as { id: string; value: number | null }[]) {
-      const t = tagsOf.all(v.id) as string[];
+      const t = canonicalTags(tagsOf.all(v.id) as string[]);
       if (formatOf(t) !== 'LN') continue;
       for (const x of t) tags.add(x);
       if (v.value === MALE) others.add('M');

@@ -54,6 +54,7 @@ import {
   labelView,
   queryLabelLang,
   TAG_TERMS,
+  formerNames,
   termById,
   termGroupName,
   termOfGroupName,
@@ -400,7 +401,8 @@ function tagKeyMatches(key: string, query: ParsedQuery, field: TextField): boole
   return query.terms.every((t) => {
     if (t.type !== 'field' || t.field !== field) return true;
     const one: ParsedQuery = { terms: [{ ...t, negated: false }] };
-    const hit = groupNameMatches(term.ja, one, field) || groupNameMatches(term.en, one, field);
+    const names = [term.ja, term.en, ...formerNames(term).map((f) => f.name)];
+    const hit = names.some((n) => groupNameMatches(n, one, field));
     return t.negated ? !hit : hit;
   });
 }

@@ -12,7 +12,7 @@ import { answerIs, AUDIENCE_GENRES } from '$lib/library/audience';
 import { foldForSearch } from '$lib/library/query/fold';
 import { figureMatches, type FigureKey } from '$lib/library/series-figures';
 import { languagesMatch } from '$lib/library/languages';
-import { bookTags, termOfLabel, type TagTerm } from '$lib/library/tag-terms';
+import { bookTags, formerNames } from '$lib/library/tag-terms';
 
 /**
  * The library search evaluated on the device (offline Library), term by term the same as
@@ -126,13 +126,11 @@ function fieldMatches(book: CatalogBook, field: TextField, matchers: readonly Ma
 function termLabelsOf(book: CatalogBook): string[] {
   const out: string[] = [];
   for (const t of bookTags(book.tags)) {
-    if (t.term) out.push(otherLabel(t.term, t.tag));
+    if (!t.term) continue;
+    for (const name of [t.term.ja, t.term.en, ...formerNames(t.term).map((f) => f.name)])
+      if (name !== t.tag) out.push(name);
   }
   return out;
-}
-
-function otherLabel(term: TagTerm, label: string): string {
-  return termOfLabel(label)?.lang === 'ja' ? term.en : term.ja;
 }
 
 /** YYYY-MM-DD of a moment in this device's time zone. */

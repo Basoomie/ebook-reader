@@ -30,8 +30,17 @@ export function userTermsOfList(list: Pick<TagList, 'groups'>): UserTermInput[] 
   for (const group of list.groups ?? []) {
     if (group.id === 'yours') continue;
     for (const tag of group.tags ?? []) {
-      if (tag.builtIn || typeof tag.id !== 'string' || tag.id === '') continue;
-      out.push({ id: tag.id, group: group.id, ja: tag.ja ?? null, en: tag.en ?? null });
+      if (typeof tag.id !== 'string' || tag.id === '') continue;
+      // A tag the app started with: only one that was renamed or moved.
+      if (tag.builtIn && !tag.former && !tag.moved) continue;
+      out.push({
+        id: tag.id,
+        group: group.id,
+        ja: tag.ja ?? null,
+        en: tag.en ?? null,
+        ...(tag.builtIn ? { start: true } : {}),
+        ...(tag.former ? { former: tag.former } : {})
+      });
     }
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

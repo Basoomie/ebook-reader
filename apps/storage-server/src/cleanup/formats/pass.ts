@@ -20,6 +20,7 @@
  *
  * Nothing in Preview writes to Calibre: the sidecar's conversion only reads (calibredb export).
  */
+import { canonicalTag } from '../stage5/tag-names';
 import Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import fs from 'fs';
@@ -978,7 +979,7 @@ export class FormatsPass {
                WHERE b.uuid = ?`,
             )
             .all(uuid) as { name: string }[]
-        ).map((x) => x.name);
+        ).map((x) => canonicalTag(x.name));
       } finally {
         db.close();
       }

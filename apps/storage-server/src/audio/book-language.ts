@@ -8,6 +8,7 @@
  * - The folders are those of the libraries whose recordings are in that language.
  * - A feature that can't work for a language yet refuses and says so. It never runs as Japanese.
  */
+import { canonicalTags, namesJson } from '../cleanup/stage5/tag-names';
 import type Database from 'better-sqlite3';
 import { getLibrary, listLibraries, type Library } from '../calibre/libraries';
 import { bookLanguageNow, languageProven } from '../counts/book-languages';
@@ -156,13 +157,13 @@ export function picturesOnly(db: Database.Database, bookId: string): 'manga' | '
   const tags = db
     .prepare(
       `SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id JOIN books b ON b.id = bt.book_id
-        WHERE bt.book_id = ? AND t.name IN ('マンガ', 'Manga', '画像のみ', 'Image only')
+        WHERE bt.book_id = ? AND t.name IN (SELECT value FROM json_each(?))
           AND (IFNULL(b.char_count, 0) < ${TEXT_LETTERS} OR b.char_count_ocr = 1)`,
     )
     .pluck()
-    .all(bookId) as string[];
+    .all(bookId, namesJson('マンガ', 'Manga', '画像のみ', 'Image only')) as string[];
   if (tags.length === 0) return null;
-  return tags.some((t) => t === 'マンガ' || t === 'Manga') ? 'manga' : 'images';
+  return canonicalTags(tags).some((t) => t === 'マンガ' || t === 'Manga') ? 'manga' : 'images';
 }
 
 /** Where an audiobook made for a book in `language` goes: that language's own folder only. */

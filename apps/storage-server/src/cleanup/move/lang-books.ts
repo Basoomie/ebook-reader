@@ -4,6 +4,7 @@
  * (a whole library at once held the server: the server's stalls), and the facts kept per book
  * (lang_facts).
  */
+import { pushTag } from '../stage5/tag-names';
 import type Database from 'better-sqlite3';
 import { openSourceDatabase } from '../../calibre/source-fs';
 import type { ScriptRead } from './language';
@@ -135,7 +136,7 @@ export function readLangBooksFrom(
        WHERE l.book BETWEEN ? AND ? ORDER BY t.name`,
     )
     .all(lo, hi) as { book: number; name: string }[])
-    get(t.book)?.tags.push(t.name);
+    pushTag(get(t.book)?.tags, t.name);
   // Calibre's Languages field (a library made before Calibre had one lacks the tables, as the
   // reader's index allows: ingest.ts hasLanguages).
   const hasLanguages =

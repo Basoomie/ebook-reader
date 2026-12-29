@@ -4,7 +4,7 @@
  * All rights reserved.
  */
 
-import { FORMAT_LABELS } from './tag-kinds';
+import { FORMAT_IDS, startedAs } from './tag-kinds';
 import {
   DEFAULT_TAG_LABEL_MODE,
   TAG_TERMS,
@@ -191,8 +191,8 @@ export const OVERVIEW_LENGTH_BANDS: readonly {
 export const PICTURE_FORMATS: readonly string[] = ['マンガ', '画像のみ'];
 
 /** The format terms in FORMAT_LABELS' order, and the genre terms in theirs (tag-terms.ts). */
-const FORMAT_TERMS: readonly TagTerm[] = FORMAT_LABELS.map(
-  (ja) => TAG_TERMS.find((t) => t.ja === ja)!
+const FORMAT_TERMS: readonly TagTerm[] = FORMAT_IDS.map(
+  (id) => TAG_TERMS.find((t) => t.id === id)!
 );
 /** Read when counted: the user's two-name genres follow the vocabulary's (tag-terms.ts). */
 const genreTerms = (): readonly TagTerm[] => TAG_TERMS.filter((t) => t.kind === 'genre');
@@ -518,12 +518,14 @@ export function libraryOverview(
     books: formatCountOf.get(term)!,
     query: queryOf(term)
   });
-  const textFormats: OverviewFormat[] = FORMAT_TERMS.filter((f) => !PICTURE_FORMATS.includes(f.ja))
+  const textFormats: OverviewFormat[] = FORMAT_TERMS.filter(
+    (f) => !PICTURE_FORMATS.includes(startedAs(f.ja))
+  )
     .filter((f) => (formatCountOf.get(f) ?? 0) > 0)
     .map(formatRow);
   if (noFormat > 0) textFormats.push({ label: '', books: noFormat, query: '' });
   const pictureFormats: OverviewFormat[] = FORMAT_TERMS.filter((f) =>
-    PICTURE_FORMATS.includes(f.ja)
+    PICTURE_FORMATS.includes(startedAs(f.ja))
   )
     .filter((f) => (formatCountOf.get(f) ?? 0) > 0)
     .map(formatRow);

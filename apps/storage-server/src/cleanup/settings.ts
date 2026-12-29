@@ -23,6 +23,7 @@ import {
   validTagList,
   type TagListSetting,
 } from './stage5/tag-list';
+import { useTagNames } from './stage5/tag-names';
 
 export interface PacingSettings {
   /** How fast an analysis reads book files (MB/s); 0 = no limit. */
@@ -1332,11 +1333,15 @@ export function getSettings(db: Database.Database): CleanupSettings {
   let key = '';
   for (const r of rows) key += `${r.key}\u0000${r.value_json}\u0000`;
   const hit = validated.get(db);
-  if (hit && hit.key === key) return structuredClone(hit.settings);
+  if (hit && hit.key === key) {
+    useTagNames(hit.settings.tagList);
+    return structuredClone(hit.settings);
+  }
   const settings = validateSettings(
     new Map(rows.map((r) => [r.key, JSON.parse(r.value_json) as unknown])),
   );
   validated.set(db, { key, settings });
+  useTagNames(settings.tagList);
   return structuredClone(settings);
 }
 

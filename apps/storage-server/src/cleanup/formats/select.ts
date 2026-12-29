@@ -12,6 +12,7 @@
  *   (stop 1's), the copy's own authors first; only a text comparison decides whether one is the
  *   same book (stop 1: 158 of the same-title "copies" were other books).
  */
+import { canonicalTag } from '../stage5/tag-names';
 import Database from 'better-sqlite3';
 
 /** The formats converted (or extracted), in the order a book's file is chosen. */
@@ -237,7 +238,7 @@ export function readFormatCandidates(file: string): {
            WHERE l.book IN (${marks}) ORDER BY t.name`,
         )
         .all(...chunk) as { book: number; name: string }[])
-        push(tags, r.book, r.name);
+        push(tags, r.book, canonicalTag(r.name));
     }
     const byTitle = new Map<string, Twin[]>();
     for (const b of twins) {

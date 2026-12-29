@@ -152,6 +152,10 @@ export interface TagListTag {
   en?: string | null;
   /** What the tag means, as the cleanup's AI models are told. */
   hint?: string | null;
+  /** The names it had before: books may still have them. */
+  former?: { ja?: string[]; en?: string[] };
+  /** You moved it out of the group it started in. */
+  moved?: boolean;
   /** The names the catalog sites use for it, as the cleanup reads them. */
   sites?: TagSiteNames;
   /** You changed those names (else they are matched automatically). */

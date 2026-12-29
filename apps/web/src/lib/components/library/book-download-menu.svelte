@@ -16,6 +16,7 @@
    * signed URL with `download=1` goes to the browser's own downloads, so it is never held
    * in memory.
    */
+  import { startedAs } from '$lib/library/tag-kinds';
   import { faChevronDown, faChevronUp, faDownload } from '@fortawesome/free-solid-svg-icons';
   import { createEventDispatcher, onDestroy } from 'svelte';
   import Fa from 'svelte-fa';
@@ -70,8 +71,8 @@
     ocrFor = id;
     ocrReady = false;
     if (
-      !book.tags.includes('マンガ') &&
-      !book.tags.includes('画像のみ') &&
+      !book.tags.some((t) => startedAs(t) === 'マンガ') &&
+      !book.tags.some((t) => startedAs(t) === '画像のみ') &&
       !book.charCountEstimated
     )
       return;

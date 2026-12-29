@@ -9,6 +9,7 @@
  * a tag the user removed never added again), proposed under the run's analysis id. A set the
  * library's stage-5 gate holds back (genres or tags) is held for the arrivals too.
  */
+import { canonicalTags } from '../stage5/tag-names';
 import type Database from 'better-sqlite3';
 import type { AiRunner } from '../../ai/runner';
 import { waitNeedsUser, waitText } from '../../ai/waits';
@@ -590,7 +591,9 @@ export class ArrivalStage5 {
             })
           : null;
         const a = appliedTags.get(view.libraryId, uuid) as { value_json: string } | undefined;
-        const added = a ? ((JSON.parse(a.value_json) as { added?: string[] }).added ?? []) : [];
+        const added = a
+          ? canonicalTags((JSON.parse(a.value_json) as { added?: string[] }).added ?? [])
+          : [];
         const format = formats.get(uuid) ?? null;
         // 画像のみ never stays on, nor is added to, a book whose own file has text (stage 5 rules 4).
         const imageOnly = vocab.formats['image-only']?.ja ?? null;

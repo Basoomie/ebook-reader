@@ -4,6 +4,8 @@
  * All rights reserved.
  */
 
+import { startedAs } from './tag-kinds';
+
 import type { BookListQuery, RequestOptions } from './api';
 import type { CatalogBook, CatalogPage } from './types';
 
@@ -41,7 +43,7 @@ const NO_TEXT_MAX_CHARS = 100;
 const TEXT_MIN_CHARS = 2000;
 
 const hasAny = (book: FormatFacts, labels: readonly string[]) =>
-  book.tags.some((tag) => labels.includes(tag));
+  book.tags.some((tag) => labels.includes(startedAs(tag)));
 
 /** The book's format, or null when it can't be told. */
 export function seriesFormat(book: FormatFacts, seriesHasManga: boolean): SeriesFormat | null {

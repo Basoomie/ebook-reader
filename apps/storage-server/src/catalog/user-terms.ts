@@ -19,8 +19,17 @@ export function userTermsOf(cleanup: Database.Database): UserTermInput[] {
   for (const group of tagListView(getSettings(cleanup).tagList, []).groups) {
     if (group.id === 'yours') continue;
     for (const tag of group.tags) {
-      if (tag.builtIn || !tag.id) continue;
-      out.push({ id: tag.id, group: group.id, ja: tag.ja ?? null, en: tag.en ?? null });
+      if (!tag.id) continue;
+      // A tag the app started with: only one the user renamed or moved.
+      if (tag.builtIn && !tag.former && !tag.moved) continue;
+      out.push({
+        id: tag.id,
+        group: group.id,
+        ja: tag.ja ?? null,
+        en: tag.en ?? null,
+        ...(tag.builtIn ? { start: true } : {}),
+        ...(tag.former ? { former: tag.former } : {}),
+      });
     }
   }
   return out;

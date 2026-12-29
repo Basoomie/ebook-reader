@@ -27,6 +27,7 @@
  * never one with an open move, never one moved back by Undo. A book held in the manga move's
  * review waits for your answer there (listed on the card); "Keep it here" lets this rule take it.
  */
+import { canonicalTag } from '../stage5/tag-names';
 import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import fs from 'fs';
@@ -384,7 +385,9 @@ export class LangMovePass {
     }
     p.startedAt ??= Date.now();
     p.phaseStartedAt ??= Date.now();
-    this.pictureTags = new Set(getSettings(this.db).move.tags.map((t) => t.toLowerCase()));
+    this.pictureTags = new Set(
+      getSettings(this.db).move.tags.map((t) => canonicalTag(t).toLowerCase()),
+    );
     const phase = p.phase;
     const t0 = performance.now();
     let r: LangMoveStep = 'idle';
@@ -833,7 +836,9 @@ export class LangMovePass {
     shouldStop: () => boolean,
   ): Promise<{ left: number; total: number; decided: { book: LangBook; d: LangDecision }[] }> {
     const build = this.deps.build();
-    this.pictureTags = new Set(getSettings(this.db).move.tags.map((t) => t.toLowerCase()));
+    this.pictureTags = new Set(
+      getSettings(this.db).move.tags.map((t) => canonicalTag(t).toLowerCase()),
+    );
     const file = snapshotFile(this.deps.cacheDir, lib);
     const books: LangBook[] = [];
     const db = openSourceDatabase(file);

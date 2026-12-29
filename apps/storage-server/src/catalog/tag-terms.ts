@@ -53,6 +53,10 @@ export interface UserTermInput {
   group: string;
   ja?: string | null;
   en?: string | null;
+  /** A tag the app started with that the user renamed or moved. */
+  start?: boolean;
+  /** The names it had before: books may still have them. */
+  former?: { ja?: string[]; en?: string[] };
 }
 
 interface TermsBundle {
@@ -62,6 +66,7 @@ interface TermsBundle {
   userTermInputs(): readonly UserTermInput[];
   termsVersion(): number;
   TERM_SEPARATOR: string;
+  formerNames(term: TagTerm): readonly { name: string; lang: TermLang }[];
   labelGuard(term: TagTerm, lang: TermLang): TermGuard | null;
   termRaises(term: TagTerm): TermGuard | null;
   termOfLabel(name: string): { term: TagTerm; lang: TermLang } | undefined;
@@ -148,20 +153,20 @@ type LabelRow = [string, string, string, TermLang, string, string | null, string
 
 /** The rows term_labels holds: one per label. */
 function wantedRows(terms: readonly TagTerm[] = TAG_TERMS): LabelRow[] {
-  return terms.flatMap((term) =>
-    (['ja', 'en'] as const).map(
-      (lang) =>
-        [
-          term[lang],
-          foldForSearch(term[lang]),
-          term.id,
-          lang,
-          term.kind,
-          bundle.labelGuard(term, lang),
-          bundle.termRaises(term),
-        ] as LabelRow,
-    ),
-  );
+  const row = (term: TagTerm, lang: TermLang, name: string): LabelRow => [
+    name,
+    foldForSearch(name),
+    term.id,
+    lang,
+    term.kind,
+    bundle.labelGuard(term, lang),
+    bundle.termRaises(term),
+  ];
+  return [
+    ...terms.flatMap((term) => (['ja', 'en'] as const).map((lang) => row(term, lang, term[lang]))),
+    // The names a renamed tag had: books not renamed yet are found by them.
+    ...terms.flatMap((term) => bundle.formerNames(term).map((f) => row(term, f.lang, f.name))),
+  ];
 }
 
 /**
@@ -181,6 +186,11 @@ export function syncTermLabels(db: Database.Database): boolean {
     // the vocabulary's rows are this program's to set. The user's stay as the server wrote them.
     const builtIn = wantedRows(TAG_TERMS.slice(0, BUILT_IN));
     const own = new Set(builtIn.map((r) => r[0]));
+    // A tag the user renamed or moved: the server wrote its rows, this program was not told.
+    const vocabulary = new Set(builtIn.map((r) => r[2]));
+    const mine = have.filter((r) => vocabulary.has(r[2]));
+    const held = new Map(mine.map((r) => [r[0], r[2]]));
+    if (mine.length > builtIn.length && builtIn.every((r) => held.get(r[0]) === r[2])) return false;
     const kept = have.filter((r) => r[2].startsWith(bundle.USER_TERM_PREFIX) && !own.has(r[0]));
     want = [...builtIn, ...kept];
   }

@@ -7,6 +7,7 @@
  * can change without the library changing), and after an update with new rules. The first run
  * reads every saved store page once (minutes); the filter shows once it is done.
  */
+import { canonicalTags } from '../cleanup/stage5/tag-names';
 import type Database from 'better-sqlite3';
 import type { Worker } from 'worker_threads';
 import { bookListVersion, noteFiguresWrite } from '../catalog/catalog-version';
@@ -208,7 +209,7 @@ export class Audience {
         'SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = ?',
       )
       .pluck();
-    const format = (id: string) => formatOf(tags.all(id) as string[]);
+    const format = (id: string) => formatOf(canonicalTags(tags.all(id) as string[]));
     const mine = format(bookId);
     return rows.filter((r) => r.book_id === bookId || format(r.book_id) === mine);
   }

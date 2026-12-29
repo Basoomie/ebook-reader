@@ -23,7 +23,14 @@
 import { foldForSearch } from './fold';
 import { parseQuery, type ParsedQuery, type QueryTerm } from './parse';
 import { AUDIENCE_TERMS, type AudienceTerm } from '../audience';
-import { onTermsChange, TAG_TERMS, type TagTerm, type TermKind, type TermLang } from '../tag-terms';
+import {
+  onTermsChange,
+  formerNames,
+  TAG_TERMS,
+  type TagTerm,
+  type TermKind,
+  type TermLang
+} from '../tag-terms';
 
 export type PanelTerm = TagTerm | AudienceTerm;
 export type PanelKind = TermKind | 'audience';
@@ -53,12 +60,16 @@ export interface PanelPick {
 export type PanelPicks = ReadonlyMap<PanelKind, PanelPick>;
 
 const foldsOf = (terms: readonly TagTerm[]): [string, PanelValue<TagTerm>][] =>
-  terms.flatMap((term) =>
-    (['ja', 'en'] as const).map((lang): [string, PanelValue<TagTerm>] => [
+  terms.flatMap((term) => [
+    ...(['ja', 'en'] as const).map((lang): [string, PanelValue<TagTerm>] => [
       foldForSearch(term[lang]),
       { term, lang }
+    ]),
+    ...formerNames(term).map((f): [string, PanelValue<TagTerm>] => [
+      foldForSearch(f.name),
+      { term, lang: f.lang }
     ])
-  );
+  ]);
 
 /** The vocabulary's terms: always the first of TAG_TERMS. */
 const BUILT_IN = TAG_TERMS.length;
@@ -68,7 +79,7 @@ let BY_FOLD: ReadonlyMap<string, PanelValue<TagTerm>> = BUILT_IN_FOLDS;
 // The user's tags changed (tag-terms.ts setUserTerms): a name the vocabulary has stays its own.
 onTermsChange(() => {
   ROWS.splice(0, ROWS.length, ...TAG_TERMS, ...AUDIENCE_TERMS);
-  const folds = new Map(BUILT_IN_FOLDS);
+  const folds = new Map(foldsOf(TAG_TERMS.slice(0, BUILT_IN)));
   for (const [fold, value] of foldsOf(TAG_TERMS.slice(BUILT_IN))) {
     if (!folds.has(fold)) folds.set(fold, value);
   }

@@ -13,6 +13,7 @@
  * resumes after a restart from its saved phase and cursor. Nothing here writes outside
  * cleanup.db; Calibre is only read through source-fs.ts.
  */
+import { pushTag } from './stage5/tag-names';
 import Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'crypto';
 import path from 'path';
@@ -117,7 +118,7 @@ export function readSnapshotBooks(file: string): Map<number, SnapshotBook> {
         `SELECT l.book, t.name FROM books_tags_link l JOIN tags t ON t.id = l.tag ORDER BY t.name`,
       )
       .all() as { book: number; name: string }[]) {
-      books.get(t.book)?.tags.push(t.name);
+      pushTag(books.get(t.book)?.tags, t.name);
     }
     return books;
   } finally {
@@ -184,7 +185,7 @@ export async function readSnapshotBooksAsync(
         books.get(f.book)?.formats.push(f.format.toUpperCase());
       }
       for (const t of tagsIn.all(from, to) as { book: number; name: string }[]) {
-        books.get(t.book)?.tags.push(t.name);
+        pushTag(books.get(t.book)?.tags, t.name);
       }
       await turn();
     }

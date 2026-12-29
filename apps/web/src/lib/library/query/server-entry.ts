@@ -49,6 +49,7 @@ export {
   labelGuard,
   termRaises,
   termOfLabel,
+  formerNames,
   termOfGroupName,
   termGroupName,
   labelView,

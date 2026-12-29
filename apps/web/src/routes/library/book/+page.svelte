@@ -42,7 +42,7 @@
   import BookLinks from '$lib/components/library/book-links.svelte';
   import NativelyLevelTag from '$lib/components/library/natively-level.svelte';
   import { hasDirectNatively, withNativelyLevel } from '$lib/library/natively-level';
-  import { sortTags } from '$lib/library/tag-kinds';
+  import { sortTags, startedAs } from '$lib/library/tag-kinds';
   import { bookTags } from '$lib/library/tag-terms';
   import { libraryFilter$ } from '$lib/library/settings';
   import BookIllustrations from '$lib/components/library/book-illustrations.svelte';
@@ -318,6 +318,7 @@
       : 'section';
   $: illustrators = shown?.illustrators ?? [];
   // The format above the title, the other tags by kind (2026-11-24).
+  const hasTag = (tags: readonly string[], name: string) => tags.some((t) => startedAs(t) === name);
   $: sortedTags = sortTags((shown ?? book)?.tags ?? []);
   $: seriesLabel = shown?.series
     ? `${shown.series.name}${shown.series.index !== null ? ` · 第${formatSeriesIndex(shown.series.index)}巻` : ''}`
@@ -1258,12 +1259,12 @@
     {/if}
 
     <!-- Manga part E: the text read off a picture book's pages. -->
-    {#if api && !offline && (book.tags.includes('マンガ') || book.tags.includes('画像のみ') || book.charCountEstimated)}
+    {#if api && !offline && (hasTag(book.tags, 'マンガ') || hasTag(book.tags, '画像のみ') || book.charCountEstimated)}
       {#key book.id}
         <BookOcrSection
           {api}
           bookId={book.id}
-          suggested={book.tags.includes('マンガ') ? 'manga' : 'scan'}
+          suggested={hasTag(book.tags, 'マンガ') ? 'manga' : 'scan'}
         />
       {/key}
     {/if}

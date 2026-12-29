@@ -17,6 +17,7 @@
  *
  * The Japanese stage 5 (../step.ts) is unchanged and never made for an English library.
  */
+import { canonicalTags } from '../tag-names';
 import { createHash, randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import path from 'node:path';
@@ -745,8 +746,8 @@ export class En5 {
         `SELECT value_json FROM applied_values WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags'`,
       )
       .all(this.deps.libraryId, uuid) as { value_json: string }[];
-    const addedBefore = added.flatMap(
-      (r) => (JSON.parse(r.value_json) as { added?: string[] }).added ?? [],
+    const addedBefore = added.flatMap((r) =>
+      canonicalTags((JSON.parse(r.value_json) as { added?: string[] }).added ?? []),
     );
     const change = en5BookChange(
       result,

@@ -12,6 +12,7 @@
  * graphics card) a book of text pages is queued to be read beside it (the processor only); the
  * next manga is queued while that one is still being read.
  */
+import { namesJson } from '../cleanup/stage5/tag-names';
 import type Database from 'better-sqlite3';
 import { clockNow, hhmm, inWindow } from '../cleanup/audio/arrivals-schedule';
 import { catalogTimeZone } from '../catalog/search-sql';
@@ -119,11 +120,11 @@ export class OcrBulk {
     const sql = `
       SELECT * FROM (SELECT b.id, b.title, b.added_at,
              CASE WHEN EXISTS (SELECT 1 FROM book_tags bt JOIN tags t ON t.id = bt.tag_id
-                               WHERE bt.book_id = b.id AND t.name = 'マンガ') THEN 'manga' ELSE 'scan' END AS kind
+                               WHERE bt.book_id = b.id AND t.name IN (SELECT value FROM json_each(@manga))) THEN 'manga' ELSE 'scan' END AS kind
       FROM books b JOIN char_counts c ON c.book_id = b.id
       WHERE b.library_id = @lib AND c.status = 'ok' AND c.characters < @below
         AND EXISTS (SELECT 1 FROM book_tags bt JOIN tags t ON t.id = bt.tag_id
-                    WHERE bt.book_id = b.id AND t.name IN ('マンガ', '画像のみ'))
+                    WHERE bt.book_id = b.id AND t.name IN (SELECT value FROM json_each(@pictures)))
         AND EXISTS (SELECT 1 FROM book_sources s WHERE s.book_id = b.id AND s.missing_at IS NULL)
         AND NOT EXISTS (SELECT 1 FROM ocr_files f WHERE f.book_id = b.id AND f.current = 1
                         AND f.pipeline_version >= @pv)
@@ -137,6 +138,8 @@ export class OcrBulk {
     return (
       this.db.prepare(sql).all({
         lib,
+        manga: namesJson('マンガ'),
+        pictures: namesJson('マンガ', '画像のみ'),
         below: this.ocr.settings.get().pictureBookMaxChars,
         pv: PIPELINE_VERSION,
         ...(kind ? { kind } : {}),

@@ -64,7 +64,7 @@ function linkCount(
       db
         .prepare(
           `SELECT COUNT(*) AS n FROM term_labels o
-             CROSS JOIN term_labels l ON l.term = o.term AND l.lang <> o.lang
+             CROSS JOIN term_labels l ON l.term = o.term AND l.label <> o.label
              CROSS JOIN tags t ON t.name = l.label CROSS JOIN book_tags bt ON bt.tag_id = t.id
             WHERE ${other.sql}`,
         )
@@ -153,7 +153,7 @@ function fieldSql(field: TextField, matchers: Matcher[], db?: Database.Database)
                         WHERE bt.tag_id IN (SELECT id FROM tags WHERE ${name.sql})
                       UNION ALL
                       SELECT bt.book_id FROM term_labels o
-                        CROSS JOIN term_labels l ON l.term = o.term AND l.lang <> o.lang
+                        CROSS JOIN term_labels l ON l.term = o.term AND l.label <> o.label
                         CROSS JOIN tags t ON t.name = l.label
                         CROSS JOIN book_tags bt ON bt.tag_id = t.id
                        WHERE ${other.sql} AND NOT ${guardedSql('l', 'bt.book_id')})`,

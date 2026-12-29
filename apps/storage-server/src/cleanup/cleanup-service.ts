@@ -5,6 +5,7 @@
  * of it can affect reading (it only reads Calibre, and writes cleanup.db plus the
  * handoff's book_sources rows in ttsu.db).
  */
+import { liveTags, shownChange, shownValue } from './stage5/tag-names';
 import { DiskPace } from './disk-pace';
 import { CalibreTrash } from './trash/calibre-trash';
 import { QuarantineTrim } from './trash/quarantine-trim';
@@ -4049,8 +4050,8 @@ export class CleanupService {
         title: ev.title ?? '',
         series: ev.series ?? null,
         format: ev.format ?? null,
-        before: JSON.parse(r.old_json) as string[],
-        change: JSON.parse(r.new_json) as { add: string[]; remove: string[] },
+        before: liveTags(JSON.parse(r.old_json) as string[]),
+        change: shownChange(JSON.parse(r.new_json) as { add: string[]; remove: string[] }),
         sources: ev.sources ?? {},
         outside: r.source === 'stage5-removals',
         cls: r.class,
@@ -4546,8 +4547,8 @@ export class CleanupService {
         calibreId: r.calibre_id,
         title: snap.books.get(r.calibre_id)?.title ?? null,
         field: r.field,
-        old: r.old_json === null ? null : (JSON.parse(r.old_json) as unknown),
-        new: r.new_json === null ? null : (JSON.parse(r.new_json) as unknown),
+        old: r.old_json === null ? null : shownValue(r.field, JSON.parse(r.old_json)),
+        new: r.new_json === null ? null : shownValue(r.field, JSON.parse(r.new_json)),
         class: r.class,
         source: r.source,
         reason: r.review_reason,

@@ -4,6 +4,8 @@
  * All rights reserved.
  */
 
+import { startedAs } from '$lib/library/tag-kinds';
+
 import type { SyncEngine } from '$lib/sync/sync-engine';
 
 /**
@@ -42,7 +44,7 @@ export const PICTURE_LABELS: readonly string[] = ['マンガ', '画像のみ'];
 
 /** Whether the book carries one of the cleanup's picture labels (undefined: its tags are not known). */
 export function hasPictureLabel(tags: readonly string[] | undefined): boolean | undefined {
-  return tags ? tags.some((tag) => PICTURE_LABELS.includes(tag)) : undefined;
+  return tags ? tags.some((tag) => PICTURE_LABELS.includes(startedAs(tag))) : undefined;
 }
 
 /** What "Automatic" needs to know of a book, each as far as it is known. */

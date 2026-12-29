@@ -12,7 +12,7 @@
  */
 
 import { foldForSearch } from './query/fold';
-import { TAG_TERMS, type TagTerm } from './tag-terms';
+import { TAG_TERMS, termOfLabel, type TagTerm } from './tag-terms';
 
 /** 1 male readers, 2 female readers, 3 both, 4 not known. */
 export type AudienceValue = 1 | 2 | 3 | 4;
@@ -95,7 +95,7 @@ export const AUDIENCE_NAMES_EN: Readonly<Record<AudienceValue, string>> = {
 export function audienceText(value: AudienceValue, tags: readonly string[], en = false): string {
   const love = AUDIENCE_TERMS.filter((t) => {
     const g = AUDIENCE_GENRES[t.word];
-    return g && (tags.includes(g.ja) || tags.includes(g.en));
+    return g && tags.some((t) => termOfLabel(t)?.term === g);
   }).map((t) => t.ja);
   return [(en ? AUDIENCE_NAMES_EN : AUDIENCE_NAMES)[value], ...love].join(' · ');
 }

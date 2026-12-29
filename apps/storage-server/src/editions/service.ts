@@ -12,6 +12,7 @@
  * The catalog is read a page at a time with a turn of the event loop between pages, and cached
  * answers are read off the loop (the server's stalls: a library-wide step never holds the thread).
  */
+import { canonicalTag, namesJson } from '../cleanup/stage5/tag-names';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -232,7 +233,7 @@ export class EditionLinks {
       for (const r of authors.all(lo, hi) as { book_id: string; name: string }[])
         books.get(r.book_id)?.authors.push(r.name);
       for (const r of tags.all(lo, hi) as { book_id: string; name: string }[])
-        books.get(r.book_id)?.tags.add(r.name);
+        books.get(r.book_id)?.tags.add(canonicalTag(r.name));
       for (const r of idents.all(lo, hi) as { book_id: string; type: string; value: string }[])
         books.get(r.book_id)?.ids.set(r.type, r.value);
       await turn();
@@ -499,10 +500,10 @@ export class EditionLinks {
       .prepare(
         `SELECT b.id, b.library_id, b.series_id, l.language AS lang,
                 EXISTS (SELECT 1 FROM book_tags bt JOIN tags t ON t.id = bt.tag_id
-                         WHERE bt.book_id = b.id AND t.name IN ('マンガ', 'Manga')) AS manga
-           FROM books b JOIN libraries l ON l.id = b.library_id WHERE b.id = ?`,
+                         WHERE bt.book_id = b.id AND t.name IN (SELECT value FROM json_each(@manga))) AS manga
+           FROM books b JOIN libraries l ON l.id = b.library_id WHERE b.id = @id`,
       )
-      .get(bookId) as
+      .get({ id: bookId, manga: namesJson('マンガ', 'Manga') }) as
       | {
           id: string;
           library_id: string;

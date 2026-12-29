@@ -49,6 +49,7 @@ import {
   SUBJECT_IDS,
   SUBJECT_LABELS,
   SUBJECT_LABELS_EN,
+  setStartedAs,
   setUserRanks
 } from './tag-kinds';
 import type { ParsedQuery } from './query/parse';
@@ -61,6 +62,12 @@ export interface TagTerm {
   kind: TermKind;
   ja: string;
   en: string;
+}
+
+/** Another name of a term: one it had before a rename, which books may still have. */
+export interface FormerName {
+  name: string;
+  lang: TermLang;
 }
 
 const KINDS: [TermKind, readonly string[], readonly string[], readonly string[]][] = [
@@ -78,6 +85,17 @@ const BUILT_IN_TERMS: readonly TagTerm[] = KINDS.flatMap(([kind, ids, ja, en]) =
 
 const TERMS: TagTerm[] = [...BUILT_IN_TERMS];
 
+/** The vocabulary as it started: a rename or a move changes the term itself, in place. */
+const STARTED: ReadonlyMap<string, Readonly<TagTerm>> = new Map(
+  BUILT_IN_TERMS.map((t) => [t.id, { ...t }])
+);
+let FORMER: ReadonlyMap<string, readonly FormerName[]> = new Map();
+
+/** The names a term had before (a renamed tag; empty for every other). */
+export function formerNames(term: TagTerm): readonly FormerName[] {
+  return FORMER.get(term.id) ?? [];
+}
+
 /**
  * Every term: the vocabulary's (always the same places), then the user's two-name tags by id
  * (`setUserTerms`). One array for the life of the page or server: it is changed in place.
@@ -93,9 +111,6 @@ const labelsOf = (terms: readonly TagTerm[]): [string, Label][] =>
   ]);
 
 const BUILT_IN_LABELS: ReadonlyMap<string, Label> = new Map(labelsOf(BUILT_IN_TERMS));
-const BUILT_IN_LOWER: ReadonlySet<string> = new Set(
-  [...BUILT_IN_LABELS.keys()].map((l) => l.toLowerCase())
-);
 
 let BY_LABEL: ReadonlyMap<string, Label> = BUILT_IN_LABELS;
 
@@ -109,6 +124,18 @@ export interface UserTermInput {
   group: string;
   ja?: string | null;
   en?: string | null;
+  /** A tag the app started with that the user renamed or moved. */
+  start?: boolean;
+  /** The names it had before: books may still have them. */
+  former?: { ja?: string[]; en?: string[] };
+}
+interface CleanInput {
+  id: string;
+  group: string;
+  ja: string | null;
+  en: string | null;
+  start?: true;
+  former?: { ja?: string[]; en?: string[] };
 }
 
 /** The prefix of a user term's id: it can never be a vocabulary id. */
@@ -121,7 +148,7 @@ const GROUP_KIND: Readonly<Record<string, Exclude<TermKind, 'format'>>> = {
   adaptation: 'adaptation'
 };
 
-let userInput: readonly Required<UserTermInput>[] = [];
+let userInput: readonly CleanInput[] = [];
 let version = 0;
 const listeners: (() => void)[] = [];
 
@@ -140,20 +167,31 @@ export function userTermInputs(): readonly UserTermInput[] {
   return userInput;
 }
 
-function cleanInputs(list: readonly UserTermInput[]): Required<UserTermInput>[] {
+function cleanInputs(list: readonly UserTermInput[]): CleanInput[] {
   const seen = new Set<string>();
-  const out: Required<UserTermInput>[] = [];
+  const out: CleanInput[] = [];
   for (const raw of Array.isArray(list) ? list : []) {
     if (!raw || typeof raw.id !== 'string' || raw.id === '' || typeof raw.group !== 'string') {
       continue;
     }
-    if (!GROUP_KIND[raw.group] || seen.has(raw.id)) continue;
+    const start = raw.start === true && STARTED.has(raw.id);
+    if ((!start && !GROUP_KIND[raw.group]) || seen.has(raw.id)) continue;
     const name = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
     const ja = name(raw.ja);
     const en = name(raw.en);
     if (ja === null && en === null) continue;
     seen.add(raw.id);
-    out.push({ id: raw.id, group: raw.group, ja, en });
+    const names = (v: unknown) =>
+      Array.isArray(v) ? v.map(name).filter((n): n is string => n !== null) : [];
+    const had = { ja: names(raw.former?.ja), en: names(raw.former?.en) };
+    out.push({
+      id: raw.id,
+      group: raw.group,
+      ja,
+      en,
+      ...(start ? { start: true as const } : {}),
+      ...(had.ja.length || had.en.length ? { former: had } : {})
+    });
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
@@ -170,13 +208,49 @@ export function setUserTerms(list: readonly UserTermInput[]): boolean {
   const input = cleanInputs(list);
   if (JSON.stringify(input) === JSON.stringify(userInput)) return false;
   const before = new Map(TERMS.slice(BUILT_IN_TERMS.length).map((t) => [t.id, t]));
-  const labels = new Map(BUILT_IN_LABELS);
-  const taken = new Set(BUILT_IN_LOWER);
+  const former = new Map<string, FormerName[]>();
+  const startedAs = new Map<string, string>();
+  const moved = new Set<string>();
+  // The vocabulary's terms: as they started, then with the user's names and groups.
+  for (const term of BUILT_IN_TERMS) Object.assign(term, STARTED.get(term.id));
+  for (const tag of input) {
+    const term = tag.start && BUILT_IN_TERMS.find((t) => t.id === tag.id);
+    if (!term) continue;
+    const start = STARTED.get(term.id)!;
+    term.ja = tag.ja ?? start.ja;
+    term.en = tag.en ?? start.en;
+    const kind = GROUP_KIND[tag.group];
+    if (kind && start.kind !== 'format' && kind !== start.kind) {
+      term.kind = kind;
+      moved.add(start.ja).add(start.en);
+    }
+    // Its starting names are always its own, whatever the list remembers.
+    for (const lang of ['ja', 'en'] as const) {
+      const had = [...new Set([start[lang], ...(tag.former?.[lang] ?? [])])];
+      for (const name of [term[lang], ...had])
+        if (name !== start[lang]) startedAs.set(name, start[lang]);
+      const names = had.filter((n) => n !== term[lang]).map((name) => ({ name, lang }));
+      if (names.length) former.set(term.id, [...(former.get(term.id) ?? []), ...names]);
+    }
+  }
+  const labels = new Map(labelsOf(BUILT_IN_TERMS));
+  for (const term of BUILT_IN_TERMS)
+    for (const f of former.get(term.id) ?? []) labels.set(f.name, { term, lang: f.lang });
+  const taken = new Set([...labels.keys()].map((l) => l.toLowerCase()));
   const terms: TagTerm[] = [];
   const ranks: { kind: Exclude<TermKind, 'format'>; names: string[] }[] = [];
   for (const tag of input) {
     const kind = GROUP_KIND[tag.group];
-    const names = [tag.ja, tag.en].filter((n): n is string => n !== null);
+    if (tag.start) {
+      const start = STARTED.get(tag.id)!;
+      if (!moved.has(start.ja)) continue;
+      const term = BY_ID.get(tag.id)!;
+      const names = [term.ja, term.en, ...(former.get(tag.id) ?? []).map((f) => f.name)];
+      ranks.push({ kind, names });
+      continue;
+    }
+    const had = [...(tag.former?.ja ?? []), ...(tag.former?.en ?? [])];
+    const names = [tag.ja, tag.en, ...had].filter((n): n is string => n !== null);
     ranks.push({ kind, names });
     const { ja, en } = tag;
     if (ja === null || en === null || ja === en) continue;
@@ -192,7 +266,16 @@ export function setUserTerms(list: readonly UserTermInput[]): boolean {
     taken.add(en.toLowerCase());
     labels.set(ja, { term, lang: 'ja' });
     labels.set(en, { term, lang: 'en' });
+    for (const lang of ['ja', 'en'] as const)
+      for (const name of tag.former?.[lang] ?? []) {
+        if (taken.has(name.toLowerCase())) continue;
+        taken.add(name.toLowerCase());
+        labels.set(name, { term, lang });
+        former.set(id, [...(former.get(id) ?? []), { name, lang }]);
+      }
   }
+  FORMER = former;
+  setStartedAs(startedAs, moved);
   userInput = input;
   TERMS.splice(BUILT_IN_TERMS.length, TERMS.length - BUILT_IN_TERMS.length, ...terms);
   BY_LABEL = labels;
@@ -221,8 +304,10 @@ const FICTION_FORMATS: ReadonlySet<string> = new Set(['fmt_light_novel', 'fmt_no
 /** The guard that keeps a label from counting as its term on a book (Q2), or null. */
 export function labelGuard(term: TagTerm, lang: TermLang): TermGuard | null {
   if (lang !== 'en') return null;
-  if (term.kind === 'genre' || term.kind === 'story' || term.kind === 'adaptation') return 'nf';
-  if (term.kind === 'subject') return 'fic';
+  // By the kind it started as: a tag moved to another group still means the same thing.
+  const kind = STARTED.get(term.id)?.kind ?? term.kind;
+  if (kind === 'genre' || kind === 'story' || kind === 'adaptation') return 'nf';
+  if (kind === 'subject') return 'fic';
   return null;
 }
 

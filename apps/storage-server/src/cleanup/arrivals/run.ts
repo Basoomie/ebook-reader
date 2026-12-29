@@ -32,6 +32,7 @@
  * decided before a file is added, and writes go in the cleanup's stage order with the reader's
  * index between them.
  */
+import { canonicalTags, currentTagNames } from '../stage5/tag-names';
 import Database from 'better-sqlite3';
 import type { PagesState } from '../../ocr/ocr-jobs';
 import type { MokuroDoc } from '../../ocr/ocr-text';
@@ -1525,7 +1526,7 @@ export class BookArrivals {
   private snapshotKey(file: string): string | null {
     try {
       const st = fs.statSync(file);
-      return `${st.mtimeMs}|${st.size}|${st.ino}`;
+      return `${st.mtimeMs}|${st.size}|${st.ino}${currentTagNames().version}`;
     } catch {
       return null;
     }
@@ -6322,7 +6323,7 @@ export class BookArrivals {
         for (const r of rows) {
           // A manga book: manga-library's, or tagged マンガ / 画像のみ (never a text series: a
           // light novel shares its manga's series name).
-          const tags = (r.tags ?? '').split('|');
+          const tags = canonicalTags((r.tags ?? '').split('|'));
           if (!manga && !tags.includes('マンガ') && !tags.includes('画像のみ')) continue;
           const book = { id: r.id, title: r.title, library: path.basename(file, '.db') };
           if (r.bw) have.set(`bw:${r.bw}`, book);

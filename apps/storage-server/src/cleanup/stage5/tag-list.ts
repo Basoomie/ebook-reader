@@ -49,6 +49,12 @@ export interface TagListSetting {
   sites?: Record<string, SiteNames>;
   /** What a starting tag means, by its id, where the user changed it ('' = no line). */
   meanings?: Record<string, string>;
+  /** A starting tag's names, by its id, where the user changed them (tag-names.ts). */
+  names?: Record<string, { ja?: string; en?: string }>;
+  /** The names a tag had before, by its id: books may still have them until they are renamed. */
+  former?: Record<string, { ja?: string[]; en?: string[] }>;
+  /** The group a starting tag is shown in, by its id, where the user moved it. */
+  groups?: Record<string, VocabGroup>;
 }
 
 /** The names each catalog site uses for one tag. */
@@ -156,6 +162,13 @@ export function tagsFor(list: TagListSetting, lang: TagLang): (UserTag & { name:
   return out;
 }
 
+/** A starting tag's name as the user has it. */
+export const startName = (
+  list: TagListSetting,
+  t: { id: string; ja: string; en: string },
+  lang: TagLang,
+): string => list.names?.[t.id]?.[lang] ?? t[lang];
+
 /** The kinds of starting tag the models are asked about (a format and an adaptation are decided elsewhere). */
 const MEANING_GROUPS: ReadonlySet<string> = new Set(['genre', 'subject', 'tag']);
 
@@ -173,11 +186,11 @@ export function askedTags(list: TagListSetting, lang: TagLang): (UserTag & { nam
     out.push({
       id: e.id,
       group: e.group as VocabGroup,
-      ja: e.ja,
-      en: e.en,
+      ja: startName(list, e, 'ja'),
+      en: startName(list, e, 'en'),
       hint: hint || null,
       ranobedb: [],
-      name: lang === 'ja' ? e.ja : e.en,
+      name: startName(list, e, lang),
     });
   }
   return out;
@@ -272,6 +285,10 @@ export interface TagView {
   ja?: string | null;
   en?: string | null;
   hint?: string | null;
+  /** The names it had before: books may still have them. */
+  former?: { ja?: string[]; en?: string[] };
+  /** The user moved it out of the group it started in. */
+  moved?: boolean;
   /** The names the catalog sites use for it, as the cleanup reads them. */
   sites?: SiteNames;
   /** The user changed those names (else they are the tag's own). */
@@ -292,7 +309,8 @@ export function tagListView(list: TagListSetting, customTags: string[]): TagList
     tags: terms.map((t) => {
       const a = mine.get(`${id}:${t.id}`);
       const s = siteNamesOf(list, t.id);
-      const sites = { sites: s.names, sitesSet: s.set };
+      const had = list.former?.[t.id];
+      const sites = { sites: s.names, sitesSet: s.set, ...(had ? { former: had } : {}) };
       return a
         ? {
             ...sites,
@@ -305,11 +323,11 @@ export function tagListView(list: TagListSetting, customTags: string[]): TagList
           }
         : {
             ...sites,
-            label: t.ja,
+            label: startName(list, t, 'ja'),
             builtIn: true,
             id: t.id,
-            ja: t.ja,
-            en: t.en,
+            ja: startName(list, t, 'ja'),
+            en: startName(list, t, 'en'),
             hint: list.meanings?.[t.id] ?? t.hint ?? null,
           };
     }),
@@ -322,13 +340,27 @@ export function tagListView(list: TagListSetting, customTags: string[]): TagList
       )
       .map((a) => ({ id: addedId(a), ja: addedName(a), en: a.en ? a.en : addedName(a) })),
   ] as Term[];
+  const shown = [
+    group('format', formats),
+    group('genre', v.genres),
+    group('subject', v.subjects),
+    group('tag', v.tags),
+    group('adaptation', v.adaptations),
+  ];
+  // A starting tag the user moved is listed at the end of its new group.
+  for (const [id, to] of Object.entries(list.groups ?? {})) {
+    const at = shown.find((g) => g.tags.some((t) => t.builtIn && t.id === id));
+    const into = shown.find((g) => g.id === to);
+    if (!at || !into || at === into) continue;
+    const [tag] = at.tags.splice(
+      at.tags.findIndex((t) => t.builtIn && t.id === id),
+      1,
+    );
+    into.tags.push({ ...tag, moved: true });
+  }
   return {
     groups: [
-      group('format', formats),
-      group('genre', v.genres),
-      group('subject', v.subjects),
-      group('tag', v.tags),
-      group('adaptation', v.adaptations),
+      ...shown,
       {
         id: 'yours',
         title: GROUP_TITLES.yours,
@@ -354,6 +386,9 @@ export function changeTagList(
     added: [...list.added],
     ...(list.sites ? { sites: { ...list.sites } } : {}),
     ...(list.meanings ? { meanings: { ...list.meanings } } : {}),
+    ...(list.names ? { names: { ...list.names } } : {}),
+    ...(list.former ? { former: { ...list.former } } : {}),
+    ...(list.groups ? { groups: { ...list.groups } } : {}),
   };
   let custom = [...customTags];
   if (!(TAG_GROUPS as readonly string[]).includes(change.group))
@@ -362,18 +397,36 @@ export function changeTagList(
     if (change.group === 'yours') throw new TagListError('Your own Calibre tags have one name');
     const i = next.added.findIndex((a) => addedId(a) === change.edit);
     if (i < 0) {
-      // A starting tag: what it means and the names the sites use for it.
+      // A starting tag: its names, its group, what it means and the names the sites use for it.
       const start = ALL_BUILT_IN.find((t) => t.id === change.edit);
-      if (!start || (change.sites === undefined && change.hint === undefined))
-        throw new TagListError(
-          'Only its meaning and catalog site names can be changed for this tag',
-        );
+      if (!start) throw new TagListError('No such tag');
       if (change.sites !== undefined && Object.values(FORMAT_TAGS).some((t) => t.id === start.id))
         throw new TagListError(
           'A format tag comes from the book’s decided format, not from a site',
         );
-      if (change.ja !== undefined || change.en !== undefined)
-        throw new TagListError('This tag’s names are on your books: they can’t be changed here');
+      for (const lang of ['ja', 'en'] as const) {
+        const raw = change[lang];
+        if (raw === undefined) continue;
+        const name = tagName(raw, false);
+        nameFree(next, custom, name, lang, start.id);
+        const was = startName(next, start, lang);
+        if (name === was) continue;
+        const { [lang]: _was, ...other } = next.names?.[start.id] ?? {};
+        setById(next, 'names', start.id, {
+          ...other,
+          ...(name === start[lang] ? {} : { [lang]: name }),
+        });
+        setFormer(next, start.id, lang, was, name);
+      }
+      const own = STARTING_TAGS.find((e) => e.id === start.id)!.group as VocabGroup;
+      if (change.group !== (next.groups?.[start.id] ?? own)) {
+        if (own === 'format' || change.group === 'format')
+          throw new TagListError('A tag can’t be moved into or out of Formats');
+        const { [start.id]: _own, ...others } = next.groups ?? {};
+        next.groups =
+          change.group === own ? others : { ...others, [start.id]: change.group as VocabGroup };
+        if (!Object.keys(next.groups).length) delete next.groups;
+      }
       if (change.hint !== undefined) {
         const kind = STARTING_TAGS.find((e) => e.id === start.id)?.group ?? '';
         if (!MEANING_GROUPS.has(kind))
@@ -392,19 +445,29 @@ export function changeTagList(
     nameFree(next, custom, ja, 'ja', id);
     nameFree(next, custom, en, 'en', id);
     next.added[i] = addedTag(change.group, id, ja, en, hint);
+    if (was.label !== '' && ja !== '' && ja !== was.label) setFormer(next, id, 'ja', was.label, ja);
+    if (was.en && en !== '' && en !== was.en) setFormer(next, id, 'en', was.en, en);
     setSites(next, id, change.sites);
     return { tagList: next, customTags: custom };
   }
-  const label = tagName(change.add ?? change.remove ?? '', change.add !== undefined && !!change.en);
+  const typed = tagName(change.add ?? change.remove ?? '', change.add !== undefined && !!change.en);
+  // A renamed starting tag is taken off and put back by the name shown; the list keeps its own.
+  const renamed = ALL_BUILT_IN.find((t) =>
+    [t.ja, startName(next, t, 'ja')].some((n) => lower(n) === lower(typed)),
+  );
+  const label = renamed ? renamed.ja : typed;
   if (change.add !== undefined) {
     const en = change.group === 'yours' ? '' : tagName(change.en ?? '', true);
     if (label === '' && en === '') throw new TagListError('A tag is 1 to 100 characters');
-    nameFree(next, custom, label, 'ja', null);
+    // Put back under its own name: that name is no other tag's.
+    const back =
+      renamed && next.removed.some((r) => lower(r) === lower(renamed.ja)) ? renamed.id : null;
+    nameFree(next, custom, label, 'ja', back);
     nameFree(next, custom, en, 'en', null);
     if (change.group === 'yours') custom.push(label);
     else {
       const wasOff = next.removed.findIndex((r) => lower(r) === lower(label));
-      if (wasOff >= 0 && builtInGroup(label) === change.group && en === '')
+      if (wasOff >= 0 && shownGroup(next, label) === change.group && en === '')
         next.removed.splice(wasOff, 1);
       else {
         if (wasOff >= 0) next.removed.splice(wasOff, 1);
@@ -425,7 +488,7 @@ export function changeTagList(
           (lower(addedName(a)) === lower(label) || addedId(a) === label),
       );
       if (i >= 0) next.added.splice(i, 1);
-      else if (builtInGroup(label) === change.group) next.removed.push(label);
+      else if (shownGroup(next, label) === change.group) next.removed.push(label);
       else throw new TagListError(`${label} is not in ${GROUP_TITLES[change.group]}`);
     }
   }
@@ -473,6 +536,42 @@ function setSites(list: TagListSetting, id: string, sites: SiteNames | null | un
   else all[id] = cleanSites(sites);
   if (Object.keys(all).length) list.sites = all;
   else delete list.sites;
+}
+
+function setById(
+  list: TagListSetting,
+  key: 'names' | 'former',
+  id: string,
+  value: Record<string, unknown>,
+): void {
+  const all = { ...(list[key] ?? {}) } as Record<string, unknown>;
+  if (Object.keys(value).length) all[id] = value;
+  else delete all[id];
+  if (Object.keys(all).length) (list as unknown as Record<string, unknown>)[key] = all;
+  else delete list[key];
+}
+
+/** A tag got another name: the one it had is remembered, the one it has now is no earlier one. */
+function setFormer(
+  list: TagListSetting,
+  id: string,
+  lang: TagLang,
+  was: string,
+  now: string,
+): void {
+  const had = { ...(list.former?.[id] ?? {}) };
+  const names = [...(had[lang] ?? []), was].filter(
+    (n, i, all) => lower(n) !== lower(now) && all.findIndex((x) => lower(x) === lower(n)) === i,
+  );
+  if (names.length) had[lang] = names;
+  else delete had[lang];
+  setById(list, 'former', id, had);
+}
+
+/** The group a starting tag (by its starting name) is listed in. */
+function shownGroup(list: TagListSetting, label: string): VocabGroup | null {
+  const t = ALL_BUILT_IN.find((x) => lower(x.ja) === lower(label));
+  return (t && list.groups?.[t.id]) ?? builtInGroup(label);
 }
 
 /** A starting tag's meaning; its own line again = not changed. */
@@ -531,9 +630,16 @@ function nameFree(
   const l = lower(name);
   const off = new Set(list.removed.map(lower));
   for (const t of ALL_BUILT_IN) {
-    if (lower(t.en) === l || (lower(t.ja) === l && (lang === 'en' || !off.has(l))))
-      throw new TagListError(`${name} is already in ${GROUP_TITLES[builtInGroup(t.ja)!]}`);
+    if (t.id === self) continue;
+    // Its starting names stay its own after a rename: the cleanup's rules know it by them.
+    const ja = [t.ja, startName(list, t, 'ja')].some((n) => lower(n) === l);
+    const en = [t.en, startName(list, t, 'en')].some((n) => lower(n) === l);
+    if (en || (ja && (lang === 'en' || !off.has(lower(t.ja)))))
+      throw new TagListError(`${name} is already in ${GROUP_TITLES[shownGroup(list, t.ja)!]}`);
   }
+  for (const [id, had] of Object.entries(list.former ?? {}))
+    if (id !== self && [...(had.ja ?? []), ...(had.en ?? [])].some((n) => lower(n) === l))
+      throw new TagListError(`${name} is the earlier name of another tag`);
   for (const a of list.added) {
     if (addedId(a) === self) continue;
     if (lower(a.label) === l || lower(a.en ?? '') === l)
@@ -610,7 +716,40 @@ export function validTagList(value: unknown): TagListSetting {
       if (typeof m === 'string' && STARTING_TAGS.some((e) => e.id === id))
         setMeaning(out, id, tagHint(m));
   }
+  readNames(out, value as Record<string, unknown> | null);
   return out;
+}
+
+/** The stored names, earlier names and groups; one that isn't a name is left out. */
+function readNames(out: TagListSetting, v: Record<string, unknown> | null): void {
+  const entries = (x: unknown) =>
+    x && typeof x === 'object' ? Object.entries(x as Record<string, unknown>) : [];
+  const start = new Map(STARTING_TAGS.map((e) => [e.id, e]));
+  const isName = (x: unknown): x is string =>
+    typeof x === 'string' && x.trim() !== '' && !x.includes(',');
+  for (const [id, raw] of entries(v?.names)) {
+    const e = start.get(id);
+    if (!e) continue;
+    const n: Record<string, unknown> = {};
+    for (const [lang, name] of entries(raw))
+      if ((lang === 'ja' || lang === 'en') && isName(name) && name !== e[lang]) n[lang] = name;
+    if (Object.keys(n).length) setById(out, 'names', id, n);
+  }
+  const known = new Set([...start.keys(), ...out.added.map(addedId)]);
+  for (const [id, raw] of entries(v?.former)) {
+    if (!known.has(id)) continue;
+    const n: Record<string, unknown> = {};
+    for (const [lang, names] of entries(raw))
+      if ((lang === 'ja' || lang === 'en') && Array.isArray(names) && names.some(isName))
+        n[lang] = names.filter(isName);
+    if (Object.keys(n).length) setById(out, 'former', id, n);
+  }
+  for (const [id, g] of entries(v?.groups)) {
+    const own = start.get(id)?.group;
+    if (own && own !== 'format' && g !== own && g !== 'format' && g !== 'yours')
+      if ((TAG_GROUPS as readonly unknown[]).includes(g))
+        out.groups = { ...(out.groups ?? {}), [id]: g as VocabGroup };
+  }
 }
 
 export { KIND_OF };

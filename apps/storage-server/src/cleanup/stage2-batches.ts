@@ -56,6 +56,7 @@ import { EDIT_STAGE } from './field-stages';
 import type { CoverArchive } from './edits/cover-archive';
 import { aiYoursAfterWrite } from './edits/yours';
 import { applyTagChange, sameTags, undoTagChange, type TagChange } from './stage5/decide';
+import { liveChange, tagNamesOf } from './stage5/tag-names';
 import type { InheritProvenance } from './inherit/pass';
 
 /** The planner's answer when every change left is held by a paused field (the disk lock reads it). */
@@ -1673,7 +1674,11 @@ export class Stage2Batches {
         this.written(batch, r, cur, oldCoverPath, now);
         return push('written', null);
       }
-      const final = applyTagChange(before, newV as TagChange, getSettings(this.db).customTags);
+      const final = applyTagChange(
+        before,
+        liveChange(newV as TagChange, before, tagNamesOf(getSettings(this.db).tagList)),
+        getSettings(this.db).customTags,
+      );
       const verified = { ...seen, oldValue: before, final };
       this.setItem(r.item_id, 'verified', null, verified, now);
       r.stage2_json = JSON.stringify(verified);

@@ -14,6 +14,7 @@
  * on another file or not counted), and a book whose Calibre folder or file name would pass 255
  * bytes in the new library (lessons 2: every write renames).
  */
+import { canonicalTag, namesInCalibre, pushTag } from '../stage5/tag-names';
 import Database from 'better-sqlite3';
 import { calibreNameBytes, NAME_MAX_BYTES } from '../calibre-names';
 
@@ -128,7 +129,10 @@ export function waitsForCount(d: MoveDecision): boolean {
  * the move needs: formats, the EPUB's path and size, authors in Calibre's order, every tag.
  */
 export function readMoveCandidates(file: string, tags: string[]): MoveCandidate[] {
-  const wanted = new Map(tags.map((t) => [t.toLowerCase(), t]));
+  // Every name Calibre may hold for them (tag-names.ts): a renamed tag still moves its books.
+  const wanted = new Map(
+    tags.flatMap((t) => namesInCalibre(canonicalTag(t)).map((n) => [n.toLowerCase(), t] as const)),
+  );
   if (wanted.size === 0) return [];
   const db = new Database(file, { readonly: true, fileMustExist: true });
   try {
@@ -201,7 +205,7 @@ export function readMoveCandidates(file: string, tags: string[]): MoveCandidate[
         )
         .all(...chunk) as { book: number; name: string }[]) {
         const c = byId.get(t.book)!;
-        c.tags.push(t.name);
+        pushTag(c.tags, t.name);
         const m = wanted.get(t.name.toLowerCase());
         if (m && !c.matched.includes(m)) c.matched.push(m);
       }

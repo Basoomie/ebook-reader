@@ -13,8 +13,8 @@
    *
    * Every tag opens this dialog (the user, 2026-12-29: one list). At the bottom, closed: the
    * names the catalog sites use for the tag, which fill themselves in; "Change" opens them only
-   * to fix a wrong match. A tag the app started with shows its names as text: they are on the
-   * books already, and renaming them there is not built.
+   * to fix a wrong match. A tag the app started with is edited like any other; books keep its
+   * earlier name until they are renamed, and both count as one tag.
    */
   import { createEventDispatcher } from 'svelte';
   import Modal from '$lib/components/modal/modal.svelte';
@@ -45,6 +45,9 @@
   const started = tag.builtIn;
   // The models are never asked about a format or an adaptation the app started with.
   const hasMeaning = !started || (group !== 'format' && group !== 'adaptation');
+  // A format tag stays one, and no other tag the app started with becomes one.
+  const fixedGroup = started && group === 'format';
+  const choices = started ? groups.filter((g) => g.id !== 'format') : groups;
   const sites = tag.sites ?? {};
   const aniWas = [...new Set([...(sites.aniGenre ?? []), ...(sites.aniTag ?? [])])];
   const text = (names: string[] | undefined) => (names ?? []).join(', ');
@@ -80,7 +83,9 @@
   $: sitesDirty =
     auto || (changing && (rdb !== wasSites.rdb || mal !== wasSites.mal || ani !== wasSites.ani));
   $: dirty = ja !== was.ja || en !== was.en || hint !== was.hint || to !== was.group || sitesDirty;
-  $: nameless = ja.trim() === '' && en.trim() === '';
+  $: nameless = started
+    ? ja.trim() === '' || en.trim() === ''
+    : ja.trim() === '' && en.trim() === '';
 
   function sitesToSave(): TagSiteNames | null | undefined {
     if (auto) return null;
@@ -114,7 +119,8 @@
         await api.changeTags({
           group: to,
           edit: tag.id,
-          ...(started ? {} : { ja, en }),
+          ja,
+          en,
           ...(started && hint === was.hint ? {} : { hint }),
           ...(names === undefined ? {} : { sites: names })
         })
@@ -136,44 +142,33 @@
   on:close={() => close()}
 >
   <form id="tag-edit-form" on:submit|preventDefault={save}>
-    {#if started}
-      <ModalSection
-        title="Names"
-        hint="These names are on your books already, so they can’t be changed here."
-      >
-        <p class="text-sm" data-testid="tag-edit-names">
-          <span lang="ja">{was.ja}</span>{#if was.en}<span class="ml-1 text-c-muted"
-              >· {was.en}</span
-            >{/if}
-        </p>
-      </ModalSection>
-    {:else}
-      <ModalSection
-        title="Names"
-        hint="A book gets the name of its own language. Leave one empty and the tag is not used for that language’s books."
-      >
-        <label class="block text-sm">
-          <span class="font-semibold">Japanese name</span>
-          <input
-            class="c-input mt-1 w-full"
-            lang="ja"
-            value={ja}
-            data-testid="tag-edit-ja"
-            on:input={(e) => (ja = e.currentTarget.value)}
-          />
-        </label>
-        <label class="mt-3 block text-sm">
-          <span class="font-semibold">English name</span>
-          <input
-            class="c-input mt-1 w-full"
-            lang="en"
-            value={en}
-            data-testid="tag-edit-en"
-            on:input={(e) => (en = e.currentTarget.value)}
-          />
-        </label>
-      </ModalSection>
-    {/if}
+    <ModalSection
+      title="Names"
+      hint={started
+        ? 'A book gets the name of its own language.'
+        : 'A book gets the name of its own language. Leave one empty and the tag is not used for that language’s books.'}
+    >
+      <label class="block text-sm">
+        <span class="font-semibold">Japanese name</span>
+        <input
+          class="c-input mt-1 w-full"
+          lang="ja"
+          value={ja}
+          data-testid="tag-edit-ja"
+          on:input={(e) => (ja = e.currentTarget.value)}
+        />
+      </label>
+      <label class="mt-3 block text-sm">
+        <span class="font-semibold">English name</span>
+        <input
+          class="c-input mt-1 w-full"
+          lang="en"
+          value={en}
+          data-testid="tag-edit-en"
+          on:input={(e) => (en = e.currentTarget.value)}
+        />
+      </label>
+    </ModalSection>
     {#if hasMeaning}
       <ModalSection
         title="What it means"
@@ -189,7 +184,7 @@
         />
       </ModalSection>
     {/if}
-    {#if !started}
+    {#if !fixedGroup}
       <ModalSection title="Group" hint="Where the tag is listed here and on a book’s page.">
         <select
           class="c-input w-full"
@@ -198,7 +193,7 @@
           data-testid="tag-edit-group"
           on:change={(e) => setGroup(e.currentTarget.value)}
         >
-          {#each groups as g (g.id)}
+          {#each choices as g (g.id)}
             <option value={g.id}>{g.title}</option>
           {/each}
         </select>
@@ -274,7 +269,9 @@
   </form>
   <svelte:fragment slot="status">
     {#if error}<span class="text-c-seal" role="alert" data-testid="tag-edit-error">{error}</span>
-    {:else if nameless}<span class="text-c-muted">A tag needs a name.</span>{/if}
+    {:else if nameless}<span class="text-c-muted"
+        >{started ? 'This tag needs both names.' : 'A tag needs a name.'}</span
+      >{/if}
   </svelte:fragment>
   <svelte:fragment slot="footer">
     <button

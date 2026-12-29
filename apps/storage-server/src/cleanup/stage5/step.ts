@@ -14,6 +14,7 @@
  *
  * Nothing here writes to Calibre: On writes the proposals through stage 2's field-write path.
  */
+import { canonicalTags } from './tag-names';
 import { gateParts, saveGatePart } from '../gate-parts';
 import type Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'crypto';
@@ -1557,7 +1558,10 @@ export class Stage5 {
          WHERE library_id = ? AND field = 'tags' AND calibre_uuid IN (${ph})`,
       )
       .all(p4.libraryId, ...uuids) as { calibre_uuid: string; value_json: string }[]) {
-      added.set(r.calibre_uuid, (JSON.parse(r.value_json) as { added?: string[] }).added ?? []);
+      added.set(
+        r.calibre_uuid,
+        canonicalTags((JSON.parse(r.value_json) as { added?: string[] }).added ?? []),
+      );
     }
     const busy = new Set(
       (

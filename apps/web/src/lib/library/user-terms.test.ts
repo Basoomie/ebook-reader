@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FacetIndex, facetCounts, newBits, setBit } from './facets';
 import { PANEL_TERMS, panelLabel, panelPicks, togglePanelTag } from './query/filter-panel';
 import { parseQuery } from './query/parse';
-import { sortTags } from './tag-kinds';
+import { sortTags, startedAs } from './tag-kinds';
 import {
   TAG_TERMS,
   bookHasTag,
@@ -282,5 +282,49 @@ describe('the list this device keeps', () => {
     };
     expect(applyTagList({ groups: [] }, full)).toBe(true);
     expect(termOfLabel('Music')).toBeUndefined();
+  });
+});
+
+describe('a starting tag the user renamed or moved', () => {
+  const harem = () => termById('harem')!;
+  afterEach(() => setUserTerms([]));
+  it('old and new names are one tag', () => {
+    setUserTerms([
+      {
+        id: 'harem',
+        group: 'tag',
+        ja: 'ハーレムもの',
+        en: 'Harem',
+        start: true,
+        former: { ja: ['ハーレム'] }
+      }
+    ]);
+    expect(termOfLabel('ハーレム')?.term).toBe(harem());
+    expect(termOfLabel('ハーレムもの')?.term).toBe(harem());
+    expect(harem().ja).toBe('ハーレムもの');
+    expect(bookHasTag(['ハーレム'], 'ハーレムもの')).toBe(true);
+    setUserTerms([]);
+    expect(harem().ja).toBe('ハーレム');
+    expect(termOfLabel('ハーレムもの')).toBeUndefined();
+  });
+  it('a renamed format is still the format', () => {
+    setUserTerms([
+      {
+        id: 'fmt_manga',
+        group: 'format',
+        ja: '漫画',
+        en: 'Manga',
+        start: true,
+        former: { ja: ['マンガ'] }
+      }
+    ]);
+    expect(sortTags(['学園', '漫画']).formats).toEqual(['漫画']);
+    expect(startedAs('漫画')).toBe('マンガ');
+  });
+  it('moved: shown with its new group, guarded as before', () => {
+    const guard = labelGuard(harem(), 'en');
+    setUserTerms([{ id: 'harem', group: 'subject', ja: 'ハーレム', en: 'Harem', start: true }]);
+    expect(harem().kind).toBe('subject');
+    expect(labelGuard(harem(), 'en')).toBe(guard);
   });
 });

@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: 015db0f7fcf77ad9
+ * build: 67e783bc42ef6209
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -48,6 +48,7 @@ __export(server_entry_exports, {
   figureMatches: () => figureMatches,
   figureSortValue: () => figureSortValue,
   figureTermValue: () => figureTermValue,
+  formerNames: () => formerNames,
   isTagLabelMode: () => isTagLabelMode,
   labelGuard: () => labelGuard,
   labelView: () => labelView,
@@ -290,13 +291,20 @@ function setUserRanks(tags) {
     const kind = RANK_KINDS.indexOf(tag.kind);
     if (kind < 0) return;
     for (const name of tag.names) {
-      if (!RANK.has(name) && !FORMATS.has(name) && !next.has(name)) {
+      if ((!RANK.has(name) || MOVED.has(name)) && !FORMATS.has(name) && !next.has(name)) {
         next.set(name, kind * 1e3 + USER_RANK_FROM + i / (tags.length + 1) * 499);
       }
     }
   });
   USER_RANK = next;
 }
+var STARTED_AS = /* @__PURE__ */ new Map();
+var MOVED = /* @__PURE__ */ new Set();
+function setStartedAs(names, moved) {
+  STARTED_AS = names;
+  MOVED = moved;
+}
+var startedAs = (tag) => STARTED_AS.get(tag) ?? tag;
 var ALL_FORMATS = [...FORMAT_LABELS, ...FORMAT_LABELS_EN];
 var FORMATS = new Set(ALL_FORMATS);
 var FORMAT_IDS = [
@@ -405,15 +413,19 @@ var BUILT_IN_TERMS = KINDS.flatMap(
   ([kind, ids, ja, en]) => ids.map((id, i) => ({ id, kind, ja: ja[i], en: en[i] }))
 );
 var TERMS = [...BUILT_IN_TERMS];
+var STARTED = new Map(
+  BUILT_IN_TERMS.map((t) => [t.id, { ...t }])
+);
+var FORMER = /* @__PURE__ */ new Map();
+function formerNames(term) {
+  return FORMER.get(term.id) ?? [];
+}
 var TAG_TERMS = TERMS;
 var labelsOf = (terms) => terms.flatMap((term) => [
   [term.ja, { term, lang: "ja" }],
   [term.en, { term, lang: "en" }]
 ]);
 var BUILT_IN_LABELS = new Map(labelsOf(BUILT_IN_TERMS));
-var BUILT_IN_LOWER = new Set(
-  [...BUILT_IN_LABELS.keys()].map((l) => l.toLowerCase())
-);
 var BY_LABEL = BUILT_IN_LABELS;
 var BY_ID = new Map(BUILT_IN_TERMS.map((t) => [t.id, t]));
 var USER_TERM_PREFIX = "user:";
@@ -442,13 +454,23 @@ function cleanInputs(list) {
     if (!raw || typeof raw.id !== "string" || raw.id === "" || typeof raw.group !== "string") {
       continue;
     }
-    if (!GROUP_KIND[raw.group] || seen.has(raw.id)) continue;
+    const start = raw.start === true && STARTED.has(raw.id);
+    if (!start && !GROUP_KIND[raw.group] || seen.has(raw.id)) continue;
     const name = (v) => typeof v === "string" && v.trim() !== "" ? v.trim() : null;
     const ja = name(raw.ja);
     const en = name(raw.en);
     if (ja === null && en === null) continue;
     seen.add(raw.id);
-    out.push({ id: raw.id, group: raw.group, ja, en });
+    const names = (v) => Array.isArray(v) ? v.map(name).filter((n) => n !== null) : [];
+    const had = { ja: names(raw.former?.ja), en: names(raw.former?.en) };
+    out.push({
+      id: raw.id,
+      group: raw.group,
+      ja,
+      en,
+      ...start ? { start: true } : {},
+      ...had.ja.length || had.en.length ? { former: had } : {}
+    });
   }
   return out.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
@@ -456,13 +478,47 @@ function setUserTerms(list) {
   const input = cleanInputs(list);
   if (JSON.stringify(input) === JSON.stringify(userInput)) return false;
   const before = new Map(TERMS.slice(BUILT_IN_TERMS.length).map((t) => [t.id, t]));
-  const labels = new Map(BUILT_IN_LABELS);
-  const taken = new Set(BUILT_IN_LOWER);
+  const former = /* @__PURE__ */ new Map();
+  const startedAs2 = /* @__PURE__ */ new Map();
+  const moved = /* @__PURE__ */ new Set();
+  for (const term of BUILT_IN_TERMS) Object.assign(term, STARTED.get(term.id));
+  for (const tag of input) {
+    const term = tag.start && BUILT_IN_TERMS.find((t) => t.id === tag.id);
+    if (!term) continue;
+    const start = STARTED.get(term.id);
+    term.ja = tag.ja ?? start.ja;
+    term.en = tag.en ?? start.en;
+    const kind = GROUP_KIND[tag.group];
+    if (kind && start.kind !== "format" && kind !== start.kind) {
+      term.kind = kind;
+      moved.add(start.ja).add(start.en);
+    }
+    for (const lang of ["ja", "en"]) {
+      const had = [.../* @__PURE__ */ new Set([start[lang], ...tag.former?.[lang] ?? []])];
+      for (const name of [term[lang], ...had])
+        if (name !== start[lang]) startedAs2.set(name, start[lang]);
+      const names = had.filter((n) => n !== term[lang]).map((name) => ({ name, lang }));
+      if (names.length) former.set(term.id, [...former.get(term.id) ?? [], ...names]);
+    }
+  }
+  const labels = new Map(labelsOf(BUILT_IN_TERMS));
+  for (const term of BUILT_IN_TERMS)
+    for (const f of former.get(term.id) ?? []) labels.set(f.name, { term, lang: f.lang });
+  const taken = new Set([...labels.keys()].map((l) => l.toLowerCase()));
   const terms = [];
   const ranks = [];
   for (const tag of input) {
     const kind = GROUP_KIND[tag.group];
-    const names = [tag.ja, tag.en].filter((n) => n !== null);
+    if (tag.start) {
+      const start = STARTED.get(tag.id);
+      if (!moved.has(start.ja)) continue;
+      const term2 = BY_ID.get(tag.id);
+      const names2 = [term2.ja, term2.en, ...(former.get(tag.id) ?? []).map((f) => f.name)];
+      ranks.push({ kind, names: names2 });
+      continue;
+    }
+    const had = [...tag.former?.ja ?? [], ...tag.former?.en ?? []];
+    const names = [tag.ja, tag.en, ...had].filter((n) => n !== null);
     ranks.push({ kind, names });
     const { ja, en } = tag;
     if (ja === null || en === null || ja === en) continue;
@@ -476,7 +532,16 @@ function setUserTerms(list) {
     taken.add(en.toLowerCase());
     labels.set(ja, { term, lang: "ja" });
     labels.set(en, { term, lang: "en" });
+    for (const lang of ["ja", "en"])
+      for (const name of tag.former?.[lang] ?? []) {
+        if (taken.has(name.toLowerCase())) continue;
+        taken.add(name.toLowerCase());
+        labels.set(name, { term, lang });
+        former.set(id, [...former.get(id) ?? [], { name, lang }]);
+      }
   }
+  FORMER = former;
+  setStartedAs(startedAs2, moved);
   userInput = input;
   TERMS.splice(BUILT_IN_TERMS.length, TERMS.length - BUILT_IN_TERMS.length, ...terms);
   BY_LABEL = labels;
@@ -493,8 +558,9 @@ var NONFICTION = "fmt_nonfiction";
 var FICTION_FORMATS = /* @__PURE__ */ new Set(["fmt_light_novel", "fmt_novel", "fmt_manga"]);
 function labelGuard(term, lang) {
   if (lang !== "en") return null;
-  if (term.kind === "genre" || term.kind === "story" || term.kind === "adaptation") return "nf";
-  if (term.kind === "subject") return "fic";
+  const kind = STARTED.get(term.id)?.kind ?? term.kind;
+  if (kind === "genre" || kind === "story" || kind === "adaptation") return "nf";
+  if (kind === "subject") return "fic";
   return null;
 }
 function termRaises(term) {
@@ -1606,8 +1672,8 @@ var OVERVIEW_LENGTH_BANDS = [
   { from: 3e5, to: null, label: "30万 and up" }
 ];
 var PICTURE_FORMATS = ["マンガ", "画像のみ"];
-var FORMAT_TERMS = FORMAT_LABELS.map(
-  (ja) => TAG_TERMS.find((t) => t.ja === ja)
+var FORMAT_TERMS = FORMAT_IDS.map(
+  (id) => TAG_TERMS.find((t) => t.id === id)
 );
 var genreTerms = () => TAG_TERMS.filter((t) => t.kind === "genre");
 var UNKNOWN_AUTHOR = "Unknown";
@@ -1862,10 +1928,10 @@ function libraryOverview(books, states, opts) {
     books: formatCountOf.get(term),
     query: queryOf(term)
   });
-  const textFormats = FORMAT_TERMS.filter((f) => !PICTURE_FORMATS.includes(f.ja)).filter((f) => (formatCountOf.get(f) ?? 0) > 0).map(formatRow);
+  const textFormats = FORMAT_TERMS.filter((f) => !PICTURE_FORMATS.includes(startedAs(f.ja))).filter((f) => (formatCountOf.get(f) ?? 0) > 0).map(formatRow);
   if (noFormat > 0) textFormats.push({ label: "", books: noFormat, query: "" });
   const pictureFormats = FORMAT_TERMS.filter(
-    (f) => PICTURE_FORMATS.includes(f.ja)
+    (f) => PICTURE_FORMATS.includes(startedAs(f.ja))
   ).filter((f) => (formatCountOf.get(f) ?? 0) > 0).map(formatRow);
   const authorRows = [...authors].map(([name, a]) => ({
     label: name,
@@ -1920,18 +1986,22 @@ function libraryOverview(books, states, opts) {
 // src/lib/library/query/filter-panel.ts
 var ROWS = [...TAG_TERMS, ...AUDIENCE_TERMS];
 var PANEL_TERMS = ROWS;
-var foldsOf = (terms) => terms.flatMap(
-  (term) => ["ja", "en"].map((lang) => [
+var foldsOf = (terms) => terms.flatMap((term) => [
+  ...["ja", "en"].map((lang) => [
     foldForSearch(term[lang]),
     { term, lang }
+  ]),
+  ...formerNames(term).map((f) => [
+    foldForSearch(f.name),
+    { term, lang: f.lang }
   ])
-);
+]);
 var BUILT_IN = TAG_TERMS.length;
 var BUILT_IN_FOLDS = new Map(foldsOf(TAG_TERMS));
 var BY_FOLD = BUILT_IN_FOLDS;
 onTermsChange(() => {
   ROWS.splice(0, ROWS.length, ...TAG_TERMS, ...AUDIENCE_TERMS);
-  const folds = new Map(BUILT_IN_FOLDS);
+  const folds = new Map(foldsOf(TAG_TERMS.slice(0, BUILT_IN)));
   for (const [fold, value] of foldsOf(TAG_TERMS.slice(BUILT_IN))) {
     if (!folds.has(fold)) folds.set(fold, value);
   }
@@ -2168,6 +2238,7 @@ function facetTotals(index) {
   figureMatches,
   figureSortValue,
   figureTermValue,
+  formerNames,
   isTagLabelMode,
   labelGuard,
   labelView,

@@ -3,6 +3,7 @@
  * copy (`<CACHE_DIR>/calibre/<libraryId>.db`, calibre/snapshot.ts) is opened, read only; the live
  * metadata.db never is. One pass reads every book's fields the pairing and the values use.
  */
+import { canonicalTags } from '../stage5/tag-names';
 import Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import { statFileSync } from '../../calibre/source-fs';
@@ -138,7 +139,7 @@ export function readEbookPage(file: string, after: number, limit: number): Ebook
         authorSort: r.author_sort,
         series: r.series,
         index: r.series ? (r.series_index ?? 1) : null,
-        tags: r.tags ? r.tags.split(SEP) : [],
+        tags: r.tags ? canonicalTags(r.tags.split(SEP)) : [],
         description: commentsText(r.comments),
         hasCover: r.has_cover === 1,
         path: r.path,

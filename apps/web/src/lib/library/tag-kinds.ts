@@ -250,7 +250,7 @@ export function setUserRanks(
     const kind = RANK_KINDS.indexOf(tag.kind);
     if (kind < 0) return;
     for (const name of tag.names) {
-      if (!RANK.has(name) && !FORMATS.has(name) && !next.has(name)) {
+      if ((!RANK.has(name) || MOVED.has(name)) && !FORMATS.has(name) && !next.has(name)) {
         // Below the next kind's first place, however many tags there are.
         next.set(name, kind * 1000 + USER_RANK_FROM + (i / (tags.length + 1)) * 499);
       }
@@ -259,7 +259,22 @@ export function setUserRanks(
   USER_RANK = next;
 }
 
-const rankOf = (tag: string): number | undefined => RANK.get(tag) ?? USER_RANK.get(tag);
+/** The names a renamed tag has or had → the name it started with (tag-terms.ts sets it). */
+let STARTED_AS: ReadonlyMap<string, string> = new Map();
+/** Tags the user moved to another group, by their starting name: placed by `USER_RANK`. */
+let MOVED: ReadonlySet<string> = new Set();
+export function setStartedAs(names: ReadonlyMap<string, string>, moved: ReadonlySet<string>): void {
+  STARTED_AS = names;
+  MOVED = moved;
+}
+
+/** A tag under the name it started with ("マンガ" whatever the user calls it): what code compares. */
+export const startedAs = (tag: string): string => STARTED_AS.get(tag) ?? tag;
+
+const rankOf = (tag: string): number | undefined => {
+  const start = startedAs(tag);
+  return (MOVED.has(start) ? undefined : RANK.get(start)) ?? USER_RANK.get(tag);
+};
 
 const ALL_FORMATS: readonly string[] = [...FORMAT_LABELS, ...FORMAT_LABELS_EN];
 const FORMATS = new Set(ALL_FORMATS);
@@ -272,11 +287,11 @@ export interface SortedTags {
 }
 
 export function sortTags(tags: readonly string[]): SortedTags {
-  const formats = ALL_FORMATS.filter((label) => tags.includes(label));
+  const formats = ALL_FORMATS.flatMap((label) => tags.filter((tag) => startedAs(tag) === label));
   const known: string[] = [];
   const rest: string[] = [];
   for (const tag of tags) {
-    if (FORMATS.has(tag)) continue;
+    if (FORMATS.has(startedAs(tag))) continue;
     (rankOf(tag) !== undefined ? known : rest).push(tag);
   }
   known.sort((a, b) => rankOf(a)! - rankOf(b)!);

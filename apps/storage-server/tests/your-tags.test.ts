@@ -16,6 +16,13 @@ import {
   type TagListSetting,
 } from '../src/cleanup/stage5/tag-list';
 import { addsPausedTerm, stage5LabelKinds } from '../src/cleanup/stage5/hold';
+import {
+  canonicalTags,
+  liveChange,
+  liveTags,
+  namesInCalibre,
+  tagNamesOf,
+} from '../src/cleanup/stage5/tag-names';
 import { STAGE5_SPEC } from '../src/cleanup/stage5/prompt';
 import { catalogTerms } from '../src/cleanup/stage5/catalogs/rules';
 import { RANOBEDB_MAP } from '../src/cleanup/stage5/vocab';
@@ -94,14 +101,13 @@ describe('the list: two names per tag', () => {
     ]);
     // Stored and read back the same.
     expect(validTagList(JSON.parse(JSON.stringify(l)))).toEqual(l);
-    // A new tag of the old name gets an id of its own.
-    l = add(l, { add: 'ヤンデレ' });
-    expect(userTags(l).map((t) => t.id)).toEqual(['ヤンデレ', 'ヤンデレ#2']);
+    // Books may still have the old name: it is no other tag's until they are renamed.
+    expect(() => add(l, { add: 'ヤンデレ' })).toThrow(/earlier name/);
     expect(() => changeTagList(l, [], { group: 'tag', edit: 'ヤンデレ', ja: '', en: '' })).toThrow(
       /needs a name/,
     );
-    expect(() => changeTagList(l, [], { group: 'tag', edit: 'fantasy', en: 'X' })).toThrow(
-      /Only its meaning and catalog site names/,
+    expect(() => changeTagList(l, [], { group: 'tag', edit: 'nothing', en: 'X' })).toThrow(
+      /No such tag/,
     );
   });
 
@@ -304,11 +310,7 @@ describe('the names catalog sites use for a starting tag', () => {
     expect(siteMaps(l).aniTag['Male Harem']).toEqual(['harem']);
     expect(siteMaps(l).mal.Harem).toBeUndefined();
   });
-  it('a starting tag’s own names can’t be changed here', () => {
-    expect(() =>
-      changeTagList(DEFAULT_TAG_LIST, [], { group: 'tag', edit: 'harem', en: 'Harems', sites: {} }),
-    ).toThrow(/on your books/);
-    expect(() => changeTagList(DEFAULT_TAG_LIST, [], { group: 'tag', edit: 'harem' })).toThrow();
+  it('a format tag has none', () => {
     const manga = tagListView(DEFAULT_TAG_LIST, []).groups.find((g) => g.id === 'format')!.tags;
     expect(() =>
       changeTagList(DEFAULT_TAG_LIST, [], {
@@ -406,5 +408,58 @@ describe('a starting tag whose meaning the user changed', () => {
     ).toThrow(/not asked/);
     const off = changeTagList(changed, [], { group: 'tag', remove: 'ハーレム' }).tagList;
     expect(yourTagsSpec(off, 'ja')).toBeNull();
+  });
+});
+
+describe('a starting tag the user renamed or moved', () => {
+  const edit = (change: object, l = DEFAULT_TAG_LIST, id = 'harem') =>
+    changeTagList(l, [], { group: 'tag', edit: id, ...change }).tagList;
+  const renamed = edit({ ja: 'ハーレムもの' });
+
+  it('shows the new name; the rules still see the one they know', () => {
+    const t = tagListView(renamed, [])
+      .groups.flatMap((g) => g.tags)
+      .find((x) => x.id === 'harem');
+    expect(t).toMatchObject({ label: 'ハーレムもの', former: { ja: ['ハーレム'] } });
+    const n = tagNamesOf(renamed);
+    expect(canonicalTags(['学園', 'ハーレムもの', 'ハーレム'], n)).toEqual(['学園', 'ハーレム']);
+    expect(liveTags(['ハーレム', '学園'], n)).toEqual(['ハーレムもの', '学園']);
+    expect(namesInCalibre('ハーレム', n)).toEqual(['ハーレムもの', 'ハーレム']);
+    expect(validTagList(JSON.parse(JSON.stringify(renamed)))).toEqual(renamed);
+  });
+  it('is written under the new name, never beside the old one', () => {
+    const n = tagNamesOf(renamed);
+    const add = { add: ['ハーレム'], remove: [] as string[] };
+    expect(liveChange(add, ['学園'], n).add).toEqual(['ハーレムもの']);
+    expect(liveChange(add, ['ハーレム'], n).add).toEqual([]);
+    expect(
+      liveChange({ add: [], remove: ['ハーレム'] }, ['ハーレムもの', '学園'], n).remove,
+    ).toEqual(['ハーレムもの']);
+  });
+  it('nothing renamed: the very same list and change', () => {
+    const n = tagNamesOf(DEFAULT_TAG_LIST);
+    const tags = ['ハーレム', 'x'];
+    const change = { add: ['ハーレム'], remove: ['x'] };
+    expect(canonicalTags(tags, n)).toBe(tags);
+    expect(liveChange(change, tags, n)).toBe(change);
+  });
+  it('its earlier name is no other tag’s; its own name back is no change', () => {
+    expect(() => changeTagList(renamed, [], { group: 'tag', add: 'ハーレム' })).toThrow(/already/);
+    expect(edit({ ja: 'ハーレム' }, renamed).names).toBeUndefined();
+    expect(() => edit({ ja: '学園' })).toThrow(/already/);
+    expect(() => edit({ ja: '' })).toThrow();
+  });
+  it('is taken off and put back by the name shown', () => {
+    const off = changeTagList(renamed, [], { group: 'tag', remove: 'ハーレムもの' }).tagList;
+    expect(off.removed).toEqual(['ハーレム']);
+    expect(changeTagList(off, [], { group: 'tag', add: 'ハーレムもの' }).tagList).toEqual(renamed);
+  });
+  it('moved: listed in the other group, decided as before', () => {
+    const l = edit({ group: 'genre' });
+    const genre = tagListView(l, []).groups.find((g) => g.id === 'genre')!;
+    expect(genre.tags.at(-1)).toMatchObject({ id: 'harem', moved: true });
+    expect(effectiveVocab(l).byId.get('harem')!.kind).toBe('tag');
+    expect(edit({ group: 'tag' }, l).groups).toBeUndefined();
+    expect(() => edit({ group: 'format' })).toThrow(/Formats/);
   });
 });

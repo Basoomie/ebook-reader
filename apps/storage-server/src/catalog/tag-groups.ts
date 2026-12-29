@@ -103,8 +103,21 @@ export function walkTagLinks(db: Database.Database, sink: TagLinkSink): void {
   const labels = labelTags(db);
   const raised = new Map<string, number>();
   const later: [string, number, LabelTag][] = [];
-  const japaneseTag = new Map<number, number>();
-  for (const [id, label] of labels) if (label.lang === 'ja') japaneseTag.set(label.index, id);
+  // Each term's Japanese tags: one, or two while books are not all renamed yet (tag-names.ts).
+  const japaneseTags = new Map<number, number[]>();
+  const englishTags = new Map<number, number[]>();
+  for (const [id, label] of labels) {
+    const of = label.lang === 'ja' ? japaneseTags : englishTags;
+    of.set(label.index, [...(of.get(label.index) ?? []), id]);
+  }
+  const has = db.prepare('SELECT 1 FROM book_tags WHERE book_id = ? AND tag_id = ?');
+  const hasEarlier = (bookId: string, tagId: number, ids: readonly number[]): boolean => {
+    for (const id of ids) {
+      if (id === tagId) return false;
+      if (has.get(bookId, id) !== undefined) return true;
+    }
+    return false;
+  };
   for (const [bookId, tagId] of db
     .prepare('SELECT book_id, tag_id FROM book_tags')
     .raw()
@@ -116,20 +129,25 @@ export function walkTagLinks(db: Database.Database, sink: TagLinkSink): void {
     }
     if (label.raises) raised.set(bookId, (raised.get(bookId) ?? 0) | GUARD_BIT[label.raises]);
     if (label.lang === 'ja') {
-      sink(termGid(label.index), bookId, { lang: 'ja', plain: false, again: false });
+      const ids = japaneseTags.get(label.index)!;
+      // The links are read by `iterate`: a second statement may run beside it, never a write.
+      const again = ids.length > 1 && hasEarlier(bookId, tagId, ids);
+      sink(termGid(label.index), bookId, { lang: 'ja', plain: false, again });
     } else {
       later.push([bookId, tagId, label]);
     }
   }
   if (later.length === 0) return;
-  const has = db.prepare('SELECT 1 FROM book_tags WHERE book_id = ? AND tag_id = ?');
   for (const [bookId, tagId, label] of later) {
     if (label.guard && ((raised.get(bookId) ?? 0) & GUARD_BIT[label.guard]) !== 0) {
       sink(tagId, bookId, { lang: null, plain: true, again: false });
       continue;
     }
-    const ja = japaneseTag.get(label.index);
-    const again = ja !== undefined && has.get(bookId, ja) !== undefined;
+    const before = [
+      ...(japaneseTags.get(label.index) ?? []),
+      ...(englishTags.get(label.index) ?? []),
+    ];
+    const again = hasEarlier(bookId, tagId, before);
     sink(termGid(label.index), bookId, { lang: 'en', plain: false, again });
   }
 }

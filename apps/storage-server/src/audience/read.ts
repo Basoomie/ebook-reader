@@ -6,6 +6,7 @@
  * that changes with it, so a run after an index reads only what is new. Without cleanup.db the
  * books' own BL / TL genre is the only clue.
  */
+import { pushTag } from '../cleanup/stage5/tag-names';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -102,9 +103,8 @@ export function readBooks(db: Database.Database): AudienceBook[] {
       if (b) put(b, v);
     }
   };
-  push(
-    'SELECT bt.book_id, t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id',
-    (b, v) => void (b.tags as string[]).push(v),
+  push('SELECT bt.book_id, t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id', (b, v) =>
+    pushTag(b.tags as string[], v),
   );
   push(
     `SELECT ba.book_id, a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id

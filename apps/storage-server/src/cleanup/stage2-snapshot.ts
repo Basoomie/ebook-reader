@@ -5,6 +5,7 @@
  * the #illustrator custom column, plus every author/publisher/illustrator name in the
  * library (Calibre matches those names ignoring case, decision D4).
  */
+import { currentTagNames, pushTag } from './stage5/tag-names';
 import fs from 'fs';
 import Database from 'better-sqlite3';
 import type { CalibreFacts, CoverFacts, SpellingLookup } from './stage2-rules';
@@ -191,7 +192,7 @@ function* snapshotSlices(
       books.get(a.book)?.authors.push(a.name.replace(/\|/g, ','));
     }
     for (const t of tagsIn.all(from, to) as { book: number; name: string }[]) {
-      books.get(t.book)?.tags.push(t.name);
+      pushTag(books.get(t.book)?.tags, t.name);
     }
     if (identifiersIn)
       for (const i of identifiersIn.all(from, to) as {
@@ -278,7 +279,7 @@ const plannerSnapshots = new Map<string, { key: string; value: Promise<PlannerSn
  */
 export function plannerSnapshot(file: string): Promise<PlannerSnapshot> {
   const st = fs.statSync(file);
-  const key = `${st.size}:${st.mtimeMs}:${st.ino}`;
+  const key = `${st.size}:${st.mtimeMs}:${st.ino}${currentTagNames().version}`;
   const hit = plannerSnapshots.get(file);
   if (hit && hit.key === key) return hit.value;
   const value = (async () => {

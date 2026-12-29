@@ -6,6 +6,7 @@
  * Until 2026-12-27 only titles and tags were compared; every other field counted as written when
  * the book was still there. A cover is only looked for: the copy holds no picture.
  */
+import { canonicalTag } from '../stage5/tag-names';
 import type Database from 'better-sqlite3';
 import { parseCalibreDate } from '../../calibre/ingest';
 import { fieldEquals, fieldsWritten, type Current } from '../stage2-batches';
@@ -73,8 +74,8 @@ function shows(r: WrittenChange, undo: UndoRow | undefined, cur: Current): boole
     };
     const tags = new Set((cur.tags ?? []).map((t) => t.toLowerCase()));
     return (
-      (v.added ?? v.add ?? []).every((t) => tags.has(t.toLowerCase())) &&
-      (v.removed ?? v.remove ?? []).every((t) => !tags.has(t.toLowerCase()))
+      (v.added ?? v.add ?? []).every((t) => tags.has(canonicalTag(t).toLowerCase())) &&
+      (v.removed ?? v.remove ?? []).every((t) => !tags.has(canonicalTag(t).toLowerCase()))
     );
   }
   return fieldEquals(r.field, cur, JSON.parse(r.new_json), false);
