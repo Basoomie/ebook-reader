@@ -74,6 +74,7 @@ import {
   AudioStage7,
   type ArrivalBatch,
   type ArrivalOpResult,
+  type OtherRun,
   versionAtLeast,
 } from './stage7-arrivals';
 import { AudioStage8, type CalibreTarget } from './stage8-ebooks';
@@ -133,7 +134,7 @@ export interface AudioCleanupOptions {
    */
   otherReading?: () => string | null;
   /** WP22b: the other library's daily run (one at a time; the English one after the Japanese). */
-  otherStage7?: () => { running: boolean; off: boolean; lastScheduledDay: string | null } | null;
+  otherStage7?: () => OtherRun | null;
   /** WP22b: whether the other library's switch is running (the reader's hold is shared). */
   otherSwitchRunning?: () => boolean;
   log?: (m: string) => void;
@@ -1350,7 +1351,7 @@ export class AudioCleanupService {
   }
 
   /** WP22b: this library's daily run, for the other library's schedule. */
-  stage7Brief(): { running: boolean; off: boolean; lastScheduledDay: string | null } | null {
+  stage7Brief(): OtherRun | null {
     return this.stage7?.brief() ?? null;
   }
 

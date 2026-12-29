@@ -218,9 +218,21 @@ export interface Stage7Deps {
    * WP22b: the other library's daily run (the English run starts after the day's Japanese one;
    * one run at a time across the libraries: they share the sidecar and the disk). Null: none.
    */
-  otherRun?: () => { running: boolean; off: boolean; lastScheduledDay: string | null } | null;
+  otherRun?: () => OtherRun | null;
   /** Whether a stage (2-5) waits for something that may not come soon (an offline helper). */
   stuck?: (stage: number) => boolean;
+}
+
+const WAITS_FOR_OTHER = 'Waiting for the other library’s daily run to finish';
+
+/** What one library's daily run needs to know of the other's. */
+export interface OtherRun {
+  /** A run that holds the other library up (not one paused with nothing half done). */
+  running: boolean;
+  /** That run's number (the two libraries share the numbering), else null. */
+  runId: number | null;
+  off: boolean;
+  lastScheduledDay: string | null;
 }
 
 export interface ArrivalBatchOp {
@@ -602,9 +614,12 @@ export class AudioStage7 {
   }
 
   /** WP22b: what the other library's daily run needs to know (see Stage7Deps.otherRun). */
-  brief(): { running: boolean; off: boolean; lastScheduledDay: string | null } {
+  brief(): OtherRun {
     return {
-      running: this.current() !== null,
+      // A paused run with nothing half done holds nobody up (run 70, paused on the build's
+      // check, kept the English run from starting; the user, 2026-12-29).
+      running: this.blocking() !== null,
+      runId: this.blocking()?.runId ?? null,
       // A paused run won't run today either (the Japanese run paused on stage 8's gate since
       // 2026-11-25 held every English scheduled run): the other library doesn't wait for it.
       off: (() => {
@@ -613,6 +628,14 @@ export class AudioStage7 {
       })(),
       lastScheduledDay: this.row().lastScheduledDay ?? null,
     };
+  }
+
+  /** The current run, unless it is paused with nothing half done: the other library waits for it. */
+  private blocking(): Stage7Progress | null {
+    const p = this.current();
+    if (!p) return null;
+    const paused = getAudioStage(this.db, this.r(STAGE7)).pauseReason !== null;
+    return paused && this.nothingHalfDone(p) ? null : p;
   }
 
   /** Run now (refused while a run is going). */
@@ -972,6 +995,16 @@ export class AudioStage7 {
         const r = this.stopStep(p);
         if (r) return r;
       }
+      // A run that was paused while the other library's started later (and was resumed since)
+      // waits for it: one run at a time. The newer run never waits, so they can't block each other.
+      const other = this.deps.otherRun?.() ?? null;
+      if (other?.running && other.runId !== null && other.runId > p.runId) {
+        this.giveBack();
+        p.waiting = WAITS_FOR_OTHER;
+        this.save(p);
+        return 'wait';
+      }
+      if (p.waiting === WAITS_FOR_OTHER) p.waiting = null;
       switch (p.phase) {
         case 'stage1':
         case 'stage1b':

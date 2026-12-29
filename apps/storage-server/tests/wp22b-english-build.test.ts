@@ -1184,6 +1184,31 @@ describe('the English daily run (stage 7)', () => {
     expect(done.stage7.maybeStart()).not.toBeNull();
   });
 
+  it('a run paused with nothing half done holds nobody up; resumed, it waits for a newer run', async () => {
+    const other = {
+      running: false,
+      runId: null as number | null,
+      off: false,
+      lastScheduledDay: null,
+    };
+    const t = setup(other);
+    const row = stageRow(ENGLISH_AUDIO, 7);
+    setAudioStageMode(t.db, row, 'analyse');
+    t.stage7.requestRun();
+    const run = t.stage7.maybeStart()!;
+    expect(t.stage7.brief()).toMatchObject({ running: true, runId: run.runId });
+    pauseAudioStage(t.db, row, 'check', 'test');
+    expect(t.stage7.brief()).toMatchObject({ running: false, runId: null });
+    t.stage7.resume();
+    Object.assign(other, { running: true, runId: run.runId + 1 });
+    expect(await t.stage7.step(() => false)).toBe('wait');
+    expect(t.stage7.current()?.waiting).toContain('other library');
+    // An older run does not make it wait.
+    Object.assign(other, { runId: run.runId - 1 });
+    await t.stage7.step(() => false);
+    expect(t.stage7.current()?.waiting ?? '').not.toContain('other library');
+  });
+
   it('a paused daily run counts as one that won’t run today: the other library doesn’t wait for it', () => {
     // Found live 2026-11-30: the Japanese run paused on stage 8's gate since 2026-11-25 held
     // every English scheduled run.

@@ -49,6 +49,7 @@ import {
   scheduledRunDue,
 } from '../src/cleanup/audio/arrivals-schedule';
 import { classifyArrivals, type ArrivalFile } from '../src/cleanup/audio/arrivals-classify';
+import { followInodeMoves, importInodeMoves } from '../src/cleanup/audio/inode-moves';
 import { planArrivals } from '../src/cleanup/audio/arrivals-plan';
 import type { WalkResult } from '../src/cleanup/audio/walk';
 import type { PlanCopy, PlannedBook } from '../src/cleanup/audio/build-plan';
@@ -636,6 +637,24 @@ describe('the classifier', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+
+describe('files that got a new inode (duplicates hard-linked)', () => {
+  it('a linked file stays linked under the inode that replaced it, from the linker’s journal', () => {
+    const made = initCleanupDatabase(makeTempDir('inode-moves'));
+    if (!made.ok) throw new Error(made.error);
+    const journal = [
+      '1798534946\t53:11\t53:12\t/mnt/disk1/data/torrents/audiobooks/japanese/a b.m4b',
+      '1798534947\t53:12\t53:13\t/mnt/disk1/data/torrents/audiobooks/japanese/a b.m4b',
+      '1798534948\t53:90\t53:91\t/mnt/disk1/data/torrents/audiobooks/japanese/c.m4b',
+      '',
+    ].join('\n');
+    expect(importInodeMoves(made.db, journal)).toEqual({ lines: 3, added: 3 });
+    expect(importInodeMoves(made.db, journal)).toEqual({ lines: 3, added: 0 });
+    expect([...followInodeMoves(made.db, new Set(['11']))].sort()).toEqual(['11', '12', '13']);
+    expect(() => importInodeMoves(made.db, 'not a journal')).toThrow('line 1');
+    made.db.close();
+  });
+});
 
 describe('the plan against the existing library', () => {
   const book = (
