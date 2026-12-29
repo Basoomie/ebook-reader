@@ -24,7 +24,6 @@ import { IMAGE_ONLY_MAX_CHARS, type Format } from '../stage4/rules-v3';
 import {
   STAGE5_RULES_VERSION,
   byKind,
-  listPairTerms,
   mangaOwn,
   pairOnly,
   strongPairTerms,
@@ -37,8 +36,17 @@ import { catalogTerms } from '../stage5/catalogs/rules';
 import type { CatalogResult } from '../stage5/catalogs/lookup';
 import { adaptationText, stage5Evidence, type Stage5Item } from '../stage5/evidence';
 import { NovelSeries } from '../stage5/novel-series';
-import { STAGE5_EVIDENCE_VERSION, stage5SpecFor, type Stage5Answer } from '../stage5/prompt';
-import { effectiveVocab } from '../stage5/tag-list';
+import { STAGE5_EVIDENCE_VERSION, STAGE5_SPEC, type Stage5Answer } from '../stage5/prompt';
+import { effectiveVocab, tagsFor } from '../stage5/tag-list';
+import {
+  YOUR_ROLES,
+  YOUR_TAGS_EVIDENCE_VERSION,
+  YOUR_TAGS_STAGE,
+  withYourTags,
+  yourTagsOf,
+  yourTagsSpec,
+  type YourTagsSpec,
+} from '../stage5/your-tags';
 import { BY_ID } from '../stage5/vocab';
 import { unitKeyOf, type MangaCatalogs } from '../stage5/catalogs/store';
 import { mangaTerms } from '../stage5/manga-terms';
@@ -61,6 +69,8 @@ export interface Stage5PassProgress {
   cost: number;
   /** The "Tags you can pick" list the models were asked with (its hash). */
   listHash?: string;
+  /** The user's tags' question is answered for the run's books. */
+  tagsDone?: boolean;
   /** The new manga's works on the catalogs, once opened: book uuid → the work's key. */
   works?: Record<string, string>;
   /** Works looked up so far (the run's bar), and since when the run waits for them. */
@@ -167,16 +177,16 @@ export class ArrivalStage5 {
   ): Promise<'more' | 'wait' | 'done'> {
     const runner = this.deps.runner;
     const runId = view.analysisId;
-    // "Tags you can pick" (Settings › Library › Editing): new books are asked with the list as it
-    // is now (tags added to it are used right away; the user's own tags never).
-    const vocab = effectiveVocab(getSettings(this.db).tagList);
-    const STAGE5_SPEC = stage5SpecFor(vocab);
-    if (prog.phase === 'models' && prog.listHash !== undefined && prog.listHash !== vocab.hash) {
+    // "Tags you can pick" (Settings › Library › Editing): the stage's own question is asked as it
+    // is, and the user's tags in a question of their own, with the list as it is now (your-tags.ts).
+    const yours = yourTagsSpec(getSettings(this.db).tagList, 'ja');
+    const version = yours?.promptVersion ?? '';
+    if (prog.phase === 'models' && prog.listHash !== undefined && prog.listHash !== version) {
       // The list changed while the models were asked: asked again with the list as it is now.
-      runner.enqueue(STAGE5_SPEC, 'upgradePrimary', prog.keys, runId);
-      runner.enqueue(STAGE5_SPEC, 'upgradeSecondary', prog.keys, runId);
+      if (yours) this.askYours(yours, prog.keys, runId);
+      prog.tagsDone = false;
     }
-    prog.listHash = vocab.hash;
+    prog.listHash = version;
     const key = (u: string) => `${view.libraryId}:${u}`;
     if (prog.phase === 'evidence') {
       const formats = this.formats(view, uuids);
@@ -204,18 +214,31 @@ export class ArrivalStage5 {
       prog.keys = items.map((i) => i.key);
       runner.enqueue(STAGE5_SPEC, 'upgradePrimary', prog.keys, runId);
       runner.enqueue(STAGE5_SPEC, 'upgradeSecondary', prog.keys, runId);
+      if (yours) this.askYours(yours, prog.keys, runId);
       prog.phase = 'models';
       return 'more';
     }
     if (prog.phase === 'models') {
+      // The stage's own question first, then the user's tags: one question of a stage steps at a
+      // time, and neither waits for the other's batch to be collected.
+      const spend = () =>
+        ((runSpend(this.db, 'calibre5', runId) as { costUsd: number }).costUsd ?? 0) +
+        ((runSpend(this.db, YOUR_TAGS_STAGE.ja, runId) as { costUsd: number }).costUsd ?? 0);
       const r = await runner.step(STAGE5_SPEC, runId, shouldStop);
-      prog.cost = (runSpend(this.db, 'calibre5', runId) as { costUsd: number }).costUsd ?? 0;
-      prog.pending = r.pending;
-      if (r.wait) {
-        prog.wait = waitText(r.wait);
-        if (waitNeedsUser(r.wait)) return 'wait';
+      const t =
+        yours && !prog.tagsDone
+          ? await runner.step(yours, runId, shouldStop)
+          : { pending: 0, sent: 0, answered: 0, wait: null };
+      prog.cost = spend();
+      prog.pending = r.pending + t.pending;
+      const wait = r.wait ?? t.wait;
+      if (wait) {
+        prog.wait = waitText(wait);
+        if (waitNeedsUser(wait)) return 'wait';
       } else prog.wait = null;
-      if (r.pending > 0) return r.sent > 0 || r.answered > 0 ? 'more' : 'wait';
+      if (prog.pending > 0)
+        return r.sent + t.sent > 0 || r.answered + t.answered > 0 ? 'more' : 'wait';
+      prog.tagsDone = true;
       prog.phase = 'catalogs';
       prog.cursor = 0;
       return 'more';
@@ -241,6 +264,20 @@ export class ArrivalStage5 {
     return 'done';
   }
 
+  /** The run's books asked about the user's tags, with the evidence the stage's question has. */
+  private askYours(spec: YourTagsSpec, keys: readonly string[], runId: string): void {
+    const runner = this.deps.runner;
+    const items: { key: string; evidence: Stage5Item; labeled: boolean }[] = [];
+    for (const k of keys) {
+      const ev = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, k);
+      if (ev) items.push({ key: k, evidence: ev.evidence, labeled: false });
+    }
+    runner.putItems(spec, items, YOUR_TAGS_EVIDENCE_VERSION);
+    const asked = items.map((i) => i.key);
+    runner.enqueue(spec, YOUR_ROLES[0], asked, runId);
+    runner.enqueue(spec, YOUR_ROLES[1], asked, runId);
+  }
+
   /**
    * The new manga's works looked up on the catalogs, as the library's stage 5 does (2026-12-28:
    * until then only its next whole look at the library did, which a daily run never starts, so a
@@ -252,7 +289,7 @@ export class ArrivalStage5 {
   private catalogsStep(
     view: Stage4Progress,
     prog: Stage5PassProgress,
-    spec: ReturnType<typeof stage5SpecFor>,
+    spec: typeof STAGE5_SPEC,
   ): 'more' | 'wait' | 'done' {
     const cats = this.deps.catalogs;
     if (!cats) return 'done';
@@ -318,7 +355,7 @@ export class ArrivalStage5 {
     );
     const ready = prog.late.filter((u) => !open.has(works[u]));
     if (!ready.length) return 0;
-    const spec = stage5SpecFor(effectiveVocab(getSettings(this.db).tagList));
+    const spec = STAGE5_SPEC;
     this.decide(
       view,
       ready.map((u) => `${lib}:${u}`),
@@ -335,9 +372,11 @@ export class ArrivalStage5 {
     view: Stage4Progress,
     keys: readonly string[],
     works: Readonly<Record<string, string>>,
-    STAGE5_SPEC: ReturnType<typeof stage5SpecFor>,
+    spec: typeof STAGE5_SPEC,
   ): number {
+    const STAGE5_SPEC = spec;
     const runner = this.deps.runner;
+    const yours = yourTagsSpec(getSettings(this.db).tagList, 'ja');
     const out = [];
     // A manga's terms only from the sources (stage5/decide.ts mangaOwn, 2026-12-06).
     const manga = mangaBooks(this.db, view.libraryId);
@@ -366,6 +405,7 @@ export class ArrivalStage5 {
       const b = runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', k);
       const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
       const pb = b?.state === 'answered' ? (b.answer as Stage5Answer) : null;
+      const mine = yourTagsOf(runner, yours, YOUR_ROLES, k);
       let own = ownTerms({
         primary: pa,
         secondary: pb,
@@ -390,11 +430,11 @@ export class ArrivalStage5 {
               ev.evidence.format ?? formats.get(uuid) ?? null,
               // As the library's stage 5 (rules 17): the manga library's books only.
               manga === 'all' ? strongPairTerms(pa, pb) : undefined,
-              // The measured tags of "Tags you can pick": written by the run itself, whatever the
-              // library's stage is set to (propose).
-              manga === 'all' ? listPairTerms(pa, pb) : undefined,
+              // The user's tags: written by the run itself, whatever the library's stage is set
+              // to (propose). Another library's manga are held as a whole when a term is added.
+              manga === 'all' ? mine : undefined,
             );
-      }
+      } else own = withYourTags(own, mine);
       out.push({
         itemKey: k,
         field: OWN_FIELD,
@@ -457,6 +497,7 @@ export class ArrivalStage5 {
   private propose(view: Stage4Progress, uuids: string[]): number {
     const settings = getSettings(this.db);
     const vocab = effectiveVocab(settings.tagList);
+    const mineNow = new Set(tagsFor(settings.tagList, 'ja').map((t) => t.id));
     const snap = this.deps.analysis.loadSnapshot(view.libraryId);
     const byUuid = new Map([...snap.books.values()].map((b) => [b.uuid, b]));
     // One pipeline P4: the workflow marks of the run's books are recorded before this change
@@ -515,10 +556,11 @@ export class ArrivalStage5 {
           ? Object.keys(own.terms).filter((id) => {
               const k = vocab.byId.get(id)?.kind;
               if (!k) return false;
+              // The user's own tag (your-tags.ts): only while it has a Japanese name on the list;
+              // a pause of the stage's own genres or tags is no verdict on it.
+              if (!BY_ID.has(id)) return mineNow.has(id);
               if (held.genres && (k === 'genre' || k === 'subject')) return false;
               if (held.tags && k === 'tag') return false;
-              // A tag of "Tags you can pick" was never measured on the erotic shelves.
-              if (!BY_ID.has(id) && pairOff) return false;
               if (pairOnly(own.terms[id]))
                 return (
                   !!pair &&

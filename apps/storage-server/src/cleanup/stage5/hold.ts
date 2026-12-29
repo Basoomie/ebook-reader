@@ -24,11 +24,11 @@
 import type Database from 'better-sqlite3';
 import { inManga, isMangaLibrary, mangaBooks, pausesByGroup } from '../format-gate';
 import type { FieldPause } from '../stage2-gate';
-import { effectiveVocab, type TagListSetting } from './tag-list';
+import { effectiveVocab, KIND_OF, userTags, type TagListSetting } from './tag-list';
 import { NOT_A_STORY_TITLE } from './decide';
 import { BY_ID, FORMAT_TAGS, type Kind } from './vocab';
 import { ruleCodeOf } from '../lang/scope';
-import { EN_FORMAT_LABELS, EN_LABEL_KINDS, EN_LIST_LABELS_LOWER } from './en/labels';
+import { EN_FORMAT_LABELS, EN_LABEL_KINDS } from './en/labels';
 import type { CheckedLabel } from './checked-pictures';
 
 /** The title in a stage-5 change's evidence (null when absent or unreadable). */
@@ -95,6 +95,10 @@ export function stage5Holds(
   const books = mangaBooks(db, libraryId);
   const mangaLibrary = isMangaLibrary(db, libraryId);
   const kinds = stage5LabelKinds(tagList);
+  const mine = new Set<string>();
+  for (const t of userTags(tagList)) for (const n of [t.ja, t.en]) if (n) mine.add(n.toLowerCase());
+  for (const t of userTags(tagList))
+    if (t.en && !kinds.has(t.en.toLowerCase())) kinds.set(t.en.toLowerCase(), KIND_OF[t.group]);
   // English books part F: an English library's changes add the English labels; their kinds are
   // known (else every one would count as unknown and be held whenever any set is paused).
   if (ruleCodeOf(libraryId) === 'en')
@@ -106,11 +110,6 @@ export function stage5Holds(
   for (const [l, k] of kinds) if (k === 'format') formatLabels.add(l);
   for (const t of Object.values(FORMAT_TAGS)) formatLabels.add(t.ja.toLowerCase());
   if (ruleCodeOf(libraryId) === 'en') for (const l of EN_FORMAT_LABELS) formatLabels.add(l);
-  // An English book's measured tags of "Tags you can pick" (en/labels.ts) are not the paused
-  // story tags: they were measured on their own (scripts/three-tags-test.ts). A change that adds
-  // a paused term beside one is still held whole.
-  const free: ReadonlySet<string> =
-    ruleCodeOf(libraryId) === 'en' ? EN_LIST_LABELS_LOWER : new Set<string>();
   return (uuid, newJson, evidenceJson) => {
     const isManga = inManga(books, uuid);
     const sets = isManga ? manga : text;
@@ -158,8 +157,10 @@ export function stage5Holds(
         }
       }
     }
+    // The user's tags are asked in their own question and measured on their own (your-tags.ts):
+    // a pause of the stage's own genres or tags is no verdict on them.
     return addsPausedTerm(
-      free.size ? change.add.filter((l) => !free.has(l.toLowerCase())) : change.add,
+      change.add.filter((l) => !mine.has(l.toLowerCase())),
       sets,
       kinds,
     );

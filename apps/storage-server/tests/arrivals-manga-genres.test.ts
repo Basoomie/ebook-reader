@@ -58,12 +58,15 @@ function setup(
     behind: false,
     /** The stronger pair's answers, where a test sets them apart from `said`. */
     pair: null as Record<string, unknown> | null,
+    /** Both models' answers to the user's tags' own question (stage calibre5tags). */
+    mine: null as Record<string, unknown> | null,
   };
   const pass = new ArrivalStage5({
     db,
     runner: {
       evidenceOf: () => ({ evidence, hash: 'h' }),
-      answerOf: () => said,
+      answerOf: (spec: { stage: string }, role: string) =>
+        spec.stage === 'calibre5tags' ? (env.mine?.[role] ?? null) : said,
       answerOfAnyList: (_: unknown, role: string) => env.pair?.[role] ?? said,
     } as unknown as ConstructorParameters<typeof ArrivalStage5>[0]['runner'],
     analysis: {
@@ -161,29 +164,28 @@ describe("a daily run's new manga", () => {
     }
   });
 
-  it('gets ヤンデレ, ツンデレ and 逆ハーレム when both models give one, in Preview too', async () => {
-    const pair = (tags: string[]) => ({
-      state: 'answered',
-      answer: { genres: ['drama'], subjects: [], tags, anime: false, manga: false, dropped: 0 },
+  it("gets the user's tags both models give, whatever the tag, in Preview too", async () => {
+    const gave = (tags: string[]) => ({ state: 'answered', answer: { tags } });
+    const list = (added: { label: string; en?: string }[]) => ({
+      removed: [],
+      added: added.map((x) => ({ group: 'tag' as const, ...x })),
     });
-    for (const [a, b, tags, want] of [
-      [['ヤンデレ', '逆ハーレム'], ['ヤンデレ', 'ツンデレ'], [], ['ヤンデレ', '恋愛']],
-      // One model alone gives nothing, and no other tag of the list is taken (not measured).
-      [['ツンデレ', 'クーデレ'], ['クーデレ'], [], ['恋愛']],
-      // Never on the erotic shelves: not measured there.
-      [['ヤンデレ'], ['ヤンデレ'], ['官能'], ['恋愛']],
-    ] as [string[], string[], string[], string[]][]) {
+    const both = [{ label: 'ヤンデレ' }, { label: 'クーデレ', en: 'Kuudere' }];
+    for (const [a, b, tags, added, want] of [
+      [['ヤンデレ', 'クーデレ'], ['クーデレ'], [], both, ['クーデレ', '恋愛']],
+      // One model alone gives nothing.
+      [['ヤンデレ'], [], [], both, ['恋愛']],
+      // No shelf is left out: the tag is the book's own, whatever its other tags.
+      [['ヤンデレ'], ['ヤンデレ'], ['官能'], both, ['ヤンデレ', '恋愛']],
+      // A tag taken off the list since it was asked is not written.
+      [['ヤンデレ', 'クーデレ'], ['ヤンデレ', 'クーデレ'], [], [both[1]], ['クーデレ', '恋愛']],
+      // A tag with an English name only is never a Japanese book's.
+      [['Slow burn'], ['Slow burn'], [], [{ label: '', en: 'Slow burn' }], ['恋愛']],
+    ] as [string[], string[], string[], { label: string; en?: string }[], string[]][]) {
       const t = setup({ tags });
-      updateSettings(t.db, {
-        tagList: {
-          removed: [],
-          added: ['ヤンデレ', 'ツンデレ', '逆ハーレム', 'クーデレ'].map((label) => ({
-            group: 'tag' as const,
-            label,
-          })),
-        },
-      });
-      // Preview: the pair's other terms (ヒューマンドラマ here) are not written, the three are.
+      // Asked with both tags on the list; decided with the list as it is afterwards.
+      updateSettings(t.db, { tagList: list(added) });
+      // Preview: the library's own step writes nothing, the run writes the user's tags.
       t.db
         .prepare(
           `INSERT INTO stages (stage, library_id, mode, state, progress_json, updated_at)
@@ -191,7 +193,7 @@ describe("a daily run's new manga", () => {
            ON CONFLICT (stage, library_id) DO UPDATE SET mode = excluded.mode`,
         )
         .run(ML);
-      t.env.pair = { upgradePrimary: pair(a), upgradeSecondary: pair(b) };
+      t.env.mine = { upgradePrimary: gave(a), upgradeSecondary: gave(b) };
       t.answer();
       await t.finish();
       expect(t.added().sort()).toEqual([...want].sort());

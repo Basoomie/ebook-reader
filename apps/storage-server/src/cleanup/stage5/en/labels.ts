@@ -7,25 +7,9 @@
 import type { Format } from '../../stage4/rules-v3';
 import { BY_ID, FORMAT_TAGS, type Kind } from '../vocab';
 
-/**
- * The measured tags of "Tags you can pick" (../decide.ts LIST_TAGS_MEASURED; a list tag's id is its
- * label) with the English label an English book gets. A list tag without a line here is never
- * asked about or written for an English book.
- */
-export const EN_LIST_LABELS: ReadonlyMap<string, string> = new Map([
-  ['ヤンデレ', 'Yandere'],
-  ['ツンデレ', 'Tsundere'],
-  ['逆ハーレム', 'Reverse harem'],
-]);
-
-/** Those English labels, lower-cased (the planner's hold: they are not the paused story tags). */
-export const EN_LIST_LABELS_LOWER: ReadonlySet<string> = new Set(
-  [...EN_LIST_LABELS.values()].map((l) => l.toLowerCase()),
-);
-
 /** The English label Calibre gets for a term (null for an id not in the vocabulary). */
 export function enLabel(id: string): string | null {
-  return BY_ID.get(id)?.en ?? EN_LIST_LABELS.get(id) ?? null;
+  return BY_ID.get(id)?.en ?? null;
 }
 
 /** The English label of a format tag. */

@@ -7,12 +7,10 @@
  *
  * Adaptations are asked as in Japanese (true only when the evidence says so; never guessed).
  */
-import { createHash } from 'crypto';
 import type { AiStageSpec } from '../../../ai/types';
-import { effectiveVocab, type TagListSetting } from '../tag-list';
 import { GENRES, GENRE_IDS, SUBJECTS, SUBJECT_IDS, TAGS, TAG_IDS, type Term } from '../vocab';
 import type { Stage5Answer } from '../prompt';
-import { EN_LABEL_IDS, EN_LIST_LABELS } from './labels';
+import { EN_LABEL_IDS } from './labels';
 
 /** Raised whenever the prompt, the evidence text or the schema changes. */
 export const STAGE5_EN_PROMPT_VERSION = 'calibre5en-v1';
@@ -51,9 +49,7 @@ const list = (terms: readonly Term[], hints: Readonly<Record<string, string>> = 
     })
     .join('\n');
 
-const enSystem = (
-  tags: readonly Term[],
-): string => `You classify ONE English-language book for a personal library's filters. You get its title, authors, format,
+export const STAGE5_EN_SYSTEM = `You classify ONE English-language book for a personal library's filters. You get its title, authors, format,
 the publisher's description, the subjects and categories that catalogs and stores give it, and the first pages of the book.
 
 Choose only ids from these lists. Pick every genre, subject and tag that clearly applies, none that are doubtful. Base it on
@@ -67,7 +63,7 @@ Nonfiction subjects (several allowed; for nonfiction only):
 ${list(SUBJECTS, SUBJECT_HINTS)}
 
 Tags (several allowed; fiction only):
-${list(tags)}
+${list(TAGS)}
 
 Adaptations: set anime_adaptation / manga_adaptation to true ONLY when the description, the store categories or the
 pages say so (an anime adaptation, a manga adaptation); otherwise false. Never guess.
@@ -76,9 +72,7 @@ Answer with ONLY this JSON object:
 {"genres": [ids], "nonfiction_subjects": [ids], "tags": [ids], "anime_adaptation": bool, "manga_adaptation": bool,
  "confidence": "high"|"low", "basis": "description"|"pages"|"categories"|"title_only"}`;
 
-export const STAGE5_EN_SYSTEM = enSystem(TAGS);
-
-const enSchema = (tags: readonly Term[]): Record<string, unknown> => ({
+export const STAGE5_EN_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
   required: [
@@ -96,15 +90,13 @@ const enSchema = (tags: readonly Term[]): Record<string, unknown> => ({
       type: 'array',
       items: { type: 'string', enum: SUBJECTS.map((t) => t.id) },
     },
-    tags: { type: 'array', items: { type: 'string', enum: tags.map((t) => t.id) } },
+    tags: { type: 'array', items: { type: 'string', enum: TAGS.map((t) => t.id) } },
     anime_adaptation: { type: 'boolean' },
     manga_adaptation: { type: 'boolean' },
     confidence: { type: 'string', enum: ['high', 'low'] },
     basis: { type: 'string', enum: ['description', 'pages', 'categories', 'title_only'] },
   },
-});
-
-export const STAGE5_EN_SCHEMA: Record<string, unknown> = enSchema(TAGS);
+};
 
 /** What a model is shown about one English book (kept in ai_items). */
 export interface Stage5EnEvidence {
@@ -142,29 +134,12 @@ function enTermId(raw: unknown, allowed: ReadonlySet<string>): string | null {
   return id && allowed.has(id) ? id : null;
 }
 
-/** A measured list tag as its id: the id itself or its English label (case-insensitive). */
-function listTagId(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const s = raw.trim();
-  if (EN_LIST_LABELS.has(s)) return s;
-  for (const [id, label] of EN_LIST_LABELS) if (label.toLowerCase() === s.toLowerCase()) return id;
-  return null;
-}
-
-function ids(
-  raw: unknown,
-  allowed: ReadonlySet<string>,
-  out: { dropped: number },
-  /** The question had the list's tags (stage5EnSpecFor): those among `listed` are kept. */
-  listed: ReadonlySet<string> | null = null,
-): string[] {
+function ids(raw: unknown, allowed: ReadonlySet<string>, out: { dropped: number }): string[] {
   if (!Array.isArray(raw)) return [];
   const got = new Set<string>();
   for (const r of raw) {
     const id = enTermId(r, allowed);
-    const l = id || !listed ? null : listTagId(r);
     if (id) got.add(id);
-    else if (l && listed!.has(l)) got.add(l);
     else out.dropped += 1;
   }
   return [...got].sort();
@@ -172,10 +147,6 @@ function ids(
 
 /** Validates an answer; a genre given among the subjects (or the other way round) is kept where it belongs. */
 export function parseStage5EnAnswer(raw: unknown): Stage5Answer | null {
-  return parseEn(raw, null);
-}
-
-function parseEn(raw: unknown, listed: ReadonlySet<string> | null): Stage5Answer | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const a = raw as Record<string, unknown>;
   if (!Array.isArray(a.genres) && !Array.isArray(a.tags) && !Array.isArray(a.nonfiction_subjects))
@@ -186,14 +157,12 @@ function parseEn(raw: unknown, listed: ReadonlySet<string> | null): Stage5Answer
   return {
     genres: [...new Set(mixed.filter((x) => GENRE_IDS.has(x)))].sort(),
     subjects: [...new Set(mixed.filter((x) => SUBJECT_IDS.has(x)))].sort(),
-    tags: ids(a.tags, TAG_IDS, c, listed),
+    tags: ids(a.tags, TAG_IDS, c),
     anime: a.anime_adaptation === true,
     manga: a.manga_adaptation === true,
     dropped: c.dropped,
   };
 }
-
-const ALL_LISTED: ReadonlySet<string> = new Set(EN_LIST_LABELS.keys());
 
 export const STAGE5_EN_SPEC: AiStageSpec<Stage5EnEvidence> = {
   stage: STAGE5_EN_AI_STAGE,
@@ -209,49 +178,6 @@ export const STAGE5_EN_SPEC: AiStageSpec<Stage5EnEvidence> = {
   schema: STAGE5_EN_SCHEMA,
   schemaName: 'genres_and_tags',
   parseAnswer: parseStage5EnAnswer,
-  // An answer to a new book's question with the list's tags (stage5EnSpecFor), collected while
-  // this question is the one stepping: its list tags are kept.
-  parseVersion: (version, raw) =>
-    version.startsWith(`${STAGE5_EN_PROMPT_VERSION}-list-`) ? parseEn(raw, ALL_LISTED) : undefined,
   // Ids are never in the evidence text: no never-invent check (the vocabulary is closed instead).
   evidenceText: () => '',
 };
-
-/**
- * The list tags an English book is asked about. None: the paid test of 2026-12-28
- * (scripts/three-tags-test.ts, all 493 English books) gave none of the three to any book, and 5
- * books gained a wrong other term with the longer question (4 when the same question was asked
- * twice). Held until measured on English books that have these tropes.
- */
-export const EN_LIST_MEASURED: ReadonlySet<string> = new Set();
-
-/**
- * A new English book's question (2026-12-28, the user's "add ヤンデレ, ツンデレ, and 逆ハーレム so that
- * future runs apply them automatically"): the library's question plus the measured tags of "Tags
- * you can pick" that are on the list now (EN_LIST_LABELS), under their English labels. With none
- * of them on the list it is exactly the library's question (same version, same stored answers);
- * with any, its own version, for the new arrivals only: the library's own stage never asks it, so
- * the list never re-asks or re-tags the library (as for Japanese books, ../prompt.ts).
- */
-export function stage5EnSpecFor(
-  tagList: TagListSetting,
-  measured: ReadonlySet<string> = EN_LIST_MEASURED,
-): AiStageSpec<Stage5EnEvidence> {
-  const extra: Term[] = effectiveVocab(tagList)
-    .tags.filter((t) => measured.has(t.id) && EN_LIST_LABELS.has(t.id))
-    .map((t) => ({ id: t.id, ja: t.ja, en: EN_LIST_LABELS.get(t.id)! }));
-  if (!extra.length) return STAGE5_EN_SPEC;
-  const listed = new Set(extra.map((t) => t.id));
-  const hash = createHash('sha1')
-    .update(JSON.stringify([...listed].sort()))
-    .digest('hex')
-    .slice(0, 10);
-  const tags = [...TAGS, ...extra];
-  return {
-    ...STAGE5_EN_SPEC,
-    promptVersion: `${STAGE5_EN_PROMPT_VERSION}-list-${hash}`,
-    system: enSystem(tags),
-    schema: enSchema(tags),
-    parseAnswer: (raw: unknown) => parseEn(raw, listed),
-  };
-}

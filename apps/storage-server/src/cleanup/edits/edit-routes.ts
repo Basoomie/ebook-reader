@@ -254,6 +254,10 @@ export function createEditRouter(options: CleanupOptions): Router {
         group: b.group as TagGroup,
         add: typeof b.add === 'string' ? b.add : undefined,
         remove: typeof b.remove === 'string' ? b.remove : undefined,
+        edit: typeof b.edit === 'string' ? b.edit : undefined,
+        ja: typeof b.ja === 'string' ? b.ja : undefined,
+        en: typeof b.en === 'string' ? b.en : undefined,
+        hint: typeof b.hint === 'string' ? b.hint : undefined,
       }),
     )();
     updateSettings(s.db, { tagList: next.tagList, customTags: next.customTags });

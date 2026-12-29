@@ -56,7 +56,6 @@ import {
   mangaOwn,
   pairOnly,
   strongPairTerms,
-  listPairTerms,
   ownTerms,
   seriesUnion,
   tagChange,
@@ -66,6 +65,7 @@ import {
 import { adaptationText, stage5Evidence, type Stage5Item } from './evidence';
 import { fictionFormatShown } from './decide';
 import { mangaTerms } from './manga-terms';
+import { YOUR_ROLES, withYourTags, yourTagsOf, yourTagsSpec } from './your-tags';
 import { NovelSeries } from './novel-series';
 import {
   TEST_SCORES,
@@ -1156,6 +1156,7 @@ export class Stage5 {
     const cats = this.deps.catalogs;
     const manga = cats ? this.mangaNow(p4) : null;
     const results = cats ? this.catalogResults(p4) : null;
+    const yourSpec = yourTagsSpec(getSettings(this.db).tagList, 'ja');
     // Rules 15: a book a new-arrivals run added keeps that run's evidence, so a format its run did
     // not know (null) is read from stage 4's decision of now, as the format tag is (proposeStep).
     const formats = manga ? this.formatOf(p4) : null;
@@ -1241,16 +1242,12 @@ export class Stage5 {
                   this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', key)),
                 )
               : undefined,
-            // As its run decided it (arrivals/stage5-pass.ts); the library itself never proposes
-            // a tag of the list (proposeStep).
-            manga === 'all'
-              ? listPairTerms(
-                  this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradePrimary', key)),
-                  this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', key)),
-                )
-              : undefined,
+            // The user's tags, as its run decided them (arrivals/stage5-pass.ts); the library
+            // itself never proposes one (proposeStep).
+            manga === 'all' ? yourTagsOf(runner, yourSpec, YOUR_ROLES, key) : undefined,
           );
-        }
+        } else if (!(manga && inManga(manga, r.calibre_uuid)))
+          own = withYourTags(own, yourTagsOf(runner, yourSpec, YOUR_ROLES, key));
         if (own.asked) p.asked += 1;
         p.oneModel += own.oneModel;
         p.droppedTerms += (pa?.dropped ?? 0) + (pb?.dropped ?? 0);

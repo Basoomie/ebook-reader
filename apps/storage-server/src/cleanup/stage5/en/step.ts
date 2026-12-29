@@ -28,7 +28,7 @@ import { dropOtherItems } from '../../ai-decide/values';
 import { resolveInside } from '../../../calibre/source-fs';
 import { yoursOf } from '../../edits/yours';
 import { getSettings } from '../../settings';
-import { listFieldPauses, pauseField, resumeField } from '../../stage2-gate';
+import { pauseField, resumeField } from '../../stage2-gate';
 import { readStage2SnapshotAsync, type Stage2Book } from '../../stage2-snapshot';
 import { getStage, pauseStage, resumeStage, updateStage } from '../../stages';
 import type { EnStage4 } from '../../stage4/en/analysis';
@@ -38,6 +38,18 @@ import type { Format } from '../../stage4/rules-v3';
 import { readStage4ExtrasAsync } from '../../stage4/snapshot4';
 import type { Stage5Answer } from '../prompt';
 import { BY_ID } from '../vocab';
+import { stage5Holds } from '../hold';
+import { listFieldPauses } from '../../stage2-gate';
+import {
+  YOUR_ROLES,
+  YOUR_TAGS_EVIDENCE_VERSION,
+  YOUR_TAGS_STAGE,
+  removedTermIds,
+  withYourNames,
+  withoutPaused,
+  yourTagsOf,
+  yourTagsSpec,
+} from '../your-tags';
 import {
   EN5_RULES_VERSION,
   en5BookChange,
@@ -60,11 +72,8 @@ import {
   STAGE5_EN_EVIDENCE_VERSION,
   STAGE5_EN_PROMPT_VERSION,
   STAGE5_EN_SPEC,
-  stage5EnSpecFor,
   type Stage5EnEvidence,
 } from './prompt';
-import { EN_LIST_LABELS_LOWER } from './labels';
-import { stage5Holds } from '../hold';
 import { readSourceText } from './sources';
 import { ON_RUN_ANALYSIS } from '../../arrivals/held-books';
 
@@ -590,18 +599,10 @@ export class En5 {
   }
 
   /** Both models' answers of a book (null where one isn't answered). */
-  answersOf(
-    uuid: string,
-    /** A new-arrivals run: its own question (with the list's tags), whichever list it had. */
-    arrival?: typeof STAGE5_EN_SPEC,
-  ): { primary: Stage5Answer | null; secondary: Stage5Answer | null } {
+  answersOf(uuid: string): { primary: Stage5Answer | null; secondary: Stage5Answer | null } {
     const key = this.itemKey(uuid);
-    const runner = this.deps.runner;
-    // The library's own answer first; a book only a run asked (with the list's tags) is found by
-    // the library too, so what the run could not write is still decided from the same answers.
-    const spec = arrival ?? STAGE5_EN_SPEC;
-    const a = runner.answerOfAnyList(spec, 'primary', key);
-    const b = runner.answerOfAnyList(spec, 'secondary', key);
+    const a = this.deps.runner.answerOf(STAGE5_EN_SPEC, 'primary', key);
+    const b = this.deps.runner.answerOf(STAGE5_EN_SPEC, 'secondary', key);
     return {
       primary: a?.state === 'answered' ? (a.answer as Stage5Answer) : null,
       secondary: b?.state === 'answered' ? (b.answer as Stage5Answer) : null,
@@ -710,10 +711,19 @@ export class En5 {
   }
 
   /** The change of one book (also the stop-1 tool's). */
-  changeOf(uuid: string): { change: EnTagChange; book: Stage2Book; result: En5Result } | null {
+  changeOf(
+    uuid: string,
+  ): { change: EnTagChange; book: Stage2Book; result: En5Result; addedBefore: string[] } | null {
     const s = this.snap?.books.get(uuid);
-    const result = this.resultOf(uuid);
-    if (!s || !result) return null;
+    const stored = this.resultOf(uuid);
+    if (!s || !stored) return null;
+    // A term taken off "Tags you can pick" is written to no book (2026-12-28: the list is every
+    // library's). The question is not changed for it: the answer is simply not used.
+    const off = removedTermIds(getSettings(this.db).tagList);
+    const result =
+      off.size && stored.ids.some((id) => off.has(id))
+        ? { ...stored, ids: stored.ids.filter((id) => !off.has(id)) }
+        : stored;
     const subjects = this.db
       .prepare(`SELECT file_subjects_json FROM en5_books WHERE library_id = ? AND calibre_uuid = ?`)
       .get(this.deps.libraryId, uuid) as { file_subjects_json: string | null } | undefined;
@@ -735,7 +745,7 @@ export class En5 {
       addedBefore,
       this.importable(uuid, s.book.tags, fileSubjects),
     );
-    return { change, book: s.book, result };
+    return { change, book: s.book, result, addedBefore };
   }
 
   private async proposeStep(p: En5Progress, shouldStop: () => boolean): Promise<boolean> {
@@ -864,9 +874,6 @@ export class En5 {
     await this.deps.en4.readBooks();
     await this.loadSnapshot();
     const lib = this.deps.libraryId;
-    // A new book's question carries the measured tags of "Tags you can pick" (prompt.ts
-    // stage5EnSpecFor); the library's own question never does.
-    const spec = stage5EnSpecFor(getSettings(this.db).tagList);
     const rowOf = this.db.prepare(
       `SELECT calibre_id AS id, ai_json AS ai FROM en4_books
        WHERE library_id = ? AND calibre_uuid = ? AND state = 'decided'`,
@@ -882,7 +889,11 @@ export class En5 {
         if (!e) continue;
         items.push({ key: this.itemKey(uuid), evidence: e.evidence, labeled: labeled.has(uuid) });
       }
-      if (items.length) this.deps.runner.putItems(spec, items, STAGE5_EN_EVIDENCE_VERSION);
+      if (items.length) {
+        this.deps.runner.putItems(STAGE5_EN_SPEC, items, STAGE5_EN_EVIDENCE_VERSION);
+        const yours = yourTagsSpec(getSettings(this.db).tagList, 'en');
+        if (yours) this.deps.runner.putItems(yours, items, YOUR_TAGS_EVIDENCE_VERSION);
+      }
       view.items += items.length;
       view.keys.push(...items.filter((i) => !labeledOnly || i.labeled).map((i) => i.key));
       view.at += SLICE;
@@ -894,11 +905,17 @@ export class En5 {
     }
     if (view.phase === 'models') {
       const runner = this.deps.runner;
+      // The user's tags with an English name, in a question of their own (../your-tags.ts).
+      const yours = yourTagsSpec(getSettings(this.db).tagList, 'en');
       if (!view.asked) {
         for (let at = 0; at < view.keys.length; at += 500) {
           const chunk = view.keys.slice(at, at + 500);
-          runner.enqueue(spec, 'primary', chunk, view.runId);
-          runner.enqueue(spec, 'secondary', chunk, view.runId);
+          runner.enqueue(STAGE5_EN_SPEC, 'primary', chunk, view.runId);
+          runner.enqueue(STAGE5_EN_SPEC, 'secondary', chunk, view.runId);
+          if (yours) {
+            runner.enqueue(yours, YOUR_ROLES[0], chunk, view.runId);
+            runner.enqueue(yours, YOUR_ROLES[1], chunk, view.runId);
+          }
         }
         view.asked = true;
       }
@@ -906,10 +923,22 @@ export class En5 {
         view.phase = 'decide';
         return 'more';
       }
-      const r = await runner.step(spec, view.runId, shouldStop);
-      view.pending = runner.pending(STAGE5_EN_AI_STAGE, view.runId);
+      const r0 = await runner.step(STAGE5_EN_SPEC, view.runId, shouldStop);
+      const r1 = yours ? await runner.step(yours, view.runId, shouldStop) : null;
+      const r = r1
+        ? {
+            wait: r0.wait ?? r1.wait,
+            pending: r0.pending + r1.pending,
+            sent: r0.sent + r1.sent,
+            answered: r0.answered + r1.answered,
+          }
+        : r0;
+      view.pending =
+        runner.pending(STAGE5_EN_AI_STAGE, view.runId) +
+        (yours ? runner.pending(YOUR_TAGS_STAGE.en, view.runId) : 0);
       view.cost =
-        (runSpend(this.db, STAGE5_EN_AI_STAGE, view.runId) as { costUsd?: number }).costUsd ?? 0;
+        ((runSpend(this.db, STAGE5_EN_AI_STAGE, view.runId) as { costUsd?: number }).costUsd ?? 0) +
+        ((runSpend(this.db, YOUR_TAGS_STAGE.en, view.runId) as { costUsd?: number }).costUsd ?? 0);
       if (r.wait) {
         view.wait = waitText(r.wait);
         view.needsUser = waitNeedsUser(r.wait);
@@ -939,9 +968,9 @@ export class En5 {
       for (const uuid of slice) {
         if (shouldStop()) return 'more';
         const row = rowOf.get(lib, uuid) as { id: number; ai: string | null } | undefined;
-        const ev = runner.evidenceOf(spec, this.itemKey(uuid));
+        const ev = runner.evidenceOf(STAGE5_EN_SPEC, this.itemKey(uuid));
         if (row && ev) {
-          const { primary, secondary } = this.answersOf(uuid, spec);
+          const { primary, secondary } = this.answersOf(uuid);
           const format = keptFormat(row.ai);
           const o = enOwnTerms(primary, secondary, format, enAdaptationText(ev.evidence));
           const res: En5Result = {
@@ -1001,23 +1030,19 @@ export class En5 {
       );
       const now = Date.now();
       const work: { uuid: string; ch: NonNullable<ReturnType<En5['changeOf']>> }[] = [];
-      // A change the planner would hold for a paused term set (English story tags are paused)
-      // would hold the list's measured tags with it: such a book's run writes those tags alone,
-      // and everything else waits exactly as before, in the library's own change (proposeStep
-      // takes the book once the run is done with it).
-      const holds = stage5Holds(
-        this.db,
-        lib,
-        listFieldPauses(this.db, lib, EN5_STAGE),
-        getSettings(this.db).tagList,
-      );
+      const tagList = getSettings(this.db).tagList;
+      const yours = yourTagsSpec(tagList, 'en');
+      const holds = stage5Holds(this.db, lib, listFieldPauses(this.db, lib, 5), tagList);
       for (const uuid of slice) {
         const ch = this.changeOf(uuid);
         if (!ch) continue;
-        const listed = ch.change.add.filter((l) => EN_LIST_LABELS_LOWER.has(l.toLowerCase()));
-        if (listed.length && holds(uuid, JSON.stringify(ch.change)))
-          ch.change = { add: listed, remove: [], imported: [] };
-        work.push({ uuid, ch });
+        // The user's tags both models gave, under their English names.
+        const mine = yourTagsOf(this.deps.runner, yours, YOUR_ROLES, this.itemKey(uuid));
+        const names = (yours?.asked ?? []).filter((t) => mine.has(t.id)).map((t) => t.name);
+        const change = withYourNames(ch.change, names, ch.book.tags, ch.addedBefore);
+        // A change the planner would hold for a paused set of the stage's own terms (English
+        // story tags, 81.8 % right): the book gets everything else instead of nothing.
+        work.push({ uuid, ch: { ...ch, change: withoutPaused(change, (c) => holds(uuid, c)) } });
       }
       this.db.transaction(() => {
         for (const { uuid, ch } of work) {

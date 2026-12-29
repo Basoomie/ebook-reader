@@ -33,7 +33,13 @@ export interface BookIdentity {
 }
 
 /** The AI layer's stages whose item key is "<reader library>:<Calibre UUID>". */
-export const CALIBRE_AI_STAGES = ['calibre4', 'calibre5', 'bookmeter-near', 'bookmeter-near2'];
+export const CALIBRE_AI_STAGES = [
+  'calibre4',
+  'calibre5',
+  'calibre5tags',
+  'bookmeter-near',
+  'bookmeter-near2',
+];
 
 /** Tables keyed by (library_id, calibre_uuid) with a calibre_id column too. */
 const WITH_ID = [
