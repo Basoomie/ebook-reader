@@ -14,6 +14,8 @@ import type { DiskState } from '../disk/zfs-state';
 import express, { type NextFunction, type Request, type Response, Router } from 'express';
 import { createReadStream } from 'fs';
 import { ApiError, asyncHandler, sendError } from '../api/errors';
+import { EditError } from './edits/fields';
+import type { LookScope } from './stage5/tag-looks';
 import { getAuth } from '../api/auth';
 import { authenticateApplyToken } from './apply-tokens';
 import { BatchError, type ItemReport, type ItemState } from './batches';
@@ -445,6 +447,7 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
         typeof error === 'string' ? error.slice(0, 2000) : null,
       );
       service.stepTagRenames();
+      void service.tagLooks.kick();
       void service.tick();
       res.json({ batch });
     } catch (err) {
@@ -3307,9 +3310,11 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({
       total: service.batches.count(libraryId),
       offset,
-      batches: service.batches
-        .list(limit, { libraryId, offset })
-        .map((b) => ({ ...b, counts: service.batches.itemCounts(b.id) })),
+      batches: service.batches.list(limit, { libraryId, offset }).map((b) => ({
+        ...b,
+        counts: service.batches.itemCounts(b.id),
+        look: service.tagLooks.ofBatch(b),
+      })),
     });
   });
 
@@ -3338,6 +3343,56 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       rethrow(err);
     }
   });
+
+  // Looking for the user's tags in the books already there (stage5/tag-looks.ts).
+  const looks = async <T>(fn: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof EditError) throw new ApiError(err.status, err.code, err.message);
+      throw err;
+    }
+  };
+  const words = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 1000) : [];
+  router.get(
+    '/cleanup/tag-looks',
+    asyncHandler(async (_req, res) => {
+      res.json(await serviceOr503(options).tagLooks.status());
+    }),
+  );
+  router.post(
+    '/cleanup/tag-looks/price',
+    asyncHandler(async (req, res) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const { tagLooks } = serviceOr503(options);
+      res.json(await looks(() => tagLooks.estimate(words(b.tags), words(b.libraries))));
+    }),
+  );
+  router.post(
+    '/cleanup/tag-looks',
+    asyncHandler(async (req, res) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const { tagLooks } = serviceOr503(options);
+      await looks(() =>
+        tagLooks.start({
+          tags: words(b.tags),
+          libraries: words(b.libraries),
+          scope: b.scope as LookScope,
+          price: Number(b.price) || 0,
+        }),
+      );
+      res.json(await tagLooks.status());
+    }),
+  );
+  router.post(
+    '/cleanup/tag-looks/stop',
+    asyncHandler(async (_req, res) => {
+      const { tagLooks } = serviceOr503(options);
+      tagLooks.stop();
+      res.json(await tagLooks.status());
+    }),
+  );
 
   // Optional spot check: 30 random applied changes of a stage.
   router.get('/cleanup/spot-check', (req, res) => {

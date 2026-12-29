@@ -196,7 +196,9 @@ export const SITE_NAMES: Record<string, string> = {
   openbd: 'openBD (ISBN records)',
   myanimelist: 'MyAnimeList (manga genres)',
   jawiki: 'Japanese Wikipedia (manga genres)',
-  booklive: 'BookLive (whom a new light novel is for)'
+  booklive: 'BookLive (whom a new light novel is for)',
+  kakuyomu: 'Kakuyomu (your tags)',
+  mangaupdates: 'MangaUpdates (your tags)'
 };
 
 export const FIELD_NAMES: Record<string, string> = {

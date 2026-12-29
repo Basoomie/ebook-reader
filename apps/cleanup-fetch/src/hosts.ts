@@ -43,7 +43,11 @@ export const ALLOWED_HOSTS: readonly string[] = [
   'openlibrary.org',
   'labs.j-novel.club',
   // Whom a new light novel is for (1.11.0, 2026-12-28): BookLive's search.
-  'booklive.jp'
+  'booklive.jp',
+  // The user's tags on the free sites (1.12.0, 2026-12-29): Kakuyomu's tag and story pages, and
+  // MangaUpdates' API.
+  'kakuyomu.jp',
+  'api.mangaupdates.com'
 ];
 
 /** Hosts allowed only under one path (a shared host: only this site's folder on it). */
@@ -74,5 +78,5 @@ export function allowedUrl(raw: string): URL | null {
 }
 
 /** Sites that refuse a browser-style agent and answer a program that names itself. */
-const NAMED = new Set(['ja.wikipedia.org', 'booklive.jp']);
+const NAMED = new Set(['ja.wikipedia.org', 'booklive.jp', 'kakuyomu.jp', 'api.mangaupdates.com']);
 export const namesItself = (hostname: string): boolean => NAMED.has(hostname);

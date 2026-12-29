@@ -14,6 +14,7 @@ import { confirmDestructive } from '$lib/confirm/confirm';
 import type { CleanupBatch, CleanupCheck, CleanupStatus, TitleFit } from './cleanup-api';
 import { checkName, checkNote } from './check-names';
 import { EDIT_STAGE, STAGE_NAMES, bytesText, listsFields, n, writesFields } from './cleanup-text';
+import { money } from './tag-look-text';
 import type { QuarantineStatus } from './quarantine-text';
 import { dueTotal, type TrashFolder, type TrashStatus } from './trash-text';
 
@@ -98,8 +99,9 @@ export interface MoveNames {
 
 /** What a batch is, in the words of what it does ("Undo: …" for the batch that took one back). */
 export function batchName(batch: CleanupBatch, names: MoveNames = {}): string {
-  const what =
-    batch.stage === EDIT_STAGE
+  const what = batch.look
+    ? `Look for tags: ${batch.look.tags.join(', ')}`
+    : batch.stage === EDIT_STAGE
       ? 'Your own changes'
       : batch.stage === 11
         ? batch.moveKind === 'language'
@@ -156,17 +158,19 @@ export function batchDid(batch: CleanupBatch): string {
   const done = batchDone(batch);
   const one = done === 1;
   const word =
-    batch.kind === 'undo'
-      ? kind === 'changes'
-        ? `${one ? 'change' : 'changes'} put back`
-        : 'brought back'
-      : kind === 'changes'
-        ? `${one ? 'change' : 'changes'} written`
-        : batch.stage === 11
-          ? 'moved'
-          : batch.stage === 12
-            ? 'written'
-            : `${one ? 'copy' : 'copies'} removed`;
+    batch.look && batch.kind === 'apply'
+      ? `${one ? 'book' : 'books'} got a tag`
+      : batch.kind === 'undo'
+        ? kind === 'changes'
+          ? `${one ? 'change' : 'changes'} put back`
+          : 'brought back'
+        : kind === 'changes'
+          ? `${one ? 'change' : 'changes'} written`
+          : batch.stage === 11
+            ? 'moved'
+            : batch.stage === 12
+              ? 'written'
+              : `${one ? 'copy' : 'copies'} removed`;
   const parts: string[] = [];
   if (done) parts.push(`${n(done)} ${word}`);
   if (c.skipped) parts.push(`${n(c.skipped)} skipped`);
@@ -174,6 +178,13 @@ export function batchDid(batch: CleanupBatch): string {
   const waiting = (c.pending ?? 0) + (c.verified ?? 0) + (c.exported ?? 0) + (c.tagged ?? 0);
   // A batch that has ended won't get to them any more.
   if (waiting) parts.push(`${n(waiting)} ${batch.finishedAt ? 'not finished' : 'to go'}`);
+  // A large look is several lines; its cost is the whole look's.
+  if (batch.look && batch.kind === 'apply')
+    parts.push(
+      batch.look.cost === 0
+        ? 'free'
+        : `cost ${money(batch.look.cost)}${batch.look.batches > 1 ? ` for all ${n(batch.look.batches)} batches` : ''}`
+    );
   return parts.length
     ? parts.join(' · ')
     : `${n(batch.itemCount)} ${batch.itemCount === 1 ? 'entry' : 'entries'}`;

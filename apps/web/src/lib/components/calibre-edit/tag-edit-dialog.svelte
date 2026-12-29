@@ -82,7 +82,9 @@
   const siteTexts = (t: TagListTag) => ({
     rdb: text(t.sites?.ranobedb),
     mal: text(t.sites?.mal),
-    ani: text([...new Set([...(t.sites?.aniGenre ?? []), ...(t.sites?.aniTag ?? [])])])
+    ani: text([...new Set([...(t.sites?.aniGenre ?? []), ...(t.sites?.aniTag ?? [])])]),
+    mu: text(t.sites?.mangaupdates),
+    kaku: text(t.sites?.kakuyomu)
   });
   let wasSites = siteTexts(tag);
   $: matched = [
@@ -92,7 +94,11 @@
           { site: 'MyAnimeList', names: wasSites.mal },
           { site: 'AniList', names: wasSites.ani }
         ]
-      : [])
+      : [
+          { site: 'AniList', names: wasSites.ani },
+          { site: 'MangaUpdates', names: wasSites.mu },
+          { site: 'Kakuyomu', names: wasSites.kaku }
+        ])
   ];
   // A format tag comes from the book's decided format, never from a site's word.
   $: siteHint =
@@ -100,12 +106,14 @@
       ? 'Not used: a format tag comes from the format the cleanup decided for the book.'
       : started
         ? 'These fill themselves in. A novel gets this tag when RanobeDB lists one of its words; a manga when MyAnimeList and AniList both do.'
-        : 'This fills itself in. A Japanese novel gets this tag when RanobeDB lists one of these words for it.';
+        : 'These fill themselves in. A Japanese novel gets this tag when RanobeDB, AniList or its author on Kakuyomu lists one of these words for it; a manga when AniList and MangaUpdates both do.';
   let changing = false;
   let auto = false;
   let rdb = wasSites.rdb;
   let mal = wasSites.mal;
   let ani = wasSites.ani;
+  let mu = wasSites.mu;
+  let kaku = wasSites.kaku;
 
   const list = (value: string) =>
     value
@@ -114,7 +122,13 @@
       .filter(Boolean);
 
   $: sitesDirty =
-    auto || (changing && (rdb !== wasSites.rdb || mal !== wasSites.mal || ani !== wasSites.ani));
+    auto ||
+    (changing &&
+      (rdb !== wasSites.rdb ||
+        mal !== wasSites.mal ||
+        ani !== wasSites.ani ||
+        mu !== wasSites.mu ||
+        kaku !== wasSites.kaku));
   $: dirty =
     page === 'edit' &&
     (ja !== was.ja || en !== was.en || hint !== was.hint || to !== was.group || sitesDirty);
@@ -128,7 +142,12 @@
     if (!sitesDirty) return undefined;
     return started
       ? { ranobedb: list(rdb), mal: list(mal), aniGenre: list(ani), aniTag: list(ani) }
-      : { ranobedb: list(rdb) };
+      : {
+          ranobedb: list(rdb),
+          aniTag: list(ani),
+          mangaupdates: list(mu),
+          kakuyomu: list(kaku)
+        };
   }
 
   function backToAutomatic() {
@@ -151,7 +170,7 @@
     ({ ja, en, hint } = was);
     to = group;
     wasSites = siteTexts(tag);
-    ({ rdb, mal, ani } = wasSites);
+    ({ rdb, mal, ani, mu, kaku } = wasSites);
     changing = false;
     auto = false;
     error = '';
@@ -462,13 +481,33 @@
                 on:input={(e) => (mal = e.currentTarget.value)}
               />
             </label>
+          {/if}
+          <label class="mt-3 block text-sm">
+            <span class="font-semibold">AniList</span>
+            <input
+              class="c-input mt-1 w-full"
+              value={ani}
+              data-testid="tag-edit-ani"
+              on:input={(e) => (ani = e.currentTarget.value)}
+            />
+          </label>
+          {#if !started}
             <label class="mt-3 block text-sm">
-              <span class="font-semibold">AniList</span>
+              <span class="font-semibold">MangaUpdates</span>
               <input
                 class="c-input mt-1 w-full"
-                value={ani}
-                data-testid="tag-edit-ani"
-                on:input={(e) => (ani = e.currentTarget.value)}
+                value={mu}
+                data-testid="tag-edit-mu"
+                on:input={(e) => (mu = e.currentTarget.value)}
+              />
+            </label>
+            <label class="mt-3 block text-sm">
+              <span class="font-semibold">Kakuyomu</span>
+              <input
+                class="c-input mt-1 w-full"
+                value={kaku}
+                data-testid="tag-edit-kaku"
+                on:input={(e) => (kaku = e.currentTarget.value)}
               />
             </label>
           {/if}

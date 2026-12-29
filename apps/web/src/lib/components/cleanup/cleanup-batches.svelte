@@ -134,7 +134,7 @@
           ? batch.counts?.written
           : batch.counts?.removed) ?? batch.itemCount;
     const copy =
-      batch.stage === 5
+      batch.stage === 5 || batch.look
         ? undoGenresTagsBatchCopy(count)
         : batch.stage === 11
           ? undoMoveBatchCopy(count)

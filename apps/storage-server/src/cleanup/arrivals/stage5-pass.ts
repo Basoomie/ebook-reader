@@ -56,6 +56,7 @@ import {
 import { BY_ID } from '../stage5/vocab';
 import { unitKeyOf, type MangaCatalogs } from '../stage5/catalogs/store';
 import { mangaTerms } from '../stage5/manga-terms';
+import type { LookedBook, SiteTags } from '../stage5/site-tags';
 import { convertedKinds } from './converted-books';
 
 const OWN_FIELD = 'own';
@@ -82,6 +83,11 @@ export interface Stage5PassProgress {
   /** Works looked up so far (the run's bar), and since when the run waits for them. */
   worksDone?: number;
   worksSince?: number;
+  /** The user's tags the free sites state for the run's books (book uuid → tag ids). */
+  siteTags?: Record<string, string[]>;
+  sitesDone?: boolean;
+  /** Since when the run waits for them. */
+  sitesSince?: number;
   /** What `wait` waits for: the reader's index or the catalogs' answers (else the models). */
   waitFor?: 'index' | 'fetch';
   /** Books decided before their work was answered (the wait's limit): a later run finishes them. */
@@ -100,6 +106,8 @@ export class ArrivalStage5 {
       analysis: Stage4Analysis;
       /** The catalogs' lookups (null: a manga gets RanobeDB's and the store's terms alone). */
       catalogs?: MangaCatalogs | null;
+      /** The user's tags on the free sites (null: from RanobeDB's and the models alone). */
+      sites?: SiteTags | null;
       /** The run's stage-4 writes are not in the reader's copy of Calibre yet (the series names). */
       seriesBehind?: (libraryId: string) => boolean;
     },
@@ -252,13 +260,14 @@ export class ArrivalStage5 {
     if (prog.phase === 'catalogs') {
       const r = this.catalogsStep(view, prog, STAGE5_SPEC);
       if (r !== 'done') return r;
+      if (!(await this.sitesStep(view, prog))) return 'wait';
       prog.wait = null;
       prog.waitFor = undefined;
       prog.phase = 'decide';
       return 'more';
     }
     if (prog.phase === 'decide') {
-      prog.decided += this.decide(view, prog.keys, prog.works ?? {}, STAGE5_SPEC);
+      prog.decided += this.decide(view, prog.keys, prog.works ?? {}, STAGE5_SPEC, prog.siteTags);
       prog.phase = 'propose';
       return 'more';
     }
@@ -344,6 +353,48 @@ export class ArrivalStage5 {
   }
 
   /**
+   * The user's tags as the free sites state them for the run's books (stage5/site-tags/). The
+   * lists are read ahead, so a run waits only for a tag added just before it or a work's own page,
+   * and at most `arrivals.catalogWaitMinutes`: then what is known by then counts.
+   */
+  private async sitesStep(view: Stage4Progress, prog: Stage5PassProgress): Promise<boolean> {
+    const sites = this.deps.sites;
+    const list = getSettings(this.db).tagList;
+    const tags = tagsFor(list, 'ja');
+    if (!sites || !tags.length || prog.sitesDone) return true;
+    const since = (prog.sitesSince ??= Date.now());
+    const late = Date.now() - since >= getSettings(this.db).arrivals.catalogWaitMinutes * 60_000;
+    const lists = sites.step(list, tags, 5);
+    const lib = view.libraryId;
+    const manga = mangaBooks(this.db, lib);
+    const books: LookedBook[] = [];
+    for (const k of prog.keys) {
+      const uuid = k.slice(lib.length + 1);
+      const ev = this.deps.runner.evidenceOf<Stage5Item>(STAGE5_SPEC, k)?.evidence;
+      const book = this.deps.analysis.aiInputs(view, uuid)?.book;
+      if (!ev || !book) continue;
+      books.push({
+        key: uuid,
+        kind: inManga(manga, uuid) ? 'manga' : 'novel',
+        title: ev.title,
+        series: this.deps.analysis.extrasOf(view, book.calibreId)?.series ?? null,
+        authors: ev.authors,
+      });
+    }
+    const r = await sites.find(list, tags, books, 5);
+    prog.siteTags = Object.fromEntries([...r.found].map(([k, m]) => [k, [...m.keys()]]));
+    if (late || (lists.ready && r.open === 0)) {
+      prog.sitesDone = true;
+      return true;
+    }
+    prog.wait = lists.ready
+      ? `Checking your tags on the free sites (${r.total - r.open} of ${r.total} works)`
+      : `Reading the free sites' lists of your tags (${lists.done} of ${lists.total} pages)`;
+    prog.waitFor = 'fetch';
+    return false;
+  }
+
+  /**
    * An earlier run's books whose works had no answer in time: those answered since are decided
    * and proposed again under that run (the caller's planner writes them). Returns how many; the
    * others stay in `prog.late`.
@@ -367,6 +418,7 @@ export class ArrivalStage5 {
       ready.map((u) => `${lib}:${u}`),
       works,
       spec,
+      prog.siteTags,
     );
     const n = this.propose(view, ready);
     prog.late = prog.late.filter((u) => open.has(works[u]));
@@ -379,6 +431,7 @@ export class ArrivalStage5 {
     keys: readonly string[],
     works: Readonly<Record<string, string>>,
     spec: typeof STAGE5_SPEC,
+    stated: Readonly<Record<string, readonly string[]>> = {},
   ): number {
     const STAGE5_SPEC = spec;
     const runner = this.deps.runner;
@@ -419,6 +472,8 @@ export class ArrivalStage5 {
       if (!inManga(manga, uuid))
         for (const id of yourTagsFromRanobedb(tagList, 'ja', ev.evidence.ranobedb_tags))
           mine.add(id);
+      // What the other free sites state, a manga's too (stage5/site-tags/).
+      for (const id of stated[uuid] ?? []) mine.add(id);
       let own = ownTerms({
         primary: pa,
         secondary: pb,

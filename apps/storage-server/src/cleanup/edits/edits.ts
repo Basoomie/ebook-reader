@@ -504,6 +504,7 @@ export class EditService {
            AND p.created_at > ?
            -- A tag renamed on every book is no edit of this one (currentValues reads those).
            AND json_extract(p.evidence_json, '$.tagRename') IS NULL
+           AND json_extract(p.evidence_json, '$.tagLook') IS NULL
          ORDER BY p.id DESC`,
       )
       .all(ref.libraryId, ref.uuid, now - STATUS_WINDOW_MS) as {
@@ -568,7 +569,7 @@ export class EditService {
     return values;
   }
 
-  /** The tags with the renames written to the book that its index row may not show yet. */
+  /** The tags with the renames and found tags written that its index row may not show yet. */
   private renamedTags(bookId: string, tags: string[]): string[] {
     const ref = this.ref(bookId);
     const rows = this.db
@@ -576,7 +577,8 @@ export class EditService {
         `SELECT p.new_json, f.last_modified_after FROM proposed_changes p INDEXED BY proposed_changes_book
          JOIN field_undo f ON f.change_id = p.id
          WHERE p.library_id = ? AND p.calibre_uuid = ? AND p.stage = ${EDIT_STAGE}
-           AND p.state = 'applied' AND json_extract(p.evidence_json, '$.tagRename') IS NOT NULL
+           AND p.state = 'applied' AND (json_extract(p.evidence_json, '$.tagRename') IS NOT NULL
+             OR json_extract(p.evidence_json, '$.tagLook') IS NOT NULL)
          ORDER BY p.id`,
       )
       .all(ref.libraryId, ref.uuid) as { new_json: string; last_modified_after: string | null }[];
@@ -584,7 +586,12 @@ export class EditService {
     for (const r of rows) {
       const after = parseCalibreDate(r.last_modified_after);
       if (after === null || (ref.lastModified !== null && ref.lastModified >= after)) continue;
-      out = renameTags(out, (JSON.parse(r.new_json) as { pairs: TagPair[] }).pairs).final;
+      const change = JSON.parse(r.new_json) as { pairs?: TagPair[]; add: string[] };
+      if (change.pairs) out = renameTags(out, change.pairs).final;
+      else {
+        const have = new Set(out.map((t) => t.toLowerCase()));
+        out = [...out, ...change.add.filter((t) => !have.has(t.toLowerCase()))];
+      }
     }
     return out;
   }

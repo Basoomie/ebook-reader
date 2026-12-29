@@ -57,6 +57,7 @@ import type { CoverArchive } from './edits/cover-archive';
 import { aiYoursAfterWrite } from './edits/yours';
 import { applyTagChange, sameTags, undoTagChange, type TagChange } from './stage5/decide';
 import { canonicalTag, liveChange, tagNamesOf } from './stage5/tag-names';
+import { LOOK_STOPPED, lookOf, lookStopping } from './stage5/tag-looks';
 import {
   RENAME_CHANGED,
   RENAME_GONE,
@@ -549,6 +550,11 @@ const STAGE4_PAUSED_FIELDS: Record<string, string[]> = {
   series: ['series'],
   number: ['series'],
 };
+
+const lowerTag = (t: string) => t.toLowerCase();
+/** A write of one tag on many books, not an edit of the book: a rename or a look. */
+const isTagJob = (evidenceJson: string): boolean =>
+  renameOf(evidenceJson) !== null || lookOf(evidenceJson) !== null;
 
 export class Stage2Batches {
   /** Stage 4's cover pictures come from the fetch cache (the store's image by its address). */
@@ -1355,6 +1361,26 @@ export class Stage2Batches {
       );
   }
 
+  /** Tags a look wrote to this book that it still has and this edit's form did not show. */
+  private foundSince(libraryId: string, r: ItemRow, held: readonly string[]): string[] {
+    const shown = new Set(
+      [JSON.parse(r.old_json), JSON.parse(r.new_json)]
+        .flatMap((v) => (Array.isArray(v) ? (v as string[]) : []))
+        .map((t) => t.toLowerCase()),
+    );
+    const rows = this.db
+      .prepare(
+        `SELECT f.new_json FROM proposed_changes p JOIN field_undo f ON f.change_id = p.id
+         WHERE p.library_id = ? AND p.calibre_uuid = ? AND p.stage = ${EDIT_STAGE}
+           AND p.state = 'applied' AND json_extract(p.evidence_json, '$.tagLook') IS NOT NULL`,
+      )
+      .all(libraryId, r.calibre_uuid) as { new_json: string }[];
+    const added = new Set(
+      rows.flatMap((x) => (JSON.parse(x.new_json) as { added: string[] }).added.map(lowerTag)),
+    );
+    return held.filter((t) => added.has(lowerTag(t)) && !shown.has(lowerTag(t)));
+  }
+
   private rows(batchId: string, calibreId?: number): ItemRow[] {
     return this.db
       .prepare(
@@ -1694,6 +1720,35 @@ export class Stage2Batches {
       answer.fields.push(`tags:${final.join(',')}`);
       return push('verified', null);
     }
+    const look = edit ? lookOf(r.evidence_json) : null;
+    if (look !== null) {
+      // A tag found for the book (stage5/tag-looks.ts): added to the tags Calibre holds now, and
+      // nothing else of the book is looked at or changed.
+      const before = cur.tags ?? [];
+      const prior =
+        r.state === 'verified' ? (JSON.parse(r.stage2_json ?? '{}') as { final?: string[] }) : null;
+      if (prior?.final && sameTags(before, prior.final)) {
+        this.written(batch, r, cur, oldCoverPath, now);
+        return push('written', null);
+      }
+      const skip = (why: string) => {
+        this.setItem(r.item_id, 'skipped', why, null, now);
+        this.skipChange(r.change_id, why, now);
+        return push('skipped', why);
+      };
+      if (lookStopping(this.db, look)) return skip(LOOK_STOPPED);
+      if (isYours(this.db, batch.libraryId, r.calibre_uuid, 'tags')) return skip(YOURS_REASON);
+      const settings = getSettings(this.db);
+      const final = applyTagChange(
+        before,
+        liveChange(newV as TagChange, before, tagNamesOf(settings.tagList)),
+        settings.customTags,
+      );
+      if (sameTags(final, before)) return skip('The book has the tag already');
+      this.setItem(r.item_id, 'verified', null, { ...seen, oldValue: before, final }, now);
+      answer.fields.push(`tags:${final.join(',')}`);
+      return push('verified', null);
+    }
     if (!edit && isYours(this.db, batch.libraryId, r.calibre_uuid, r.field)) {
       // Became the user's after the batch was planned (an edit written between two chunks).
       this.setItem(r.item_id, 'skipped', YOURS_REASON, null, now);
@@ -1784,8 +1839,10 @@ export class Stage2Batches {
       // A tag of the book was renamed after the form was opened: the edit is written with the name
       // the book has now, instead of being refused as changed.
       const names = this.renamedSince(batch.libraryId, r, cur.tags ?? []);
-      if (names.length) {
-        const as = (v: unknown) => renameTags(v as string[], names).final;
+      // The same for a tag found for the book since (stage5/tag-looks.ts): the edit keeps it.
+      const more = this.foundSince(batch.libraryId, r, cur.tags ?? []);
+      if (names.length || more.length) {
+        const as = (v: unknown) => [...renameTags(v as string[], names).final, ...more];
         r.new_json = JSON.stringify(as(newV));
         this.db
           .prepare(
@@ -2086,7 +2143,7 @@ export class Stage2Batches {
           current &&
           current.uuid === r.calibre_uuid &&
           r.field === 'tags' &&
-          (this.stage !== EDIT_STAGE || renameOf(r.evidence_json) !== null)
+          (this.stage !== EDIT_STAGE || isTagJob(r.evidence_json))
         ) {
           const want = batch.kind === 'apply' ? before.final : before.target;
           ok = !!want && sameTags(current.tags ?? [], want);
@@ -2296,6 +2353,15 @@ export class Stage2Batches {
       );
       wrote = JSON.stringify({ added, removed });
     }
+    const look = lookOf(r.evidence_json) !== null;
+    if (look) {
+      const { oldValue, final } = seen as { oldValue?: string[]; final?: string[] };
+      const had = new Set((oldValue ?? []).map(lowerTag));
+      wrote = JSON.stringify({
+        added: (final ?? []).filter((t) => !had.has(lowerTag(t))),
+        removed: [],
+      });
+    }
     this.db
       .prepare(
         `INSERT OR IGNORE INTO field_undo (batch_id, change_id, library_id, calibre_id, calibre_uuid, field,
@@ -2322,7 +2388,7 @@ export class Stage2Batches {
         `UPDATE proposed_changes SET state = 'applied', decided_at = ?, updated_at = ? WHERE id = ?`,
       )
       .run(now, now, r.change_id);
-    if (r.field !== 'cover' && !rename)
+    if (r.field !== 'cover' && !rename && !look)
       aiYoursAfterWrite(
         this.db,
         { libraryId: batch.libraryId, uuid: r.calibre_uuid },
@@ -2570,10 +2636,13 @@ export class Stage2Batches {
         `SELECT f.calibre_uuid FROM field_undo f JOIN batches b ON b.id = f.batch_id
          WHERE b.created_at > ? AND b.kind = 'apply' AND b.library_id = ? AND f.restored_at IS NULL
            -- A renamed tag is the same tag: nothing this Undo puts back was changed by it.
-           AND NOT EXISTS (SELECT 1 FROM tag_rename_batches t WHERE t.batch_id = b.id)`,
+           AND NOT EXISTS (SELECT 1 FROM tag_rename_batches t WHERE t.batch_id = b.id)
+           -- Nor by a tag found for it: an Undo of tags takes off and puts back exactly its own.
+           AND NOT EXISTS (SELECT 1 FROM tag_look_batches t WHERE t.batch_id = b.id)`,
       )
       .all(batch.createdAt, batch.libraryId) as { calibre_uuid: string }[];
-    if (later.some((r) => uuids.has(r.calibre_uuid))) {
+    const look = this.db.prepare('SELECT 1 FROM tag_look_batches WHERE batch_id = ?').get(batch.id);
+    if (!look && later.some((r) => uuids.has(r.calibre_uuid))) {
       throw new BatchError(
         409,
         'later_batch',

@@ -131,7 +131,12 @@ describe('the list: two names per tag', () => {
       ja: 'ヤンデレ',
       en: 'Yandere',
       hint: 'x',
-      sites: { ranobedb: ['yandere'] },
+      sites: {
+        ranobedb: ['yandere'],
+        aniTag: ['Yandere'],
+        mangaupdates: ['Yandere'],
+        kakuyomu: ['ヤンデレ'],
+      },
       sitesSet: false,
     });
     const genres = tagListView(l, []).groups.find((g) => g.id === 'genre')!.tags;
@@ -246,7 +251,12 @@ describe('a tag you added, stated by RanobeDB', () => {
     });
     expect(auto.tagList.sites).toBeUndefined();
     expect(siteNamesOf(auto.tagList, '逆ハーレム')).toEqual({
-      names: { ranobedb: ['reverse harem'] },
+      names: {
+        ranobedb: ['reverse harem'],
+        aniTag: ['Reverse Harem'],
+        mangaupdates: ['Reverse Harem'],
+        kakuyomu: ['逆ハーレム'],
+      },
       set: false,
     });
   });

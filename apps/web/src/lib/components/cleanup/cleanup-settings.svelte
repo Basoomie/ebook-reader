@@ -48,6 +48,7 @@
   import Row from './settings/setting-row.svelte';
   import FineTuning from './settings/fine-tuning.svelte';
   import Seg from './settings/seg.svelte';
+  import CleanupTagLooks from './cleanup-tag-looks.svelte';
   import {
     ENGLISH_SITES,
     GROUPS,
@@ -385,6 +386,27 @@
     { value: 'analyse', label: 'Preview' },
     { value: 'on', label: 'On' }
   ];
+  const TAG_LOOKS = [
+    { value: 'hand', label: 'By hand' },
+    { value: 'auto', label: 'Automatically' }
+  ];
+  /** By itself = it pays by itself: asked before the choice changes (the user, 2026-12-29). */
+  async function setTagLooks(value: string | boolean) {
+    if (
+      value === 'auto' &&
+      !(await confirmDestructive({
+        title: 'Check and pay without asking?',
+        message: [
+          'Every time you add a tag, your books are checked, the AI is paid and the tags are written, without asking you first.'
+        ],
+        confirmLabel: 'Switch to automatic',
+        irreversible: false,
+        danger: false
+      }))
+    )
+      return;
+    if (settings) settings = { ...settings, tagLooks: value === 'auto' ? 'auto' : 'hand' };
+  }
   const AMAZON_PACE = [
     { value: 'trial', label: 'Measure both' },
     { value: 'shared', label: 'One queue for both' },
@@ -428,6 +450,7 @@
           .split(/\r?\n/)
           .map((t) => t.trim())
           .filter(Boolean),
+        ...(settings.tagLooks ? { tagLooks: settings.tagLooks } : {}),
         gate: {
           defaultPercent: Number(settings.gate.defaultPercent),
           fieldPercent: fieldBars(),
@@ -1079,6 +1102,22 @@
                   data-testid="cleanup-tags"
                 ></textarea>
               </Row>
+              {#if settings.tagLooks}
+                <Row
+                  label="When I add a tag, check the books I already have"
+                  help={help('tagLooks')}
+                  several
+                >
+                  <Seg
+                    label="When I add a tag, check the books I already have"
+                    options={TAG_LOOKS}
+                    value={settings.tagLooks}
+                    testid="cleanup-tag-looks"
+                    on:change={(e) => setTagLooks(e.detail)}
+                  />
+                </Row>
+                <CleanupTagLooks {api} />
+              {/if}
             </div>
           </div>
         </div>

@@ -147,6 +147,20 @@ const CLEANUP: SettingEntry[] = [
     href: cleanup('tags'),
   },
   {
+    key: 'cleanup.tagLooks',
+    label: 'When I add a tag, check the books I already have',
+    role: 'works',
+    startsAs: 'By hand',
+    why: 'Automatically pays the AI without asking you first, so it is only on when you choose it.',
+    href: cleanup('tags'),
+  },
+  {
+    key: 'cleanup.siteTags',
+    label: 'How a catalog site’s tag counts',
+    role: 'internal',
+    why: 'The limits measured for AniList and MangaUpdates, and how often the free sites are read again.',
+  },
+  {
     key: 'cleanup.tagList',
     label: 'Tags you can pick',
     role: 'works',

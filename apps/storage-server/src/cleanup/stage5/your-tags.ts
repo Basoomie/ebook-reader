@@ -110,6 +110,12 @@ function parse(raw: unknown, tags: readonly AskedTag[]): YourTagsAnswer | null {
   return { tags: [...out].sort() };
 }
 
+/** The same question about books already in the libraries (tag-looks.ts), in a queue of its own. */
+export const TAG_LOOK_STAGE: Record<TagLang, string> = {
+  ja: 'calibre5look',
+  en: 'calibre5enlook',
+};
+
 export type YourTagsSpec = AiStageSpec<Stage5Evidence | Stage5EnEvidence> & {
   lang: TagLang;
   asked: readonly AskedTag[];
@@ -139,8 +145,11 @@ export function yourTagsSpec(
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (!tags.length) return null;
   const base = lang === 'ja' ? STAGE5_SPEC : STAGE5_EN_SPEC;
+  // A batch is read by the spec that is stepping, which may ask about other tags: every tag of the
+  // list is kept, and `yourTagsOf` takes the ones asked.
+  const all = only ? askedTags(list, lang) : tags;
   return {
-    stage: YOUR_TAGS_STAGE[lang],
+    stage: (only ? TAG_LOOK_STAGE : YOUR_TAGS_STAGE)[lang],
     promptVersion: yourTagsVersion(tags),
     // The stage's own model choices: the question is part of the stage.
     tasks: base.tasks,
@@ -150,10 +159,10 @@ export function yourTagsSpec(
     ) => string,
     schema: schema(tags),
     schemaName: 'your_tags',
-    parseAnswer: (raw: unknown) => parse(raw, tags),
+    parseAnswer: (raw: unknown) => parse(raw, all),
     // A batch collected after the list changed: the answer is read by the tags on the list now
     // (ids never change), which is all a book can still get.
-    parseVersion: (_version, raw) => parse(raw, tags),
+    parseVersion: (_version, raw) => parse(raw, all),
     evidenceText: () => '',
     lang,
     asked: tags,

@@ -139,6 +139,7 @@ import {
 } from './stage-passes';
 import { ArrivalStage4Ai, emptyArrivalAi, type ArrivalAiProgress, type JGate } from './stage4-ai';
 import { ArrivalStage5, emptyStage5Pass, type Stage5PassProgress } from './stage5-pass';
+import { SiteTags } from '../stage5/site-tags';
 import { MangaCatalogs } from '../stage5/catalogs/store';
 import { MOVE_STAGE } from '../field-stages';
 import type { MovePass } from '../move/pass';
@@ -1036,6 +1037,7 @@ export class BookArrivals {
           runner: this.deps.runner,
           analysis: a4,
           catalogs: this.deps.queue ? new MangaCatalogs(this.deps.cleanup, this.deps.queue) : null,
+          sites: this.deps.queue ? new SiteTags(this.deps.cleanup, this.deps.queue) : null,
           seriesBehind: (lib) => !!this.deps.batches.awaitingIngest(4, lib),
         }),
       );

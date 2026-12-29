@@ -89,6 +89,42 @@ export interface CleanupBatch {
   counts: Record<string, number>;
   /** A move's kind: to the manga library, or by language (older servers leave it out). */
   moveKind?: 'manga' | 'language' | null;
+  /** A look for your tags (else left out): the tags, the whole look's cost and its batches. */
+  look?: { tags: string[]; cost: number; batches: number };
+}
+
+/** "Look for tags in my books": what the AI is asked about. */
+export type TagLookScope = 'word' | 'all' | 'free';
+export interface TagLookJob {
+  id: number;
+  state: 'queued' | 'choose' | 'sites' | 'ai' | 'write' | 'stopping' | 'stopped' | 'done';
+  tags: string[];
+  scope: TagLookScope;
+  startedBy: 'hand' | 'auto';
+  /** What the bar counts in this part, and since when. */
+  done: number;
+  total: number;
+  partAt: number | null;
+  written: number;
+  skipped: number;
+  reasons: string[];
+  cost: number | null;
+  note: string | null;
+  finishedAt: number | null;
+}
+export interface TagLookStatus {
+  tags: { id: string; name: string }[];
+  libraries: { id: string; name: string }[];
+  job: TagLookJob | null;
+  queued: number;
+  /** Why the AI can't be asked now (null: it can). */
+  ai: string | null;
+  /** Why nothing can be written to Calibre now. */
+  wait: string | null;
+}
+export interface TagLookPrice {
+  word: { books: number; price: number };
+  all: { books: number; price: number };
 }
 
 /** Manga part B: one Calibre library the cleanup works on (the page's picker or columns). */
@@ -819,6 +855,8 @@ export interface CleanupSettings {
     pauseAtLagMs: number;
   };
   customTags: string[];
+  /** When a tag is added: the books already there by hand, or looked at by itself. */
+  tagLooks?: 'hand' | 'auto';
   gate: GateSettings;
   reviewAlarmPercent: number;
   libraryChangedPausePercent: number;
@@ -2527,6 +2565,27 @@ export class CleanupApi {
       /** With a search: how many of its entries it found. */
       found?: number;
     }>;
+  }
+
+  tagLooks(): Promise<TagLookStatus> {
+    return this.request('GET', '/cleanup/tag-looks') as Promise<TagLookStatus>;
+  }
+  tagLookPrice(tags: string[], libraries: string[]): Promise<TagLookPrice> {
+    return this.request('POST', '/cleanup/tag-looks/price', {
+      tags,
+      libraries
+    }) as Promise<TagLookPrice>;
+  }
+  startTagLook(what: {
+    tags: string[];
+    libraries: string[];
+    scope: TagLookScope;
+    price: number;
+  }): Promise<TagLookStatus> {
+    return this.request('POST', '/cleanup/tag-looks', what) as Promise<TagLookStatus>;
+  }
+  stopTagLook(): Promise<TagLookStatus> {
+    return this.request('POST', '/cleanup/tag-looks/stop', {}) as Promise<TagLookStatus>;
   }
 
   undo(id: string): Promise<{ batch: CleanupBatch }> {

@@ -6,4 +6,5 @@ import './calibre';
 import './fetch';
 import './pages';
 import './reviews';
+import './tag-look';
 import './tag-rename';

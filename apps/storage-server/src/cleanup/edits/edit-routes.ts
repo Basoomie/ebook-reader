@@ -38,6 +38,7 @@ import {
   tagListView,
   type SiteNames,
   type TagGroup,
+  userTags,
 } from '../stage5/tag-list';
 import { EditError } from './fields';
 import { MAX_COVER_BYTES, pictureType } from './edits';
@@ -289,6 +290,14 @@ export function createEditRouter(options: CleanupOptions): Router {
       throw busy();
     updateSettings(s.db, { tagList: next.tagList, customTags: next.customTags });
     syncUserTerms(s.main, s.db);
+    // "When I add a tag, check the books I already have" (the setting tagLooks): a tag that is new,
+    // or new in a language, is looked for by itself when that is set to Automatically.
+    const had = new Map(userTags(settings.tagList).map((t) => [t.id, t]));
+    s.tagLooks.auto(
+      userTags(next.tagList)
+        .filter((t) => (t.ja && !had.get(t.id)?.ja) || (t.en && !had.get(t.id)?.en))
+        .map((t) => t.id),
+    );
     res.json(tagList(s));
   });
 

@@ -4713,6 +4713,85 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX tag_rename_batches_rename ON tag_rename_batches (rename_id);
     `,
   },
+  {
+    version: 86,
+    name: "The user's tags on the free sites, and looking for tags in the books already there",
+    // stage5/site-tags/: a site's list of the works with a tag, by the name asked for, and what a
+    // work's own page says. stage5/tag-looks.ts: one row per "Find and write the tags" (or
+    // automatic start), the books it asks the AI about or found a tag for, and its batches.
+    sql: `
+      CREATE TABLE site_tag_lists (
+        site       TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        reading    INTEGER,
+        next_page  INTEGER NOT NULL DEFAULT 1,
+        pages      INTEGER,
+        st_json    TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(st_json)),
+        done_at    INTEGER,
+        PRIMARY KEY (site, name)
+      ) WITHOUT ROWID;
+      CREATE TABLE site_tag_works (
+        site          TEXT NOT NULL,
+        name          TEXT NOT NULL,
+        work_id       TEXT NOT NULL,
+        kind          TEXT,
+        titles_json   TEXT NOT NULL,
+        authors_json  TEXT NOT NULL,
+        score         REAL NOT NULL,
+        seen          INTEGER NOT NULL,
+        PRIMARY KEY (site, name, work_id)
+      ) WITHOUT ROWID;
+      CREATE TABLE site_work_details (
+        site         TEXT NOT NULL,
+        work_id      TEXT NOT NULL,
+        opened_at    INTEGER NOT NULL,
+        st_json      TEXT NOT NULL,
+        done_at      INTEGER,
+        result_json  TEXT,
+        PRIMARY KEY (site, work_id)
+      ) WITHOUT ROWID;
+      CREATE TABLE tag_looks (
+        id              INTEGER PRIMARY KEY,
+        tags_json       TEXT NOT NULL CHECK (json_valid(tags_json)),
+        libraries_json  TEXT NOT NULL CHECK (json_valid(libraries_json)),
+        scope           TEXT NOT NULL CHECK (scope IN ('word', 'all', 'free')),
+        started_by      TEXT NOT NULL CHECK (started_by IN ('hand', 'auto')),
+        state           TEXT NOT NULL CHECK (state IN
+                          ('queued', 'choose', 'sites', 'ai', 'write', 'stopping', 'stopped', 'done')),
+        price           REAL,
+        cost            REAL,
+        part_done       INTEGER NOT NULL DEFAULT 0,
+        part_total      INTEGER NOT NULL DEFAULT 0,
+        part_at         INTEGER,
+        note            TEXT,
+        created_at      INTEGER NOT NULL,
+        updated_at      INTEGER NOT NULL,
+        finished_at     INTEGER
+      );
+      CREATE TABLE tag_look_books (
+        look_id       INTEGER NOT NULL,
+        library_id    TEXT NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        calibre_id    INTEGER NOT NULL,
+        title         TEXT NOT NULL,
+        asked         INTEGER NOT NULL DEFAULT 0,
+        found_json    TEXT,
+        state         TEXT NOT NULL CHECK (state IN
+                        ('open', 'asked', 'none', 'found', 'queued', 'written', 'skipped')),
+        reason        TEXT,
+        change_id     INTEGER,
+        PRIMARY KEY (look_id, library_id, calibre_uuid)
+      ) WITHOUT ROWID;
+      CREATE INDEX tag_look_books_state ON tag_look_books (look_id, state);
+      CREATE INDEX tag_look_books_change ON tag_look_books (change_id);
+      CREATE TABLE tag_look_batches (
+        batch_id  TEXT PRIMARY KEY,
+        look_id   INTEGER NOT NULL,
+        settled   INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX tag_look_batches_look ON tag_look_batches (look_id);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

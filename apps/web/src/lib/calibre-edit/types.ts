@@ -168,6 +168,8 @@ export interface TagSiteNames {
   mal?: string[];
   aniGenre?: string[];
   aniTag?: string[];
+  mangaupdates?: string[];
+  kakuyomu?: string[];
 }
 
 export interface TagPair {

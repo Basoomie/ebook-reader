@@ -23,6 +23,7 @@ import { caseOnlyRenames, holdsValue } from '../src/cleanup/edits/attribution';
 import { checkNames, normalizeValue, userKeysOf } from '../src/cleanup/edits/fields';
 import { seriesPairsOf } from '../src/cleanup/edits/series';
 import { EDIT_STAGE } from '../src/cleanup/field-stages';
+import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { progressSources } from '../src/progress/registry';
 import '../src/progress/sources';
 import { keptAuthorSort, keptTitleSort } from '../src/cleanup/stage2-batches';
@@ -32,6 +33,7 @@ import {
   STAGE5_SYSTEM,
   stage5SpecFor,
 } from '../src/cleanup/stage5/prompt';
+import type { CallInput, ProviderClient } from '../src/ai/providers';
 import { changeTagList, DEFAULT_TAG_LIST, effectiveVocab } from '../src/cleanup/stage5/tag-list';
 import { tagChange } from '../src/cleanup/stage5/decide';
 import { makeJpeg } from './helpers/calibre-fixture';
@@ -232,7 +234,10 @@ describe('the user’s edits through the apply sidecar', () => {
   let user: string;
 
   beforeEach(async () => {
-    const made = await makeCleanupEnv({ leaseSeconds: 3600 });
+    const made = await makeCleanupEnv({
+      leaseSeconds: 3600,
+      service: { aiProviders: (provider) => standin(provider) },
+    });
     env = made.env;
     addStage2Tables(env.lib);
     ids = {
@@ -303,6 +308,23 @@ describe('the user’s edits through the apply sidecar', () => {
     workerUrl = `http://127.0.0.1:${port}`;
   });
   let workerUrl = '';
+  /** What the stand-in models answer to a question (and every question they got). */
+  let answer: (call: CallInput) => unknown = () => ({ tags: [] });
+  let asked: string[] = [];
+  const standin = (provider: ProviderClient['provider']): ProviderClient => ({
+    provider,
+    listModels: async () => Object.values(getSettings(env.cleanupDb).models),
+    call: async (c) => {
+      asked.push(c.user);
+      const json = answer(c);
+      const usage = { input: 1000, output: 10, cacheRead: 0, cacheWrite: 0 };
+      return { kind: 'answered', text: JSON.stringify(json), json, usage };
+    },
+    submitBatch: async () => ({ id: 'none', inputFileId: null }),
+    batchStatus: async () => ({ ended: false, status: 'none', failed: false, done: 0 }),
+    batchResults: async () => [],
+    cancelBatch: async () => {},
+  });
 
   afterEach(async () => {
     await new Promise((r) => server.close(r));
@@ -1492,6 +1514,197 @@ describe('the user’s edits through the apply sidecar', () => {
         .run();
       await runAll(worker());
       expect(tagsNow(ids.A)).toEqual(['小説', NEW, '学園', '冒険'].sort());
+    });
+  });
+
+  describe('looking for a tag in the books already there', () => {
+    const TAG = 'ヤンデレ';
+    const url = '/api/v1/cleanup/tag-looks';
+    const tagsNow = (id: number): string[] =>
+      JSON.parse(
+        libRow(
+          `SELECT json_group_array(t.name) AS tags FROM books_tags_link l JOIN tags t ON t.id = l.tag
+           WHERE l.book = ?`,
+          id,
+        )!.tags as string,
+      ).sort();
+    const comment = (id: number, text: string) => {
+      const db = new Database(path.join(env.lib.dir, 'metadata.db'));
+      try {
+        db.prepare('DELETE FROM comments WHERE book = ?').run(id);
+        db.prepare('INSERT INTO comments (book, text) VALUES (?, ?)').run(id, text);
+        db.prepare('UPDATE books SET last_modified = ? WHERE id = ?').run(
+          new Date().toISOString().replace('T', ' ').replace('Z', '+00:00'),
+          id,
+        );
+      } finally {
+        db.close();
+      }
+    };
+    const post = async (what: string, body: object, code = 200) =>
+      (await request(env.app).post(`${url}${what}`).set(auth(user)).send(body).expect(code)).body;
+    const status = async () => (await request(env.app).get(url).set(auth(user)).expect(200)).body;
+    const addTag = (body: object) =>
+      request(env.app)
+        .put('/api/v1/calibre-tags')
+        .set(auth(user))
+        .send({ group: 'tag', ...body })
+        .expect(200);
+    /** The server's rounds and the helper's, until the look has ended. */
+    async function finish(w: Worker) {
+      for (let i = 0; i < 200; i++) {
+        await env.service.tagLooks.kick();
+        await env.service.aiRunner.settle();
+        await w.cycle();
+        const { job } = await status();
+        if (job && ['done', 'stopped'].includes(job.state)) return job;
+      }
+      throw new Error(`the look did not end: ${JSON.stringify((await status()).job)}`);
+    }
+    let libs: string[];
+
+    beforeEach(async () => {
+      asked = [];
+      answer = (c) => ({ tags: c.user.includes('ヤンデレ妹') ? [TAG] : [] });
+      comment(ids.A, '<p>主人公を閉じ込める<b>ヤンデレ</b>妹の話。</p>');
+      comment(ids.B, 'ヤンデレ妹は出てこない、とヤンデレ評論家は言う。');
+      await env.index();
+      await sortedOut();
+      env.cleanupDb.prepare('DELETE FROM user_fields').run();
+      for (const [name, key] of [
+        ['anthropicApiKey', 'sk-ant-api03-test-key-AAAA'],
+        ['openaiApiKey', 'sk-proj-test-key-BBBB'],
+      ] as const)
+        env.service.aiCore.secrets.put(name, key);
+      env.service.aiCore.updateSettings({
+        spendLimitUsd: 5,
+        modes: Object.fromEntries(
+          Object.values(getSettings(env.cleanupDb).models).map((m) => [m, 'direct']),
+        ),
+      });
+      // The free sites have their own test (site-tags.test.ts).
+      updateSettings(env.cleanupDb, {
+        fetch: { sites: { kakuyomu: { enabled: false }, anilist: { enabled: false } } },
+      } as never);
+      libs = [env.libraryId()];
+    });
+
+    it('shows the price, asks only the books with the word, adds only the tag, and Undo', async () => {
+      await addTag({ add: TAG, en: 'Yandere' });
+      const s = await status();
+      expect(s).toMatchObject({ tags: [{ id: TAG, name: TAG }], job: null, ai: null });
+      const p = await post('/price', { tags: [TAG], libraries: libs });
+      expect(p.word.books).toBe(2);
+      expect(p.all.books).toBe(13);
+      expect(p.word.price).toBeGreaterThan(0);
+      // Never at a higher price than the one shown.
+      await post('', { tags: [TAG], libraries: libs, scope: 'word', price: 0 }, 409);
+      expect(asked).toEqual([]);
+
+      const before = new Map([ids.A, ids.B, ids.C].map((id) => [id, tagsNow(id)]));
+      answer = (c) => ({ tags: c.user.includes('閉じ込める') ? [TAG] : [] });
+      await post('', { tags: [TAG], libraries: libs, scope: 'word', price: p.word.price });
+      const w = worker();
+      expect(await finish(w)).toMatchObject({ state: 'done', written: 1, skipped: 0 });
+      // Two models, two books.
+      expect(asked).toHaveLength(4);
+      expect(tagsNow(ids.A)).toEqual([...before.get(ids.A)!, TAG].sort());
+      expect(tagsNow(ids.B)).toEqual(before.get(ids.B));
+      expect(tagsNow(ids.C)).toEqual(before.get(ids.C));
+      const { job } = await status();
+      expect(job.cost).toBeGreaterThan(0);
+      expect(job.cost).toBeLessThanOrEqual(p.word.price);
+      const list = await request(env.app)
+        .get('/api/v1/cleanup/batches')
+        .set(auth(user))
+        .expect(200);
+      expect(list.body.batches[0]).toMatchObject({
+        look: { tags: [TAG], batches: 1, cost: job.cost },
+        counts: { written: 1 },
+      });
+      await env.index();
+      await sortedOut();
+      // The book's tags stay the cleanup's, and its history says what happened.
+      expect(env.cleanupDb.prepare('SELECT * FROM user_fields').all()).toEqual([]);
+      const h = await request(env.app)
+        .get(`/api/v1/books/${book(ids.A)}/history`)
+        .set(auth(user))
+        .expect(200);
+      expect(h.body.entries[0]).toMatchObject({ who: 'you', via: 'look', field: 'tags' });
+
+      // Again: no book is asked twice, nothing is written.
+      expect(await post('/price', { tags: [TAG], libraries: libs })).toMatchObject({
+        word: { books: 0, price: 0 },
+      });
+
+      await request(env.app)
+        .post(`/api/v1/cleanup/batches/${list.body.batches[0].id}/undo`)
+        .set(auth(user))
+        .send({})
+        .expect(200);
+      await runAll(w);
+      expect(tagsNow(ids.A)).toEqual(before.get(ids.A));
+    });
+
+    it('never gives a tag back that you took off, nor touches tags you set by hand', async () => {
+      await addTag({ add: TAG, en: 'Yandere' });
+      answer = () => ({ tags: [TAG] });
+      const w = worker();
+      await post('', { tags: [TAG], libraries: libs, scope: 'word', price: 9 });
+      expect(await finish(w)).toMatchObject({ written: 2 });
+      await env.index();
+      await sortedOut();
+      const save = await request(env.app)
+        .post(`/api/v1/books/${book(ids.A)}/calibre-edit`)
+        .set(auth(user))
+        .send({ values: { tags: [] } });
+      expect(save.status).toBe(200);
+      await runAll(w);
+      await env.index();
+      await sortedOut();
+      expect(tagsNow(ids.A)).toEqual([]);
+      await post('', { tags: [TAG], libraries: libs, scope: 'all', price: 9 });
+      await finish(w);
+      expect(tagsNow(ids.A)).toEqual([]);
+      expect(tagsNow(ids.C)).toContain(TAG);
+    });
+
+    it('by hand is the default; Automatically looks by itself when a tag is added', async () => {
+      await addTag({ add: 'クーデレ' });
+      expect((await status()).job).toBeNull();
+      await request(env.app)
+        .put('/api/v1/cleanup/settings')
+        .set(auth(user))
+        .send({ tagLooks: 'auto' })
+        .expect(200);
+      answer = () => ({ tags: [TAG] });
+      await addTag({ add: TAG });
+      const w = worker();
+      expect(await finish(w)).toMatchObject({
+        startedBy: 'auto',
+        scope: 'word',
+        tags: [TAG],
+        written: 2,
+      });
+      // A changed meaning looks at nothing.
+      const n = env.cleanupDb.prepare('SELECT COUNT(*) n FROM tag_looks').get();
+      await addTag({ edit: TAG, hint: 'x' });
+      expect(env.cleanupDb.prepare('SELECT COUNT(*) n FROM tag_looks').get()).toEqual(n);
+    });
+
+    it('Stop writes nothing more; without a key only the free sources can be used', async () => {
+      await addTag({ add: TAG });
+      answer = () => ({ tags: [TAG] });
+      await post('', { tags: [TAG], libraries: libs, scope: 'all', price: 9 });
+      await post('/stop', {});
+      const w = worker();
+      expect(await finish(w)).toMatchObject({ state: 'stopped', written: 0 });
+      expect(tagsNow(ids.A)).not.toContain(TAG);
+      env.service.aiCore.secrets.remove('openaiApiKey');
+      expect((await status()).ai).toMatch(/key/i);
+      await post('', { tags: [TAG], libraries: libs, scope: 'word', price: 9 }, 409);
+      await post('', { tags: [TAG], libraries: libs, scope: 'free', price: 0 });
+      expect(await finish(w)).toMatchObject({ state: 'done', written: 0, cost: 0 });
     });
   });
 

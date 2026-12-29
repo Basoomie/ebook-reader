@@ -63,8 +63,14 @@ export interface SiteNames {
   mal?: string[];
   aniGenre?: string[];
   aniTag?: string[];
+  /** Only for a tag the user added (site-tags/): Kakuyomu's stories, MangaUpdates' manga. */
+  kakuyomu?: string[];
+  mangaupdates?: string[];
 }
+/** The sites the starting tags' own rules read. */
 export const SITE_KEYS = ['ranobedb', 'mal', 'aniGenre', 'aniTag'] as const;
+/** The sites a tag the user added is looked for on. */
+export const ADDED_SITE_KEYS = ['ranobedb', 'aniTag', 'mangaupdates', 'kakuyomu'] as const;
 
 export interface AddedTag {
   group: VocabGroup;
@@ -110,8 +116,18 @@ export function siteNamesOf(list: TagListSetting, id: string): { names: SiteName
     return { names, set: !!set };
   }
   const a = list.added.find((x) => addedId(x) === id);
-  const rdb = a ? ranobedbNames(a, list) : [];
-  return { names: rdb.length ? { ranobedb: rdb } : {}, set: !!set };
+  const names: SiteNames = {};
+  if (a) {
+    const rdb = ranobedbNames(a, list);
+    if (rdb.length) names.ranobedb = rdb;
+    for (const k of ['aniTag', 'mangaupdates', 'kakuyomu'] as const) {
+      // The catalogs in English use the English name, Kakuyomu the Japanese one.
+      const own = k === 'kakuyomu' ? a.label : a.en;
+      const v = set?.[k] ?? (own ? [own] : []);
+      if (v.length) names[k] = [...v];
+    }
+  }
+  return { names, set: !!set };
 }
 
 export interface SiteMaps extends CatalogNames {
@@ -525,7 +541,8 @@ function cleanSites(raw: unknown): SiteNames {
   if (!raw || typeof raw !== 'object') throw new TagListError('A tag’s site names are lists');
   const r = raw as Record<string, unknown>;
   const out: SiteNames = {};
-  for (const k of SITE_KEYS) if (r[k] !== undefined) out[k] = siteList(r[k], k === 'ranobedb');
+  for (const k of new Set([...SITE_KEYS, ...ADDED_SITE_KEYS]))
+    if (r[k] !== undefined) out[k] = siteList(r[k], k === 'ranobedb');
   return out;
 }
 

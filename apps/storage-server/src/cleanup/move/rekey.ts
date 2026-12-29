@@ -37,6 +37,7 @@ export const CALIBRE_AI_STAGES = [
   'calibre4',
   'calibre5',
   'calibre5tags',
+  'calibre5look',
   'bookmeter-near',
   'bookmeter-near2',
 ];

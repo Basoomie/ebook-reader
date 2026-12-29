@@ -488,6 +488,18 @@ export interface FetchSettings {
   offlineSeconds: number;
 }
 
+/** When a site's word on a tag counts, and how its lists are read (stage5/site-tags/). */
+export interface SiteTagSettings {
+  /** AniList's own rank of a tag on a work, in percent. */
+  anilistMinRank: number;
+  /** Readers' votes for the category on MangaUpdates, less those against. */
+  mangaUpdatesMinVotes: number;
+  /** A list is read again after this many days (0 = never). */
+  relistDays: number;
+  /** The most pages of one list read (Kakuyomu's are the most popular first). */
+  maxPages: number;
+}
+
 /** The Calibre cleanup's sites (WP20d): its stage-4 card and its lookups use only these. */
 export const CALIBRE_FETCH_SITES = [
   'amazon-dp',
@@ -516,6 +528,10 @@ export const CALIBRE_FETCH_SITES = [
   // Whom a new light novel is for (audience-lookup/, 2026-12-28): BookLive's search. Fetcher
   // 1.11.1 and later only.
   'booklive',
+  // The user's tags on the free sites (stage5/site-tags/, 2026-12-29): Kakuyomu's tag pages and
+  // MangaUpdates' API. Fetcher 1.12.0 and later only.
+  'kakuyomu',
+  'mangaupdates',
 ] as const;
 /** The Japanese audiobook library's sites (WP21c): Audible JP, kikubon, audiobook.jp, samples. */
 export const JAPANESE_AUDIO_FETCH_SITES = [
@@ -595,6 +611,13 @@ export interface CleanupSettings {
   customTags: string[];
   /** "Tags you can pick" (Settings › Library › Editing): the vocabulary's changes. */
   tagList: TagListSetting;
+  /**
+   * "When I add a tag, check the books I already have" (stage5/tag-looks.ts; the user, 2026-12-29:
+   * by hand, with a warning before automatic, which asks the AI and pays without asking).
+   */
+  tagLooks: 'hand' | 'auto';
+  /** The user's tags on the free sites (stage5/site-tags/). */
+  siteTags: SiteTagSettings;
   gate: GateSettings;
   /** A field pauses when its share of review results is this many points above the labeled books'. */
   reviewAlarmPercent: number;
@@ -950,6 +973,8 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
   },
   customTags: ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'],
   tagList: DEFAULT_TAG_LIST,
+  tagLooks: 'hand',
+  siteTags: { anilistMinRank: 60, mangaUpdatesMinVotes: 1, relistDays: 30, maxPages: 400 },
   gate: {
     defaultPercent: 95,
     fieldPercent: { title: 85 },
@@ -1165,6 +1190,9 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
       jawiki: { enabled: true, intervalSeconds: 1, inFlight: 1 },
       // The measured pace (about 3,500 searches without a refusal).
       booklive: { enabled: true, intervalSeconds: 3, inFlight: 1 },
+      // Kakuyomu's robots.txt asks for a second between requests; twice that.
+      kakuyomu: { enabled: true, intervalSeconds: 2, inFlight: 1 },
+      mangaupdates: { enabled: true, intervalSeconds: 2, inFlight: 1 },
       // The audiobook cleanup (WP21c): its own sites, never paced or backed off with Amazon's.
       // Paces of the audiobook plan section 6 (the probes' and the reference sample's).
       audible: { enabled: true, intervalSeconds: 3, inFlight: 1 },
@@ -2259,6 +2287,25 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         if (err instanceof TagListError) throw new SettingsError(err.message);
         throw err;
       }
+    }
+    case 'tagLooks':
+      if (value !== 'hand' && value !== 'auto')
+        throw new SettingsError('Checking your books for a new tag is by hand or automatic');
+      return value;
+    case 'siteTags': {
+      const v = group('Tags on the free sites', value, current.siteTags);
+      return {
+        anilistMinRank: num('A tag on AniList counts from (%)', v.anilistMinRank, 1, 100, true),
+        mangaUpdatesMinVotes: num(
+          'A tag on MangaUpdates counts from (votes)',
+          v.mangaUpdatesMinVotes,
+          1,
+          1000,
+          true,
+        ),
+        relistDays: num('Read a site’s list again after (days; 0 = never)', v.relistDays, 0, 3650),
+        maxPages: num('Pages of a site’s list read at most', v.maxPages, 1, 10_000, true),
+      };
     }
     case 'customTags': {
       if (!Array.isArray(value) || value.length > 100) {

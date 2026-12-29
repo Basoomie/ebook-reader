@@ -116,6 +116,7 @@ const HELP: Record<string, string> = {
     'Tick the reader libraries the cleanup should look after and order them with the arrows; the first is the one the pages open on. Unticking a library only stops work there: everything already done and found is kept.',
   customTags:
     'Tags you added yourself. When two copies of a book are compared, the copy with more of these stays and the removed copy’s tags from this list are carried over; the genre-and-tag step never removes them.',
+  tagLooks: 'New books are always checked. This is only about the books already in your libraries.',
   'arrivals.openWorkingStage':
     'While a daily run works, the stage it is on is opened on the Books and Audiobooks pages, and the open stage follows the run. If you open or close a stage yourself during a run, the page leaves your choice alone until that run ends. Off: a stage opens only when you select it.',
   'arrivals.time':
@@ -182,8 +183,10 @@ const HELP: Record<string, string> = {
   'fetch.sites.myanimelist': 'Manga genres from MyAnimeList.',
   'fetch.sites.jawiki': 'Manga genres from Japanese Wikipedia.',
   'fetch.sites.booklive': 'Whom a new light novel is for, when nothing else says.',
+  'fetch.sites.kakuyomu': 'The tags you added, as a story’s own author gave them on Kakuyomu.',
+  'fetch.sites.mangaupdates': 'The tags you added, for manga; AniList must say the same.',
   'fetch.sites.anilist':
-    'Finds the Japanese title of a manga series whose folder is named in English or romaji.',
+    'Finds the Japanese title of a manga series whose folder is named in English or romaji, and lists the books with the tags you added.',
   'fetch.sites.amazon-us-search':
     'Searches Amazon US’s Kindle store for English books. It always takes turns with the Amazon US pages.',
   'fetch.sites.amazon-us-dp': 'Reads an English book’s page on Amazon US.',
