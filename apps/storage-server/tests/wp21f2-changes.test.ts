@@ -1409,7 +1409,23 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
     ).toEqual([]);
   });
 
-  it('a duplicate hard-linked into the same file does not give the book its details', async () => {
+  it.each([
+    ['its own file is planned: its own details', true, {}, ['新しい出版社'], ['双子']],
+    [
+      'only the duplicate is planned, and only adds: taken',
+      false,
+      { tags: ['追加'] },
+      ['追加'],
+      [],
+    ],
+    [
+      'only the duplicate is planned, and changes a value: left alone',
+      false,
+      { publisher: '双子の出版社' },
+      [],
+      ['双子'],
+    ],
+  ])('a duplicate hard-linked into the same file: %s', async (_, own_, extra, has, hasNot) => {
     const t = await setup();
     const own = t.db
       .prepare(`SELECT * FROM audio_files WHERE root = 'torrents' AND rel_path = 'TMW/本C.m4b'`)
@@ -1430,22 +1446,28 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
     deps.plan = async () => {
       const plans = await real();
       const mine = plans.find((p) => p.files.some((f) => f.fileId === own.id))!;
-      const meta = JSON.parse(mine.metadata.toString('utf8'));
+      const meta = JSON.parse(
+        (own_ ? mine.metadata : metadataBytes(bookValues(V.C, V.C.title))).toString('utf8'),
+      );
       const twin: PlannedBook = {
         ...mine,
-        metadata: Buffer.from(JSON.stringify({ ...meta, publisher: '双子の出版社' })),
+        metadata: Buffer.from(
+          JSON.stringify({ ...meta, ...(own_ ? { publisher: '双子の出版社' } : extra) }),
+        ),
         files: mine.files.map((f) => ({ ...f, fileId: twinId })),
       };
-      return [...plans, twin];
+      return [...plans.filter((p) => own_ || p !== mine), twin];
     };
     await drive(t, 'analyse', 1);
     const fields = (
       t.db.prepare('SELECT fields_json FROM audio_library_changes WHERE run_id = 1').all() as {
         fields_json: string;
       }[]
-    ).map((r) => r.fields_json);
-    expect(fields.join()).toContain('新しい出版社');
-    expect(fields.join()).not.toContain('双子の出版社');
+    )
+      .map((r) => r.fields_json)
+      .join();
+    for (const v of has) expect(fields).toContain(v);
+    for (const v of hasNot) expect(fields).not.toContain(v);
   });
 
   it('a name taken on disk since the walk is seen before anything is held; the book gets the next name', async () => {
