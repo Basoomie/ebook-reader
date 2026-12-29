@@ -4655,6 +4655,22 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       WHERE key = 'gate' AND json_extract(value_json, '$.stage5.tagsFound') = 70;
     `,
   },
+  {
+    version: 84,
+    name: 'Audiobooks: files that got a new inode when duplicates were hard-linked',
+    // "Removed by hand" is remembered by inode. Hard-linking duplicate torrent files
+    // (2026-12-29) replaced 1,179 paths' files; `cli cleanup audio-inode-moves` loads the
+    // linker's journal here so a removed book stays removed.
+    sql: `
+      CREATE TABLE audio_inode_moves (
+        old_ino   INTEGER NOT NULL,
+        new_ino   INTEGER NOT NULL,
+        path      TEXT NOT NULL,
+        moved_at  INTEGER NOT NULL,
+        PRIMARY KEY (old_ino, new_ino)
+      ) WITHOUT ROWID;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

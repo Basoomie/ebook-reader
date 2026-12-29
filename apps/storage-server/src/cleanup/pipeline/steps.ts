@@ -645,6 +645,16 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     whole: null,
     checked: true,
   },
+  {
+    id: 'cli:audio-inode-moves',
+    name: 'cli cleanup audio-inode-moves',
+    fixes: '',
+    files: ['../cli.ts', 'audio/inode-moves.ts'],
+    cli: 'audio-inode-moves',
+    daily: { kind: 'not-book-data', why: 'loads a file journal for the audiobook cleanup' },
+    whole: null,
+    checked: true,
+  },
 ];
 
 /** The steps a book the daily run adds does not get today, or whose claim nobody proved yet. */

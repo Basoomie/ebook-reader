@@ -403,7 +403,10 @@ const USAGE = `Usage:
                                              stage 0 needs --abs-url and the API key on stdin
   cli cleanup audio-import-dryrun [--library english] <file>...  The live audiobook stages take over the dry runs' results
                                              (stage 1's hashes, stage 2's file checks), kept only for
-                                             files that are unchanged when the live run walks them`;
+                                             files that are unchanged when the live run walks them
+  cli cleanup audio-inode-moves <journal|->  Loads a hard-linking journal (time, old dev:inode,
+                                             new dev:inode, path), so a book removed by hand
+                                             stays removed after its file got a new inode`;
 
 /** Manga part B: a cleanup command's library (--library <id>), else the primary library. */
 function cliLibrary(db: Database.Database, args: string[]): string {
@@ -1398,6 +1401,16 @@ function cleanupCommand(command: string, rest: string[], env: Record<string, str
         console.log(
           'Each is kept only if the file is unchanged when the live run walks the folders; changed files are read again.',
         );
+        break;
+      }
+      case 'audio-inode-moves': {
+        const [file] = rest;
+        if (!file) fail('cleanup audio-inode-moves needs the linker’s journal (- reads stdin)');
+        const { importInodeMoves } = lazy<typeof import('./cleanup/audio/inode-moves')>(
+          './cleanup/audio/inode-moves',
+        );
+        const out = importInodeMoves(db, readFileSync(file === '-' ? 0 : file, 'utf8'));
+        console.log(`${out.lines} journal lines read, ${out.added} moved files recorded.`);
         break;
       }
       case 'revoke': {

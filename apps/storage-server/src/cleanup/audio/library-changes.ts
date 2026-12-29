@@ -26,6 +26,7 @@
  *              before
  */
 import type Database from 'better-sqlite3';
+import { sharedByDedup } from './inode-moves';
 import path from 'path';
 import { DISK_OWNERS, type DiskLock } from '../disk-lock';
 import { getSettings } from '../settings';
@@ -838,15 +839,36 @@ export class LibraryChanges {
     }
   }
 
+  /** Whether a plan leaves a book's place, names and every value it has, and only fills in more. */
+  private onlyAdds(b: LedgerBook, plan: PlannedBook): boolean {
+    const prefix = plan.folder + '/';
+    if (libraryFolder(plan.baseFolder) !== b.baseFolder) return false;
+    if (!plan.files.every((f) => b.files.some((x) => x.name === f.dst.slice(prefix.length))))
+      return false;
+    const now = JSON.parse(b.metadata.toString('utf8')) as Record<string, unknown>;
+    const next = JSON.parse(plan.metadata.toString('utf8')) as Record<string, unknown>;
+    return Object.entries(now).every(([key, v]) => {
+      if (v === null || v === '') return true;
+      if (Array.isArray(v)) {
+        const have = new Set((next[key] as unknown[] | undefined)?.map((x) => JSON.stringify(x)));
+        return v.every((x) => have.has(JSON.stringify(x)));
+      }
+      return JSON.stringify(next[key]) === JSON.stringify(v);
+    });
+  }
+
   /** The pure comparison of every ledger book with its current plan; the ones that differ. */
   private async planStep(runId: number, c: ChangesProgress): Promise<'more'> {
     const plans = await this.deps.plan();
     const byIno = new Map<number, PlannedBook>();
+    const byFile = new Map<number, PlannedBook>();
+    const shared = sharedByDedup(this.db);
     const inoOf = this.db.prepare('SELECT ino FROM audio_files WHERE id = ?');
     for (const b of plans)
       for (const f of b.files) {
         const r = inoOf.get(f.fileId) as { ino: number } | undefined;
         if (r) byIno.set(r.ino, b);
+        byFile.set(f.fileId, b);
       }
     const ledger = this.ledger();
     const libIno = this.db.prepare(
@@ -859,6 +881,7 @@ export class LibraryChanges {
       // whose units were rekeyed is followed). The links' inodes come from stage 1's walk of the
       // library (`library` rows: japanese/…), else the torrent file the ledger names.
       let cur: PlannedBook | undefined;
+      let twin: PlannedBook | undefined;
       for (const f of b.files) {
         const rel = b.folder.startsWith(this.L)
           ? `${b.folder.slice(this.L.length)}/${f.name}`
@@ -868,9 +891,14 @@ export class LibraryChanges {
           (inoOf.get(f.fileId) as { ino: number } | undefined)?.ino;
         if (ino !== undefined) {
           f.ino = ino;
-          cur ??= byIno.get(ino);
+          // Duplicates hard-linked into one file share the inode (run 70: a book took its
+          // removed twin's title and genres): there the book's own torrent file speaks first.
+          cur ??= shared.has(ino) ? byFile.get(f.fileId) : byIno.get(ino);
+          if (shared.has(ino)) twin ??= byIno.get(ino);
         }
       }
+      // A duplicate's plan stands in only where it takes nothing from the book.
+      if (!cur && twin && this.onlyAdds(b, twin)) cur = twin;
       if (!cur) continue;
       planOf.set(b.id, cur);
       const prefix = cur.folder + '/';

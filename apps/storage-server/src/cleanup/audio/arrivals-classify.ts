@@ -23,6 +23,7 @@ import type Database from 'better-sqlite3';
 import { droppedCopies, type PlanCopy, type PlanCopyGroup } from './build-plan';
 import { getAudioStage } from './audio-stages';
 import { FRAMES_TIMED_OUT } from './dup-frames';
+import { followInodeMoves } from './inode-moves';
 import { JAPANESE_AUDIO, stageRow, type AudioLibrary } from './library';
 
 /** Where stage 7 unpacks archives, under the torrents (the sidecar's EXTRACTED). */
@@ -284,7 +285,10 @@ export function buildBaseline(
   return rows.length ? new Set(rows.map((r) => r.rel)) : null;
 }
 
-/** The inodes of every file stage 6 and stage 7 linked (their done link and PDF operations). */
+/**
+ * The inodes of every file stage 6 and stage 7 linked (their done link and PDF operations), and
+ * those that replaced one of them since (`audio_inode_moves`).
+ */
 export function everLinkedInodes(db: Database.Database): Set<string> {
   const out = new Set<string>();
   for (const sql of [
@@ -292,7 +296,7 @@ export function everLinkedInodes(db: Database.Database): Set<string> {
     `SELECT dev, ino FROM audio_arrival_ops WHERE state = 'done' AND kind IN ('link', 'pdf') AND ino IS NOT NULL`,
   ])
     for (const r of db.prepare(sql).all() as { dev: number; ino: number }[]) out.add(inode(r));
-  return out;
+  return followInodeMoves(db, out);
 }
 
 /**

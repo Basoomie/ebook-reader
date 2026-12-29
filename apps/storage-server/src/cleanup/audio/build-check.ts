@@ -114,8 +114,8 @@ const LIST_MAX = 200;
 
 /**
  * Before vs after (one root): nothing may be added, removed or changed; the only difference
- * allowed is a file's link count growing by the number of links the build made to it.
- * `expectedLinks`: rel -> links the build made to that file.
+ * allowed is a file's link count growing by the number of links the build made to it (on every
+ * path of that file). `expectedLinks`: rel -> links the build made from that path.
  */
 export function compareManifests(
   before: ManifestEntry[],
@@ -132,6 +132,14 @@ export function compareManifests(
   const nlinkWrong: ManifestDiff['nlinkWrong'] = [];
   const counts = { added: 0, removed: 0, changed: 0, nlinkWrong: 0 };
   let linkedAsPlanned = 0;
+  // A link count belongs to the file, not to one of its names: a link made to one path shows on
+  // every other hard-linked path of that file (torrent duplicates share one file).
+  const file = (e: ManifestEntry) => `${e.dev}:${e.ino}`;
+  const madeTo = new Map<string, number>();
+  for (const [rel, n] of expectedLinks) {
+    const e = b.get(rel);
+    if (e) madeTo.set(file(e), (madeTo.get(file(e)) ?? 0) + n);
+  }
   for (const [rel, x] of b) {
     const y = a.get(rel);
     if (!y) {
@@ -149,7 +157,7 @@ export function compareManifests(
       if (changed.length < LIST_MAX) changed.push({ path: rel, what: what.join(', ') });
     }
     if (!x.isDir) {
-      const expected = x.nlink + (expectedLinks.get(rel) ?? 0);
+      const expected = x.nlink + (madeTo.get(file(x)) ?? 0);
       if (y.nlink !== expected) {
         counts.nlinkWrong++;
         if (nlinkWrong.length < LIST_MAX)

@@ -74,6 +74,7 @@ import {
   AudioStage7,
   type ArrivalBatch,
   type ArrivalOpResult,
+  type OtherRun,
   versionAtLeast,
 } from './stage7-arrivals';
 import { AudioStage8, type CalibreTarget } from './stage8-ebooks';
@@ -133,7 +134,7 @@ export interface AudioCleanupOptions {
    */
   otherReading?: () => string | null;
   /** WP22b: the other library's daily run (one at a time; the English one after the Japanese). */
-  otherStage7?: () => { running: boolean; off: boolean; lastScheduledDay: string | null } | null;
+  otherStage7?: () => OtherRun | null;
   /** WP22b: whether the other library's switch is running (the reader's hold is shared). */
   otherSwitchRunning?: () => boolean;
   log?: (m: string) => void;
@@ -311,7 +312,8 @@ export class AudioCleanupService {
     if (p3 && ['fingerprints', 'decode', 'verify'].includes(p3.phase)) return `${name} stage 3`;
     if (this.stage4?.reading()) return `${name} stage 4`;
     if (this.running6 || this.runningSwitch) return `${name} stage 6`;
-    if (this.running7) return `${name} stage 7`;
+    // A run that only waits for the other library's run reads nothing (both waited, 2026-12-29).
+    if (this.running7 && !this.stage7?.waitsForOther()) return `${name} stage 7`;
     return null;
   }
 
@@ -1350,7 +1352,7 @@ export class AudioCleanupService {
   }
 
   /** WP22b: this library's daily run, for the other library's schedule. */
-  stage7Brief(): { running: boolean; off: boolean; lastScheduledDay: string | null } | null {
+  stage7Brief(): OtherRun | null {
     return this.stage7?.brief() ?? null;
   }
 

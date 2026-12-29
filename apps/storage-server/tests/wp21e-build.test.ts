@@ -1226,7 +1226,7 @@ describe('the check compares before and after', () => {
       size,
       mtimeMs: 1,
       dev: 1,
-      ino: rel.length,
+      ino: rel.charCodeAt(0),
       nlink,
     });
     const before = [e('a', 1), e('b', 1), e('c', 1)];
@@ -1235,6 +1235,27 @@ describe('the check compares before and after', () => {
     expect(ok.linkedAsPlanned).toBe(1);
     const bad = compareManifests(before, [e('a', 1), e('b', 2, 9), e('d', 1)], new Map([['a', 1]]));
     expect(bad.counts).toEqual({ added: 1, removed: 1, changed: 1, nlinkWrong: 2 });
+  });
+
+  it('counts a link on every path of the file it was made to (hard-linked duplicates)', () => {
+    const e = (rel: string, ino: number, nlink: number) => ({
+      rel,
+      raw: null,
+      isDir: false,
+      size: 1,
+      mtimeMs: 1,
+      dev: 1,
+      ino,
+      nlink,
+    });
+    const before = [e('a', 7, 2), e('twin', 7, 2), e('other', 8, 1)];
+    const links = new Map([['a', 1]]);
+    const ok = compareManifests(before, [e('a', 7, 3), e('twin', 7, 3), e('other', 8, 1)], links);
+    expect(ok.counts.nlinkWrong).toBe(0);
+    expect(ok.linkedAsPlanned).toBe(1);
+    // A twin that did not gain the link, and another file that did, are still wrong.
+    const bad = compareManifests(before, [e('a', 7, 3), e('twin', 7, 2), e('other', 8, 2)], links);
+    expect(bad.nlinkWrong.map((x) => x.path)).toEqual(['twin', 'other']);
   });
 });
 

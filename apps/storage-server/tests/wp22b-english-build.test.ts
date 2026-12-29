@@ -45,6 +45,7 @@ import { updateSettings } from '../src/cleanup/settings';
 import { DiskLock } from '../src/cleanup/disk-lock';
 import { DEFAULT_AI_SETTINGS } from '../src/ai/settings';
 import { CLEANUP_MIGRATIONS, openCleanupDatabase } from '../src/cleanup/cleanup-db';
+import { AudioCleanupService } from '../src/cleanup/audio/audio-cleanup-service';
 import {
   getAudioStage,
   setAudioStageMode,
@@ -1182,6 +1183,40 @@ describe('the English daily run (stage 7)', () => {
     setAudioStageMode(done.db, stageRow(ENGLISH_AUDIO, 7), 'analyse');
     done.stage7.requestRun();
     expect(done.stage7.maybeStart()).not.toBeNull();
+  });
+
+  it('a run paused with nothing half done holds nobody up; resumed, it waits for a newer run', async () => {
+    const other = {
+      running: false,
+      runId: null as number | null,
+      off: false,
+      lastScheduledDay: null,
+    };
+    const t = setup(other);
+    const row = stageRow(ENGLISH_AUDIO, 7);
+    setAudioStageMode(t.db, row, 'analyse');
+    t.stage7.requestRun();
+    const run = t.stage7.maybeStart()!;
+    expect(t.stage7.brief()).toMatchObject({ running: true, runId: run.runId });
+    pauseAudioStage(t.db, row, 'check', 'test');
+    expect(t.stage7.brief()).toMatchObject({ running: false, runId: null });
+    t.stage7.resume();
+    Object.assign(other, { running: true, runId: run.runId + 1 });
+    expect(await t.stage7.step(() => false)).toBe('wait');
+    expect(t.stage7.current()?.waiting).toContain('other library');
+    // While it only waits it reads nothing: the other run's stages must not wait for it.
+    const reading = () =>
+      AudioCleanupService.prototype.readingNow.call({
+        library: ENGLISH_AUDIO,
+        running7: Promise.resolve(),
+        stage7: t.stage7,
+      } as unknown as AudioCleanupService);
+    expect(reading()).toBeNull();
+    // An older run does not make it wait.
+    Object.assign(other, { runId: run.runId - 1 });
+    await t.stage7.step(() => false);
+    expect(t.stage7.current()?.waiting ?? '').not.toContain('other library');
+    expect(reading()).toContain('stage 7');
   });
 
   it('a paused daily run counts as one that won’t run today: the other library doesn’t wait for it', () => {
