@@ -21,7 +21,9 @@ const FOUND = {
   ani: null,
 };
 
-function setup(o: { manga?: boolean; format?: string | null; shelves?: string[] } = {}) {
+function setup(
+  o: { manga?: boolean; format?: string | null; shelves?: string[]; tags?: string[] } = {},
+) {
   const db = new Database(':memory:');
   migrateCleanup(db);
   db.pragma('foreign_keys = OFF');
@@ -51,12 +53,18 @@ function setup(o: { manga?: boolean; format?: string | null; shelves?: string[] 
     state: 'answered',
     answer: { genres: ['drama'], subjects: [], tags: [], anime: false, manga: false, dropped: 0 },
   };
-  const env = { series: 'ホタルの嫁入り' as string | null, behind: false };
+  const env = {
+    series: 'ホタルの嫁入り' as string | null,
+    behind: false,
+    /** The stronger pair's answers, where a test sets them apart from `said`. */
+    pair: null as Record<string, unknown> | null,
+  };
   const pass = new ArrivalStage5({
     db,
     runner: {
       evidenceOf: () => ({ evidence, hash: 'h' }),
       answerOf: () => said,
+      answerOfAnyList: (_: unknown, role: string) => env.pair?.[role] ?? said,
     } as unknown as ConstructorParameters<typeof ArrivalStage5>[0]['runner'],
     analysis: {
       aiInputs: () => ({ book: { calibreId: 1 } }),
@@ -64,7 +72,15 @@ function setup(o: { manga?: boolean; format?: string | null; shelves?: string[] 
       loadRef: () => null,
       loadSnapshot: () => ({
         books: new Map([
-          [1, { calibreId: 1, uuid: 'u1', title: evidence.title, tags: ['マンガ'] }],
+          [
+            1,
+            {
+              calibreId: 1,
+              uuid: 'u1',
+              title: evidence.title,
+              tags: ['マンガ', ...(o.tags ?? [])],
+            },
+          ],
         ]),
       }),
     } as unknown as ConstructorParameters<typeof ArrivalStage5>[0]['analysis'],
@@ -139,6 +155,43 @@ describe("a daily run's new manga", () => {
            ON CONFLICT (stage, library_id) DO UPDATE SET mode = excluded.mode, progress_json = excluded.progress_json`,
         )
         .run(ML, mode, gate(held, wrong, hold));
+      t.answer();
+      await t.finish();
+      expect(t.added().sort()).toEqual([...want].sort());
+    }
+  });
+
+  it('gets ヤンデレ, ツンデレ and 逆ハーレム when both models give one, in Preview too', async () => {
+    const pair = (tags: string[]) => ({
+      state: 'answered',
+      answer: { genres: ['drama'], subjects: [], tags, anime: false, manga: false, dropped: 0 },
+    });
+    for (const [a, b, tags, want] of [
+      [['ヤンデレ', '逆ハーレム'], ['ヤンデレ', 'ツンデレ'], [], ['ヤンデレ', '恋愛']],
+      // One model alone gives nothing, and no other tag of the list is taken (not measured).
+      [['ツンデレ', 'クーデレ'], ['クーデレ'], [], ['恋愛']],
+      // Never on the erotic shelves: not measured there.
+      [['ヤンデレ'], ['ヤンデレ'], ['官能'], ['恋愛']],
+    ] as [string[], string[], string[], string[]][]) {
+      const t = setup({ tags });
+      updateSettings(t.db, {
+        tagList: {
+          removed: [],
+          added: ['ヤンデレ', 'ツンデレ', '逆ハーレム', 'クーデレ'].map((label) => ({
+            group: 'tag' as const,
+            label,
+          })),
+        },
+      });
+      // Preview: the pair's other terms (ヒューマンドラマ here) are not written, the three are.
+      t.db
+        .prepare(
+          `INSERT INTO stages (stage, library_id, mode, state, progress_json, updated_at)
+           VALUES (5, ?, 'analyse', 'done', '{}', 0)
+           ON CONFLICT (stage, library_id) DO UPDATE SET mode = excluded.mode`,
+        )
+        .run(ML);
+      t.env.pair = { upgradePrimary: pair(a), upgradeSecondary: pair(b) };
       t.answer();
       await t.finish();
       expect(t.added().sort()).toEqual([...want].sort());

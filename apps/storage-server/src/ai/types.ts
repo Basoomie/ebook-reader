@@ -30,6 +30,12 @@ export interface AiStageSpec<E = unknown, R extends string = string> {
   schemaName: string;
   /** Validates a parsed answer; null = unusable (counted as `invalid`). */
   parseAnswer(raw: unknown): Record<string, unknown> | null;
+  /**
+   * Validates an answer to another version of the stage's question (`promptVersion` is the
+   * question's own): a batch can be collected while another version of the stage is the one
+   * stepping, and its answers must be read as their own question allows. undefined = parseAnswer.
+   */
+  parseVersion?(promptVersion: string, raw: unknown): Record<string, unknown> | null | undefined;
   /** The text the never-invent check searches (evidence-check.ts). */
   evidenceText(evidence: E): string;
   /**

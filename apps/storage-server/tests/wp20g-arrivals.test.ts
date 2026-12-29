@@ -463,6 +463,7 @@ describe('wp20g: new books’ genres and tags', () => {
       step: async () => ({ pending: 0, sent: 0, answered: 0, wait: null }),
       evidenceOf: (_: unknown, k: string) => items.get(k) ?? null,
       answerOf: (_: unknown, role: string) => answers[role] ?? null,
+      answerOfAnyList: (_: unknown, role: string) => answers[role] ?? null,
     };
     const book = { calibreId: 7, uuid: 'u7', title: '本', authors: ['作者'] };
     const rec = {

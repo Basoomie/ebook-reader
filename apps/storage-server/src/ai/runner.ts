@@ -466,6 +466,44 @@ export class AiRunner {
   }
 
   /**
+   * As answerOf, for an item asked under a version of the question that carried a list (the new
+   * arrivals' "Tags you can pick": `<version>-list-<hash>`): the spec's own version first, else
+   * the newest such version's finished answer at the item's current evidence. A book asked with
+   * one list is still found after the list changed, and by the library's stage, whose own question
+   * has no list.
+   */
+  answerOfAnyList<R extends string>(
+    spec: AiStageSpec<unknown, R>,
+    role: R,
+    key: string,
+  ): StoredAnswer | null {
+    const own = this.answerOf(spec, role, key);
+    if (own) return own;
+    const model = this.modelOf(spec, role);
+    const it = this.db
+      .prepare('SELECT evidence_hash FROM ai_items WHERE stage = ? AND item_key = ?')
+      .get(spec.stage, key) as { evidence_hash: string } | undefined;
+    if (!model || !it) return null;
+    const base = spec.promptVersion.replace(/-list-[0-9a-f]+$/, '');
+    const r = this.db
+      .prepare(
+        `SELECT state, answer_json FROM ai_requests INDEXED BY ai_requests_item
+         WHERE stage = ? AND item_key = ? AND model = ? AND evidence_hash = ?
+           AND substr(prompt_version, 1, ?) = ? AND state NOT IN ('queued', 'sent')
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+      )
+      .get(spec.stage, key, model, it.evidence_hash, base.length + 6, `${base}-list-`) as
+      | { state: string; answer_json: string | null }
+      | undefined;
+    if (!r) return null;
+    return {
+      model,
+      state: r.state as StoredAnswer['state'],
+      answer: r.answer_json ? (JSON.parse(r.answer_json) as Record<string, unknown>) : null,
+    };
+  }
+
+  /**
    * The run's questions by state. With `labeledOnly` on, queued questions of unlabeled items
    * are not counted: they are never sent while it is on (a question already at the provider
    * still counts).
@@ -1078,7 +1116,18 @@ export class AiRunner {
     const flex = !batch && res.tier === 'flex';
     const cost = price ? costOf(price, res.usage, batch || flex, s.batchPriceFactor) : null;
     if (res.kind === 'answered') {
-      const parsed = spec.parseAnswer(res.json);
+      const asked = spec.parseVersion
+        ? (
+            this.db.prepare('SELECT prompt_version FROM ai_requests WHERE id = ?').get(id) as
+              | { prompt_version: string }
+              | undefined
+          )?.prompt_version
+        : undefined;
+      const other =
+        asked !== undefined && asked !== spec.promptVersion
+          ? spec.parseVersion!(asked, res.json)
+          : undefined;
+      const parsed = other !== undefined ? other : spec.parseAnswer(res.json);
       if (parsed) {
         this.finish(id, 'answered', parsed, res.text, res.usage, null, batch, s, cost);
       } else {

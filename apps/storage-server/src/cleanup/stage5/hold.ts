@@ -28,7 +28,7 @@ import { effectiveVocab, type TagListSetting } from './tag-list';
 import { NOT_A_STORY_TITLE } from './decide';
 import { BY_ID, FORMAT_TAGS, type Kind } from './vocab';
 import { ruleCodeOf } from '../lang/scope';
-import { EN_FORMAT_LABELS, EN_LABEL_KINDS } from './en/labels';
+import { EN_FORMAT_LABELS, EN_LABEL_KINDS, EN_LIST_LABELS_LOWER } from './en/labels';
 import type { CheckedLabel } from './checked-pictures';
 
 /** The title in a stage-5 change's evidence (null when absent or unreadable). */
@@ -106,6 +106,11 @@ export function stage5Holds(
   for (const [l, k] of kinds) if (k === 'format') formatLabels.add(l);
   for (const t of Object.values(FORMAT_TAGS)) formatLabels.add(t.ja.toLowerCase());
   if (ruleCodeOf(libraryId) === 'en') for (const l of EN_FORMAT_LABELS) formatLabels.add(l);
+  // An English book's measured tags of "Tags you can pick" (en/labels.ts) are not the paused
+  // story tags: they were measured on their own (scripts/three-tags-test.ts). A change that adds
+  // a paused term beside one is still held whole.
+  const free: ReadonlySet<string> =
+    ruleCodeOf(libraryId) === 'en' ? EN_LIST_LABELS_LOWER : new Set<string>();
   return (uuid, newJson, evidenceJson) => {
     const isManga = inManga(books, uuid);
     const sets = isManga ? manga : text;
@@ -153,6 +158,10 @@ export function stage5Holds(
         }
       }
     }
-    return addsPausedTerm(change.add, sets, kinds);
+    return addsPausedTerm(
+      free.size ? change.add.filter((l) => !free.has(l.toLowerCase())) : change.add,
+      sets,
+      kinds,
+    );
   };
 }

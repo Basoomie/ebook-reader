@@ -28,7 +28,7 @@ import { dropOtherItems } from '../../ai-decide/values';
 import { resolveInside } from '../../../calibre/source-fs';
 import { yoursOf } from '../../edits/yours';
 import { getSettings } from '../../settings';
-import { pauseField, resumeField } from '../../stage2-gate';
+import { listFieldPauses, pauseField, resumeField } from '../../stage2-gate';
 import { readStage2SnapshotAsync, type Stage2Book } from '../../stage2-snapshot';
 import { getStage, pauseStage, resumeStage, updateStage } from '../../stages';
 import type { EnStage4 } from '../../stage4/en/analysis';
@@ -60,8 +60,11 @@ import {
   STAGE5_EN_EVIDENCE_VERSION,
   STAGE5_EN_PROMPT_VERSION,
   STAGE5_EN_SPEC,
+  stage5EnSpecFor,
   type Stage5EnEvidence,
 } from './prompt';
+import { EN_LIST_LABELS_LOWER } from './labels';
+import { stage5Holds } from '../hold';
 import { readSourceText } from './sources';
 import { ON_RUN_ANALYSIS } from '../../arrivals/held-books';
 
@@ -587,10 +590,18 @@ export class En5 {
   }
 
   /** Both models' answers of a book (null where one isn't answered). */
-  answersOf(uuid: string): { primary: Stage5Answer | null; secondary: Stage5Answer | null } {
+  answersOf(
+    uuid: string,
+    /** A new-arrivals run: its own question (with the list's tags), whichever list it had. */
+    arrival?: typeof STAGE5_EN_SPEC,
+  ): { primary: Stage5Answer | null; secondary: Stage5Answer | null } {
     const key = this.itemKey(uuid);
-    const a = this.deps.runner.answerOf(STAGE5_EN_SPEC, 'primary', key);
-    const b = this.deps.runner.answerOf(STAGE5_EN_SPEC, 'secondary', key);
+    const runner = this.deps.runner;
+    // The library's own answer first; a book only a run asked (with the list's tags) is found by
+    // the library too, so what the run could not write is still decided from the same answers.
+    const spec = arrival ?? STAGE5_EN_SPEC;
+    const a = runner.answerOfAnyList(spec, 'primary', key);
+    const b = runner.answerOfAnyList(spec, 'secondary', key);
     return {
       primary: a?.state === 'answered' ? (a.answer as Stage5Answer) : null,
       secondary: b?.state === 'answered' ? (b.answer as Stage5Answer) : null,
@@ -853,6 +864,9 @@ export class En5 {
     await this.deps.en4.readBooks();
     await this.loadSnapshot();
     const lib = this.deps.libraryId;
+    // A new book's question carries the measured tags of "Tags you can pick" (prompt.ts
+    // stage5EnSpecFor); the library's own question never does.
+    const spec = stage5EnSpecFor(getSettings(this.db).tagList);
     const rowOf = this.db.prepare(
       `SELECT calibre_id AS id, ai_json AS ai FROM en4_books
        WHERE library_id = ? AND calibre_uuid = ? AND state = 'decided'`,
@@ -868,8 +882,7 @@ export class En5 {
         if (!e) continue;
         items.push({ key: this.itemKey(uuid), evidence: e.evidence, labeled: labeled.has(uuid) });
       }
-      if (items.length)
-        this.deps.runner.putItems(STAGE5_EN_SPEC, items, STAGE5_EN_EVIDENCE_VERSION);
+      if (items.length) this.deps.runner.putItems(spec, items, STAGE5_EN_EVIDENCE_VERSION);
       view.items += items.length;
       view.keys.push(...items.filter((i) => !labeledOnly || i.labeled).map((i) => i.key));
       view.at += SLICE;
@@ -884,8 +897,8 @@ export class En5 {
       if (!view.asked) {
         for (let at = 0; at < view.keys.length; at += 500) {
           const chunk = view.keys.slice(at, at + 500);
-          runner.enqueue(STAGE5_EN_SPEC, 'primary', chunk, view.runId);
-          runner.enqueue(STAGE5_EN_SPEC, 'secondary', chunk, view.runId);
+          runner.enqueue(spec, 'primary', chunk, view.runId);
+          runner.enqueue(spec, 'secondary', chunk, view.runId);
         }
         view.asked = true;
       }
@@ -893,7 +906,7 @@ export class En5 {
         view.phase = 'decide';
         return 'more';
       }
-      const r = await runner.step(STAGE5_EN_SPEC, view.runId, shouldStop);
+      const r = await runner.step(spec, view.runId, shouldStop);
       view.pending = runner.pending(STAGE5_EN_AI_STAGE, view.runId);
       view.cost =
         (runSpend(this.db, STAGE5_EN_AI_STAGE, view.runId) as { costUsd?: number }).costUsd ?? 0;
@@ -926,9 +939,9 @@ export class En5 {
       for (const uuid of slice) {
         if (shouldStop()) return 'more';
         const row = rowOf.get(lib, uuid) as { id: number; ai: string | null } | undefined;
-        const ev = runner.evidenceOf(STAGE5_EN_SPEC, this.itemKey(uuid));
+        const ev = runner.evidenceOf(spec, this.itemKey(uuid));
         if (row && ev) {
-          const { primary, secondary } = this.answersOf(uuid);
+          const { primary, secondary } = this.answersOf(uuid, spec);
           const format = keptFormat(row.ai);
           const o = enOwnTerms(primary, secondary, format, enAdaptationText(ev.evidence));
           const res: En5Result = {
@@ -988,9 +1001,23 @@ export class En5 {
       );
       const now = Date.now();
       const work: { uuid: string; ch: NonNullable<ReturnType<En5['changeOf']>> }[] = [];
+      // A change the planner would hold for a paused term set (English story tags are paused)
+      // would hold the list's measured tags with it: such a book's run writes those tags alone,
+      // and everything else waits exactly as before, in the library's own change (proposeStep
+      // takes the book once the run is done with it).
+      const holds = stage5Holds(
+        this.db,
+        lib,
+        listFieldPauses(this.db, lib, EN5_STAGE),
+        getSettings(this.db).tagList,
+      );
       for (const uuid of slice) {
         const ch = this.changeOf(uuid);
-        if (ch) work.push({ uuid, ch });
+        if (!ch) continue;
+        const listed = ch.change.add.filter((l) => EN_LIST_LABELS_LOWER.has(l.toLowerCase()));
+        if (listed.length && holds(uuid, JSON.stringify(ch.change)))
+          ch.change = { add: listed, remove: [], imported: [] };
+        work.push({ uuid, ch });
       }
       this.db.transaction(() => {
         for (const { uuid, ch } of work) {

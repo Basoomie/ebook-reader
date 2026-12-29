@@ -127,12 +127,19 @@ export interface Stage5Answer {
   [k: string]: unknown;
 }
 
-function ids(raw: unknown, allowed: ReadonlySet<string>, out: { dropped: number }): string[] {
+function ids(
+  raw: unknown,
+  allowed: ReadonlySet<string>,
+  out: { dropped: number },
+  /** A term not on the lists is kept as it is (an answer to a question with a list: its id). */
+  keep = false,
+): string[] {
   if (!Array.isArray(raw)) return [];
   const got = new Set<string>();
   for (const r of raw) {
     const id = termId(r, allowed);
     if (id) got.add(id);
+    else if (keep && typeof r === 'string' && r.trim() !== '') got.add(r.trim());
     else out.dropped += 1;
   }
   return [...got].sort();
@@ -151,6 +158,8 @@ function parseWith(
   GENRE_IDS: ReadonlySet<string>,
   SUBJECT_IDS: ReadonlySet<string>,
   TAG_IDS: ReadonlySet<string>,
+  /** The question had a list this code doesn't know: its own terms are kept where they stand. */
+  keep = false,
 ): Stage5Answer | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const a = raw as Record<string, unknown>;
@@ -158,11 +167,17 @@ function parseWith(
     return null;
   const both = new Set([...GENRE_IDS, ...SUBJECT_IDS]);
   const c = { dropped: 0 };
-  const mixed = [...ids(a.genres, both, c), ...ids(a.nonfiction_subjects, both, c)];
+  const g = ids(a.genres, both, c, keep);
+  const su = ids(a.nonfiction_subjects, both, c, keep);
+  const mixed = [...g, ...su];
   return {
-    genres: [...new Set(mixed.filter((x) => GENRE_IDS.has(x)))].sort(),
-    subjects: [...new Set(mixed.filter((x) => SUBJECT_IDS.has(x)))].sort(),
-    tags: ids(a.tags, TAG_IDS, c),
+    genres: [
+      ...new Set([...mixed.filter((x) => GENRE_IDS.has(x)), ...g.filter((x) => !both.has(x))]),
+    ].sort(),
+    subjects: [
+      ...new Set([...mixed.filter((x) => SUBJECT_IDS.has(x)), ...su.filter((x) => !both.has(x))]),
+    ].sort(),
+    tags: ids(a.tags, TAG_IDS, c, keep),
     anime: a.anime_adaptation === true,
     manga: a.manga_adaptation === true,
     dropped: c.dropped,
@@ -185,6 +200,13 @@ export const STAGE5_SPEC: AiStageSpec<Stage5Evidence> = {
   schema: STAGE5_SCHEMA,
   schemaName: 'genres_and_tags',
   parseAnswer: parseStage5Answer,
+  // An answer to the new arrivals' question with a list ("Tags you can pick"), collected while
+  // this question (or another list's) is the one stepping: the list's own tags are kept, not
+  // dropped as unknown (the question's schema was closed over its list when it was asked).
+  parseVersion: (version, raw) =>
+    version.startsWith(`${STAGE5_PROMPT_VERSION}-list-`)
+      ? parseWith(raw, GENRE_IDS, SUBJECT_IDS, TAG_IDS, true)
+      : undefined,
   // Ids are never in the evidence text: no never-invent check (the vocabulary is closed instead).
   evidenceText: () => '',
 };

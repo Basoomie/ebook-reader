@@ -24,6 +24,7 @@ import { IMAGE_ONLY_MAX_CHARS, type Format } from '../stage4/rules-v3';
 import {
   STAGE5_RULES_VERSION,
   byKind,
+  listPairTerms,
   mangaOwn,
   pairOnly,
   strongPairTerms,
@@ -38,6 +39,7 @@ import { adaptationText, stage5Evidence, type Stage5Item } from '../stage5/evide
 import { NovelSeries } from '../stage5/novel-series';
 import { STAGE5_EVIDENCE_VERSION, stage5SpecFor, type Stage5Answer } from '../stage5/prompt';
 import { effectiveVocab } from '../stage5/tag-list';
+import { BY_ID } from '../stage5/vocab';
 import { unitKeyOf, type MangaCatalogs } from '../stage5/catalogs/store';
 import { mangaTerms } from '../stage5/manga-terms';
 import { convertedKinds } from './converted-books';
@@ -359,8 +361,9 @@ export class ArrivalStage5 {
       const ev = runner.evidenceOf<Stage5Item>(STAGE5_SPEC, k);
       if (!ev) continue;
       const uuid = k.slice(view.libraryId.length + 1);
-      const a = runner.answerOf(STAGE5_SPEC, 'upgradePrimary', k);
-      const b = runner.answerOf(STAGE5_SPEC, 'upgradeSecondary', k);
+      // Under the list they were asked with (a late book is decided after the list changed too).
+      const a = runner.answerOfAnyList(STAGE5_SPEC, 'upgradePrimary', k);
+      const b = runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', k);
       const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
       const pb = b?.state === 'answered' ? (b.answer as Stage5Answer) : null;
       let own = ownTerms({
@@ -387,6 +390,9 @@ export class ArrivalStage5 {
               ev.evidence.format ?? formats.get(uuid) ?? null,
               // As the library's stage 5 (rules 17): the manga library's books only.
               manga === 'all' ? strongPairTerms(pa, pb) : undefined,
+              // The measured tags of "Tags you can pick": written by the run itself, whatever the
+              // library's stage is set to (propose).
+              manga === 'all' ? listPairTerms(pa, pb) : undefined,
             );
       }
       out.push({
@@ -511,6 +517,8 @@ export class ArrivalStage5 {
               if (!k) return false;
               if (held.genres && (k === 'genre' || k === 'subject')) return false;
               if (held.tags && k === 'tag') return false;
+              // A tag of "Tags you can pick" was never measured on the erotic shelves.
+              if (!BY_ID.has(id) && pairOff) return false;
               if (pairOnly(own.terms[id]))
                 return (
                   !!pair &&

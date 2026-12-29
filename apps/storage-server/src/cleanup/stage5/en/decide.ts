@@ -21,7 +21,7 @@ import { isCustomTag } from '../../settings';
 import type { Format } from '../../stage4/rules-v3';
 import type { Stage5Answer } from '../prompt';
 import { BY_ID, FORMAT_TAGS, WORKFLOW_TAGS } from '../vocab';
-import { EN_LABEL_IDS, EN_LABEL_LIST, enFormatLabel, enLabelOfJa } from './labels';
+import { EN_LABEL_IDS, EN_LABEL_LIST, EN_LIST_LABELS, enFormatLabel, enLabelOfJa } from './labels';
 import { subjectTagForms } from './file-subjects';
 
 /**
@@ -180,7 +180,8 @@ export function enOwnTerms(
   const ids: string[] = [];
   const formatDropped: string[] = [];
   for (const id of [...new Set(both)].sort()) {
-    const kind = BY_ID.get(id)?.kind;
+    // A measured tag of "Tags you can pick" (a new book asked with it) is a story tag.
+    const kind = BY_ID.get(id)?.kind ?? (EN_LIST_LABELS.has(id) ? 'tag' : undefined);
     if (kind && allowed.has(kind)) ids.push(id);
     else formatDropped.push(id);
   }

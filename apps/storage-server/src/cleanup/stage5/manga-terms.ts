@@ -15,6 +15,8 @@ export function mangaTerms(
   format: string | null,
   /** What the stronger pair agreed on (rules 17); only for a book of the manga library. */
   pair?: ReadonlySet<string>,
+  /** The measured tags of "Tags you can pick" the pair agreed on; the manga library's too. */
+  list?: ReadonlySet<string>,
 ): OwnTerms {
   return mangaOwn(
     own,
@@ -31,6 +33,7 @@ export function mangaTerms(
       categories: ev.amazon_categories,
       format,
       pair,
+      list,
     },
   );
 }

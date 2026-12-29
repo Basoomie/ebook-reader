@@ -73,11 +73,18 @@ import type { Format } from '../stage4/rules-v3';
  *   again were stated in the blurb. The cheaper pair's terms stay out. The pair has its own labels
  *   and gate (gate.ts `pairGate`): below its bar, or without its labels, it adds nothing and every
  *   other term goes on as before.
+ * (No new version, 2026-12-28, the user's "add ヤンデレ, ツンデレ, and 逆ハーレム so that future runs apply
+ *   them automatically": a manga of the manga library also takes the tags of "Tags you can pick"
+ *   that were measured on manga, where the stronger pair both gave them (`listPairTerms`, the source
+ *   `list`). Only a book asked with a list has such an answer, so no decision made before changes.)
  */
 export const STAGE5_RULES_VERSION = 17;
 
-/** `pair`: the stronger models' agreement on a manga (rules 17), behind its own gate (gate.ts). */
-export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs' | 'pair';
+/**
+ * `pair`: the stronger models' agreement on a manga (rules 17), behind its own gate (gate.ts).
+ * `list`: their agreement on a measured tag of "Tags you can pick" on a manga (`listPairTerms`).
+ */
+export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs' | 'pair' | 'list';
 
 /** A term only the stronger pair gave: held or written by the pair's gate, never by the others. */
 export const pairOnly = (sources: readonly string[]): boolean =>
@@ -198,6 +205,32 @@ export function strongPairTerms(a: Stage5Answer | null, b: Stage5Answer | null):
 }
 
 /**
+ * The tags of "Tags you can pick" (their id is their label) that a manga takes from the models:
+ * the three measured by the paid test of 2026-12-28 (scripts/three-tags-test.ts: 188 manga, 32
+ * tags given, all right by their blurb). A novel takes every tag of the list both models give (the
+ * design of 2026-11-23); any other tag added to the list is not taken for a manga until it is
+ * measured there. English books: none (en/prompt.ts EN_LIST_MEASURED).
+ */
+export const LIST_TAGS_MEASURED: ReadonlySet<string> = new Set([
+  'ヤンデレ',
+  'ツンデレ',
+  '逆ハーレム',
+]);
+
+/**
+ * The measured list tags both models of the pair gave a book. Apart from `strongPairTerms`: these
+ * need neither the pair's gate nor the library's stage to be On (the user, 2026-12-28: releasing
+ * them must not write the pair's other terms).
+ */
+export function listPairTerms(a: Stage5Answer | null, b: Stage5Answer | null): Set<string> {
+  const out = new Set<string>();
+  if (!a || !b) return out;
+  const bs = new Set(b.tags);
+  for (const id of a.tags) if (bs.has(id) && LIST_TAGS_MEASURED.has(id)) out.add(id);
+  return out;
+}
+
+/**
  * Titles that name another kind of book than a story (fanbooks, guides, art books, mooks): a
  * manga's story genres say nothing about them (公女殿下の家庭教師 cura画集 took 異世界 from the
  * work's Wikipedia page), and マンガ is not their format (夏目友人帳公式ファンブック).
@@ -239,6 +272,8 @@ export function mangaOwn(
     format?: string | null;
     /** The stronger pair's terms (`strongPairTerms`), for a book of the manga library. */
     pair?: ReadonlySet<string>;
+    /** The measured list tags the stronger pair gave (`listPairTerms`), the manga library's too. */
+    list?: ReadonlySet<string>;
   },
 ): OwnTerms {
   if (NOT_A_STORY_TITLE.test(book.title)) return { ...own, terms: {} };
@@ -267,6 +302,7 @@ export function mangaOwn(
     const l = (terms[id] ??= []);
     if (!l.includes('pair')) l.push('pair');
   }
+  for (const id of book.list ?? []) terms[id] = ['list'];
   return { ...own, terms };
 }
 

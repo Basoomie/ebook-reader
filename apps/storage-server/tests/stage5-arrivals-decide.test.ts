@@ -94,6 +94,7 @@ function setup(arrFormat: string | null = 'manga') {
       return (arrival ? role.startsWith('upgrade') : !role.startsWith('upgrade')) ? said : null;
     },
   };
+  Object.assign(runner, { answerOfAnyList: runner.answerOf });
   const results = new Map([
     [
       unitKeyOf('FAIRY TAIL', AUTHORS),

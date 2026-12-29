@@ -5,7 +5,13 @@
  */
 import { describe, expect, it } from 'vitest';
 import { catalogTerms } from '../src/cleanup/stage5/catalogs/rules';
-import { mangaOwn, strongPairTerms, type OwnTerms } from '../src/cleanup/stage5/decide';
+import {
+  LIST_TAGS_MEASURED,
+  listPairTerms,
+  mangaOwn,
+  strongPairTerms,
+  type OwnTerms,
+} from '../src/cleanup/stage5/decide';
 import { pairGate, pairRefuses, pairUnmeasured, type PairLabels } from '../src/cleanup/stage5/gate';
 import type { Stage5Answer } from '../src/cleanup/stage5/prompt';
 
@@ -215,9 +221,20 @@ describe('rules 17: what the stronger pair agreed on', () => {
     expect(strongPairTerms(f, f).size).toBe(0);
   });
 
-  it('leaves out a term the user added to the list (ヤンデレ: never measured on a manga)', () => {
-    const a = answer(['romance'], ['t_ヤンデレ']);
+  it("leaves the list's tags to listPairTerms: the three measured ones, only from both models", () => {
+    const a = answer(['romance'], ['ヤンデレ', 'ツンデレ', 'クーデレ']);
+    const b = answer(['romance'], ['ヤンデレ', 'クーデレ']);
     expect([...strongPairTerms(a, a)]).toEqual(['romance']);
+    expect([...listPairTerms(a, b)]).toEqual(['ヤンデレ']);
+    expect(listPairTerms(a, null).size).toBe(0);
+    expect([...LIST_TAGS_MEASURED].sort()).toEqual(['ツンデレ', 'ヤンデレ', '逆ハーレム']);
+  });
+
+  it('a manga takes a list tag beside its sources, never an art book or a magazine', () => {
+    const list = new Set(['逆ハーレム']);
+    const o = mangaOwn(own({ tl: ['store'] }), none, { ...book('ある漫画 1'), list });
+    expect(o.terms).toEqual({ tl: ['store'], 逆ハーレム: ['list'] });
+    expect(mangaOwn(own({}), none, { ...book('ある漫画 画集'), list }).terms).toEqual({});
   });
 
   it('adds to what the sources state and takes nothing away', () => {

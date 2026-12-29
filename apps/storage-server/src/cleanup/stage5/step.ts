@@ -56,6 +56,7 @@ import {
   mangaOwn,
   pairOnly,
   strongPairTerms,
+  listPairTerms,
   ownTerms,
   seriesUnion,
   tagChange,
@@ -1204,8 +1205,11 @@ export class Stage5 {
         // stage5-pass.ts), else the library's pair where the run asked none.
         const up = r.arrival
           ? [
-              runner.answerOf(STAGE5_SPEC, 'upgradePrimary', key),
-              runner.answerOf(STAGE5_SPEC, 'upgradeSecondary', key),
+              // Under the list its run asked with ("Tags you can pick"): the library's own
+              // question has none, and without this a book asked with a changed list was decided
+              // again as if nobody had been asked.
+              runner.answerOfAnyList(STAGE5_SPEC, 'upgradePrimary', key),
+              runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', key),
             ]
           : null;
         const useUp = !!up && up.some((x) => x?.state === 'answered');
@@ -1233,8 +1237,16 @@ export class Stage5 {
             // (hold.ts), which would hold their approved removals too: the manga library's only.
             manga === 'all'
               ? strongPairTerms(
-                  this.answered(runner.answerOf(STAGE5_SPEC, 'upgradePrimary', key)),
-                  this.answered(runner.answerOf(STAGE5_SPEC, 'upgradeSecondary', key)),
+                  this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradePrimary', key)),
+                  this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', key)),
+                )
+              : undefined,
+            // As its run decided it (arrivals/stage5-pass.ts); the library itself never proposes
+            // a tag of the list (proposeStep).
+            manga === 'all'
+              ? listPairTerms(
+                  this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradePrimary', key)),
+                  this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', key)),
                 )
               : undefined,
           );
@@ -1586,6 +1598,9 @@ export class Stage5 {
         const ids = u
           ? Object.keys(u).filter((id) => {
               const k = BY_ID.get(id)?.kind;
+              // A tag of "Tags you can pick" (a new book's run asked with the list): its run
+              // writes it; the library's stage keeps to its own vocabulary.
+              if (!k) return false;
               if (held.genres && (k === 'genre' || k === 'subject')) return false;
               if (held.tags && k === 'tag') return false;
               return true;

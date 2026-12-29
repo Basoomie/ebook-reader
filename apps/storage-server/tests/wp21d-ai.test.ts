@@ -730,6 +730,46 @@ describe('AI runner', () => {
     expect(restarted.pending(SPEC.stage, 'r')).toBe(0);
   });
 
+  it("finds an answer asked with a list after the list changed, and reads it as its own question's (2026-12-28)", async () => {
+    const { db, core, runner, advance } = await setup();
+    const { getSettings } = await import('../src/cleanup/settings');
+    core.updateSettings({
+      spendLimitUsd: 1,
+      modes: Object.fromEntries(
+        Object.values(getSettings(db).models).map((m) => [m, 'direct' as const]),
+      ),
+    });
+    // The stage's own question drops what its list lacks; one asked with a list keeps it.
+    const BASE: AiStageSpec<Ev> = {
+      ...SPEC,
+      promptVersion: 't1',
+      parseAnswer: () => ({ title: 'own' }),
+      parseVersion: (v, raw) =>
+        v.startsWith('t1-list-') ? { ...(raw as Record<string, unknown>), list: v } : undefined,
+    };
+    const LIST: AiStageSpec<Ev> = { ...BASE, promptVersion: 't1-list-aaaa' };
+    runner.putItems(BASE, items(2), 1);
+    runner.enqueue(LIST, 'primary', ['k0'], 'r');
+    // Collected while the stage's own question is the one stepping (the batch's case).
+    for (let i = 0; i < 5 && runner.pending(BASE.stage, 'r'); i++) {
+      await runner.step(BASE, 'r', () => false);
+      advance(61_000);
+    }
+    expect(runner.answerOf(BASE, 'primary', 'k0')).toBeNull();
+    expect(runner.answerOf(LIST, 'primary', 'k0')?.answer).toMatchObject({ list: 't1-list-aaaa' });
+    // Found from the stage's own question and from another list's; never an unasked book.
+    const other: AiStageSpec<Ev> = { ...BASE, promptVersion: 't1-list-bbbb' };
+    expect(runner.answerOfAnyList(BASE, 'primary', 'k0')?.answer).toMatchObject({
+      title: 'title0',
+    });
+    expect(runner.answerOfAnyList(other, 'primary', 'k0')?.state).toBe('answered');
+    expect(runner.answerOfAnyList(BASE, 'primary', 'k1')).toBeNull();
+    // Its own question's answer wins where there is one.
+    runner.enqueue(BASE, 'primary', ['k0'], 'r2');
+    await runner.step(BASE, 'r2', () => false);
+    expect(runner.answerOfAnyList(BASE, 'primary', 'k0')?.answer).toEqual({ title: 'own' });
+  });
+
   it('asks again the cut-off calls of every stage one runner serves (WP20e: one runner for all)', async () => {
     const { db, core, runner, advance } = await setup();
     const { getSettings } = await import('../src/cleanup/settings');
