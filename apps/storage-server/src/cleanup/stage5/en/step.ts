@@ -46,6 +46,7 @@ import {
   YOUR_TAGS_STAGE,
   removedTermIds,
   withYourNames,
+  askedAnew,
   withoutPaused,
   yourTagsOf,
   yourTagsSpec,
@@ -719,7 +720,16 @@ export class En5 {
     if (!s || !stored) return null;
     // A term taken off "Tags you can pick" is written to no book (2026-12-28: the list is every
     // library's). The question is not changed for it: the answer is simply not used.
-    const off = removedTermIds(getSettings(this.db).tagList);
+    const tagList = getSettings(this.db).tagList;
+    const off = removedTermIds(tagList);
+    // A tag whose meaning the user changed is asked in the other question (your-tags.ts).
+    for (const id of askedAnew(
+      this.deps.runner,
+      yourTagsSpec(tagList, 'en'),
+      YOUR_ROLES,
+      this.itemKey(uuid),
+    ))
+      off.add(id);
     const result =
       off.size && stored.ids.some((id) => off.has(id))
         ? { ...stored, ids: stored.ids.filter((id) => !off.has(id)) }

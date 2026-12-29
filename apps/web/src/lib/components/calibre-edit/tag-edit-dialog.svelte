@@ -43,6 +43,8 @@
   // The names the catalog sites use. AniList's genres and tags are one box: a name is looked up
   // among both.
   const started = tag.builtIn;
+  // The models are never asked about a format or an adaptation the app started with.
+  const hasMeaning = !started || (group !== 'format' && group !== 'adaptation');
   const sites = tag.sites ?? {};
   const aniWas = [...new Set([...(sites.aniGenre ?? []), ...(sites.aniTag ?? [])])];
   const text = (names: string[] | undefined) => (names ?? []).join(', ');
@@ -112,8 +114,8 @@
         await api.changeTags({
           group: to,
           edit: tag.id,
-          // A tag the app started with keeps its names: only its site names are sent.
-          ...(started ? {} : { ja, en, hint }),
+          ...(started ? {} : { ja, en }),
+          ...(started && hint === was.hint ? {} : { hint }),
           ...(names === undefined ? {} : { sites: names })
         })
       );
@@ -144,9 +146,6 @@
               >· {was.en}</span
             >{/if}
         </p>
-        {#if was.hint}
-          <p class="mt-2 text-sm text-c-muted">Means: {was.hint}</p>
-        {/if}
       </ModalSection>
     {:else}
       <ModalSection
@@ -174,6 +173,8 @@
           />
         </label>
       </ModalSection>
+    {/if}
+    {#if hasMeaning}
       <ModalSection
         title="What it means"
         hint="Optional. The cleanup’s AI models read this line with the tag when they decide whether a new book gets it."
@@ -187,6 +188,8 @@
           on:input={(e) => (hint = e.currentTarget.value)}
         />
       </ModalSection>
+    {/if}
+    {#if !started}
       <ModalSection title="Group" hint="Where the tag is listed here and on a book’s page.">
         <select
           class="c-input w-full"

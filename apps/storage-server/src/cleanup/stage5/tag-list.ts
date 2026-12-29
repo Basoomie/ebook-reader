@@ -47,6 +47,8 @@ export interface TagListSetting {
    * replace the tag's own (a starting tag's from starting-tags.ts, an added tag's English name).
    */
   sites?: Record<string, SiteNames>;
+  /** What a starting tag means, by its id, where the user changed it ('' = no line). */
+  meanings?: Record<string, string>;
 }
 
 /** The names each catalog site uses for one tag. */
@@ -150,6 +152,33 @@ export function tagsFor(list: TagListSetting, lang: TagLang): (UserTag & { name:
   for (const t of userTags(list)) {
     const name = lang === 'ja' ? t.ja : t.en;
     if (name) out.push({ ...t, name });
+  }
+  return out;
+}
+
+/** The kinds of starting tag the models are asked about (a format and an adaptation are decided elsewhere). */
+const MEANING_GROUPS: ReadonlySet<string> = new Set(['genre', 'subject', 'tag']);
+
+/**
+ * The tags asked in the question of their own (your-tags.ts): the ones the user added, and the
+ * starting tags whose meaning they changed, with the new meaning. The stage's own question stays
+ * as it is, so no other tag of any book can change with it.
+ */
+export function askedTags(list: TagListSetting, lang: TagLang): (UserTag & { name: string })[] {
+  const out = tagsFor(list, lang);
+  const off = new Set(list.removed.map(lower));
+  for (const e of STARTING_TAGS) {
+    const hint = list.meanings?.[e.id];
+    if (hint === undefined || !MEANING_GROUPS.has(e.group) || off.has(lower(e.ja))) continue;
+    out.push({
+      id: e.id,
+      group: e.group as VocabGroup,
+      ja: e.ja,
+      en: e.en,
+      hint: hint || null,
+      ranobedb: [],
+      name: lang === 'ja' ? e.ja : e.en,
+    });
   }
   return out;
 }
@@ -281,7 +310,7 @@ export function tagListView(list: TagListSetting, customTags: string[]): TagList
             id: t.id,
             ja: t.ja,
             en: t.en,
-            hint: t.hint ?? null,
+            hint: list.meanings?.[t.id] ?? t.hint ?? null,
           };
     }),
   });
@@ -324,6 +353,7 @@ export function changeTagList(
     removed: [...list.removed],
     added: [...list.added],
     ...(list.sites ? { sites: { ...list.sites } } : {}),
+    ...(list.meanings ? { meanings: { ...list.meanings } } : {}),
   };
   let custom = [...customTags];
   if (!(TAG_GROUPS as readonly string[]).includes(change.group))
@@ -332,16 +362,24 @@ export function changeTagList(
     if (change.group === 'yours') throw new TagListError('Your own Calibre tags have one name');
     const i = next.added.findIndex((a) => addedId(a) === change.edit);
     if (i < 0) {
-      // A starting tag: only the names the sites use for it (its own names are on the books).
+      // A starting tag: what it means and the names the sites use for it.
       const start = ALL_BUILT_IN.find((t) => t.id === change.edit);
-      if (!start || change.sites === undefined)
-        throw new TagListError('Only its catalog site names can be changed for this tag');
-      if (Object.values(FORMAT_TAGS).some((t) => t.id === start.id))
+      if (!start || (change.sites === undefined && change.hint === undefined))
+        throw new TagListError(
+          'Only its meaning and catalog site names can be changed for this tag',
+        );
+      if (change.sites !== undefined && Object.values(FORMAT_TAGS).some((t) => t.id === start.id))
         throw new TagListError(
           'A format tag comes from the book’s decided format, not from a site',
         );
-      if (change.ja !== undefined || change.en !== undefined || change.hint !== undefined)
+      if (change.ja !== undefined || change.en !== undefined)
         throw new TagListError('This tag’s names are on your books: they can’t be changed here');
+      if (change.hint !== undefined) {
+        const kind = STARTING_TAGS.find((e) => e.id === start.id)?.group ?? '';
+        if (!MEANING_GROUPS.has(kind))
+          throw new TagListError('The AI models are not asked about this tag');
+        setMeaning(next, start.id, tagHint(change.hint));
+      }
       setSites(next, start.id, change.sites);
       return { tagList: next, customTags: custom };
     }
@@ -435,6 +473,15 @@ function setSites(list: TagListSetting, id: string, sites: SiteNames | null | un
   else all[id] = cleanSites(sites);
   if (Object.keys(all).length) list.sites = all;
   else delete list.sites;
+}
+
+/** A starting tag's meaning; its own line again = not changed. */
+function setMeaning(list: TagListSetting, id: string, hint: string): void {
+  const all = { ...(list.meanings ?? {}) };
+  if (hint === (STARTING_TAGS.find((e) => e.id === id)?.hint ?? '')) delete all[id];
+  else all[id] = hint;
+  if (Object.keys(all).length) list.meanings = all;
+  else delete list.meanings;
 }
 
 const ALL_BUILT_IN: readonly Term[] = [
@@ -554,6 +601,14 @@ export function validTagList(value: unknown): TagListSetting {
       throw new TagListError('The tags’ site names are one entry per tag');
     for (const [id, s] of Object.entries(rawSites as Record<string, unknown>))
       setSites(out, id, cleanSites(s));
+  }
+  const meanings = (value as { meanings?: unknown } | null)?.meanings;
+  if (meanings !== undefined && meanings !== null) {
+    if (typeof meanings !== 'object')
+      throw new TagListError('The tags’ meanings are one line per tag');
+    for (const [id, m] of Object.entries(meanings as Record<string, unknown>))
+      if (typeof m === 'string' && STARTING_TAGS.some((e) => e.id === id))
+        setMeaning(out, id, tagHint(m));
   }
   return out;
 }

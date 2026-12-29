@@ -65,7 +65,16 @@ import {
 import { adaptationText, stage5Evidence, type Stage5Item } from './evidence';
 import { fictionFormatShown } from './decide';
 import { mangaTerms } from './manga-terms';
-import { YOUR_ROLES, withYourTags, yourTagsOf, yourTagsSpec } from './your-tags';
+import {
+  YOUR_ROLES,
+  askedAnew,
+  addedOnly,
+  pairWithAnew,
+  withYourTags,
+  withoutAsked,
+  yourTagsOf,
+  yourTagsSpec,
+} from './your-tags';
 import { NovelSeries } from './novel-series';
 import {
   TEST_SCORES,
@@ -1225,8 +1234,9 @@ export class Stage5 {
         const useUp = !!up && up.some((x) => x?.state === 'answered');
         const a = useUp ? up![0] : runner.answerOf(STAGE5_SPEC, 'primary', key);
         const b = useUp ? up![1] : runner.answerOf(STAGE5_SPEC, 'secondary', key);
-        const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
-        const pb = b?.state === 'answered' ? (b.answer as Stage5Answer) : null;
+        const anew = askedAnew(runner, yourSpec, YOUR_ROLES, key);
+        const pa = withoutAsked(a?.state === 'answered' ? (a.answer as Stage5Answer) : null, anew);
+        const pb = withoutAsked(b?.state === 'answered' ? (b.answer as Stage5Answer) : null, anew);
         let own = ownTerms({
           primary: pa,
           secondary: pb,
@@ -1247,14 +1257,23 @@ export class Stage5 {
             // Rules 17. Another library's manga are held as a whole when a term is added
             // (hold.ts), which would hold their approved removals too: the manga library's only.
             manga === 'all'
-              ? strongPairTerms(
-                  this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradePrimary', key)),
-                  this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', key)),
+              ? pairWithAnew(
+                  strongPairTerms(
+                    withoutAsked(
+                      this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradePrimary', key)),
+                      anew,
+                    ),
+                    withoutAsked(
+                      this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', key)),
+                      anew,
+                    ),
+                  ),
+                  yourTagsOf(runner, yourSpec, YOUR_ROLES, key),
                 )
               : undefined,
             // The user's tags, as its run decided them (arrivals/stage5-pass.ts); the library
             // itself never proposes one (proposeStep).
-            manga === 'all' ? yourTagsOf(runner, yourSpec, YOUR_ROLES, key) : undefined,
+            manga === 'all' ? addedOnly(yourTagsOf(runner, yourSpec, YOUR_ROLES, key)) : undefined,
             names,
           );
         } else if (!(manga && inManga(manga, r.calibre_uuid)))

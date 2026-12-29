@@ -40,6 +40,10 @@ import { STAGE5_EVIDENCE_VERSION, STAGE5_SPEC, type Stage5Answer } from '../stag
 import { effectiveVocab, siteMaps, tagsFor } from '../stage5/tag-list';
 import {
   YOUR_ROLES,
+  askedAnew,
+  addedOnly,
+  pairWithAnew,
+  withoutAsked,
   YOUR_TAGS_EVIDENCE_VERSION,
   YOUR_TAGS_STAGE,
   withYourTags,
@@ -406,8 +410,9 @@ export class ArrivalStage5 {
       // Under the list they were asked with (a late book is decided after the list changed too).
       const a = runner.answerOfAnyList(STAGE5_SPEC, 'upgradePrimary', k);
       const b = runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', k);
-      const pa = a?.state === 'answered' ? (a.answer as Stage5Answer) : null;
-      const pb = b?.state === 'answered' ? (b.answer as Stage5Answer) : null;
+      const anew = askedAnew(runner, yours, YOUR_ROLES, k);
+      const pa = withoutAsked(a?.state === 'answered' ? (a.answer as Stage5Answer) : null, anew);
+      const pb = withoutAsked(b?.state === 'answered' ? (b.answer as Stage5Answer) : null, anew);
       const mine = yourTagsOf(runner, yours, YOUR_ROLES, k);
       // RanobeDB lists novels: its tags were checked on novels only, so a manga takes none.
       if (!inManga(manga, uuid))
@@ -437,10 +442,10 @@ export class ArrivalStage5 {
               found ?? undefined,
               ev.evidence.format ?? formats.get(uuid) ?? null,
               // As the library's stage 5 (rules 17): the manga library's books only.
-              manga === 'all' ? strongPairTerms(pa, pb) : undefined,
+              manga === 'all' ? pairWithAnew(strongPairTerms(pa, pb), mine) : undefined,
               // The user's tags: written by the run itself, whatever the library's stage is set
               // to (propose). Another library's manga are held as a whole when a term is added.
-              manga === 'all' ? mine : undefined,
+              manga === 'all' ? addedOnly(mine) : undefined,
               names,
             );
       } else own = withYourTags(own, mine);

@@ -21,9 +21,13 @@ import { catalogTerms } from '../src/cleanup/stage5/catalogs/rules';
 import { RANOBEDB_MAP } from '../src/cleanup/stage5/vocab';
 import { STAGE5_EN_SPEC } from '../src/cleanup/stage5/en/prompt';
 import {
+  addedOnly,
+  askedAnew,
+  pairWithAnew,
   removedTermIds,
   withYourNames,
   withYourTags,
+  withoutAsked,
   withoutPaused,
   yourTagsFromRanobedb,
   yourTagsOf,
@@ -97,7 +101,7 @@ describe('the list: two names per tag', () => {
       /needs a name/,
     );
     expect(() => changeTagList(l, [], { group: 'tag', edit: 'fantasy', en: 'X' })).toThrow(
-      /Only its catalog site names/,
+      /Only its meaning and catalog site names/,
     );
   });
 
@@ -352,5 +356,55 @@ describe('an English new book', () => {
     // The user's tag alone is never held by the stage's own pauses.
     const only = { add: ['Yandere'], remove: [], imported: [] };
     expect(withoutPaused(only, held(['tags', 'genres']))).toBe(only);
+  });
+});
+
+describe('a starting tag whose meaning the user changed', () => {
+  const edit = (hint: string, l = DEFAULT_TAG_LIST, id = 'harem') =>
+    changeTagList(l, [], { group: 'tag', edit: id, hint }).tagList;
+  const changed = edit('one lead, three or more love interests');
+  const answers = (a: string[] | null, b: string[] | null) =>
+    ({
+      answerOf: (_s: unknown, role: string) => {
+        const x = role === YOUR_ROLES[0] ? a : b;
+        return x ? { state: 'answered', answer: { tags: x } } : null;
+      },
+    }) as never;
+
+  it('is asked in the question of the user’s tags, and only it', () => {
+    expect(yourTagsSpec(DEFAULT_TAG_LIST, 'ja')).toBeNull();
+    const spec = yourTagsSpec(changed, 'ja')!;
+    expect(spec.asked.map((t) => [t.id, t.name, t.hint])).toEqual([
+      ['harem', 'ハーレム', 'one lead, three or more love interests'],
+    ]);
+    expect(yourTagsSpec(changed, 'en')!.asked[0].name).toBe('Harem');
+    const shown = tagListView(changed, []).groups.find((g) => g.id === 'tag')!.tags;
+    expect(shown.find((t) => t.id === 'harem')).toMatchObject({
+      builtIn: true,
+      hint: 'one lead, three or more love interests',
+    });
+  });
+  it('its old answer is not used once the book was asked anew, every other tag stays', () => {
+    const spec = yourTagsSpec(changed, 'ja');
+    const old = { genres: ['fantasy'], subjects: [], tags: ['harem', 'magic'] };
+    const anew = askedAnew(answers([], ['harem']), spec, YOUR_ROLES, 'k');
+    expect(withoutAsked(old, anew)).toEqual({ ...old, tags: ['magic'] });
+    expect(yourTagsOf(answers([], ['harem']), spec, YOUR_ROLES, 'k').size).toBe(0);
+    // Not asked anew (a book from before the change): the old answer stands, untouched.
+    expect(withoutAsked(old, askedAnew(answers(['harem'], null), spec, YOUR_ROLES, 'k'))).toBe(old);
+  });
+  it('on a manga waits with the pair’s other tags; the user’s own tags don’t', () => {
+    const given = new Set(['harem', 'marriage', 'ヤンデレ']);
+    expect([...addedOnly(given)]).toEqual(['ヤンデレ']);
+    expect([...pairWithAnew(new Set(['magic']), given)]).toEqual(['magic', 'harem']);
+  });
+  it('its own line again is no change; a tag no model is asked about has none', () => {
+    expect(edit('', changed).meanings).toBeUndefined();
+    expect(validTagList(JSON.parse(JSON.stringify(changed)))).toEqual(changed);
+    expect(() =>
+      changeTagList(DEFAULT_TAG_LIST, [], { group: 'adaptation', edit: 'anime', hint: 'x' }),
+    ).toThrow(/not asked/);
+    const off = changeTagList(changed, [], { group: 'tag', remove: 'ハーレム' }).tagList;
+    expect(yourTagsSpec(off, 'ja')).toBeNull();
   });
 });

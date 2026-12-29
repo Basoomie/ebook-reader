@@ -20,8 +20,9 @@ import { stage5EnUserText, type Stage5EnEvidence } from './en/prompt';
 import { STAGE5_SPEC, stage5UserText, type Stage5Evidence } from './prompt';
 import { STAGE5_EN_SPEC } from './en/prompt';
 import { EN_LABEL_KINDS } from './en/labels';
+import { MANGA_PAIR_HELD } from './decide';
 import { BY_ID } from './vocab';
-import { tagsFor, type TagLang, type TagListSetting, type UserTag } from './tag-list';
+import { askedTags, tagsFor, type TagLang, type TagListSetting, type UserTag } from './tag-list';
 
 export const YOUR_TAGS_STAGE: Record<TagLang, string> = {
   ja: 'calibre5tags',
@@ -133,7 +134,7 @@ export function yourTagsSpec(
   lang: TagLang,
   only?: ReadonlySet<string>,
 ): YourTagsSpec | null {
-  const tags = tagsFor(list, lang)
+  const tags = askedTags(list, lang)
     .filter((t) => !only || only.has(t.id))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (!tags.length) return null;
@@ -169,7 +170,7 @@ export function withYourTags<T extends { terms: Record<string, string[]> }>(
 ): T {
   if (!tags.size) return own;
   const terms = { ...own.terms };
-  for (const id of tags) terms[id] = ['list'];
+  for (const id of tags) terms[id] = [...(terms[id] ?? []).filter((s) => s !== 'list'), 'list'];
   return { ...own, terms };
 }
 
@@ -193,6 +194,54 @@ export function yourTagsOf(
   if (!a || !b) return out;
   for (const t of spec.asked) if (a.has(t.id) && b.has(t.id)) out.add(t.id);
   return out;
+}
+
+/**
+ * The starting tags whose meaning the user changed that both models answered about for a book: the
+ * stage's own question put them with the old meaning, so what it says of them is not used
+ * (`withoutAsked`). None while a book was not asked the new question: then the old answer stands.
+ */
+export function askedAnew(
+  runner: Pick<AiRunner, 'answerOf'>,
+  spec: YourTagsSpec | null,
+  roles: readonly [string, string],
+  key: string,
+): Set<string> {
+  const out = new Set<string>();
+  const mine = spec?.asked.filter((t) => BY_ID.has(t.id)) ?? [];
+  if (!spec || !mine.length) return out;
+  if (!roles.every((r) => given(runner.answerOf(spec, r, key)))) return out;
+  for (const t of mine) out.add(t.id);
+  return out;
+}
+
+/** An answer to the stage's own question without some tags. The same object where none is there. */
+export function withoutAsked<T extends { genres: string[]; subjects: string[]; tags: string[] }>(
+  answer: T | null,
+  ids: ReadonlySet<string>,
+): T | null {
+  if (!answer || !ids.size) return answer;
+  const keep = (l: string[]) => l.filter((id) => !ids.has(id));
+  return {
+    ...answer,
+    genres: keep(answer.genres),
+    subjects: keep(answer.subjects),
+    tags: keep(answer.tags),
+  };
+}
+
+/** The tags the user added, of the ones given. */
+export const addedOnly = (ids: ReadonlySet<string>): Set<string> =>
+  new Set([...ids].filter((id) => !BY_ID.has(id)));
+
+/**
+ * A manga's terms of the stronger pair with the starting tags it gave under their changed meaning:
+ * they wait behind the same gate and the same switch as every starting tag the pair gives a manga
+ * (rules 17), and never one the pair got wrong on manga.
+ */
+export function pairWithAnew(pair: Set<string>, given: ReadonlySet<string>): Set<string> {
+  for (const id of given) if (BY_ID.has(id) && !MANGA_PAIR_HELD.has(id)) pair.add(id);
+  return pair;
 }
 
 /**
