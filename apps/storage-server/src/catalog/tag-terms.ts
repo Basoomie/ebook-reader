@@ -10,8 +10,16 @@
  *
  * `guard` is what keeps a label from its term on a book (Q2: 'nf' = the book carries the
  * Nonfiction format, 'fic' = a fiction format), `raises` the guard a format's labels raise.
+ *
+ * The user's own tags (2026-12-28): a tag added to "Tags you can pick" with a Japanese and an
+ * English name is a term too, after the vocabulary's (the bundle's `setUserTerms`; its id starts
+ * with `user:`). The list is the cleanup's setting, in another database, so it is given here:
+ * `applyUserTerms` when the server starts and after every change of the list (user-terms.ts),
+ * `setThreadUserTerms` in the search worker. A program that was never given the list (the CLI,
+ * a test) keeps the vocabulary's terms and leaves the user's rows in the table as they are.
  */
 import type Database from 'better-sqlite3';
+import { noteCatalogWrite } from './catalog-version';
 import { foldForSearch } from './fold';
 import { QUERY_BUNDLE, type ParsedQuery } from './query-parser';
 
@@ -38,8 +46,21 @@ export interface LabelView {
   only: TermLang | null;
 }
 
+/** A tag the user added, as the cleanup's list has it (the bundle's UserTermInput). */
+export interface UserTermInput {
+  id: string;
+  /** genre, subject, tag, adaptation; any other group makes no term. */
+  group: string;
+  ja?: string | null;
+  en?: string | null;
+}
+
 interface TermsBundle {
   TAG_TERMS: readonly TagTerm[];
+  USER_TERM_PREFIX: string;
+  setUserTerms(list: readonly UserTermInput[]): boolean;
+  userTermInputs(): readonly UserTermInput[];
+  termsVersion(): number;
   TERM_SEPARATOR: string;
   labelGuard(term: TagTerm, lang: TermLang): TermGuard | null;
   termRaises(term: TagTerm): TermGuard | null;
@@ -79,11 +100,55 @@ export const languageName = bundle.languageName;
 export const labelGuard = bundle.labelGuard;
 export const termRaises = bundle.termRaises;
 
-export const TERM_INDEX: ReadonlyMap<string, number> = new Map(TAG_TERMS.map((t, i) => [t.id, i]));
+/** The vocabulary's terms: always the first of TAG_TERMS, whatever the user added. */
+const BUILT_IN = TAG_TERMS.length - TAG_TERMS.filter(isUserTerm).length;
+
+function isUserTerm(term: { id: string }): boolean {
+  return term.id.startsWith(bundle.USER_TERM_PREFIX);
+}
+
+const termIndex = new Map<string, number>(TAG_TERMS.map((t, i) => [t.id, i]));
+/** Each term's place in TAG_TERMS. One map: it follows the user's terms. */
+export const TERM_INDEX: ReadonlyMap<string, number> = termIndex;
+
+/** This program was given the user's list (applyUserTerms): term_labels is made exactly its rows. */
+let listGiven = false;
+
+/** The user's tags as last set here: what the search worker is given (search-runner.ts). */
+export const userTermInputs = (): readonly UserTermInput[] => bundle.userTermInputs();
+/** Counts the changes of the user's terms in this thread. */
+export const termsVersion = (): number => bundle.termsVersion();
+
+/**
+ * Sets the user's terms in this thread only (the search worker: its connection is read-only, the
+ * main thread keeps the table). Returns whether they changed.
+ */
+export function setThreadUserTerms(list: readonly UserTermInput[]): boolean {
+  const changed = bundle.setUserTerms(list);
+  if (changed) {
+    termIndex.clear();
+    TAG_TERMS.forEach((t, i) => termIndex.set(t.id, i));
+  }
+  return changed;
+}
+
+/**
+ * Sets the user's terms (the whole list; empty = the vocabulary alone) and makes term_labels hold
+ * exactly their labels. Everything kept per catalog version is worked out again when they change.
+ */
+export function applyUserTerms(db: Database.Database, list: readonly UserTermInput[]): boolean {
+  const changed = setThreadUserTerms(list);
+  listGiven = true;
+  const rows = syncTermLabels(db);
+  if (changed || rows) noteCatalogWrite(db);
+  return changed || rows;
+}
+
+type LabelRow = [string, string, string, TermLang, string, string | null, string | null];
 
 /** The rows term_labels holds: one per label. */
-function wantedRows(): [string, string, string, TermLang, string, string | null, string | null][] {
-  return TAG_TERMS.flatMap((term) =>
+function wantedRows(terms: readonly TagTerm[] = TAG_TERMS): LabelRow[] {
+  return terms.flatMap((term) =>
     (['ja', 'en'] as const).map(
       (lang) =>
         [
@@ -94,7 +159,7 @@ function wantedRows(): [string, string, string, TermLang, string, string | null,
           term.kind,
           bundle.labelGuard(term, lang),
           bundle.termRaises(term),
-        ] as [string, string, string, TermLang, string, string | null, string | null],
+        ] as LabelRow,
     ),
   );
 }
@@ -104,13 +169,21 @@ function wantedRows(): [string, string, string, TermLang, string, string | null,
  * changed. Reads only when it is already right.
  */
 export function syncTermLabels(db: Database.Database): boolean {
-  const want = wantedRows();
+  let want = wantedRows();
   const have = db
     .prepare(
       'SELECT label, label_fold, term, lang, kind, guard, raises FROM term_labels ORDER BY rowid',
     )
     .raw()
-    .all() as unknown[][];
+    .all() as LabelRow[];
+  if (!listGiven) {
+    // Not told the user's list (the CLI beside a running server, a database just opened): only
+    // the vocabulary's rows are this program's to set. The user's stay as the server wrote them.
+    const builtIn = wantedRows(TAG_TERMS.slice(0, BUILT_IN));
+    const own = new Set(builtIn.map((r) => r[0]));
+    const kept = have.filter((r) => r[2].startsWith(bundle.USER_TERM_PREFIX) && !own.has(r[0]));
+    want = [...builtIn, ...kept];
+  }
   if (JSON.stringify(have) === JSON.stringify(want)) return false;
   db.transaction(() => {
     db.prepare('DELETE FROM term_labels').run();

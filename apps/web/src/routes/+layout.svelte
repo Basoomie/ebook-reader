@@ -31,6 +31,9 @@
   import { startKeyboardInset } from '$lib/functions/on-screen-keyboard';
   import { MetaTags } from 'svelte-meta-tags';
   import { onMount } from 'svelte';
+  import { afterNavigate } from '$app/navigation';
+  // Sets the tags you added (the list this device last saw) when it loads: before any page.
+  import { refreshUserTerms } from '$lib/library/user-terms';
   import '../app.scss';
 
   let path = '';
@@ -92,6 +95,16 @@
       console.warn('Keyboard inset: not started', error);
       return undefined;
     }
+  });
+
+  // The tags you added to "Tags you can pick" count as one tag under both their names
+  // (user-terms.ts): the server's list is asked for once the app is open, and again after
+  // leaving Settings, where the list is changed. A failure keeps the list as it was.
+  onMount(() => {
+    void refreshUserTerms();
+  });
+  afterNavigate(({ from }) => {
+    if (from?.url.pathname.includes('/settings')) void refreshUserTerms();
   });
 
   // Server-synced custom fonts (WP13): registers the fonts saved on this device, then

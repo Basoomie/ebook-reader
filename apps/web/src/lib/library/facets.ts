@@ -19,10 +19,21 @@
 
 import { PANEL_TERMS, type PanelPick, type PanelPicks, type PanelTerm } from './query/filter-panel';
 import { answerIs, AUDIENCE_GENRES, AUDIENCE_TERMS } from './audience';
-import type { TermLang } from './tag-terms';
+import { termsVersion, type TermLang } from './tag-terms';
 
 /** The stage-5 terms first (the server numbers them so), then the Audience rows. */
-const TERM_AT: ReadonlyMap<PanelTerm, number> = new Map(PANEL_TERMS.map((t, i) => [t, i]));
+let termAt: ReadonlyMap<PanelTerm, number> = new Map(PANEL_TERMS.map((t, i) => [t, i]));
+let termAtVersion = termsVersion();
+/** Made again when the user's tags change (tag-terms.ts): an index is built for one list of rows. */
+const TERM_AT = {
+  get(term: PanelTerm): number | undefined {
+    if (termAtVersion !== termsVersion()) {
+      termAt = new Map(PANEL_TERMS.map((t, i) => [t, i]));
+      termAtVersion = termsVersion();
+    }
+    return termAt.get(term);
+  }
+};
 
 export type Bits = Uint32Array;
 

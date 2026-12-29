@@ -194,7 +194,8 @@ export const PICTURE_FORMATS: readonly string[] = ['マンガ', '画像のみ'];
 const FORMAT_TERMS: readonly TagTerm[] = FORMAT_LABELS.map(
   (ja) => TAG_TERMS.find((t) => t.ja === ja)!
 );
-const GENRE_TERMS: readonly TagTerm[] = TAG_TERMS.filter((t) => t.kind === 'genre');
+/** Read when counted: the user's two-name genres follow the vocabulary's (tag-terms.ts). */
+const genreTerms = (): readonly TagTerm[] => TAG_TERMS.filter((t) => t.kind === 'genre');
 export const UNKNOWN_AUTHOR = 'Unknown';
 const TOP = 10;
 const PARTWAY = 5;
@@ -558,11 +559,13 @@ export function libraryOverview(
       ...lengths[i],
       query: rangeQuery('chars', b.from, b.to)
     })),
-    genres: GENRE_TERMS.filter((g) => genres.has(g.id)).map((g) => ({
-      label: nameOf(g),
-      ...genres.get(g.id)!,
-      query: queryOf(g)
-    })),
+    genres: genreTerms()
+      .filter((g) => genres.has(g.id))
+      .map((g) => ({
+        label: nameOf(g),
+        ...genres.get(g.id)!,
+        query: queryOf(g)
+      })),
     seriesStarted,
     seriesPartway: seriesStarted - seriesCaughtUp,
     seriesCaughtUp,

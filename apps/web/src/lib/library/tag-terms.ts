@@ -25,6 +25,12 @@
  *   a pinned row, a Recently viewed card, a blur rule, a hidden-audiobook tag.
  *
  * Pure code (no DOM): the server runs it from the query bundle, the offline Library here.
+ *
+ * The user's own tags (2026-12-28): a tag added to "Tags you can pick" with both a Japanese and an
+ * English name is a term like the vocabulary's (`setUserTerms`, given the server's list at run
+ * time: the server from the cleanup's settings, the web app from GET /calibre-tags; nothing of
+ * the user's is named in code). The vocabulary's terms keep their places in TAG_TERMS; the user's
+ * come after them, by id. With no list set, everything is the vocabulary alone.
  */
 
 import {
@@ -42,7 +48,8 @@ import {
   STORY_TAG_LABELS_EN,
   SUBJECT_IDS,
   SUBJECT_LABELS,
-  SUBJECT_LABELS_EN
+  SUBJECT_LABELS_EN,
+  setUserRanks
 } from './tag-kinds';
 import type { ParsedQuery } from './query/parse';
 
@@ -65,18 +72,136 @@ const KINDS: [TermKind, readonly string[], readonly string[], readonly string[]]
 ];
 
 /** Every term of stage 5's vocabulary, with both labels. */
-export const TAG_TERMS: readonly TagTerm[] = KINDS.flatMap(([kind, ids, ja, en]) =>
+const BUILT_IN_TERMS: readonly TagTerm[] = KINDS.flatMap(([kind, ids, ja, en]) =>
   ids.map((id, i) => ({ id, kind, ja: ja[i], en: en[i] }))
 );
 
-const BY_LABEL: ReadonlyMap<string, { term: TagTerm; lang: TermLang }> = new Map(
-  TAG_TERMS.flatMap((term): [string, { term: TagTerm; lang: TermLang }][] => [
+const TERMS: TagTerm[] = [...BUILT_IN_TERMS];
+
+/**
+ * Every term: the vocabulary's (always the same places), then the user's two-name tags by id
+ * (`setUserTerms`). One array for the life of the page or server: it is changed in place.
+ */
+export const TAG_TERMS: readonly TagTerm[] = TERMS;
+
+type Label = { term: TagTerm; lang: TermLang };
+
+const labelsOf = (terms: readonly TagTerm[]): [string, Label][] =>
+  terms.flatMap((term): [string, Label][] => [
     [term.ja, { term, lang: 'ja' }],
     [term.en, { term, lang: 'en' }]
-  ])
+  ]);
+
+const BUILT_IN_LABELS: ReadonlyMap<string, Label> = new Map(labelsOf(BUILT_IN_TERMS));
+const BUILT_IN_LOWER: ReadonlySet<string> = new Set(
+  [...BUILT_IN_LABELS.keys()].map((l) => l.toLowerCase())
 );
 
-const BY_ID: ReadonlyMap<string, TagTerm> = new Map(TAG_TERMS.map((t) => [t.id, t]));
+let BY_LABEL: ReadonlyMap<string, Label> = BUILT_IN_LABELS;
+
+let BY_ID: ReadonlyMap<string, TagTerm> = new Map(BUILT_IN_TERMS.map((t) => [t.id, t]));
+
+/** A tag the user added to "Tags you can pick", as the server's list gives it. */
+export interface UserTermInput {
+  /** The tag's own id (never changes). */
+  id: string;
+  /** The list's group: genre, subject, tag (story tags), adaptation. Any other makes no term. */
+  group: string;
+  ja?: string | null;
+  en?: string | null;
+}
+
+/** The prefix of a user term's id: it can never be a vocabulary id. */
+export const USER_TERM_PREFIX = 'user:';
+
+const GROUP_KIND: Readonly<Record<string, Exclude<TermKind, 'format'>>> = {
+  genre: 'genre',
+  subject: 'subject',
+  tag: 'story',
+  adaptation: 'adaptation'
+};
+
+let userInput: readonly Required<UserTermInput>[] = [];
+let version = 0;
+const listeners: (() => void)[] = [];
+
+/** Counts the changes of the user's terms (0: never set). Tables made from TAG_TERMS follow it. */
+export function termsVersion(): number {
+  return version;
+}
+
+/** Called after each change of the user's terms (tables made from TAG_TERMS at module load). */
+export function onTermsChange(listener: () => void): void {
+  listeners.push(listener);
+}
+
+/** The user's tags as last set (cleaned, by id): what another thread needs to set the same. */
+export function userTermInputs(): readonly UserTermInput[] {
+  return userInput;
+}
+
+function cleanInputs(list: readonly UserTermInput[]): Required<UserTermInput>[] {
+  const seen = new Set<string>();
+  const out: Required<UserTermInput>[] = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    if (!raw || typeof raw.id !== 'string' || raw.id === '' || typeof raw.group !== 'string') {
+      continue;
+    }
+    if (!GROUP_KIND[raw.group] || seen.has(raw.id)) continue;
+    const name = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
+    const ja = name(raw.ja);
+    const en = name(raw.en);
+    if (ja === null && en === null) continue;
+    seen.add(raw.id);
+    out.push({ id: raw.id, group: raw.group, ja, en });
+  }
+  return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * Sets the tags the user added to "Tags you can pick" (the whole list each time; an empty list
+ * leaves the vocabulary alone). A tag with both names becomes a term after the vocabulary's, in
+ * id order; every tag gets its place on the book page within its group (tag-kinds.ts). Never a
+ * format: the five formats have their own meaning. A name the vocabulary has stays the
+ * vocabulary's, a tag whose two names are equal is no term, and of two tags with one name the
+ * first by id has it. Returns whether anything changed.
+ */
+export function setUserTerms(list: readonly UserTermInput[]): boolean {
+  const input = cleanInputs(list);
+  if (JSON.stringify(input) === JSON.stringify(userInput)) return false;
+  const before = new Map(TERMS.slice(BUILT_IN_TERMS.length).map((t) => [t.id, t]));
+  const labels = new Map(BUILT_IN_LABELS);
+  const taken = new Set(BUILT_IN_LOWER);
+  const terms: TagTerm[] = [];
+  const ranks: { kind: Exclude<TermKind, 'format'>; names: string[] }[] = [];
+  for (const tag of input) {
+    const kind = GROUP_KIND[tag.group];
+    const names = [tag.ja, tag.en].filter((n): n is string => n !== null);
+    ranks.push({ kind, names });
+    const { ja, en } = tag;
+    if (ja === null || en === null || ja === en) continue;
+    if (taken.has(ja.toLowerCase()) || taken.has(en.toLowerCase())) continue;
+    if (ja.toLowerCase() === en.toLowerCase()) continue;
+    const id = `${USER_TERM_PREFIX}${tag.id}`;
+    // The same term as before stays the same object (a pick held by an open panel).
+    const old = before.get(id);
+    const term =
+      old && old.kind === kind && old.ja === ja && old.en === en ? old : { id, kind, ja, en };
+    terms.push(term);
+    taken.add(ja.toLowerCase());
+    taken.add(en.toLowerCase());
+    labels.set(ja, { term, lang: 'ja' });
+    labels.set(en, { term, lang: 'en' });
+  }
+  userInput = input;
+  TERMS.splice(BUILT_IN_TERMS.length, TERMS.length - BUILT_IN_TERMS.length, ...terms);
+  BY_LABEL = labels;
+  BY_ID = new Map(TERMS.map((t) => [t.id, t]));
+  setUserRanks(ranks);
+  version += 1;
+  for (const listener of listeners) listener();
+  return true;
+}
 
 /** The term a tag name is a label of, and the label's language. */
 export function termOfLabel(name: string): { term: TagTerm; lang: TermLang } | undefined {

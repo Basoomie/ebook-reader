@@ -22,6 +22,7 @@ import { computeFigures, type FiguresAnswer, type FiguresJob } from './series-fi
 import { suggestionCandidates, type Candidate, type SuggestionJob } from './did-you-mean';
 import { computeOverview, type OverviewAnswer, type OverviewJob } from './overview';
 import { computeFacets, type FacetAnswer, type PlannedFacets } from './facets';
+import { termsVersion, userTermInputs } from './tag-terms';
 import { ownCode, startOwnWorker } from '../own-code';
 
 export class RegexTimeoutError extends Error {}
@@ -57,6 +58,8 @@ export class SearchRunner {
   private workerReady = false;
   /** Timers waiting for the current worker to be ready. */
   private onReady: (() => void)[] = [];
+  /** The version of the user's terms (tag-terms.ts) the current worker has. */
+  private workerTerms = 0;
 
   constructor(private readonly opts: SearchRunnerOptions) {
     if (!opts.file) registerRegexp(opts.db);
@@ -167,9 +170,20 @@ export class SearchRunner {
     await this.stopWorker(new Error('the search runner is closed'));
   }
 
+  /**
+   * The worker for the job posted next. It has its own copy of the user's terms (tag-terms.ts):
+   * given when it starts, and again before the first job after they changed here.
+   */
   private ensureWorker(): Worker {
-    if (this.worker) return this.worker;
-    const workerData = { file: this.opts.file };
+    if (this.worker) {
+      if (this.workerTerms !== termsVersion()) {
+        this.workerTerms = termsVersion();
+        this.worker.postMessage({ userTerms: [...userTermInputs()] });
+      }
+      return this.worker;
+    }
+    this.workerTerms = termsVersion();
+    const workerData = { file: this.opts.file, userTerms: [...userTermInputs()] };
     const worker = startOwnWorker(WORKER, { workerData });
     worker.unref();
     this.workerReady = false;

@@ -10,6 +10,7 @@ import { CalibreIndexer, snapshotFile } from './calibre/indexer';
 import { configureSnapshotCopy, configureSnapshotLockWarning } from './calibre/snapshot';
 import path from 'path';
 import { SearchRunner } from './catalog/search-runner';
+import { syncUserTerms } from './catalog/user-terms';
 import { CharCountService } from './counts/count-service';
 import { ThumbnailService } from './thumbnails/thumbnails';
 import { FatalConfigError, formatTime, loadConfig, LoadedConfig } from './config';
@@ -138,6 +139,9 @@ startStep('opening cleanup.db');
 const cleanupDb = database.ok ? initCleanupDatabase(config.dbDir, { mainDb: database.db }) : null;
 if (cleanupDb && !cleanupDb.ok) console.error(`Error: library cleanup is off: ${cleanupDb.error}`);
 const cleanupOptions: CleanupOptions = { service: null, error: 'the database is unavailable' };
+// The tags you added to "Tags you can pick" with two names are one tag in the Library
+// (catalog/user-terms.ts): set once both databases are open, before anything reads the terms.
+if (database.ok) syncUserTerms(database.db, cleanupDb?.ok ? cleanupDb.db : null);
 
 startStep('setting up notifications and snapshots');
 // Notifications (N1): Discord and Gmail. Optional: when it can't start, everything else runs.

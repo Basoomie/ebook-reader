@@ -227,6 +227,40 @@ const RANK: ReadonlyMap<string, number> = new Map(
   )
 );
 
+/**
+ * The places of the tags the user added to "Tags you can pick" (tag-terms.ts `setUserTerms`,
+ * from the server's list at run time, never from code): each within its group, after the
+ * vocabulary's own labels. Empty until a list is set.
+ */
+let USER_RANK: ReadonlyMap<string, number> = new Map();
+
+/** The kinds' order in RANK, and where the user's tags of a kind start. */
+export const RANK_KINDS = ['genre', 'subject', 'story', 'adaptation'] as const;
+const USER_RANK_FROM = 500;
+
+/**
+ * Sets the user's tags' places: `names` are one tag's names (both get the same place), in the
+ * order the tags are shown. A name the vocabulary has keeps its own place.
+ */
+export function setUserRanks(
+  tags: readonly { kind: (typeof RANK_KINDS)[number]; names: readonly string[] }[]
+): void {
+  const next = new Map<string, number>();
+  tags.forEach((tag, i) => {
+    const kind = RANK_KINDS.indexOf(tag.kind);
+    if (kind < 0) return;
+    for (const name of tag.names) {
+      if (!RANK.has(name) && !FORMATS.has(name) && !next.has(name)) {
+        // Below the next kind's first place, however many tags there are.
+        next.set(name, kind * 1000 + USER_RANK_FROM + (i / (tags.length + 1)) * 499);
+      }
+    }
+  });
+  USER_RANK = next;
+}
+
+const rankOf = (tag: string): number | undefined => RANK.get(tag) ?? USER_RANK.get(tag);
+
 const ALL_FORMATS: readonly string[] = [...FORMAT_LABELS, ...FORMAT_LABELS_EN];
 const FORMATS = new Set(ALL_FORMATS);
 
@@ -243,9 +277,9 @@ export function sortTags(tags: readonly string[]): SortedTags {
   const rest: string[] = [];
   for (const tag of tags) {
     if (FORMATS.has(tag)) continue;
-    (RANK.has(tag) ? known : rest).push(tag);
+    (rankOf(tag) !== undefined ? known : rest).push(tag);
   }
-  known.sort((a, b) => RANK.get(a)! - RANK.get(b)!);
+  known.sort((a, b) => rankOf(a)! - rankOf(b)!);
   return { formats, others: [...known, ...rest] };
 }
 

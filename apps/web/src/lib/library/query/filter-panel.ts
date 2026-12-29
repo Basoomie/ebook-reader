@@ -23,12 +23,17 @@
 import { foldForSearch } from './fold';
 import { parseQuery, type ParsedQuery, type QueryTerm } from './parse';
 import { AUDIENCE_TERMS, type AudienceTerm } from '../audience';
-import { TAG_TERMS, type TagTerm, type TermKind, type TermLang } from '../tag-terms';
+import { onTermsChange, TAG_TERMS, type TagTerm, type TermKind, type TermLang } from '../tag-terms';
 
 export type PanelTerm = TagTerm | AudienceTerm;
 export type PanelKind = TermKind | 'audience';
-/** Every row the panel can show: the stage-5 terms, then the Audience rows. */
-export const PANEL_TERMS: readonly PanelTerm[] = [...TAG_TERMS, ...AUDIENCE_TERMS];
+const ROWS: PanelTerm[] = [...TAG_TERMS, ...AUDIENCE_TERMS];
+/**
+ * Every row the panel can show: the stage-5 terms (the user's two-name tags after the
+ * vocabulary's, tag-terms.ts), then the Audience rows. One array, changed in place when the
+ * user's tags change.
+ */
+export const PANEL_TERMS: readonly PanelTerm[] = ROWS;
 
 /** One row of the panel, with the label the search names it by. */
 export interface PanelValue<T extends PanelTerm = PanelTerm> {
@@ -47,14 +52,28 @@ export interface PanelPick {
 
 export type PanelPicks = ReadonlyMap<PanelKind, PanelPick>;
 
-const BY_FOLD: ReadonlyMap<string, PanelValue<TagTerm>> = new Map(
-  TAG_TERMS.flatMap((term) =>
+const foldsOf = (terms: readonly TagTerm[]): [string, PanelValue<TagTerm>][] =>
+  terms.flatMap((term) =>
     (['ja', 'en'] as const).map((lang): [string, PanelValue<TagTerm>] => [
       foldForSearch(term[lang]),
       { term, lang }
     ])
-  )
-);
+  );
+
+/** The vocabulary's terms: always the first of TAG_TERMS. */
+const BUILT_IN = TAG_TERMS.length;
+const BUILT_IN_FOLDS: ReadonlyMap<string, PanelValue<TagTerm>> = new Map(foldsOf(TAG_TERMS));
+let BY_FOLD: ReadonlyMap<string, PanelValue<TagTerm>> = BUILT_IN_FOLDS;
+
+// The user's tags changed (tag-terms.ts setUserTerms): a name the vocabulary has stays its own.
+onTermsChange(() => {
+  ROWS.splice(0, ROWS.length, ...TAG_TERMS, ...AUDIENCE_TERMS);
+  const folds = new Map(BUILT_IN_FOLDS);
+  for (const [fold, value] of foldsOf(TAG_TERMS.slice(BUILT_IN))) {
+    if (!folds.has(fold)) folds.set(fold, value);
+  }
+  BY_FOLD = folds;
+});
 
 /** The stage-5 label a tag name is, in any width or case. */
 export function panelLabel(name: string): PanelValue<TagTerm> | undefined {

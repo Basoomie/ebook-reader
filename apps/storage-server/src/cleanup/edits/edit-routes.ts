@@ -24,6 +24,7 @@
 import express, { Router } from 'express';
 import { readFileSync } from 'fs';
 import { ApiError, asyncHandler } from '../../api/errors';
+import { syncUserTerms } from '../../catalog/user-terms';
 import type { CleanupOptions } from '../routes';
 import { getSettings, isCustomTag, updateSettings } from '../settings';
 import {
@@ -246,6 +247,7 @@ export function createEditRouter(options: CleanupOptions): Router {
         tagList: DEFAULT_TAG_LIST,
         customTags: ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'],
       });
+      syncUserTerms(s.main, s.db);
       res.json(tagList(s));
       return;
     }
@@ -261,6 +263,7 @@ export function createEditRouter(options: CleanupOptions): Router {
       }),
     )();
     updateSettings(s.db, { tagList: next.tagList, customTags: next.customTags });
+    syncUserTerms(s.main, s.db);
     res.json(tagList(s));
   });
 

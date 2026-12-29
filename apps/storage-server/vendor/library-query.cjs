@@ -2,7 +2,7 @@
  * GENERATED FILE, DO NOT EDIT. The storage server library search parser, bundled from
  * the web app (apps/web/src/lib/library/query/server-entry.ts).
  * Rebuild with `pnpm build:server-query` in apps/web after changing that code.
- * build: 2c3814cf24777ab2
+ * build: 015db0f7fcf77ad9
  */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -35,6 +35,7 @@ __export(server_entry_exports, {
   QUERY_STATUSES: () => QUERY_STATUSES,
   TAG_TERMS: () => TAG_TERMS,
   TERM_SEPARATOR: () => TERM_SEPARATOR,
+  USER_TERM_PREFIX: () => USER_TERM_PREFIX,
   answerIs: () => answerIs,
   audienceWord: () => audienceWord,
   bookHasTag: () => bookHasTag,
@@ -63,11 +64,14 @@ __export(server_entry_exports, {
   queryLabelLang: () => queryLabelLang,
   seriesFigures: () => seriesFigures,
   setBit: () => setBit,
+  setUserTerms: () => setUserTerms,
   shortLangCode: () => shortLangCode,
   termGroupName: () => termGroupName,
   termOfGroupName: () => termOfGroupName,
   termOfLabel: () => termOfLabel,
   termRaises: () => termRaises,
+  termsVersion: () => termsVersion,
+  userTermInputs: () => userTermInputs,
   usesBookState: () => usesBookState,
   usesRegex: () => usesRegex,
   withoutPanel: () => withoutPanel,
@@ -277,6 +281,22 @@ var RANK = new Map(
     (lists, kind) => lists.flatMap((list) => list.map((label, i) => [label, kind * 1e3 + i]))
   )
 );
+var USER_RANK = /* @__PURE__ */ new Map();
+var RANK_KINDS = ["genre", "subject", "story", "adaptation"];
+var USER_RANK_FROM = 500;
+function setUserRanks(tags) {
+  const next = /* @__PURE__ */ new Map();
+  tags.forEach((tag, i) => {
+    const kind = RANK_KINDS.indexOf(tag.kind);
+    if (kind < 0) return;
+    for (const name of tag.names) {
+      if (!RANK.has(name) && !FORMATS.has(name) && !next.has(name)) {
+        next.set(name, kind * 1e3 + USER_RANK_FROM + i / (tags.length + 1) * 499);
+      }
+    }
+  });
+  USER_RANK = next;
+}
 var ALL_FORMATS = [...FORMAT_LABELS, ...FORMAT_LABELS_EN];
 var FORMATS = new Set(ALL_FORMATS);
 var FORMAT_IDS = [
@@ -381,16 +401,91 @@ var KINDS = [
   ["adaptation", ADAPTATION_IDS, ADAPTATION_LABELS, ADAPTATION_LABELS_EN],
   ["format", FORMAT_IDS, FORMAT_LABELS, FORMAT_LABELS_EN]
 ];
-var TAG_TERMS = KINDS.flatMap(
+var BUILT_IN_TERMS = KINDS.flatMap(
   ([kind, ids, ja, en]) => ids.map((id, i) => ({ id, kind, ja: ja[i], en: en[i] }))
 );
-var BY_LABEL = new Map(
-  TAG_TERMS.flatMap((term) => [
-    [term.ja, { term, lang: "ja" }],
-    [term.en, { term, lang: "en" }]
-  ])
+var TERMS = [...BUILT_IN_TERMS];
+var TAG_TERMS = TERMS;
+var labelsOf = (terms) => terms.flatMap((term) => [
+  [term.ja, { term, lang: "ja" }],
+  [term.en, { term, lang: "en" }]
+]);
+var BUILT_IN_LABELS = new Map(labelsOf(BUILT_IN_TERMS));
+var BUILT_IN_LOWER = new Set(
+  [...BUILT_IN_LABELS.keys()].map((l) => l.toLowerCase())
 );
-var BY_ID = new Map(TAG_TERMS.map((t) => [t.id, t]));
+var BY_LABEL = BUILT_IN_LABELS;
+var BY_ID = new Map(BUILT_IN_TERMS.map((t) => [t.id, t]));
+var USER_TERM_PREFIX = "user:";
+var GROUP_KIND = {
+  genre: "genre",
+  subject: "subject",
+  tag: "story",
+  adaptation: "adaptation"
+};
+var userInput = [];
+var version = 0;
+var listeners = [];
+function termsVersion() {
+  return version;
+}
+function onTermsChange(listener) {
+  listeners.push(listener);
+}
+function userTermInputs() {
+  return userInput;
+}
+function cleanInputs(list) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    if (!raw || typeof raw.id !== "string" || raw.id === "" || typeof raw.group !== "string") {
+      continue;
+    }
+    if (!GROUP_KIND[raw.group] || seen.has(raw.id)) continue;
+    const name = (v) => typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+    const ja = name(raw.ja);
+    const en = name(raw.en);
+    if (ja === null && en === null) continue;
+    seen.add(raw.id);
+    out.push({ id: raw.id, group: raw.group, ja, en });
+  }
+  return out.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+function setUserTerms(list) {
+  const input = cleanInputs(list);
+  if (JSON.stringify(input) === JSON.stringify(userInput)) return false;
+  const before = new Map(TERMS.slice(BUILT_IN_TERMS.length).map((t) => [t.id, t]));
+  const labels = new Map(BUILT_IN_LABELS);
+  const taken = new Set(BUILT_IN_LOWER);
+  const terms = [];
+  const ranks = [];
+  for (const tag of input) {
+    const kind = GROUP_KIND[tag.group];
+    const names = [tag.ja, tag.en].filter((n) => n !== null);
+    ranks.push({ kind, names });
+    const { ja, en } = tag;
+    if (ja === null || en === null || ja === en) continue;
+    if (taken.has(ja.toLowerCase()) || taken.has(en.toLowerCase())) continue;
+    if (ja.toLowerCase() === en.toLowerCase()) continue;
+    const id = `${USER_TERM_PREFIX}${tag.id}`;
+    const old = before.get(id);
+    const term = old && old.kind === kind && old.ja === ja && old.en === en ? old : { id, kind, ja, en };
+    terms.push(term);
+    taken.add(ja.toLowerCase());
+    taken.add(en.toLowerCase());
+    labels.set(ja, { term, lang: "ja" });
+    labels.set(en, { term, lang: "en" });
+  }
+  userInput = input;
+  TERMS.splice(BUILT_IN_TERMS.length, TERMS.length - BUILT_IN_TERMS.length, ...terms);
+  BY_LABEL = labels;
+  BY_ID = new Map(TERMS.map((t) => [t.id, t]));
+  setUserRanks(ranks);
+  version += 1;
+  for (const listener of listeners) listener();
+  return true;
+}
 function termOfLabel(name) {
   return BY_LABEL.get(name);
 }
@@ -1514,7 +1609,7 @@ var PICTURE_FORMATS = ["マンガ", "画像のみ"];
 var FORMAT_TERMS = FORMAT_LABELS.map(
   (ja) => TAG_TERMS.find((t) => t.ja === ja)
 );
-var GENRE_TERMS = TAG_TERMS.filter((t) => t.kind === "genre");
+var genreTerms = () => TAG_TERMS.filter((t) => t.kind === "genre");
 var UNKNOWN_AUTHOR = "Unknown";
 var TOP = 10;
 var PARTWAY = 5;
@@ -1802,7 +1897,7 @@ function libraryOverview(books, states, opts) {
       ...lengths[i],
       query: rangeQuery("chars", b.from, b.to)
     })),
-    genres: GENRE_TERMS.filter((g) => genres.has(g.id)).map((g) => ({
+    genres: genreTerms().filter((g) => genres.has(g.id)).map((g) => ({
       label: nameOf(g),
       ...genres.get(g.id),
       query: queryOf(g)
@@ -1823,15 +1918,25 @@ function libraryOverview(books, states, opts) {
 }
 
 // src/lib/library/query/filter-panel.ts
-var PANEL_TERMS = [...TAG_TERMS, ...AUDIENCE_TERMS];
-var BY_FOLD = new Map(
-  TAG_TERMS.flatMap(
-    (term) => ["ja", "en"].map((lang) => [
-      foldForSearch(term[lang]),
-      { term, lang }
-    ])
-  )
+var ROWS = [...TAG_TERMS, ...AUDIENCE_TERMS];
+var PANEL_TERMS = ROWS;
+var foldsOf = (terms) => terms.flatMap(
+  (term) => ["ja", "en"].map((lang) => [
+    foldForSearch(term[lang]),
+    { term, lang }
+  ])
 );
+var BUILT_IN = TAG_TERMS.length;
+var BUILT_IN_FOLDS = new Map(foldsOf(TAG_TERMS));
+var BY_FOLD = BUILT_IN_FOLDS;
+onTermsChange(() => {
+  ROWS.splice(0, ROWS.length, ...TAG_TERMS, ...AUDIENCE_TERMS);
+  const folds = new Map(BUILT_IN_FOLDS);
+  for (const [fold, value] of foldsOf(TAG_TERMS.slice(BUILT_IN))) {
+    if (!folds.has(fold)) folds.set(fold, value);
+  }
+  BY_FOLD = folds;
+});
 function panelLabel(name) {
   return BY_FOLD.get(foldForSearch(name));
 }
@@ -1886,7 +1991,17 @@ function withoutPanel(query, picks = panelPicks(query)) {
 }
 
 // src/lib/library/facets.ts
-var TERM_AT = new Map(PANEL_TERMS.map((t, i) => [t, i]));
+var termAt = new Map(PANEL_TERMS.map((t, i) => [t, i]));
+var termAtVersion = termsVersion();
+var TERM_AT = {
+  get(term) {
+    if (termAtVersion !== termsVersion()) {
+      termAt = new Map(PANEL_TERMS.map((t, i) => [t, i]));
+      termAtVersion = termsVersion();
+    }
+    return termAt.get(term);
+  }
+};
 function newBits(size) {
   return new Uint32Array(size + 31 >>> 5);
 }
@@ -2040,6 +2155,7 @@ function facetTotals(index) {
   QUERY_STATUSES,
   TAG_TERMS,
   TERM_SEPARATOR,
+  USER_TERM_PREFIX,
   answerIs,
   audienceWord,
   bookHasTag,
@@ -2068,11 +2184,14 @@ function facetTotals(index) {
   queryLabelLang,
   seriesFigures,
   setBit,
+  setUserTerms,
   shortLangCode,
   termGroupName,
   termOfGroupName,
   termOfLabel,
   termRaises,
+  termsVersion,
+  userTermInputs,
   usesBookState,
   usesRegex,
   withoutPanel,

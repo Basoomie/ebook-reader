@@ -56,7 +56,12 @@ export {
   bookTags,
   bookHasTag,
   isTagLabelMode,
-  DEFAULT_TAG_LABEL_MODE
+  DEFAULT_TAG_LABEL_MODE,
+  // The user's two-name tags (2026-12-28): set from the cleanup's settings, in every thread.
+  setUserTerms,
+  userTermInputs,
+  termsVersion,
+  USER_TERM_PREFIX
 } from '../tag-terms';
 export {
   normalizeLangCode,

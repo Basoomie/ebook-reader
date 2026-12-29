@@ -26,6 +26,7 @@
   import { confirmDestructive } from '$lib/confirm/confirm';
   import { removeTagFromListCopy, resetTagListCopy } from '$lib/confirm/confirm-copy';
   import { getLibraryStore } from '$lib/library/library-db';
+  import { applyTagList } from '$lib/library/user-terms';
 
   const NOTES: Record<TagGroupId, string> = {
     format: 'The cleanup adds one of these to every new book, from its decided format.',
@@ -39,6 +40,8 @@
 
   let api: CalibreEditApi | null = null;
   let list: TagList | null = null;
+  // The Library on this device follows the list at once (two names of a tag you added are one tag).
+  $: if (list) applyTagList(list);
   let error = '';
   let open = new Set<TagGroupId>();
   let drafts: Partial<Record<TagGroupId, string>> = {};

@@ -13,6 +13,7 @@ import { computeFigures, type FiguresJob } from './series-figures';
 import { suggestionCandidates, type SuggestionJob } from './did-you-mean';
 import { computeOverview, type OverviewJob } from './overview';
 import { computeFacets, type FacetJob } from './facets';
+import { setThreadUserTerms, type UserTermInput } from './tag-terms';
 
 interface Job {
   id: number;
@@ -22,7 +23,12 @@ interface Job {
   overview?: OverviewJob;
   suggestions?: SuggestionJob;
   facets?: FacetJob;
+  /** The user's terms changed (no answer): the jobs after it are counted with them. */
+  userTerms?: UserTermInput[];
 }
+
+// The user's two-name tags (tag-terms.ts): this thread has its own copy of the terms.
+setThreadUserTerms((workerData as { userTerms?: UserTermInput[] }).userTerms ?? []);
 
 const db = new Database((workerData as { file: string }).file, {
   readonly: true,
@@ -44,6 +50,14 @@ function statement(sql: string): Database.Statement {
 }
 
 parentPort!.on('message', (job: Job) => {
+  if (job.userTerms) {
+    try {
+      setThreadUserTerms(job.userTerms);
+    } catch {
+      // The terms stay as they were: the vocabulary's own are never touched.
+    }
+    return;
+  }
   try {
     if (job.suggestions) {
       parentPort!.postMessage({ id: job.id, rows: suggestionCandidates(db, job.suggestions) });

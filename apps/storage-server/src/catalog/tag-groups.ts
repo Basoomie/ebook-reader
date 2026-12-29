@@ -18,6 +18,7 @@ import type { SqlCondition } from './search-sql';
 import {
   DEFAULT_TAG_LABEL_MODE,
   TAG_TERMS,
+  TERM_INDEX,
   guardedSql,
   isTagLabelMode,
   labelView,
@@ -54,8 +55,6 @@ export function termGid(index: number): number {
 export function termOfGid(gid: number | null): TagTerm | undefined {
   return gid !== null && gid < 0 ? TAG_TERMS[-gid - 1] : undefined;
 }
-
-const TERM_INDEX: ReadonlyMap<string, number> = new Map(TAG_TERMS.map((t, i) => [t.id, i]));
 
 export function termGidOf(term: TagTerm): number {
   return termGid(TERM_INDEX.get(term.id) as number);
