@@ -312,7 +312,8 @@ export class AudioCleanupService {
     if (p3 && ['fingerprints', 'decode', 'verify'].includes(p3.phase)) return `${name} stage 3`;
     if (this.stage4?.reading()) return `${name} stage 4`;
     if (this.running6 || this.runningSwitch) return `${name} stage 6`;
-    if (this.running7) return `${name} stage 7`;
+    // A run that only waits for the other library's run reads nothing (both waited, 2026-12-29).
+    if (this.running7 && !this.stage7?.waitsForOther()) return `${name} stage 7`;
     return null;
   }
 

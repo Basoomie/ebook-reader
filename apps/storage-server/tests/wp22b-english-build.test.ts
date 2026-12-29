@@ -45,6 +45,7 @@ import { updateSettings } from '../src/cleanup/settings';
 import { DiskLock } from '../src/cleanup/disk-lock';
 import { DEFAULT_AI_SETTINGS } from '../src/ai/settings';
 import { CLEANUP_MIGRATIONS, openCleanupDatabase } from '../src/cleanup/cleanup-db';
+import { AudioCleanupService } from '../src/cleanup/audio/audio-cleanup-service';
 import {
   getAudioStage,
   setAudioStageMode,
@@ -1203,10 +1204,19 @@ describe('the English daily run (stage 7)', () => {
     Object.assign(other, { running: true, runId: run.runId + 1 });
     expect(await t.stage7.step(() => false)).toBe('wait');
     expect(t.stage7.current()?.waiting).toContain('other library');
+    // While it only waits it reads nothing: the other run's stages must not wait for it.
+    const reading = () =>
+      AudioCleanupService.prototype.readingNow.call({
+        library: ENGLISH_AUDIO,
+        running7: Promise.resolve(),
+        stage7: t.stage7,
+      } as unknown as AudioCleanupService);
+    expect(reading()).toBeNull();
     // An older run does not make it wait.
     Object.assign(other, { runId: run.runId - 1 });
     await t.stage7.step(() => false);
     expect(t.stage7.current()?.waiting ?? '').not.toContain('other library');
+    expect(reading()).toContain('stage 7');
   });
 
   it('a paused daily run counts as one that won’t run today: the other library doesn’t wait for it', () => {

@@ -613,6 +613,11 @@ export class AudioStage7 {
     return this.current() !== null;
   }
 
+  /** The current run stands still until the other library's run finishes. */
+  waitsForOther(): boolean {
+    return this.current()?.waiting === WAITS_FOR_OTHER;
+  }
+
   /** WP22b: what the other library's daily run needs to know (see Stage7Deps.otherRun). */
   brief(): OtherRun {
     return {
