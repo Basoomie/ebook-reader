@@ -4231,7 +4231,8 @@ export async function runOnePass(
     b,
     book,
     kept,
-    conf,
+    // "until cards": the idea cards alone, without the words and the evidence.
+    o.until ? { ...conf, terms: undefined, evidence: undefined } : conf,
     { lookup, evidence },
     `${tag}|${writer}`,
     o,
