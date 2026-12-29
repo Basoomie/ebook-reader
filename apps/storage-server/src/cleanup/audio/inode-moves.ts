@@ -44,3 +44,17 @@ export function followInodeMoves(db: Database.Database, inodes: Set<string>): Se
   }
   return inodes;
 }
+
+/**
+ * Every inode hard-linking duplicates gave up or kept. Several downloads can share such an inode,
+ * so it no longer says which of them a file is.
+ */
+export function sharedByDedup(db: Database.Database): Set<number> {
+  const out = new Set<number>();
+  for (const m of db.prepare('SELECT old_ino, new_ino FROM audio_inode_moves').all() as {
+    old_ino: number;
+    new_ino: number;
+  }[])
+    out.add(m.old_ino).add(m.new_ino);
+  return out;
+}

@@ -6,6 +6,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { importInodeMoves } from '../src/cleanup/audio/inode-moves';
 import {
   differsFromNames,
   linkNumbers,
@@ -1406,6 +1407,45 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
     expect(
       fs.readdirSync(path.join(t.roots.library, '作者')).filter((n) => n.startsWith('.ttsu-move')),
     ).toEqual([]);
+  });
+
+  it('a duplicate hard-linked into the same file does not give the book its details', async () => {
+    const t = await setup();
+    const own = t.db
+      .prepare(`SELECT * FROM audio_files WHERE root = 'torrents' AND rel_path = 'TMW/本C.m4b'`)
+      .get() as Record<string, unknown> & { id: number; ino: number };
+    const row: Record<string, unknown> = { ...own, rel_path: 'Discord/twin/本C.m4b' };
+    delete row.id;
+    const cols = Object.keys(row);
+    const twinId = Number(
+      t.db
+        .prepare(
+          `INSERT INTO audio_files (${cols.join(',')}) VALUES (${cols.map((c) => `@${c}`).join(',')})`,
+        )
+        .run(row).lastInsertRowid,
+    );
+    importInodeMoves(t.db, `1\t1:999999999\t1:${own.ino}\tDiscord/twin/本C.m4b`);
+    const deps = (t.changes as unknown as { deps: { plan: () => Promise<PlannedBook[]> } }).deps;
+    const real = deps.plan;
+    deps.plan = async () => {
+      const plans = await real();
+      const mine = plans.find((p) => p.files.some((f) => f.fileId === own.id))!;
+      const meta = JSON.parse(mine.metadata.toString('utf8'));
+      const twin: PlannedBook = {
+        ...mine,
+        metadata: Buffer.from(JSON.stringify({ ...meta, publisher: '双子の出版社' })),
+        files: mine.files.map((f) => ({ ...f, fileId: twinId })),
+      };
+      return [...plans, twin];
+    };
+    await drive(t, 'analyse', 1);
+    const fields = (
+      t.db.prepare('SELECT fields_json FROM audio_library_changes WHERE run_id = 1').all() as {
+        fields_json: string;
+      }[]
+    ).map((r) => r.fields_json);
+    expect(fields.join()).toContain('新しい出版社');
+    expect(fields.join()).not.toContain('双子の出版社');
   });
 
   it('a name taken on disk since the walk is seen before anything is held; the book gets the next name', async () => {

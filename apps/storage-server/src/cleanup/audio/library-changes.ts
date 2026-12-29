@@ -26,6 +26,7 @@
  *              before
  */
 import type Database from 'better-sqlite3';
+import { sharedByDedup } from './inode-moves';
 import path from 'path';
 import { DISK_OWNERS, type DiskLock } from '../disk-lock';
 import { getSettings } from '../settings';
@@ -842,11 +843,14 @@ export class LibraryChanges {
   private async planStep(runId: number, c: ChangesProgress): Promise<'more'> {
     const plans = await this.deps.plan();
     const byIno = new Map<number, PlannedBook>();
+    const byFile = new Map<number, PlannedBook>();
+    const shared = sharedByDedup(this.db);
     const inoOf = this.db.prepare('SELECT ino FROM audio_files WHERE id = ?');
     for (const b of plans)
       for (const f of b.files) {
         const r = inoOf.get(f.fileId) as { ino: number } | undefined;
         if (r) byIno.set(r.ino, b);
+        byFile.set(f.fileId, b);
       }
     const ledger = this.ledger();
     const libIno = this.db.prepare(
@@ -868,7 +872,9 @@ export class LibraryChanges {
           (inoOf.get(f.fileId) as { ino: number } | undefined)?.ino;
         if (ino !== undefined) {
           f.ino = ino;
-          cur ??= byIno.get(ino);
+          // Duplicates hard-linked into one file share the inode (run 70: a book took its
+          // removed twin's title and genres): there only the book's own torrent file speaks.
+          cur ??= shared.has(ino) ? byFile.get(f.fileId) : byIno.get(ino);
         }
       }
       if (!cur) continue;
