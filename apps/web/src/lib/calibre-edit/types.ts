@@ -170,6 +170,40 @@ export interface TagSiteNames {
   aniTag?: string[];
 }
 
+export interface TagPair {
+  from: string;
+  to: string;
+}
+
+/** A renamed tag on the books that carry its earlier name (GET /calibre-tags/:id/rename). */
+export interface TagRename {
+  /** The earlier names books still have, and the name each becomes. */
+  pairs: TagPair[];
+  libraries: { id: string; name: string; books: number }[];
+  books: number;
+  /** Books Calibre can't rewrite: their titles are too long for its folders. */
+  tooLong: number;
+  /** Stands for the very books shown: a rename starts only for them. */
+  key: string;
+  job: TagRenameJob | null;
+  /** Why Calibre can't be written now. */
+  wait: string | null;
+}
+
+export interface TagRenameJob {
+  id: number;
+  state: 'running' | 'stopping' | 'stopped' | 'done' | 'undoing' | 'undone';
+  pairs: TagPair[];
+  total: number;
+  done: number;
+  renamed: number;
+  left: number;
+  undone: number;
+  undoTotal: number;
+  error: string | null;
+  reasons: string[];
+}
+
 /**
  * One change to the list (`edit`: a tag's id, with its new names or group for a tag you added,
  * and for any tag `sites`: the names the catalog sites use for it, null = matched automatically).

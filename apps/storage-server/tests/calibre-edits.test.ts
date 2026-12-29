@@ -23,6 +23,8 @@ import { caseOnlyRenames, holdsValue } from '../src/cleanup/edits/attribution';
 import { checkNames, normalizeValue, userKeysOf } from '../src/cleanup/edits/fields';
 import { seriesPairsOf } from '../src/cleanup/edits/series';
 import { EDIT_STAGE } from '../src/cleanup/field-stages';
+import { progressSources } from '../src/progress/registry';
+import '../src/progress/sources';
 import { keptAuthorSort, keptTitleSort } from '../src/cleanup/stage2-batches';
 import {
   STAGE5_SCHEMA,
@@ -1269,6 +1271,228 @@ describe('the user’s edits through the apply sidecar', () => {
       .send({ group: 'tag', add: '麻雀' })
       .expect(422);
     expect(env.service.batches.open()).toBeNull();
+  });
+
+  describe('a renamed tag on the books that have its earlier name', () => {
+    const OLD = 'ハーレム';
+    const NEW = 'ハーレムもの';
+    const tagsNow = (id: number) =>
+      JSON.parse(
+        libRow(
+          `SELECT json_group_array(t.name) AS tags FROM books_tags_link l JOIN tags t ON t.id = l.tag
+           WHERE l.book = ?`,
+          id,
+        )!.tags as string,
+      ).sort();
+    const setTags = (id: number, tags: string[]) => {
+      const db = new Database(path.join(env.lib.dir, 'metadata.db'));
+      try {
+        db.prepare('DELETE FROM books_tags_link WHERE book = ?').run(id);
+        for (const t of tags) {
+          db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)').run(t);
+          db.prepare(
+            'INSERT INTO books_tags_link (book, tag) SELECT ?, id FROM tags WHERE name = ?',
+          ).run(id, t);
+        }
+        db.prepare('UPDATE books SET last_modified = ? WHERE id = ?').run(
+          new Date().toISOString().replace('T', ' ').replace('Z', '+00:00'),
+          id,
+        );
+      } finally {
+        db.close();
+      }
+    };
+    const url = '/api/v1/calibre-tags/harem/rename';
+    const status = async () => (await request(env.app).get(url).set(auth(user)).expect(200)).body;
+    const post = (what: string, body: object, code = 200) =>
+      request(env.app).post(`${url}${what}`).set(auth(user)).send(body).expect(code);
+    const rename = (body: object, code = 200) =>
+      request(env.app).put('/api/v1/calibre-tags').set(auth(user)).send(body).expect(code);
+    const mine = () =>
+      env.cleanupDb.prepare(`SELECT calibre_uuid, field FROM user_fields`).all() as unknown[];
+    let shelf: number[];
+
+    beforeEach(async () => {
+      shelf = [ids.C + 1, ids.C + 2, ids.C + 3];
+      setTags(ids.A, ['小説', OLD, '学園']);
+      setTags(ids.B, [OLD, NEW]);
+      setTags(ids.C, ['学園']);
+      for (const id of shelf) setTags(id, [OLD]);
+      await env.index();
+      await sortedOut();
+      env.cleanupDb.prepare('DELETE FROM user_fields').run();
+      await rename({ group: 'tag', edit: 'harem', ja: NEW, en: 'Harem' });
+    });
+
+    it('changes exactly that name, leaves the tags the cleanup’s, and Undo puts it back', async () => {
+      // Another tag change of the cleanup waits for A: it must still wait, and still fit, after.
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json,
+             source, evidence_json, class, state, analysis_id, created_at, updated_at)
+           VALUES (5, ?, ?, ?, 'tags', '[]', '{"add":["恋愛"],"remove":[]}', 'test', '{}', 'auto', 'proposed', 'a5', 1, 1)`,
+        )
+        .run(env.libraryId(), ids.A, uuidOf(ids.A));
+      const s = await status();
+      expect(s).toMatchObject({ pairs: [{ from: OLD, to: NEW }], books: 5, tooLong: 0, job: null });
+      expect(s.libraries.map((l: { books: number }) => l.books)).toEqual([5]);
+      const found = await request(env.app)
+        .get(`${url}/books?q=${encodeURIComponent('題名')}`)
+        .set(auth(user))
+        .expect(200);
+      expect(found.body).toMatchObject({ total: 1, books: [{ title: '古い題名' }] });
+
+      await post('', { key: 'not what was shown' }, 409);
+      expect((await post('', { key: s.key })).body.job).toMatchObject({
+        state: 'running',
+        total: 5,
+      });
+      await rename({ group: 'tag', edit: 'harem', ja: 'X', en: 'Harem' }, 409);
+      // One line in the progress list, not one per batch.
+      const env0 = { cleanupDb: env.cleanupDb, mainDb: env.db } as never;
+      const lines = progressSources()
+        .filter((s) => s.id === 'tag-rename' || s.id === 'calibre-batches')
+        .flatMap((s) => s.list(env0));
+      expect(lines).toMatchObject([{ title: 'Renaming a tag on your books', done: 0, total: 5 }]);
+      const w = worker();
+      await runAll(w);
+      expect(tagsNow(ids.A)).toEqual(['小説', NEW, '学園'].sort());
+      expect(tagsNow(ids.B)).toEqual([NEW]);
+      expect(tagsNow(ids.C)).toEqual(['学園']);
+      for (const id of shelf) expect(tagsNow(id)).toEqual([NEW]);
+      // Before the library is read again too: the books are done, and the form shows the name.
+      expect(await status()).toMatchObject({
+        books: 0,
+        job: { state: 'done', renamed: 5, left: 0 },
+      });
+      // The library was last read half a second before the write: the form must not trust it.
+      const wrote = env.cleanupDb
+        .prepare(`SELECT last_modified_after AS t FROM field_undo WHERE calibre_uuid = ?`)
+        .get(uuidOf(ids.A)) as { t: string };
+      env.db
+        .prepare('UPDATE book_sources SET calibre_last_modified = ? WHERE book_id = ?')
+        .run(Date.parse(wrote.t) - 500, book(ids.A));
+      const form = await request(env.app)
+        .get(`/api/v1/books/${book(ids.A)}/calibre-edit`)
+        .set(auth(user))
+        .expect(200);
+      expect([...form.body.values.tags].sort()).toEqual(['小説', NEW, '学園'].sort());
+      expect(form.body.status).toEqual([]);
+      await env.index();
+      await sortedOut();
+      expect(mine()).toEqual([]);
+      expect(await status()).toMatchObject({ books: 0 });
+      expect(
+        env.cleanupDb.prepare(`SELECT state, new_json FROM proposed_changes WHERE stage = 5`).all(),
+      ).toEqual([{ state: 'proposed', new_json: '{"add":["恋愛"],"remove":[]}' }]);
+      const h = await request(env.app)
+        .get(`/api/v1/books/${book(ids.A)}/history`)
+        .set(auth(user))
+        .expect(200);
+      expect(h.body.entries[0]).toMatchObject({ who: 'you', via: 'rename', field: 'tags' });
+
+      // The user takes the tag off one book: Undo leaves that book as they made it.
+      setTags(shelf[0], []);
+      await post('/undo', {});
+      await runAll(w);
+      expect(tagsNow(ids.A)).toEqual(['小説', OLD, '学園'].sort());
+      expect(tagsNow(ids.B)).toEqual([OLD, NEW].sort());
+      expect(tagsNow(shelf[0])).toEqual([]);
+      expect(tagsNow(shelf[1])).toEqual([OLD]);
+      expect(await status()).toMatchObject({ books: 4, job: { state: 'undone', undone: 4 } });
+      await env.index();
+      expect(await status()).toMatchObject({ books: 4 });
+    });
+
+    it('Stop leaves the rest as they are; they can be renamed later, and all put back', async () => {
+      await request(env.app)
+        .put('/api/v1/cleanup/settings')
+        .set(auth(user))
+        .send({ pacing: { batchSize: 2 } })
+        .expect(200);
+      const w = worker();
+      await post('', { key: (await status()).key });
+      await w.cycle();
+      while ((await status()).job.renamed < 2) await w.cycle();
+      await post('/stop', {});
+      await runAll(w);
+      const s = await status();
+      expect(s).toMatchObject({ books: 3, job: { state: 'stopped', renamed: 2, left: 3 } });
+      await post('', { key: s.key });
+      await runAll(w);
+      // The same rename went on: Undo covers what was written before the Stop too.
+      expect(await status()).toMatchObject({
+        books: 0,
+        job: { state: 'done', renamed: 5, total: 5, done: 5 },
+      });
+      await post('/undo', {});
+      await runAll(w);
+      expect(await status()).toMatchObject({ books: 5, job: { state: 'undone', undone: 5 } });
+      expect(tagsNow(ids.A)).toEqual(['小説', OLD, '学園'].sort());
+    });
+
+    it('an older cleanup write is still undone after the rename, under the tag’s new name', async () => {
+      // Written before the rename: C got the tag, A lost it for 冒険.
+      await rename({ group: 'tag', edit: 'harem', ja: OLD, en: 'Harem' });
+      const put = env.cleanupDb.prepare(
+        `INSERT INTO proposed_changes (stage, library_id, calibre_id, calibre_uuid, field, old_json, new_json, source,
+           evidence_json, class, state, analysis_id, created_at, updated_at)
+         VALUES (5, ?, ?, ?, 'tags', '[]', ?, 'test', '{}', 'auto', 'proposed', 'a5', 1, 1)`,
+      );
+      const changes = [
+        [ids.C, '{"add":["ハーレム"],"remove":[]}'],
+        [shelf[0], '{"add":["恋愛"],"remove":["ハーレム"]}'],
+      ].map(([id, v]) =>
+        Number(put.run(env.libraryId(), id, uuidOf(id as number), v).lastInsertRowid),
+      );
+      const b = env.service.batches.createBatch(5, env.libraryId(), 'apply', null, changes);
+      env.cleanupDb
+        .prepare(`UPDATE batches SET snapshot_saved = 1, snapshot_sha256 = 'x' WHERE id = ?`)
+        .run(b.id);
+      const w = worker();
+      await runAll(w);
+      expect(tagsNow(ids.C)).toEqual(['学園', OLD].sort());
+      expect(tagsNow(shelf[0])).toEqual(['恋愛']);
+      await env.index();
+      await sortedOut();
+      await rename({ group: 'tag', edit: 'harem', ja: NEW, en: 'Harem' });
+      await post('', { key: (await status()).key });
+      await runAll(w);
+      expect(tagsNow(ids.C)).toEqual(['学園', NEW].sort());
+
+      await request(env.app)
+        .post(`/api/v1/cleanup/batches/${b.id}/undo`)
+        .set(auth(user))
+        .send({})
+        .expect(200);
+      await runAll(w);
+      expect(tagsNow(ids.C)).toEqual(['学園']);
+      // What Undo gives back is the tag; its earlier name is listed for the rename as any other.
+      expect(tagsNow(shelf[0])).toEqual([OLD]);
+      await env.index();
+      expect(await status()).toMatchObject({ books: 1 });
+    });
+
+    it('an edit saved before its book was renamed is written with the new name', async () => {
+      const id = book(ids.A);
+      await post('', { key: (await status()).key });
+      await request(env.app)
+        .post(`/api/v1/books/${id}/calibre-edit`)
+        .set(auth(user))
+        .send({
+          base: { tags: ['小説', OLD, '学園'] },
+          values: { tags: ['小説', OLD, '学園', '冒険'] },
+        })
+        .expect(200);
+      // The rename is older than the edit in the queue only when it was taken first.
+      env.cleanupDb
+        .prepare(
+          `UPDATE batches SET created_at = created_at + 1000 WHERE id NOT IN (SELECT batch_id FROM tag_rename_batches)`,
+        )
+        .run();
+      await runAll(worker());
+      expect(tagsNow(ids.A)).toEqual(['小説', NEW, '学園', '冒険'].sort());
+    });
   });
 
   it('the hot queries use their indexes (no scan of a table that grows with the library)', () => {

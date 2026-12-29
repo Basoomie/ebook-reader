@@ -7,6 +7,7 @@
  * Left out besides: the rating, the formats, both dates, the library, Calibre's id and uuid,
  * and when the server read it (`headerOf`).
  */
+import { canonicalTag } from '../cleanup/stage5/tag-names';
 import { BY_ID, GOOGLE_CATEGORIES } from '../cleanup/stage5/vocab';
 
 const TAGS = new Set(
@@ -16,7 +17,9 @@ const TAGS = new Set(
 );
 
 /** A genre or subject of the cleanup's list, or one of Google Books' categories. */
-export const sharedTag = (tag: string): boolean => TAGS.has(tag.trim().toLowerCase());
+export const sharedTag = (tag: string): boolean =>
+  // A tag the user renamed is still the app's own tag.
+  TAGS.has(canonicalTag(tag.trim()).toLowerCase());
 
 /** Custom columns about the book itself, by lookup name. */
 const CUSTOM = new Set(['illustrator', 'illustrators']);

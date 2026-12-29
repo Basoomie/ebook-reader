@@ -26,6 +26,7 @@ import { stage3LangOf, type Stage3Lang } from './stage3-lang';
 import { BatchService, REMOVAL_STAGES } from './batches';
 import { withBookNames } from './book-names';
 import { EditService } from './edits/edits';
+import { TagRenames } from './stage5/tag-renames';
 import { ChangeAttribution } from './edits/attribution';
 import { CoverArchive, coverArchiveDir } from './edits/cover-archive';
 import { StoreCovers } from './edits/store-covers';
@@ -365,6 +366,8 @@ export class CleanupService {
   private langMoveRunning: Promise<void> | null = null;
   /** Calibre metadata editing from the reader: the user's edits, their history and Undo. */
   readonly edits: EditService;
+  /** "Rename on N books": a renamed tag's earlier name replaced in Calibre. */
+  readonly tagRenames: TagRenames;
   /** What the reader's index saw change in Calibre, sorted out (whose change it was). */
   readonly attribution: ChangeAttribution;
   /** Book covers: every picture a cover had before it was replaced (edits/cover-archive.ts). */
@@ -481,6 +484,14 @@ export class CleanupService {
       batches: this.batches,
       cacheDir: opts.cacheDir,
       archive: this.coverArchive,
+    });
+    this.tagRenames = new TagRenames({
+      cleanup: opts.cleanup,
+      batches: this.batches,
+      libraries: () =>
+        this.cleanupLibraries().map((id) => ({ id, name: getLibrary(opts.main, id)?.name ?? id })),
+      copyOf: (id) => snapshotFile(opts.cacheDir, id),
+      writer: () => this.edits.writer(),
     });
     this.edits.readCover = (libraryId, bookPath) => {
       const lib = getLibrary(opts.main, libraryId);
@@ -2130,9 +2141,19 @@ export class CleanupService {
     return this.ticking;
   }
 
+  /** The tag being renamed on the books (stage5/tag-renames.ts): settles a batch, queues the next. */
+  stepTagRenames(): void {
+    try {
+      this.tagRenames.step();
+    } catch (err) {
+      this.logError('Cleanup: renaming a tag failed:', err);
+    }
+  }
+
   private async round(): Promise<void> {
     this.batches.expireLeases();
     this.batches.checkIngested();
+    this.stepTagRenames();
     void this.sortChanges().then(() => this.marksRound());
     // Manga part B: every library the cleanup works on, the primary one first.
     for (const target of this.cleanupLibraries()) {

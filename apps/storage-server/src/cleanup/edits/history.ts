@@ -118,11 +118,14 @@ export function bookHistory(
     if (w.stage === EDIT_STAGE && ev.undoOf && w.state === 'applied') undoneBy.set(ev.undoOf, w.id);
   }
   for (const w of writes) {
-    const ev = JSON.parse(w.evidence_json) as { edit?: string };
+    const ev = JSON.parse(w.evidence_json) as { edit?: string; tagRename?: number };
     const edit = w.stage === EDIT_STAGE;
+    const rename = ev.tagRename !== undefined;
+    // A rename of a tag that hasn't reached this book (or found nothing to do) is no entry.
+    if (rename && !w.f_new) continue;
     let old: unknown = JSON.parse(w.f_old ?? w.old_json);
     let nv: unknown = JSON.parse(w.new_json);
-    if (w.field === 'tags' && !edit && w.f_new) {
+    if (w.field === 'tags' && (!edit || rename) && w.f_new) {
       // Stage 5's write is a change (added / removed) applied to the tags Calibre had.
       const before = Array.isArray(old) ? (old as string[]) : [];
       nv = tagsAfter(before, JSON.parse(w.f_new) as { added?: string[]; removed?: string[] });

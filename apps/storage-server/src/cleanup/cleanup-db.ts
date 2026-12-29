@@ -4671,6 +4671,48 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       ) WITHOUT ROWID;
     `,
   },
+  {
+    version: 85,
+    name: 'Renaming a tag on the books that carry its earlier name',
+    // stage5/tag-renames.ts: one row per "Rename on N books" the user pressed, its books (fixed
+    // at the press) and its batches. It goes on after a restart, and Undo finds its books here.
+    sql: `
+      CREATE TABLE tag_renames (
+        id          INTEGER PRIMARY KEY,
+        tag_id      TEXT NOT NULL,
+        pairs_json  TEXT NOT NULL CHECK (json_valid(pairs_json)),
+        state       TEXT NOT NULL CHECK (state IN
+                      ('running', 'stopping', 'stopped', 'done', 'undoing', 'undone')),
+        total       INTEGER NOT NULL,
+        undo_total  INTEGER NOT NULL DEFAULT 0,
+        error       TEXT,
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL
+      );
+      CREATE INDEX tag_renames_tag ON tag_renames (tag_id, id);
+      CREATE TABLE tag_rename_books (
+        rename_id     INTEGER NOT NULL,
+        position      INTEGER NOT NULL,
+        library_id    TEXT NOT NULL,
+        calibre_id    INTEGER NOT NULL,
+        calibre_uuid  TEXT NOT NULL,
+        title         TEXT NOT NULL,
+        state         TEXT NOT NULL CHECK (state IN
+                        ('waiting', 'queued', 'renamed', 'skipped', 'gone', 'kept', 'undone')),
+        reason        TEXT,
+        change_id     INTEGER,
+        PRIMARY KEY (rename_id, position)
+      ) WITHOUT ROWID;
+      CREATE INDEX tag_rename_books_state ON tag_rename_books (rename_id, state, position);
+      CREATE INDEX tag_rename_books_change ON tag_rename_books (change_id);
+      CREATE TABLE tag_rename_batches (
+        batch_id   TEXT PRIMARY KEY,
+        rename_id  INTEGER NOT NULL,
+        settled    INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX tag_rename_batches_rename ON tag_rename_batches (rename_id);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

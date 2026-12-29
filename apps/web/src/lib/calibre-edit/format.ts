@@ -122,7 +122,9 @@ export function whoText(e: HistoryEntry): string {
         ? 'You · undo'
         : e.via === 'carried'
           ? 'You · copied from the old copy'
-          : 'You';
+          : e.via === 'rename'
+            ? 'You · renamed the tag'
+            : 'You';
     case 'cleanup':
       return e.via === 'arrivals'
         ? `Cleanup · new arrivals${e.stage ? ` (stage ${e.stage})` : ''}`

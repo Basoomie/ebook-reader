@@ -444,6 +444,7 @@ export function createCleanupApplyRouter(options: CleanupOptions): Router {
         req.params.id,
         typeof error === 'string' ? error.slice(0, 2000) : null,
       );
+      service.stepTagRenames();
       void service.tick();
       res.json({ batch });
     } catch (err) {

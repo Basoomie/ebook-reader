@@ -388,7 +388,10 @@ registerProgressSource({
     const rows = db
       .prepare(
         `SELECT id, stage, library_id, kind, state, item_count, attempts FROM batches
-         WHERE state IN ('planned', 'claimed') ORDER BY created_at`,
+         WHERE state IN ('planned', 'claimed')
+           -- A renamed tag's batches are one entry of their own (sources/tag-rename.ts).
+           AND id NOT IN (SELECT batch_id FROM tag_rename_batches WHERE settled = 0)
+         ORDER BY created_at`,
       )
       .all() as {
       id: string;

@@ -18,6 +18,10 @@
  *   POST /calibre-series/not-same           "Not the same series"
  *   GET  /calibre-tags                      "Tags you can pick" (Settings and the form)
  *   PUT  /calibre-tags                      one change to the list (writes nothing to books)
+ *   GET  /calibre-tags/:id/rename           the books that carry an earlier name, and the rename's state
+ *   GET  /calibre-tags/:id/rename/books     those books, a page at a time (?q=&offset=&limit=)
+ *   POST /calibre-tags/:id/rename           rename it on them (`key`: the very books shown)
+ *   POST /calibre-tags/:id/rename/stop      stop; POST …/rename/undo: the old name back
  *
  * Off (503) when the cleanup is off: the sidecar that writes to Calibre is the cleanup's.
  */
@@ -242,6 +246,15 @@ export function createEditRouter(options: CleanupOptions): Router {
     const s = service(options);
     const b = (req.body ?? {}) as Record<string, unknown>;
     const settings = getSettings(s.db);
+    // The tag being renamed on the books keeps its names, and its place in the list, until then.
+    const renaming = s.tagRenames.busyTag();
+    const busy = () =>
+      new ApiError(
+        409,
+        'renaming',
+        'This tag is being renamed on your books. Change it after that is done.',
+      );
+    if (renaming !== null && (b.reset === true || b.edit === renaming)) throw busy();
     if (b.reset === true) {
       // Back to the vocabulary and the user's own tags as they first were (writes no book).
       updateSettings(s.db, {
@@ -269,10 +282,64 @@ export function createEditRouter(options: CleanupOptions): Router {
               : undefined,
       }),
     )();
+    if (
+      renaming !== null &&
+      !tagListView(next.tagList, []).groups.some((g) => g.tags.some((t) => t.id === renaming))
+    )
+      throw busy();
     updateSettings(s.db, { tagList: next.tagList, customTags: next.customTags });
     syncUserTerms(s.main, s.db);
     res.json(tagList(s));
   });
+
+  // Renaming a tag on the books that carry an earlier name of it (stage5/tag-renames.ts).
+  const renames = async <T>(fn: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (err) {
+      rethrow(err);
+    }
+  };
+  router.get(
+    '/calibre-tags/:id/rename',
+    asyncHandler(async (req, res) => {
+      const s = service(options);
+      res.json(await renames(() => s.tagRenames.status(req.params.id)));
+    }),
+  );
+  router.get(
+    '/calibre-tags/:id/rename/books',
+    asyncHandler(async (req, res) => {
+      const s = service(options);
+      const n = (v: unknown, or: number) => Math.max(0, Math.trunc(Number(v)) || or);
+      res.json(
+        await renames(() =>
+          s.tagRenames.page(
+            req.params.id,
+            typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '',
+            n(req.query.offset, 0),
+            Math.min(200, n(req.query.limit, 50)),
+          ),
+        ),
+      );
+    }),
+  );
+  const act = (what: 'start' | 'stop' | 'undo') =>
+    asyncHandler(async (req, res) => {
+      const s = service(options);
+      const id = req.params.id;
+      const key = (req.body as { key?: unknown } | undefined)?.key;
+      await renames(() =>
+        what === 'start'
+          ? s.tagRenames.start(id, typeof key === 'string' ? key : '')
+          : s.tagRenames[what](id),
+      );
+      void s.tick();
+      res.json(await renames(() => s.tagRenames.status(id)));
+    });
+  router.post('/calibre-tags/:id/rename', act('start'));
+  router.post('/calibre-tags/:id/rename/stop', act('stop'));
+  router.post('/calibre-tags/:id/rename/undo', act('undo'));
 
   return router;
 }

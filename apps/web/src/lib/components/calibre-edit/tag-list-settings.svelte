@@ -20,7 +20,7 @@
   import Fa from 'svelte-fa';
   import { faXmark } from '@fortawesome/free-solid-svg-icons';
   import { CalibreEditApi, editUnreachable } from '$lib/calibre-edit/api';
-  import type { TagGroupId, TagList, TagListTag } from '$lib/calibre-edit/types';
+  import type { TagGroupId, TagList, TagListTag, TagRename } from '$lib/calibre-edit/types';
   import TagEditDialog from '$lib/components/calibre-edit/tag-edit-dialog.svelte';
   import { dialogManager } from '$lib/data/dialog-manager';
   import { confirmDestructive } from '$lib/confirm/confirm';
@@ -115,10 +115,14 @@
 
   async function edit(id: TagGroupId, t: TagListTag) {
     if (!api || !list) return;
+    // Books may still have an earlier name: the dialog then opens on those books.
+    let rename: TagRename | null = null;
+    if (t.former) rename = await api.tagRename(t.id!).catch(() => null);
     const next = await dialogManager.open<TagList | undefined>(TagEditDialog, {
       api,
       tag: t,
       group: id,
+      rename,
       groups: list.groups.filter((g) => g.id !== 'yours').map((g) => ({ id: g.id, title: g.title }))
     });
     if (next) list = next;

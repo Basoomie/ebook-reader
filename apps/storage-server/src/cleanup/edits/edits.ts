@@ -36,6 +36,7 @@ import {
 } from './fields';
 import { markYours, setAiYours, yoursOf } from './yours';
 import { bookHistory, editFieldOf, undoTarget, type HistoryEntry } from './history';
+import { renameTags, type TagPair } from '../stage5/tag-renames';
 import { samePicture, type ArchivedCover, type CoverArchive } from './cover-archive';
 import { imageFacts } from '../file-metadata';
 import { getSettings } from '../settings';
@@ -501,6 +502,8 @@ export class EditService {
          LEFT JOIN field_undo f ON f.change_id = p.id
          WHERE p.library_id = ? AND p.calibre_uuid = ? AND p.stage = ${EDIT_STAGE}
            AND p.created_at > ?
+           -- A tag renamed on every book is no edit of this one (currentValues reads those).
+           AND json_extract(p.evidence_json, '$.tagRename') IS NULL
          ORDER BY p.id DESC`,
       )
       .all(ref.libraryId, ref.uuid, now - STATUS_WINDOW_MS) as {
@@ -561,7 +564,29 @@ export class EditService {
       if (s.field === 'cover' || !['waiting', 'writing', 'written'].includes(s.state)) continue;
       (values as unknown as Record<string, unknown>)[s.field] = s.value;
     }
+    values.tags = this.renamedTags(bookId, values.tags);
     return values;
+  }
+
+  /** The tags with the renames written to the book that its index row may not show yet. */
+  private renamedTags(bookId: string, tags: string[]): string[] {
+    const ref = this.ref(bookId);
+    const rows = this.db
+      .prepare(
+        `SELECT p.new_json, f.last_modified_after FROM proposed_changes p INDEXED BY proposed_changes_book
+         JOIN field_undo f ON f.change_id = p.id
+         WHERE p.library_id = ? AND p.calibre_uuid = ? AND p.stage = ${EDIT_STAGE}
+           AND p.state = 'applied' AND json_extract(p.evidence_json, '$.tagRename') IS NOT NULL
+         ORDER BY p.id`,
+      )
+      .all(ref.libraryId, ref.uuid) as { new_json: string; last_modified_after: string | null }[];
+    let out = tags;
+    for (const r of rows) {
+      const after = parseCalibreDate(r.last_modified_after);
+      if (after === null || (ref.lastModified !== null && ref.lastModified >= after)) continue;
+      out = renameTags(out, (JSON.parse(r.new_json) as { pairs: TagPair[] }).pairs).final;
+    }
+    return out;
   }
 
   /** What the edit form needs beyond the book's values. */

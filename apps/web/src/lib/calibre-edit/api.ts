@@ -15,6 +15,7 @@ import type {
   SaveResult,
   SeriesView,
   TagListChange,
+  TagRename,
   TagList
 } from './types';
 
@@ -233,6 +234,36 @@ export class CalibreEditApi {
 
   changeTags(change: TagListChange): Promise<TagList> {
     return this.call('PUT', '/calibre-tags', change);
+  }
+
+  private rename(id: string): string {
+    return `/calibre-tags/${encodeURIComponent(id)}/rename`;
+  }
+
+  tagRename(id: string, options?: RequestOptions): Promise<TagRename> {
+    return this.call('GET', this.rename(id), undefined, options);
+  }
+
+  tagRenameBooks(
+    id: string,
+    q: string,
+    offset: number,
+    options?: RequestOptions
+  ): Promise<{ total: number; books: { title: string; library: string }[] }> {
+    const query = new URLSearchParams({ q, offset: String(offset), limit: '50' });
+    return this.call('GET', `${this.rename(id)}/books?${query.toString()}`, undefined, options);
+  }
+
+  startTagRename(id: string, key: string): Promise<TagRename> {
+    return this.call('POST', this.rename(id), { key });
+  }
+
+  stopTagRename(id: string): Promise<TagRename> {
+    return this.call('POST', `${this.rename(id)}/stop`, {});
+  }
+
+  undoTagRename(id: string): Promise<TagRename> {
+    return this.call('POST', `${this.rename(id)}/undo`, {});
   }
 
   resetTags(): Promise<TagList> {
