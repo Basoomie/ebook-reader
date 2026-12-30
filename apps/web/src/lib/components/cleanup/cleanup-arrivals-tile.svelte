@@ -12,7 +12,8 @@
    */
   import { onMount } from 'svelte';
   import { TILE_PANELS, pageAcross } from '$lib/cleanup/arrivals-text';
-  import type { CleanupApi } from '$lib/cleanup/cleanup-api';
+  import type { CleanupApi, CopyReason } from '$lib/cleanup/cleanup-api';
+  import ReasonChips from './cleanup-reason-chips.svelte';
   import Rows from './cleanup-arrivals-rows.svelte';
   import StepHint from './step/step-hint.svelte';
   import StepListView from './step/step-list-view.svelte';
@@ -39,15 +40,26 @@
   /** The server is older than this page: it answers every run's rows, which are not this run's. */
   let unknown = false;
   let asked = 0;
+  /** Copies only: the reasons with their counts, and the one shown ('' = all). */
+  let reasons: CopyReason[] = [];
+  let reason = '';
 
   async function load(at = 0) {
     const mine = ++asked;
     error = '';
     try {
-      const r = await pageAcross(def.lists, at, PAGE, (list, o, l) =>
-        api.finding(finding).arrivalsList(list, o, l, { run: runId })
-      );
+      // The copies are one list, so a chip can filter and count them all.
+      const copies =
+        tile === 'copies'
+          ? await api.finding(finding).arrivalsList('copies', at, PAGE, { run: runId, reason })
+          : null;
+      const r =
+        copies ??
+        (await pageAcross(def.lists, at, PAGE, (list, o, l) =>
+          api.finding(finding).arrivalsList(list, o, l, { run: runId })
+        ));
       if (mine !== asked) return;
+      reasons = copies?.reasons ?? [];
       if (r.items.some((it) => it.run_id !== undefined && Number(it.run_id) !== runId)) {
         unknown = true;
         return;
@@ -69,6 +81,14 @@
     The library server is older than this page and can’t list one run’s own books yet.
   </p>
 {:else}
+  <ReasonChips
+    {reasons}
+    chosen={reason}
+    on:choose={(e) => {
+      reason = e.detail;
+      void load();
+    }}
+  />
   <StepListView
     {total}
     {offset}

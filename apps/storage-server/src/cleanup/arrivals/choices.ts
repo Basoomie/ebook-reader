@@ -143,6 +143,27 @@ export function chooseForFile(
 export const REASK_PAGE = 500;
 
 /**
+ * One page of `reopenSkipped` for a library, its place kept in the database: each skipped file is
+ * looked at once, ever, and the server is never held for more than a page. True when all are done.
+ */
+export function reopenSkippedStep(
+  db: Database.Database,
+  o: Omit<Parameters<typeof reopenSkipped>[1], 'cursor'> & { libraryId: string },
+): { done: boolean; asked: number; added: number } {
+  const kept = db
+    .prepare('SELECT cursor, done_at FROM calibre_arrival_reask WHERE library_id = ?')
+    .get(o.libraryId) as { cursor: number; done_at: number | null } | undefined;
+  // Without the library's books or folders nothing can be judged: looked at again next run.
+  if (kept?.done_at || !o.books || !o.pairKeys.length) return { done: true, asked: 0, added: 0 };
+  const r = reopenSkipped(db, { ...o, cursor: kept?.cursor ?? 0 });
+  db.prepare(
+    `INSERT INTO calibre_arrival_reask (library_id, cursor, done_at) VALUES (?, ?, ?)
+     ON CONFLICT(library_id) DO UPDATE SET cursor = excluded.cursor, done_at = excluded.done_at`,
+  ).run(o.libraryId, r.cursor ?? 0, r.cursor === null ? Date.now() : null);
+  return { done: r.cursor === null, asked: r.asked, added: r.added };
+}
+
+/**
  * The files skipped before these rules (the user, 2026-12-30: they join your list; other editions
  * are added): a "same text, neither better" skip becomes a question, an edition becomes new. A
  * file another copy beat stays skipped. One page after `cursor` of the run's folders; returns the

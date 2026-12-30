@@ -119,7 +119,7 @@ import {
   chooseForFile,
   libraryChoices,
   pairOf,
-  reopenSkipped,
+  reopenSkippedStep,
   type BookChoice,
 } from './choices';
 import { SourcePacer, hashSource, insideSources, lstatSource, sourcesWritable } from './sources-fs';
@@ -1870,6 +1870,20 @@ export class BookArrivals {
       case 'confirm':
         return this.confirmStep(run, p, libraryId, shouldStop);
       case 'plan': {
+        // The files skipped before today's rules, a page a step, once for each library.
+        if (p.libraryId) {
+          const r = reopenSkippedStep(this.db, {
+            libraryId: p.libraryId,
+            runId: run.id,
+            pairKeys: p.pairs.map((x) => x.key),
+            books: this.libraryOfRuns(p.libraryId),
+          });
+          if (r.asked || r.added)
+            this.log(
+              `New arrivals: of the files skipped before, ${r.asked} are yours to decide and ${r.added} are other editions to add`,
+            );
+          if (!r.done) return 'more';
+        }
         this.planStep(run, p);
         // Preview adds nothing; the books added by hand are taken in at the index step.
         this.next(run.id, p, run.mode === 'on' ? 'add' : 'index');
@@ -3796,19 +3810,6 @@ export class BookArrivals {
     const now = Date.now();
     const keys = p.pairs.map((x) => x.key);
     this.reapplySameText(run.id, keys, p.libraryId);
-    for (let cursor: number | null = 0; cursor !== null; ) {
-      const r: ReturnType<typeof reopenSkipped> = reopenSkipped(this.db, {
-        runId: run.id,
-        pairKeys: keys,
-        cursor,
-        books: this.libraryOfRuns(p.libraryId),
-      });
-      if (r.asked || r.added)
-        this.log(
-          `New arrivals: of the files skipped before, ${r.asked} are yours to decide and ${r.added} are other editions to add`,
-        );
-      cursor = r.cursor;
-    }
     for (const pair of p.pairs) {
       // A folder's first run (its Preview) is done once every file in it was looked at; from
       // then on it stays done (files a later download leaves waiting don't undo it). Runs that

@@ -3,6 +3,7 @@
  * folder's first run, the run's phase with its bar and time left), the folded lists (paged, every
  * count from an index), and the "Not imported" list as CSV.
  */
+import { runCopies } from './reasons';
 import type Database from 'better-sqlite3';
 import { arrivalPairCounts } from '../proposal-counts';
 import { getSettings } from '../settings';
@@ -281,14 +282,18 @@ function runList(
   off: number,
   lim: number,
   libraryId: string | null,
+  reason: string | null = null,
 ): { total: number; items: unknown[] } {
-  if (!RUN_LISTS.includes(list)) throw new Error(`This list is not kept per run: ${list}`);
+  if (list !== 'copies' && !RUN_LISTS.includes(list))
+    throw new Error(`This list is not kept per run: ${list}`);
   const run = db.prepare('SELECT library_id FROM calibre_arrival_runs WHERE id = ?').get(runId) as
     | { library_id: string | null }
     | undefined;
   // A run of another library has no rows here.
   if (!run || (libraryId && run.library_id && run.library_id !== libraryId))
     return { total: 0, items: [] };
+  if (list === 'copies')
+    return runCopies(listDb(db), { runId, reason, offset: off, limit: lim, where: ofFile() });
   if (list === 'reviews') {
     const total = (
       listDb(db)
@@ -348,10 +353,12 @@ export function arrivalsList(
   libraryId: string | null = null,
   /** Only the rows of this run (RUN_LISTS); null = the list as it is now, whichever run. */
   runId: number | null = null,
+  /** "copies": only the rows kept out for this reason. */
+  reason: string | null = null,
 ): { total: number; items: unknown[] } {
   const lim = Math.min(200, Math.max(1, limit));
   const off = Math.max(0, offset);
-  if (runId !== null) return runList(db, list, runId, off, lim, libraryId);
+  if (runId !== null) return runList(db, list, runId, off, lim, libraryId, reason);
   const L = libraryId ? [libraryId] : [];
   const rows = listDb(db);
   const ofPairs = (col: string) =>

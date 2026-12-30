@@ -25,6 +25,7 @@
  * Every phase is resumable (CA Appdata Backup stops ttsu-storage at 00:00 NAS time), shows its
  * progress with time left, and waits while a Calibre job uses the disk.
  */
+import { runAudioCopies } from './copy-reasons';
 import type Database from 'better-sqlite3';
 import path from 'path';
 import { gunzipSync, gzipSync } from 'zlib';
@@ -3006,7 +3007,10 @@ export class AudioStage7 {
    * another run of this library (the cleanup pages' redesign, 2026-12-27: an earlier run's tiles
    * open that run's own rows). A run of another library, or none, has no rows.
    */
-  list(which: string, opts: { offset?: number; limit?: number; run?: number | null } = {}) {
+  list(
+    which: string,
+    opts: { offset?: number; limit?: number; run?: number | null; reason?: string | null } = {},
+  ) {
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
     const offset = Math.max(opts.offset ?? 0, 0);
     const asked = opts.run ?? null;
@@ -3105,6 +3109,15 @@ export class AudioStage7 {
     }
     // An outcome of the last run (new, identical, duplicate, better, waiting, held, removed).
     const ofUnit = found.text('name', 'folder', recordingText('audio_arrivals.unit_key'));
+    if (which === 'copies')
+      return runAudioCopies(rows, {
+        runId: run,
+        analysisId: stageIds(this.db, this.lib).ids?.s3 ?? null,
+        reason: opts.reason ?? null,
+        offset,
+        limit,
+        where: ofUnit,
+      });
     const total = (
       rows
         .prepare(
@@ -3122,7 +3135,8 @@ export class AudioStage7 {
   }
 
   /**
-   * A review choice: keep_current | use_new (better copies), add_anyway (held), dismiss, clear.
+   * A review choice: keep_current | use_new | keep_both (better copies), add_anyway (held),
+   * dismiss, clear. keep_both links the new copy beside the library's in the next run.
    * keep_current and dismiss settle the item (SETTLING_CHOICES); add_anyway is read by the
    * classifier in the next run; use_new is only recorded (nothing replaces a library copy).
    */
@@ -3132,7 +3146,7 @@ export class AudioStage7 {
       .get(reviewId, this.lib.key) as { kind: string } | undefined;
     if (!r) throw new Error('No such review item');
     const allowed: Record<string, string[]> = {
-      better_copy: ['keep_current', 'use_new', 'clear'],
+      better_copy: ['keep_current', 'use_new', 'keep_both', 'clear'],
       held: ['add_anyway', 'clear'],
       archive: ['dismiss', 'clear'],
       abs_missing: ['dismiss', 'clear'],

@@ -56,7 +56,8 @@ export const ARRIVAL_CHIPS: { id: string; label: string }[] = [
 const ARRIVAL_CHOICES: Record<string, AskChoice[]> = {
   better_copy: [
     { id: 'use_new', label: 'Use the new copy' },
-    { id: 'keep_current', label: 'Keep the library’s copy' }
+    { id: 'keep_current', label: 'Keep the library’s copy' },
+    { id: 'keep_both', label: 'Keep both' }
   ],
   held: [{ id: 'add_anyway', label: 'Add anyway (next run)' }],
   archive: [{ id: 'dismiss', label: 'Dismiss' }],

@@ -4810,6 +4810,17 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         WHERE class = 'review' OR (class IN ('duplicate', 'superset') AND keep_id IS NULL);
     `,
   },
+  {
+    version: 88,
+    name: 'Copies you decide: how far the files skipped earlier were looked at again',
+    sql: `
+      CREATE TABLE calibre_arrival_reask (
+        library_id  TEXT PRIMARY KEY,
+        cursor      INTEGER NOT NULL,
+        done_at     INTEGER
+      );
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

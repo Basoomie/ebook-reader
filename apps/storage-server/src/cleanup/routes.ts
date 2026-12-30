@@ -1163,7 +1163,8 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
       const run = typeof raw === 'string' && raw !== '' ? Number(raw) : null;
       if (run !== null && (!Number.isSafeInteger(run) || run <= 0))
         throw new ApiError(400, 'bad_run', 'run must be a run id');
-      res.json(audio.arrivals(String(req.query.list ?? 'new'), { ...page(req), run }));
+      const reason = typeof req.query.reason === 'string' ? req.query.reason || null : null;
+      res.json(audio.arrivals(String(req.query.list ?? 'new'), { ...page(req), run, reason }));
     },
     (rows, req) => audioOr503(options, req).linkArrivals(String(req.query.list ?? 'new'), rows),
   );
@@ -3179,6 +3180,8 @@ export function createCleanupRouter(options: CleanupOptions): Router {
         Number(q.limit ?? 50) || 50,
         library,
         run,
+        // "copies": only the rows kept out for this reason.
+        q.reason || null,
       );
       // The reader's book of each row that names a Calibre book ("Open in the library").
       const rows = withReaderBookIds(listed.items as object[], library, (lib, ids) =>
