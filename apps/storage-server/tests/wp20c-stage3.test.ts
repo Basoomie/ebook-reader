@@ -277,6 +277,8 @@ describe('stage 3: content duplicates', () => {
     const t = await pairOf('T1', 'T2');
     expect([t.class, t.keepId, t.best.by]).toEqual(['duplicate', null, 'tradeoff']);
     const h = await pairOf('H1', 'H2');
+    // Vertical against horizontal is another edition: both stay (the user, 2026-12-30).
+    expect([h.class, h.rule, h.keepId]).toEqual(['keep_both', 'other_edition', null]);
     expect(h.best.measures.find((m: { name: string }) => m.name === 'direction').winner).toBe(
       'tradeoff',
     );

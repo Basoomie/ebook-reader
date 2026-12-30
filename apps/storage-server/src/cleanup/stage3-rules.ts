@@ -243,6 +243,22 @@ export function omnibusByText(
 
 // ---- Best copy (P5) ----
 
+/** Why two books with the same text are two editions (the user, 2026-12-30: keep both). */
+export const EDITION_REASON = {
+  artwork: 'Different illustrations: another edition, both books stay',
+  direction: 'One is vertical and one horizontal: another edition, both books stay',
+} as const;
+
+/** The edition difference of a stored comparison (also of one made before `edition` was kept). */
+export function editionOf(best: BestCopy | null | undefined): keyof typeof EDITION_REASON | null {
+  if (!best) return null;
+  if (best.edition) return best.edition;
+  if (best.measures.some((m) => m.name === 'artwork')) return 'artwork';
+  return best.measures.some((m) => m.name === 'direction' && m.winner !== 'tie')
+    ? 'direction'
+    : null;
+}
+
 export interface ImageFact {
   /** 64-bit perceptual hash as 16 hex digits. */
   phash: string;
@@ -287,6 +303,8 @@ export interface BestCopy {
   by: 'measures' | 'tie' | 'tradeoff';
   measures: Measure[];
   reason: string;
+  /** Another edition (other illustrations, or vertical against horizontal): both books stay. */
+  edition?: 'artwork' | 'direction';
 }
 
 /** Illustrations smaller than this (ornaments, gaiji) are not compared. */
@@ -490,6 +508,11 @@ export function bestCopy(
         : `${a.vertical ? 'vertical' : 'horizontal'} / ${b.vertical ? 'vertical' : 'horizontal'}`,
   });
 
+  const edition = art.different ? 'artwork' : differs ? 'direction' : null;
+  if (edition) {
+    return { keep: null, by: 'tradeoff', measures, reason: EDITION_REASON[edition], edition };
+  }
+
   const overall = combine(measures.map((m) => m.winner));
   if (overall === 'tradeoff') {
     const names = measures.filter((m) => m.winner !== 'tie').map((m) => m.name);
@@ -497,9 +520,7 @@ export function bestCopy(
       keep: null,
       by: 'tradeoff',
       measures,
-      reason: art.different
-        ? 'The copies have different artwork: another edition, not removed automatically'
-        : `Each copy is better somewhere (${names.join(', ')})`,
+      reason: `Each copy is better somewhere (${names.join(', ')})`,
     };
   }
   if (overall !== 'tie') {

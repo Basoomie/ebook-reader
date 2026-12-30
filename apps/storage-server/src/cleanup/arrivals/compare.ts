@@ -602,6 +602,8 @@ export async function judgePair(
     imageMatchDistance: s.duplicates.imageMatchDistance,
     coverLargerPercent: s.covers.largerPercent,
   });
+  if (best.edition)
+    return { ...base, cls: 'keep_both', rule: 'other_edition', reason: best.reason, best };
   const keepKey = best.keep === 'a' ? m.a : best.keep === 'b' ? m.b : null;
   return {
     ...base,

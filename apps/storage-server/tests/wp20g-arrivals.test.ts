@@ -2079,7 +2079,22 @@ describe('wp20g: better copies', () => {
       .prepare(`SELECT kind, calibre_id FROM calibre_arrival_reviews`)
       .all();
     expect(review).toEqual([{ kind: 'better_copy', calibre_id: ids.E }]);
-    // On: F plus is added; stage 3 proposes the older F's removal under the run's id.
+    // Your three choices on E take effect on the file at once, and can be changed until it is added.
+    const reviewId = (
+      env.cleanupDb
+        .prepare(`SELECT id FROM calibre_arrival_reviews WHERE kind = 'better_copy'`)
+        .get() as { id: number }
+    ).id;
+    env.service.arrivals.decide(reviewId, 'keep_library');
+    expect(outcome('E plus.epub')).toEqual({ outcome: 'duplicate', calibre_id: ids.E });
+    env.service.arrivals.decide(reviewId, 'keep_both');
+    expect(outcome('E plus.epub')).toEqual({ outcome: 'new', calibre_id: null });
+    env.service.arrivals.decide(reviewId, 'clear');
+    expect(outcome('E plus.epub')).toEqual({ outcome: 'better_review', calibre_id: ids.E });
+    env.service.arrivals.decide(reviewId, 'add_new');
+    expect(outcome('E plus.epub')).toEqual({ outcome: 'better', calibre_id: ids.E });
+    // On: both are added; stage 3 proposes both older copies' removal under the run's id, E's too
+    // although it has reading data: you chose the new copy, and the removal's handoff moves it.
     env.service.arrivals.setMode('on');
     env.service.arrivals.requestRun();
     for (let round = 0; round < 6; round++) {
@@ -2094,7 +2109,8 @@ describe('wp20g: better copies', () => {
       } | null;
       if (batch) {
         for (const it of batch.items) {
-          const id = await env.lib.addBook({ title: it.title, authors: ['作者'], epub: Fplus });
+          const epub = it.title.startsWith('E') ? Eplus : Fplus;
+          const id = await env.lib.addBook({ title: it.title, authors: ['作者'], epub });
           await request(env.app)
             .post(`/api/v1/cleanup-apply/arrivals/items/${it.itemId}`)
             .set(auth(apply))
@@ -2117,8 +2133,8 @@ describe('wp20g: better copies', () => {
          WHERE stage = 3 AND analysis_id LIKE 'arrivals:%'`,
       )
       .all() as { calibre_id: number; kept: number }[];
-    expect(p.map((x) => x.calibre_id)).toEqual([ids.F]);
-    expect(p[0].kept).not.toBe(ids.F);
+    expect(p.map((x) => x.calibre_id).sort()).toEqual([ids.E, ids.F].sort());
+    expect(p.every((x) => x.kept !== x.calibre_id)).toBe(true);
     env.service.arrivals.stopRun();
   });
 });
