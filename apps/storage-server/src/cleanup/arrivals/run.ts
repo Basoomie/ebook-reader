@@ -2323,6 +2323,7 @@ export class BookArrivals {
             addAuthors?: string[];
           } | null = null;
           let problem: string | null = null;
+          let storyOnly = false;
           try {
             // Manga part C: a converted book's EPUB carries calibre's placeholder title; its
             // names (folder or file) give the title, the volume and the people.
@@ -2337,6 +2338,7 @@ export class BookArrivals {
               meta?.title ??
               named?.title ??
               path.posix.basename(f.rel_path, '.epub');
+            storyOnly = !!named && !meta?.title && named.title.includes('。');
             let authors =
               conv?.authors ??
               (meta?.creators ?? [])
@@ -2368,6 +2370,20 @@ export class BookArrivals {
             }
           } catch (err) {
             problem = `The reader can't open it: ${(err as Error).message}`.slice(0, 300);
+          }
+          // Nor is the file's name a title when it is a sentence itself: never added under one.
+          if (facts && storyOnly) {
+            set.run(
+              'not_imported',
+              h?.sha256 ?? null,
+              h ? Date.now() : null,
+              'Its title and author are both text from the story',
+              null,
+              run.id,
+              Date.now(),
+              f.id,
+            );
+            continue;
           }
           if (problem || !facts) {
             set.run(
