@@ -317,6 +317,7 @@
   } from '$lib/stats/on-track';
   import { goalTitle } from '$lib/stats/goals';
   import { getDateKey } from '$lib/functions/statistic-util';
+  import { dismissOnOutsideTap } from '$lib/anki/outside-tap';
   import { ankiAutoEnrich$, ankiNoticeSeconds$ } from '$lib/anki/settings';
   import { resolveBottomBar } from '$lib/reader-toolbar/toolbar-layout';
   import type { LookupCapture, LookupSentence } from '$lib/anki/lookup-capture';
@@ -4490,6 +4491,7 @@
     class="c-reader-notice writing-horizontal-tb fixed inset-x-4 top-4 z-20 mx-auto flex max-w-md items-center gap-2 p-2"
     role="status"
     data-testid="anki-notice"
+    use:dismissOnOutsideTap={closeAnkiNotice}
   >
     {#if ankiRows.length && ankiRowsFor === ankiNotice}
       <div class="grow px-1" data-testid="anki-notice-text">
