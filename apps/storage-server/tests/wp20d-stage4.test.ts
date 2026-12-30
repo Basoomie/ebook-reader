@@ -1209,6 +1209,14 @@ describe('stage 4: online sources (Preview)', () => {
         null,
         Date.now(),
       );
+    // When the server handed each request out, by its own clock: what the pace is kept on.
+    const handedOut: number[] = [];
+    const claim = q.claim.bind(q);
+    q.claim = (at = Date.now(), ...rest) => {
+      const res = claim(at, ...rest);
+      for (const r of res.requests) if (r.site === 'ranobedb') handedOut.push(at);
+      return res;
+    };
     const starts: number[] = [];
     let inFlight = 0;
     let most = 0;
@@ -1248,9 +1256,11 @@ describe('stage 4: online sources (Preview)', () => {
     expect(open()).toBe(0);
     expect(starts).toHaveLength(10);
     expect(most).toBe(2);
-    const gaps = starts.slice(1).map((x, i) => x - starts[i]);
-    // The pace holds between starts (a busy PC only makes gaps longer); two at once is `most`.
-    for (const g of gaps) expect(g).toBeGreaterThanOrEqual(490);
+    // The pace holds between starts, counted where the server keeps it: timed at the fetcher, one
+    // answer reaching it late on a busy PC made the next gap look short (480 ms, 2026-12-30).
+    expect(handedOut).toHaveLength(10);
+    const gaps = handedOut.slice(1).map((x, i) => x - handedOut[i]);
+    for (const g of gaps) expect(g).toBeGreaterThanOrEqual(500);
   });
 
   it('asks a restarted fetcher’s requests again at once, not after their leases', async () => {
