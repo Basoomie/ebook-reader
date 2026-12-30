@@ -7,6 +7,7 @@
 import fs from 'fs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { runSteps, runStepsSliced } from '../src/cleanup/slices';
 import { snapshotFile } from '../src/calibre/indexer';
 import { COUNTER_BUNDLE } from '../src/counts/counter-bundle';
 import { InProcessReader, type Stage3Reader } from '../src/counts/book-text-worker';
@@ -317,6 +318,52 @@ describe('stage 3: classified again, and the review decisions', () => {
       expect(held).not.toContain(false);
     } finally {
       for (const s of [...sliced, ...spies]) s.mockRestore();
+    }
+  });
+
+  it('the status answers only after the written books are counted in slices', async () => {
+    const order: string[] = [];
+    const ready = env.service.writtenBooksReady.bind(env.service);
+    const status = env.service.stage4Status.bind(env.service);
+    const spies = [
+      vi.spyOn(env.service, 'writtenBooksReady').mockImplementation(async (l) => {
+        await ready(l);
+        order.push('counted');
+      }),
+      vi.spyOn(env.service, 'stage4Status').mockImplementation((...a) => {
+        order.push('answered');
+        return status(...a);
+      }),
+    ];
+    try {
+      const r = await request(env.app).get('/api/v1/cleanup/status').set(auth(user)).expect(200);
+      expect(r.body.available).toBe(true);
+      expect(order).toEqual(['counted', 'answered']);
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+  });
+
+  it('steps give the same answer at once and in turns, with a turn between them', async () => {
+    const seen: string[] = [];
+    function* steps() {
+      for (const s of ['a', 'b', 'c']) {
+        seen.push(s);
+        yield;
+      }
+      return seen.join('');
+    }
+    expect(runSteps(steps())).toBe('abc');
+    seen.length = 0;
+    const sliced = runStepsSliced(steps(), { sliceMs: 0, onTurn: () => void seen.push('.') });
+    expect(await sliced).toBe('a.b.c.');
+    // The page's status and the one read at once say the same.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      const lib = env.libraryId();
+      expect(await env.service.statusSliced(lib)).toEqual(env.service.status(lib));
+    } finally {
+      now.mockRestore();
     }
   });
 

@@ -13,6 +13,7 @@ import type { DiskLock } from '../disk-lock';
 import { DISK_OWNERS } from '../disk-lock';
 import type { SecretStore } from '../secrets';
 import { getSettings } from '../settings';
+import { runSteps, runStepsSliced } from '../slices';
 import { AbsClient, absKeyRefusal } from './abs-client';
 import { AbsCovers, type AudioCover, type AudioCoverRef } from './abs-covers';
 import { LibraryFolders, UNIT_FILES_SQL } from './library-folders';
@@ -522,6 +523,8 @@ export class AudioCleanupService {
     if (timer) {
       this.timer = setInterval(() => void this.tick(), TICK_MS);
       this.timer.unref();
+      // The page's figures read once in turns, so its first look finds them in the page cache.
+      this.statusSliced().catch(() => undefined);
     }
     void this.tick();
   }
@@ -1771,10 +1774,75 @@ export class AudioCleanupService {
   }
 
   status() {
+    return runSteps(this.statusSteps());
+  }
+
+  /** The status for the page's request: each stage's counts in a turn of their own. */
+  statusSliced() {
+    return runStepsSliced(this.statusSteps());
+  }
+
+  private *statusSteps() {
     const p1 = this.stage1?.progress() ?? null;
     const p2 = this.stage2?.progress() ?? null;
     const p3 = this.stage3?.progress() ?? null;
     const snapshots = listSnapshots(this.db);
+    const stage1 = {
+      waiting: this.waiting1,
+      progress: p1
+        ? { ...p1, walk: p1.walk ? { ...p1.walk, errors: p1.walk.errors.slice(0, 20) } : null }
+        : null,
+      counts:
+        p1?.phase === 'done' && !p1.error
+          ? identityCounts(this.db, p1.analysisId, this.library.key)
+          : (p1?.counts ?? null),
+    };
+    yield;
+    const stage2 = {
+      waiting: this.waiting2,
+      progress: p2
+        ? { ...p2, walk: p2.walk ? { ...p2.walk, errors: p2.walk.errors.slice(0, 20) } : null }
+        : null,
+      counts:
+        p2?.phase === 'done' && !p2.error
+          ? booksCounts(this.db, p2.analysisId, this.library.key)
+          : (p2?.counts ?? null),
+    };
+    yield;
+    const stage3 = {
+      waiting: this.waiting3,
+      progress: p3
+        ? {
+            ...p3,
+            gateCopyIds: undefined,
+            gate: p3.gate ? { ...p3.gate, results: undefined } : null,
+          }
+        : null,
+      // review_open: counted on every read (the user's choices change it), never stored.
+      counts: p3?.counts
+        ? {
+            ...p3.counts,
+            review_open: p3.counts.review ? openReviewGroups(this.db, p3.analysisId) : 0,
+          }
+        : null,
+    };
+    yield;
+    const stage4 = this.stage4Status();
+    yield;
+    const stage5 = { available: true, waiting: this.waiting5, ...this.stage5.status() };
+    yield;
+    const stage6 = this.stage6
+      ? { available: true, waiting: this.waiting6, ...this.stage6.status() }
+      : { available: false, waiting: this.waiting6 };
+    yield;
+    const stage7 = this.stage7
+      ? { available: true, ...this.stage7.status() }
+      : { available: false };
+    yield;
+    const stage8 = this.stage8
+      ? { available: true, ...this.stage8.status() }
+      : { available: false };
+    yield;
     return {
       library: this.library.key,
       roots: this.roots,
@@ -1794,50 +1862,14 @@ export class AudioCleanupService {
         absUrlSet: getSettings(this.db).audiobooks.absUrl !== '',
         keySet: this.opts.secrets.read('absApiKey') !== null,
       },
-      stage1: {
-        waiting: this.waiting1,
-        progress: p1
-          ? { ...p1, walk: p1.walk ? { ...p1.walk, errors: p1.walk.errors.slice(0, 20) } : null }
-          : null,
-        counts:
-          p1?.phase === 'done' && !p1.error
-            ? identityCounts(this.db, p1.analysisId, this.library.key)
-            : (p1?.counts ?? null),
-      },
-      stage2: {
-        waiting: this.waiting2,
-        progress: p2
-          ? { ...p2, walk: p2.walk ? { ...p2.walk, errors: p2.walk.errors.slice(0, 20) } : null }
-          : null,
-        counts:
-          p2?.phase === 'done' && !p2.error
-            ? booksCounts(this.db, p2.analysisId, this.library.key)
-            : (p2?.counts ?? null),
-      },
-      stage3: {
-        waiting: this.waiting3,
-        progress: p3
-          ? {
-              ...p3,
-              gateCopyIds: undefined,
-              gate: p3.gate ? { ...p3.gate, results: undefined } : null,
-            }
-          : null,
-        // review_open: counted on every read (the user's choices change it), never stored.
-        counts: p3?.counts
-          ? {
-              ...p3.counts,
-              review_open: p3.counts.review ? openReviewGroups(this.db, p3.analysisId) : 0,
-            }
-          : null,
-      },
-      stage4: this.stage4Status(),
-      stage5: { available: true, waiting: this.waiting5, ...this.stage5.status() },
-      stage6: this.stage6
-        ? { available: true, waiting: this.waiting6, ...this.stage6.status() }
-        : { available: false, waiting: this.waiting6 },
-      stage7: this.stage7 ? { available: true, ...this.stage7.status() } : { available: false },
-      stage8: this.stage8 ? { available: true, ...this.stage8.status() } : { available: false },
+      stage1,
+      stage2,
+      stage3,
+      stage4,
+      stage5,
+      stage6,
+      stage7,
+      stage8,
       switch: this.switcher
         ? { available: true, ...this.switcher.status(), covers: this.covers?.status() ?? null }
         : { available: false },

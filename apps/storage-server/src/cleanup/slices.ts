@@ -15,6 +15,30 @@ const FIRST_PAGE_ROWS = 500;
 const MIN_PAGE_ROWS = 50;
 const MAX_PAGE_ROWS = 20_000;
 
+/**
+ * Work written as steps: a generator that yields where the event loop may have a turn. One body
+ * serves both the callers that need the answer at once and the page's requests.
+ */
+export type Steps<T> = Generator<void, T, void>;
+
+/** All the steps at once. */
+export function runSteps<T>(steps: Steps<T>): T {
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** The steps with a turn of the event loop between them whenever a slice is used up. */
+export async function runStepsSliced<T>(steps: Steps<T>, o: SliceOptions = {}): Promise<T> {
+  const sl = new Slicer(o);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+    await sl.maybeTurn();
+  }
+}
+
 export interface SliceOptions {
   /** Main-thread time between turns (ms); 0 = a turn at every chance (tests). */
   sliceMs?: number;

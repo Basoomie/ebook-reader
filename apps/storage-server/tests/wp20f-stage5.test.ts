@@ -1334,6 +1334,12 @@ describe('stage 5 On: the tags written through the field-write path', () => {
     expect(
       (env.service.stage5Status(env.libraryId(), Date.now() + 120_000) as St).write,
     ).toMatchObject({ changes: { done: 3, total: 3 }, books: { done: 2 } });
+    // After a server start: counted in slices before the status answers, the same books.
+    const parts = env.service.lp(env.libraryId());
+    parts.batchBooks5 = { analysisId: null, counted: new Set(), books: 0 };
+    await env.service.writtenBooksReady(env.libraryId());
+    expect(parts.batchBooks5).toMatchObject({ analysisId: 'a5', books: 2 });
+    expect(parts.batchBooks5.counted.size).toBe(2);
     // Undone: counted in full again (book A's first write stays, its second is undone).
     const second = (
       env.cleanupDb
@@ -1344,6 +1350,9 @@ describe('stage 5 On: the tags written through the field-write path', () => {
     ).id;
     env.service.batches.undo(second);
     await runBatch(w);
+    await env.service.writtenBooksReady(env.libraryId());
+    expect([...parts.batchBooks5.counted]).not.toContain(second);
+    expect(parts.batchBooks5.books).toBe(2);
     expect(
       (env.service.stage5Status(env.libraryId(), Date.now() + 180_000) as St).write,
     ).toMatchObject({ changes: { done: 2 }, books: { done: 2 } });

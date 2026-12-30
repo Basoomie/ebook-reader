@@ -19,6 +19,7 @@ import { getIndexState, getLibrary, listLibraries } from '../calibre/libraries';
 import { calibreCoverUrls, calibreReaderBookIds, type CatalogUser } from '../catalog/queries';
 import { pageThumbnail } from './stage3-picture-work';
 import { LibraryParts } from './library-parts';
+import { runSteps, runStepsSliced, Slicer } from './slices';
 import { COUNTER_BUNDLE, readCounterInfo } from '../counts/counter-bundle';
 import { WORDS_BUNDLE, readWordsBuild } from '../counts/words-bundle';
 import { stage2LangOf } from './stage2-lang';
@@ -1486,8 +1487,30 @@ export class CleanupService {
       this.timer.unref();
       this.trash.start();
       this.quarantine.start();
+      this.warming = this.warm();
     }
     void this.tick();
+  }
+
+  private warming: Promise<void> | null = null;
+
+  /**
+   * What the page's first look needs, read in slices once the server is up (2026-12-29): the
+   * written books' counts and stage 3's books took 16 s each in slices on the NAS, with the page
+   * waiting for them. A look that comes earlier joins the same reading.
+   */
+  private async warm(): Promise<void> {
+    for (const id of this.cleanupLibraries()) {
+      for (const read of [() => this.statusSliced(id), () => this.stage3BooksReady(id)]) {
+        if (this.stopped) return;
+        try {
+          await read();
+        } catch (e) {
+          if (!this.stopped)
+            this.log(`Cleanup: the page's first figures were not read: ${(e as Error).message}`);
+        }
+      }
+    }
   }
 
   /** The search box of the page's lists (list-search.ts): its worker, started by the first search. */
@@ -1502,6 +1525,7 @@ export class CleanupService {
     await this.listSearching?.close();
     if (this.timer) clearInterval(this.timer);
     await this.ticking;
+    await this.warming;
     await this.trash.stop();
     await this.quarantine.stop();
     for (const P of this.allParts()) {
@@ -3908,13 +3932,7 @@ export class CleanupService {
     const leftChanges = n('proposed', 'auto') + queued;
     if (doneChanges === 0 && queued === 0 && getStage(this.db, target, 5).mode !== 'on')
       return null;
-    const finished = this.db
-      .prepare(
-        `SELECT id, claimed_at AS claimedAt, finished_at AS finishedAt, item_count AS items FROM batches
-         WHERE stage = 5 AND library_id = ? AND kind = 'apply' AND state IN ('applied', 'partial')
-         ORDER BY created_at DESC`,
-      )
-      .all(target) as (WriteBatchRow & { id: string })[];
+    const finished = this.finishedBatches(target, 5);
     // Books written, each once: a book written again after stage 5 decided again (a newer
     // proposal) is not counted twice (the 2026-11-22 run showed 53,258 books for 53,229).
     // Counted in full once (355 ms on the live 53,258 rows; also when a batch was undone), then
@@ -3922,7 +3940,7 @@ export class CleanupService {
     // every batch that way at once after a restart held the server 2.5 s.
     const c = P.batchBooks5;
     const ids = new Set(finished.map((b) => b.id));
-    if (c.analysisId !== analysisId || [...c.counted].some((id) => !ids.has(id))) {
+    if (this.recount5(c, analysisId, ids)) {
       c.analysisId = analysisId;
       c.counted = ids;
       c.books = (
@@ -4414,7 +4432,8 @@ export class CleanupService {
     );
     const rows = this.db
       .prepare(
-        `SELECT field, COUNT(*) AS n FROM proposed_changes WHERE stage = 4 AND library_id = ?
+        // From cleanup.db 49's proposal_counts (three looks a status read every proposal's entry).
+        `SELECT field, SUM(n) AS n FROM proposal_counts WHERE stage = 4 AND library_id = ?
          AND state = 'proposed' AND class = 'auto' AND analysis_id = ? GROUP BY field`,
       )
       .all(target, currentAnalysisId(this.db, target, 4)) as { field: string; n: number }[];
@@ -4452,29 +4471,10 @@ export class CleanupService {
       return null;
     // Books per finished batch, counted once each (a few ms by the batch's items): counting
     // distinct books over all proposals held the server 1.4 s at the run's size (measured).
-    const finished = this.db
-      .prepare(
-        `SELECT id, claimed_at AS claimedAt, finished_at AS finishedAt, item_count AS items FROM batches
-         WHERE stage = 4 AND library_id = ? AND kind = 'apply' AND state IN ('applied', 'partial')
-         ORDER BY created_at DESC`,
-      )
-      .all(target) as (WriteBatchRow & { id: string })[];
+    // After a server start writtenBooksReady has counted them in slices before the page's answer.
+    const finished = this.finishedBatches(target, 4);
     let doneBooks = 0;
-    for (const bt of finished) {
-      let k = P.batchBooks.get(bt.id);
-      if (k === undefined) {
-        k = (
-          this.db
-            .prepare(
-              `SELECT COUNT(DISTINCT p.calibre_id) AS n FROM batch_items i JOIN proposed_changes p ON p.id = i.change_id
-               WHERE i.batch_id = ? AND p.state = 'applied' AND p.analysis_id = ?`,
-            )
-            .get(bt.id, analysisId) as { n: number }
-        ).n;
-        P.batchBooks.set(bt.id, k);
-      }
-      doneBooks += k;
-    }
+    for (const bt of finished) doneBooks += this.batchBooksOf(P, bt.id, analysisId);
     const batchCount = finished.length;
     const batches = finished.slice(0, 10);
     return stage4Write(
@@ -4487,6 +4487,99 @@ export class CleanupService {
       },
       now,
     );
+  }
+
+  /** Stage 5's written books are counted in full: a new analysis, or a counted batch undone. */
+  private recount5(
+    c: LibraryParts['batchBooks5'],
+    analysisId: string,
+    finished: ReadonlySet<string>,
+  ): boolean {
+    return c.analysisId !== analysisId || [...c.counted].some((id) => !finished.has(id));
+  }
+
+  /** A stage's finished write batches, newest first. */
+  private finishedBatches(target: string, stage: 4 | 5): (WriteBatchRow & { id: string })[] {
+    return this.db
+      .prepare(
+        `SELECT id, claimed_at AS claimedAt, finished_at AS finishedAt, item_count AS items FROM batches
+         WHERE stage = ? AND library_id = ? AND kind = 'apply' AND state IN ('applied', 'partial')
+         ORDER BY created_at DESC`,
+      )
+      .all(stage, target) as (WriteBatchRow & { id: string })[];
+  }
+
+  /** The books a finished stage 4 batch wrote (counted once). */
+  private batchBooksOf(P: LibraryParts, batchId: string, analysisId: string): number {
+    let k = P.batchBooks.get(batchId);
+    if (k === undefined) {
+      k = (
+        this.db
+          .prepare(
+            `SELECT COUNT(DISTINCT p.calibre_id) AS n FROM batch_items i JOIN proposed_changes p ON p.id = i.change_id
+             WHERE i.batch_id = ? AND p.state = 'applied' AND p.analysis_id = ?`,
+          )
+          .get(batchId, analysisId) as { n: number }
+      ).n;
+      P.batchBooks.set(batchId, k);
+    }
+    return k;
+  }
+
+  /**
+   * The books stages 4 and 5 have written, counted in slices before the page's status answers
+   * from them (2026-12-29): the first status after a server start counted every finished batch at
+   * once and held the live server for 8 s. Later looks count only a new batch.
+   */
+  async writtenBooksReady(target: string | null): Promise<void> {
+    target = target ?? this.targetLibrary();
+    if (!target) return;
+    const P = this.lp(target);
+    const lib = target;
+    P.writtenBooksReading ??= this.readWrittenBooks(lib, P).finally(() => {
+      P.writtenBooksReading = null;
+    });
+    await P.writtenBooksReading;
+  }
+
+  private async readWrittenBooks(target: string, P: LibraryParts): Promise<void> {
+    const sl = new Slicer();
+    const p4 = P.en4 ? null : P.analysis4?.progress();
+    if (p4)
+      for (const bt of this.finishedBatches(target, 4)) {
+        if (this.stopped) return;
+        if (P.batchBooks.has(bt.id)) continue;
+        this.batchBooksOf(P, bt.id, p4.analysisId);
+        await sl.maybeTurn();
+      }
+    const p5 = P.en5 ? null : P.stage5?.progress();
+    const c = P.batchBooks5;
+    if (!p5) return;
+    // The changes written and the batches they came from, as they are now; their books a page at
+    // a time (a batch finished meanwhile is counted by write5, as always).
+    const counted = new Set(this.finishedBatches(target, 5).map((b) => b.id));
+    if (!this.recount5(c, p5.analysisId, counted)) return;
+    const ids = this.db
+      .prepare(
+        `SELECT id FROM proposed_changes INDEXED BY proposed_changes_counts
+         WHERE stage = 5 AND library_id = ? AND state = 'applied' AND field = 'tags' AND analysis_id = ?`,
+      )
+      .pluck()
+      .all(target, p5.analysisId) as number[];
+    const uuids = this.db
+      .prepare(
+        `SELECT calibre_uuid FROM proposed_changes WHERE id IN (SELECT value FROM json_each(?))`,
+      )
+      .pluck();
+    const books = new Set<string>();
+    for (let i = 0; i < ids.length; i += 500) {
+      await sl.maybeTurn();
+      if (this.stopped) return;
+      for (const u of uuids.all(JSON.stringify(ids.slice(i, i + 500))) as string[]) books.add(u);
+    }
+    c.analysisId = p5.analysisId;
+    c.counted = counted;
+    c.books = books.size;
   }
 
   /** Stage 4 work that needs no answer from the fetcher (answered requests, books to plan or propose). */
@@ -5857,21 +5950,66 @@ export class CleanupService {
   }
 
   status(libraryId: string | null = null, now = Date.now()) {
+    return runSteps(this.statusSteps(libraryId, now));
+  }
+
+  /** The status for the page's request: the written books counted first, then each part in turn. */
+  async statusSliced(libraryId: string | null = null) {
+    await this.writtenBooksReady(this.libraryOr(libraryId));
+    return runStepsSliced(this.statusSteps(libraryId, Date.now()));
+  }
+
+  private *statusSteps(libraryId: string | null, now: number) {
     // Manga part B: the stages of one library (the primary one unless the page names another),
     // and a line per library for the page's picker or columns.
     const target = this.libraryOr(libraryId);
     const lib = target ? getLibrary(this.opts.main, target) : null;
     // Counted once: the reader's index of 60,000+ books is read row by row (0.3 s on the PC).
     const present = lib ? presentBookCount(this.opts.main, lib.id) : undefined;
+    yield;
+    const cleanupLibraries: ReturnType<CleanupService['librarySummary']>[] = [];
+    for (const id of this.cleanupLibraries()) {
+      cleanupLibraries.push(this.librarySummary(id));
+      yield;
+    }
+    const checks = this.checks(now, present, target);
+    yield;
+    const stage1 = {
+      counts: this.stage1Counts(target),
+      skipReasons: this.stage1SkipReasons(target),
+      pace: this.stage1Pace(target, now),
+      openBatch: this.batches.open(),
+      awaitingIngest: target ? this.batches.awaitingIngest(1, target) : null,
+    };
+    yield;
+    const stage3 = this.stage3Status(target, now);
+    yield;
+    const stage4 = this.stage4Status(target, now);
+    yield;
+    const stage5 = this.stage5Status(target, now);
+    yield;
+    const counts2 = this.stage2Counts(target);
+    yield;
+    const skipReasons2 = this.stage2SkipReasons(target);
+    yield;
+    const stage2 = {
+      waiting: this.lp(target).waiting2,
+      counts: counts2,
+      skipReasons: skipReasons2,
+      fieldPauses: target ? listFieldPauses(this.db, target, 2) : [],
+      pace: this.stage2Pace(target, now),
+      booksLeft: this.stage2BooksLeft(target),
+    };
+    yield;
     return {
       stages: target ? listStages(this.db, target) : [],
       // English books part A: what this library's language rule set covers.
       rules: target ? this.rulesSummary(target) : null,
-      cleanupLibraries: this.cleanupLibraries().map((id) => this.librarySummary(id)),
+      cleanupLibraries,
       // The disk lock shared with the audiobook cleanup (WP21a).
       disk: this.diskLock.state(),
       waiting: this.lp(target).waiting,
-      checks: this.checks(now, present, target),
+      checks,
       sidecar: this.sidecar(now),
       target: lib
         ? {
@@ -5900,24 +6038,11 @@ export class CleanupService {
               libraries: this.calibreLibraries(),
             }
           : this.resolvedLibraryId(),
-      stage1: {
-        counts: this.stage1Counts(target),
-        skipReasons: this.stage1SkipReasons(target),
-        pace: this.stage1Pace(target, now),
-        openBatch: this.batches.open(),
-        awaitingIngest: target ? this.batches.awaitingIngest(1, target) : null,
-      },
-      stage3: this.stage3Status(target, now),
-      stage4: this.stage4Status(target, now),
-      stage5: this.stage5Status(target, now),
-      stage2: {
-        waiting: this.lp(target).waiting2,
-        counts: this.stage2Counts(target),
-        skipReasons: this.stage2SkipReasons(target),
-        fieldPauses: target ? listFieldPauses(this.db, target, 2) : [],
-        pace: this.stage2Pace(target, now),
-        booksLeft: this.stage2BooksLeft(target),
-      },
+      stage1,
+      stage3,
+      stage4,
+      stage5,
+      stage2,
     };
   }
 
