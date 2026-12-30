@@ -4864,6 +4864,16 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
   },
   {
     version: 90,
+    name: 'Story text is never offered as an author',
+    sql: `
+      -- An "author" no Calibre folder can hold is a page of the story: it could never be written.
+      UPDATE proposed_changes SET state = 'skipped', review_reason = 'Story text, not an author'
+      WHERE state = 'proposed' AND field = 'authors' AND source = 'file'
+        AND review_reason = 'The first author alone is too long for a folder name in Calibre''s library';
+    `,
+  },
+  {
+    version: 91,
     name: 'Audiobooks: what was decided by hand is saved with the recording, not in the code',
     // audio/saved-choices.ts. Until now the code held lists of single recordings. What they gave
     // is in the database already: the values as the user's own, the chosen record as stage 4's
@@ -4902,7 +4912,7 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
     `,
   },
   {
-    version: 91,
+    version: 92,
     name: 'What the code knew about one set of libraries is saved with the data, not in the code',
     // Each row is taken from what this database already holds, whatever the libraries are called:
     // - label_libraries: hand-checked books are named by their Calibre number, which means a book

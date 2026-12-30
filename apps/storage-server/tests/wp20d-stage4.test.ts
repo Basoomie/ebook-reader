@@ -380,6 +380,37 @@ describe('stage 4: online sources (Preview)', () => {
       .update(fs.readFileSync(path.join(env.lib.dir, 'metadata.db')))
       .digest('hex');
 
+  // 2026-12-30: a new book's author field held a page of story text; the NDL query carrying it was
+  // refused, the queue kept the refused request, and the names went round for ever (the daily run
+  // never ended).
+  it('never asks a reading for story text, and asks a refused batch of names again', async () => {
+    const db = env.cleanupDb;
+    const a4 = env.service.analysis4! as unknown as { readings(p: { analysisId: string }): void };
+    const story = 'これから話す事件というのは、数年まえに起こったものなのだが。'.repeat(8);
+    const add = db.prepare(
+      `INSERT INTO author_readings (name, state, updated_at) VALUES (?, 'queued', 0)`,
+    );
+    add.run(story);
+    add.run('山田太郎');
+    const state = (name: string) =>
+      db
+        .prepare('SELECT state, request_id AS id FROM author_readings WHERE name = ?')
+        .get(name) as { state: string; id: number | null };
+    const request4 = (id: number) =>
+      db.prepare('SELECT state, key FROM fetch_requests WHERE id = ?').get(id) as {
+        state: string;
+        key: string;
+      };
+    a4.readings({ analysisId: 'none' });
+    expect(state(story).state).toBe('none');
+    const asked = state('山田太郎');
+    expect(request4(asked.id!)).toEqual({ state: 'queued', key: 'q:山田太郎' });
+    db.prepare(`UPDATE fetch_requests SET state = 'failed' WHERE id = ?`).run(asked.id);
+    a4.readings({ analysisId: 'none' });
+    expect(state('山田太郎')).toEqual({ state: 'asked', id: asked.id });
+    expect(request4(asked.id!).state).toBe('queued');
+  });
+
   it('runs the lookups through the fetch container and proposes every field with its source', async () => {
     const fetchToken = createApplyToken(env.cleanupDb, 'fetch', Date.now(), 'fetch').token;
     const applyToken = env.applyToken();

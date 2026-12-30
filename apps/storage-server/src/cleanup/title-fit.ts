@@ -39,6 +39,10 @@ export interface FitBook {
 /** The id used for a book Calibre has not numbered yet (worst case for the name's length). */
 export const UNKNOWN_ID = 9_999_999;
 
+/** A "name" no Calibre folder can hold: story text in a file's author field, never a person. */
+export const isNoName = (name: string): boolean =>
+  calibreNameBytes(UNKNOWN_ID, '', name) > NAME_MAX_BYTES;
+
 const tidy = (s: string) =>
   s
     .replace(/\s{2,}/gu, ' ')

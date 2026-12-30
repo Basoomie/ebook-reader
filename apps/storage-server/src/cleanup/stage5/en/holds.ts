@@ -1,5 +1,5 @@
 /**
- * Terms of a book that wait in Review, or that a review turned down (cleanup.db 91 review_holds).
+ * Terms of a book that wait in Review, or that a review turned down (cleanup.db 92 review_holds).
  * A waiting term keeps the book's change in Review each time it is decided again; one turned down
  * is never proposed for the book again. The book is known by its uuid, or by its file when the
  * same file is added a second time.

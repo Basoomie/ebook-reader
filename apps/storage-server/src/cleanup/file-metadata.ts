@@ -17,7 +17,7 @@ import path from 'path';
 import sharp from 'sharp';
 import { openSourceFile, readSourceFile } from '../calibre/source-fs';
 import { calibreNameBytes, NAME_MAX_BYTES } from './calibre-names';
-import { UNKNOWN_ID } from './title-fit';
+import { isNoName, UNKNOWN_ID } from './title-fit';
 import { ZipError, ZipFile, type ZipEntryInfo } from '../migration/zip-read';
 import {
   type CoverFacts,
@@ -267,7 +267,7 @@ function readNames(
 ): Pick<FileFacts, 'title' | 'creators' | 'storyAuthor'> {
   const creators = readCreators(metadata, metas);
   const title = readTitle(metadata, metas);
-  const real = creators.filter((c) => calibreNameBytes(UNKNOWN_ID, '', c.name) <= NAME_MAX_BYTES);
+  const real = creators.filter((c) => !isNoName(c.name));
   if (real.length === creators.length) return { title, creators };
   const tooLong = !!title && calibreNameBytes(UNKNOWN_ID, title, 'Unknown') > NAME_MAX_BYTES;
   return { title: tooLong ? null : title, creators: real, storyAuthor: true };

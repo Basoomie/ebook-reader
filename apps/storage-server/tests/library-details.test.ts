@@ -1,6 +1,6 @@
 /**
  * What the code once knew about one set of libraries lives with the data or in Settings
- * (cleanup.db 91): other libraries, other books and a new install work the same way.
+ * (cleanup.db 92): other libraries, other books and a new install work the same way.
  */
 import Database from 'better-sqlite3';
 import fs from 'fs';
@@ -84,7 +84,7 @@ describe('a new install names no library, tag or book', () => {
 
 describe('the upgrade keeps what the data says, whatever the libraries are called', () => {
   it('labels, the manga library, the marks and the values in Review', () => {
-    const db = newDb(88);
+    const db = newDb(91);
     db.pragma('foreign_keys = OFF');
     getStage(db, 'old', 1);
     getStage(db, 'other', 1);
