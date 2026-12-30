@@ -165,8 +165,8 @@ export function reopenSkippedStep(
 
 /**
  * The files skipped before these rules (the user, 2026-12-30: they join your list; other editions
- * are added): a "same text, neither better" skip becomes a question, an edition becomes new. A
- * file another copy beat stays skipped. One page after `cursor` of the run's folders; returns the
+ * are added): a "same text, neither better" skip becomes a question (also one still waiting to be
+ * added), an edition becomes new. A file another copy beat stays skipped. One page after `cursor` of the run's folders; returns the
  * next cursor, or null when done.
  */
 export function reopenSkipped(
@@ -183,19 +183,20 @@ export function reopenSkipped(
   const books = o.books;
   const rows = db
     .prepare(
-      `SELECT id, calibre_id, facts_json FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-       WHERE outcome = 'duplicate' AND gone_at IS NULL AND id > ?
+      `SELECT id, outcome, calibre_id, facts_json FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
+       WHERE outcome IN ('duplicate', 'new') AND gone_at IS NULL AND id > ?
          AND pair_key IN (${o.pairKeys.map(() => '?').join(', ')})
        ORDER BY id LIMIT ${REASK_PAGE}`,
     )
     .all(o.cursor, ...o.pairKeys) as {
     id: number;
+    outcome: string;
     calibre_id: number | null;
     facts_json: string | null;
   }[];
   const set = db.prepare(
     `UPDATE calibre_arrival_files SET outcome = ?, detail = ?, calibre_id = ?, calibre_uuid = ?,
-       decided_at = ?, run_id = ? WHERE id = ? AND outcome = 'duplicate'`,
+       decided_at = ?, run_id = ? WHERE id = ? AND outcome IN ('duplicate', 'new')`,
   );
   db.transaction(() => {
     for (const r of rows) {
@@ -213,7 +214,8 @@ export function reopenSkipped(
       const ask = askVerdict(verdicts, r.id);
       if (!ask) {
         const edition = same.every((v) => editionOf(v.best)) && editionOf(same[0].best);
-        if (!edition) continue;
+        // One already waiting to be added stays as it is.
+        if (!edition || r.outcome === 'new') continue;
         set.run('new', EDITION_REASON[edition], null, null, Date.now(), o.runId, r.id);
         out.added++;
         continue;
