@@ -119,7 +119,12 @@ describe('stage 5 on the page', () => {
     expect(
       stage5GateSummary(gate({ below: ['tags: 93.0 % right (bar 95 %)'], passed: false }))
     ).toMatch(/held back: tags: 93.0 % right/);
-    expect(stage5GateSummary(gate({ books: { genres: 0, tags: 0 } }))).toMatch(/No labeled books/);
+    expect(stage5GateSummary(gate({ books: { genres: 0, tags: 0 } }))).toMatch(
+      /No labeled books here/
+    );
+    expect(stage5GateSummary(gate({ unreadable: true }))).toMatch(
+      /can’t be read: nothing is written/
+    );
     const lines = stage5GateLines(gate());
     expect(lines[0].title).toMatch(/As written/);
     expect(lines[0].lines[0]).toBe(
@@ -219,21 +224,6 @@ describe('stage 5 on the page', () => {
         ok: false
       }
     ]);
-    // What only the two stronger models gave a manga: its own labels and bar, or none written.
-    const set = { ...gate().final.genres, books: 275, rightPercent: 98.4 };
-    const pair = { genres: set, tags: set, below: [], held: { genres: false, tags: false } };
-    expect(stage5GateRows(gate({ pair }), { text: bars, manga: bars }).at(-2)).toEqual({
-      label: 'Genres only the two stronger models gave a manga (275)',
-      right: '98.4 % right',
-      bar: '95 % right',
-      ok: true
-    });
-    const none = { ...set, books: 0, rightPercent: null };
-    expect(
-      stage5GateRows(
-        gate({ pair: { genres: none, tags: none, below: [], held: { genres: true, tags: true } } })
-      ).at(-1)
-    ).toMatchObject({ right: 'No labels file: none are written', ok: false });
     expect(stage5BarsOf({ stage5: bars }, 'stage5')).toEqual(bars);
     expect(stage5BarsOf({}, 'stage5')).toBeNull();
   });

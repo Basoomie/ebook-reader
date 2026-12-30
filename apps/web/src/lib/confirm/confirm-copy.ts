@@ -974,11 +974,11 @@ export function turnOnGenresTagsCopy(counts: {
   return {
     title: `Write genres and tags into ${books} in Calibre?`,
     message: [
-      'From now on this runs on its own, in batches: each book’s genres, tags and format are added to its own tags (in Japanese), and the Google Books categories and the old workflow tags (needs-metadata, metadata-processed, …) are taken off.',
+      'From now on this runs on its own, in batches: each book’s genres, tags and format are added to its own tags (in Japanese), and the Google Books categories and the tags you listed to take off are removed.',
       typeof counts.added === 'number' && typeof counts.removed === 'number'
         ? `${counts.added.toLocaleString('en-US')} tags are added and ${counts.removed.toLocaleString('en-US')} taken off.`
         : 'Tags are added and old ones taken off as listed.',
-      'Your own tags (PeepoHappyBooks, alpindale, TMW-collection-…) and any tag you add in Calibre stay. A tag you take off a book later is never added again. Each batch can be undone on this page.'
+      'Your own tags (the list in Settings) and any tag you add in Calibre stay. A tag you take off a book later is never added again. Each batch can be undone on this page.'
     ],
     confirmLabel: 'Turn on and write'
   };

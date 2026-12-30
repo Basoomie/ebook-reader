@@ -5,9 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { catalogTerms } from '../src/cleanup/stage5/catalogs/rules';
-import { mangaOwn, strongPairTerms, type OwnTerms } from '../src/cleanup/stage5/decide';
-import { pairGate, pairRefuses, pairUnmeasured, type PairLabels } from '../src/cleanup/stage5/gate';
-import type { Stage5Answer } from '../src/cleanup/stage5/prompt';
+import { mangaOwn, type OwnTerms } from '../src/cleanup/stage5/decide';
 
 const own = (terms: OwnTerms['terms']): OwnTerms => ({ terms, asked: true, oneModel: 0 });
 const none = new Map<string, string>();
@@ -190,36 +188,7 @@ describe("a magazine's issue by its title", () => {
   });
 });
 
-describe('rules 17: what the stronger pair agreed on', () => {
-  const answer = (genres: string[], tags: string[], subjects: string[] = []): Stage5Answer => ({
-    genres,
-    subjects,
-    tags,
-    anime: false,
-    manga: false,
-    dropped: 0,
-  });
-
-  it('takes only what both gave, never one model alone or an unanswered pair', () => {
-    const a = answer(['romance', 'comedy'], ['modern', 'magic']);
-    const b = answer(['romance'], ['modern', 'dark']);
-    expect([...strongPairTerms(a, b)].sort()).toEqual(['modern', 'romance']);
-    expect(strongPairTerms(a, null).size).toBe(0);
-    expect(strongPairTerms(null, b).size).toBe(0);
-  });
-
-  it('leaves out the terms found wrong on a page-read manga, and both leads', () => {
-    const a = answer(['adventure', 'fantasy'], ['marriage', 'male_lead', 'female_lead']);
-    expect([...strongPairTerms(a, a)]).toEqual(['fantasy']);
-    const f = answer([], ['female_lead']);
-    expect(strongPairTerms(f, f).size).toBe(0);
-  });
-
-  it("leaves the user's tags out: they have a question of their own", () => {
-    const a = answer(['romance'], ['ヤンデレ', 'ツンデレ']);
-    expect([...strongPairTerms(a, a)]).toEqual(['romance']);
-  });
-
+describe("the user's own tags on a manga", () => {
   it('a manga takes a list tag beside its sources, never an art book or a magazine', () => {
     const list = new Set(['逆ハーレム']);
     const o = mangaOwn(own({ tl: ['store'] }), none, { ...book('ある漫画 1'), list });
@@ -227,75 +196,20 @@ describe('rules 17: what the stronger pair agreed on', () => {
     expect(mangaOwn(own({}), none, { ...book('ある漫画 画集'), list }).terms).toEqual({});
   });
 
-  it('adds to what the sources state and takes nothing away', () => {
-    const base = own({ tl: ['store'], school: ['models'] });
-    const stated = new Map([['comedy', 'publisher']]);
-    const before = mangaOwn(base, stated, book('ある漫画 1')).terms;
-    const after = mangaOwn(base, stated, {
-      ...book('ある漫画 1'),
-      pair: new Set(['comedy', 'modern']),
-    }).terms;
-    expect(Object.keys(before).every((id) => id in after)).toBe(true);
-    expect(after).toEqual({ tl: ['store'], comedy: ['catalogs', 'pair'], modern: ['pair'] });
-  });
-
-  it('never puts 男性主人公 beside a female lead a source states', () => {
-    const o = mangaOwn(own({ female_lead: ['ranobedb'] }), none, {
-      ...book('ある漫画 1'),
-      pair: new Set(['male_lead']),
-    });
-    expect(o.terms).toEqual({ female_lead: ['ranobedb'] });
-  });
-
-  const labels: PairLabels = {
-    genres: { n1: [['romance'], ['comedy']], n2: [['drama'], []] },
-    tags: { n1: [['modern'], []], n2: [[], []] },
-    hold: ['n9'],
-  };
-  const bars = { genresRight: 95, tagsRight: 95, genresFound: 0, tagsFound: 0 };
-
-  it('its own gate: passes on right terms, holds the wrong kind alone, fails closed', () => {
-    const good = pairGate(labels, () => new Set(['romance', 'comedy', 'modern']), bars);
-    expect(good.held).toEqual({ genres: true, tags: true });
-    const one = pairGate(
-      labels,
-      (g) => (g === 'n1' ? new Set(['romance', 'comedy', 'magic']) : null),
-      bars,
-    );
-    expect(one.held).toEqual({ genres: false, tags: true });
-    expect(pairGate(null, () => null, bars).held).toEqual({ genres: true, tags: true });
-    expect(pairGate(labels, () => new Set(), bars).held).toEqual({ genres: true, tags: true });
-  });
-
-  it('a page-read book never gets a term its labels lack, a held book none', () => {
-    expect(pairRefuses(labels, 1, 'comedy')).toBe(false);
-    expect(pairRefuses(labels, 1, 'horror')).toBe(true);
-    expect(pairRefuses(labels, 2, 'modern')).toBe(true);
-    expect(pairRefuses(labels, 9, 'romance')).toBe(true);
-    expect(pairRefuses(labels, 3, 'horror')).toBe(false);
-  });
-
-  it('leaves the erotic shelves alone: never measured', () => {
-    expect(pairUnmeasured(new Set(['マンガ', 'お色気']))).toBe(true);
-    expect(pairUnmeasured(new Set(['ボーイズラブ', '学園']))).toBe(true);
-    expect(pairUnmeasured(new Set(['ボーイズラブ', '恋愛']))).toBe(false);
-    expect(pairUnmeasured(new Set(['学園', '恋愛']))).toBe(false);
-  });
-
   it('still gives a guide, a magazine issue or a picture book that is no comic nothing', () => {
-    const pair = new Set(['romance']);
-    expect(mangaOwn(own({}), none, { ...book('ある漫画 公式ファンブック'), pair }).terms).toEqual(
+    const list = new Set(['romance']);
+    expect(mangaOwn(own({}), none, { ...book('ある漫画 公式ファンブック'), list }).terms).toEqual(
       {},
     );
     expect(
-      mangaOwn(own({}), none, { ...book('月刊ビッグガンガン 2026 Vol.05'), pair }).terms,
+      mangaOwn(own({}), none, { ...book('月刊ビッグガンガン 2026 Vol.05'), list }).terms,
     ).toEqual({});
     expect(
       mangaOwn(own({}), none, {
         ...book('屋久島'),
         categories: ['写真集'],
         format: 'image-only',
-        pair,
+        list,
       }).terms,
     ).toEqual({});
   });

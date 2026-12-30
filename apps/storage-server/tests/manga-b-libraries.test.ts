@@ -41,7 +41,12 @@ import {
 import { COUNTER_BUNDLE } from '../src/counts/counter-bundle';
 import { InProcessReader } from '../src/counts/book-text-worker';
 import type { BookTextModule } from '../src/cleanup/stage3-work';
-import { healthyHeartbeat, makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
+import {
+  pinLabels,
+  healthyHeartbeat,
+  makeCleanupEnv,
+  type CleanupEnv,
+} from './helpers/cleanup-env';
 import { chaptersOf, makeTextEpub } from './helpers/stage3-fixture';
 import { until } from './helpers/wait';
 
@@ -231,6 +236,8 @@ describe('the stages, their pauses and the gate per library', () => {
        VALUES (1, 'b', 'J', 20, 'u20', 'M', 7, 'm7', 'moved', 1),
               (2, 'b', 'J', 30, 'u30', 'M', 8, 'm8', 'undone', 1)`,
     ).run();
+    pinLabels(db, 'J');
+    pinLabels(db, 'M', 'n');
     expect([...mapLabeledIds(db, 'J', ['10', '20', '30'])]).toEqual([
       ['10', 10],
       ['30', 30],

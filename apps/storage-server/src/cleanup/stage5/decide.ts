@@ -77,17 +77,19 @@ import type { Format } from '../stage4/rules-v3';
  *   their own (your-tags.ts) and a book of any library takes one both models of the pair gave, the
  *   source `list`. Only a book asked that question has such an answer, so no decision made before
  *   changes.)
+ * 18 (2026-12-30, the user's "remove all hand made / hard coded details about my current library"):
+ *   rules 17 is gone. It rested on hand-made lists of single manga (a labels file, three tags named
+ *   in code), and nothing it gave was ever written: a manga's terms come from the sources again.
  */
-export const STAGE5_RULES_VERSION = 17;
+export const STAGE5_RULES_VERSION = 18;
 
 /**
- * `pair`: the stronger models' agreement on a manga (rules 17), behind its own gate (gate.ts).
  * `list`: a tag of the user's ("Tags you can pick") both models gave in its own question (your-tags.ts).
  */
-export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs' | 'pair' | 'list';
+export type Source = 'models' | 'ranobedb' | 'store' | 'catalogs' | 'list';
 
-/** A term only the stronger pair gave: held or written by the pair's gate, never by the others. */
-export const pairOnly = (sources: readonly string[]): boolean =>
+/** A decision stored under rules 17 whose term only the rule since removed gave: it counts for nothing. */
+export const retiredOnly = (sources: readonly string[]): boolean =>
   sources.length > 0 && sources.every((s) => s === 'pair');
 
 /** One book's own terms, with where each came from. */
@@ -181,33 +183,6 @@ export function ownTerms(i: OwnInputs): OwnTerms {
 }
 
 /**
- * Terms the stronger pair got wrong on a manga read page by page (2026-12-28), never taken from it:
- * 冒険 (崑崙の珠 2, ghost tales), 結婚 (黒崎さんの一途な愛がとまらない 3), 女性主人公 (とらドラ3！).
- */
-export const MANGA_PAIR_HELD: ReadonlySet<string> = new Set([
-  'adventure',
-  'marriage',
-  'female_lead',
-]);
-
-/**
- * The genres, subjects and story tags both models of a pair gave a manga (rules 17). Only stage 5's
- * own terms: one the user added to "Tags you can pick" was never measured on manga. Both leads say
- * nothing about the lead (rules 11).
- */
-export function strongPairTerms(a: Stage5Answer | null, b: Stage5Answer | null): Set<string> {
-  const out = new Set<string>();
-  if (!a || !b) return out;
-  for (const k of ['genres', 'subjects', 'tags'] as const) {
-    const bs = new Set(b[k]);
-    for (const id of a[k]) if (bs.has(id) && BY_ID.has(id)) out.add(id);
-  }
-  if (LEADS.every((id) => out.has(id))) for (const id of LEADS) out.delete(id);
-  for (const id of MANGA_PAIR_HELD) out.delete(id);
-  return out;
-}
-
-/**
  * Titles that name another kind of book than a story (fanbooks, guides, art books, mooks): a
  * manga's story genres say nothing about them (公女殿下の家庭教師 cura画集 took 異世界 from the
  * work's Wikipedia page), and マンガ is not their format (夏目友人帳公式ファンブック).
@@ -235,8 +210,6 @@ const COMIC_OF_ANIME = /アニメ[^。！!？?\n]{0,8}(コミカライズ|漫画
  * manga's (14 labeled comicalizations got コミカライズ for being one), the anime adaptation only
  * where the text doesn't call the book the comic of an anime, and a book whose title names
  * another kind (`NOT_A_STORY_TITLE`) or a manga magazine's issue gets no term at all.
- *
- * 2026-12-28 (rules 17): `pair`, what the stronger models agreed on, is added to them.
  */
 export function mangaOwn(
   own: OwnTerms,
@@ -247,9 +220,10 @@ export function mangaOwn(
     categories?: readonly string[] | null;
     /** Stage 4's decided format; undefined = a manga. */
     format?: string | null;
-    /** The stronger pair's terms (`strongPairTerms`), for a book of the manga library. */
-    pair?: ReadonlySet<string>;
-    /** The user's tags both models gave (your-tags.ts `yourTagsOf`), the manga library's too. */
+    /**
+     * The tags both models gave in the user's own question (your-tags.ts `yourTagsOf`): the ones the
+     * user added, and a starting tag whose meaning the user changed.
+     */
     list?: ReadonlySet<string>;
   },
 ): OwnTerms {
@@ -273,13 +247,10 @@ export function mangaOwn(
     const l = (terms[id] ??= []);
     if (!l.includes('catalogs')) l.push('catalogs');
   }
-  for (const id of book.pair ?? []) {
-    // A source that names the other lead is right about it.
-    if (id === 'male_lead' && terms.female_lead) continue;
+  for (const id of book.list ?? []) {
     const l = (terms[id] ??= []);
-    if (!l.includes('pair')) l.push('pair');
+    if (!l.includes('list')) l.push('list');
   }
-  for (const id of book.list ?? []) terms[id] = ['list'];
   return { ...own, terms };
 }
 

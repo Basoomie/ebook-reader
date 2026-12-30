@@ -13,9 +13,7 @@ export function mangaTerms(
   ev: Stage5Item,
   found: CatalogResult | undefined,
   format: string | null,
-  /** What the stronger pair agreed on (rules 17); only for a book of the manga library. */
-  pair?: ReadonlySet<string>,
-  /** The user's tags both models gave (your-tags.ts); the manga library's too. */
+  /** The tags both models gave in the user's own question (your-tags.ts); the manga library's only. */
   list?: ReadonlySet<string>,
   /** The sites' names for the tags, where the list changed them (tag-list.ts `siteMaps`). */
   names?: CatalogNames,
@@ -37,7 +35,6 @@ export function mangaTerms(
       adaptationText: adaptationText(ev),
       categories: ev.amazon_categories,
       format,
-      pair,
       list,
     },
   );

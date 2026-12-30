@@ -213,6 +213,7 @@ export function evaluateEn4AiGate(
   }
   const s = scoreEn4Ai(books);
   const fields = verdictsEn4(s.ai['fresh+labels'] ?? {}, settings) as En4AiGateResult['fields'];
+  // Never measured on enough books: held until they are, so not `few` (which makes no pause).
   const ilScore = s.extra.illustrators;
   const ilBar = stage4EnBar(settings, 'illustrators' as EnStage4Field);
   const ilOk =
@@ -226,7 +227,6 @@ export function evaluateEn4AiGate(
       : !ilScore || ilScore.applied < settings.gate.minBooks
         ? `fewer than ${settings.gate.minBooks} labeled books have a value`
         : `${ilScore.percent} % right, below ${ilBar} %`,
-    few: !ilScore || ilScore.applied < settings.gate.minBooks,
   };
   const result: En4AiGateResult = {
     evaluatedAt: now,

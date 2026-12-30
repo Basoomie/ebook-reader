@@ -52,6 +52,7 @@ import { ImportError, importQuarantineCover, quarantineCovers } from './edits/co
 import { MAX_COVER_BYTES } from './edits/edits';
 import { formatRenames } from './move/move-batches';
 import { getSettings, SettingsError, updateSettings } from './settings';
+import { settleReviewHolds } from './stage5/en/holds';
 import { START_OVER_CARDS, startOverLoss } from './start-over';
 import { CURRENT_PROPOSALS_SQL, currentAnalysisId, getStage, type StageMode } from './stages';
 import { found, listDb, listRoute } from './list-search';
@@ -1705,6 +1706,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
       )
       .run(decision, decision, now, now, id).changes;
     if (changed !== 1) throw new ApiError(404, 'not_found', 'No such review item');
+    if (row.stage === 5) settleReviewHolds(service.db, id, decision, now);
     void service.tick();
     res.json({ ok: true });
   });

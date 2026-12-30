@@ -18,7 +18,6 @@ import fs from 'fs';
 import path from 'path';
 import { gateBar, type CleanupSettings } from './settings';
 import type { ApplyGroup, FieldProposal } from './stage2-rules';
-import { stageLibraries } from './stages';
 import { pauseScopeOf } from './lang/scope';
 import {
   type GoldLabel,
@@ -44,6 +43,8 @@ const goldRead = new Map<string, { key: string; gold: Record<string, GoldLabel> 
 export function loadGold(file: string): {
   gold: Record<string, GoldLabel> | null;
   error: string | null;
+  /** The file is not there. */
+  missing?: boolean;
 } {
   try {
     const st = fs.statSync(file);
@@ -61,8 +62,21 @@ export function loadGold(file: string): {
     return {
       gold: null,
       error: e.code === 'ENOENT' ? `${file} is not there` : `${file}: ${e.message}`,
+      missing: e.code === 'ENOENT',
     };
   }
+}
+
+/**
+ * The library a set of numbered labels was made in. Calibre never gives a number to two books of
+ * one library, but another library uses the same numbers for other books: labels count there only.
+ * Null (a new cleanup.db): the numbers name no book.
+ */
+export function labelLibrary(db: Database.Database, prefix: '' | 'n'): string | null {
+  const r = db.prepare('SELECT library_id FROM label_libraries WHERE prefix = ?').get(prefix) as
+    | { library_id: string }
+    | undefined;
+  return r?.library_id ?? null;
 }
 
 /**
@@ -84,9 +98,10 @@ export function mapLabeledIds(
     removed.set(r.removed_calibre_id, r.kept_calibre_id);
   }
   // Manga part B (answer 2 at stop 0: one gate across both libraries): a labeled book follows
-  // its move. The labels name the primary library's books (the oldest stage rows); a book moved
+  // its move. The labels name the books of the library they were made in; a book moved
   // out of it counts in the library it moved to, never in both.
-  const primary = stageLibraries(cleanup)[0] ?? libraryId;
+  const primary = labelLibrary(cleanup, '');
+  if (primary === null) return new Map();
   const movedOut = new Set<number>();
   const movedIn = new Map<number, number>();
   for (const r of cleanup
@@ -325,7 +340,16 @@ export function applyGate(
   }
 }
 
-/** Without labels the gate can't run: titles and authors stay paused, with the reason. */
+/**
+ * Nobody made the usual labels file: there is nothing to check here, and the rules stand as they
+ * were measured. Lifts only the pause an unreadable file had set.
+ */
+export function noLabelsMade(db: Database.Database, libraryId: string): void {
+  for (const p of listFieldPauses(db, libraryId, 2))
+    if (p.reason === 'no_labels') resumeField(db, libraryId, 2, p.field);
+}
+
+/** Labels that can't be read: titles and authors stay paused, with the reason. */
 export function pauseForMissingLabels(
   db: Database.Database,
   libraryId: string,

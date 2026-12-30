@@ -42,6 +42,7 @@ import {
 import type { CompareResult, ComparedPair } from '../counts/book-text-child';
 import { loadGatePairs, type GatePairResult, type Stage3Gate } from './stage3-gate';
 import { englishLabelsFile, loadEnLabels } from './en/stage2-gate';
+import { labelLibrary } from './stage2-gate';
 import {
   asLabeled,
   englishPairsFile,
@@ -84,7 +85,7 @@ import {
 } from './stage3-rules';
 import { sketchToBlob } from './stage3-sketch';
 import type { Outcome, Stage3Reader } from '../counts/book-text-worker';
-import { getStage, stageLibraries, updateStage } from './stages';
+import { getStage, updateStage } from './stages';
 
 export type Stage3Phase =
   | 'text'
@@ -4030,13 +4031,14 @@ export class Stage3Analysis {
   }
 
   /**
-   * The labeled books' ids in this library: the primary library's labels count there unless the
+   * The labeled books' ids in this library: labels count in the library they were made in unless the
    * book moved out (and through stage 1/3 removals to the copy kept), and in a library a book
    * moved into, under its new id (manga part B's rule for the other gates, mapLabeledIds).
    */
   private labeledIds(libraryId: string, ids: number[]): Map<number, number> {
     const db = this.deps.cleanup;
-    const primary = stageLibraries(db)[0] ?? libraryId;
+    const primary = labelLibrary(db, '');
+    if (primary === null) return new Map();
     const removal = this.removalMap(libraryId);
     const movedOut = new Set<number>();
     const movedIn = new Map<number, number>();

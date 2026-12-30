@@ -111,8 +111,9 @@ function mangaLine(name: string, s: Stage5SetScore): string {
 /** The gate in one line for the card. */
 export function stage5GateSummary(g: Stage5Gate | null | undefined): string | null {
   if (!g) return null;
+  if (g.unreadable) return 'The labeled books can’t be read: nothing is written';
   if (g.books.genres === 0 && g.books.tags === 0)
-    return 'No labeled books to check against: nothing is written';
+    return 'No labeled books here: the rules are judged by their own measured scores';
   const f = g.final;
   const base = `On the labeled books: genres ${pct(f.genres.rightPercent)} right, ${pct(f.genres.foundPercent)} found; tags ${pct(f.tags.rightPercent)} right, ${pct(f.tags.foundPercent)} found`;
   const below = [...g.below, ...(g.manga?.below ?? []).map((b) => `manga ${b}`)];
@@ -182,7 +183,7 @@ const SOURCE_NAMES: Record<string, string> = {
   ranobedb: 'RanobeDB',
   store: 'store category',
   catalogs: 'manga catalogs',
-  pair: 'the two stronger models'
+  list: 'your tags, by two models'
 };
 
 /** Where a book's term came from, in words. */
@@ -250,8 +251,9 @@ export function belowSentence(line: string, names: Record<string, string> = SET_
 /** "Can it be trusted?" in one sentence. */
 export function stage5CheckText(g: Stage5Gate | null | undefined): string | null {
   if (!g) return null;
+  if (g.unreadable) return 'The labeled books can’t be read: nothing is written.';
   if (g.books.genres === 0 && g.books.tags === 0)
-    return 'No labeled books to check against: nothing is written.';
+    return 'No labeled books here: the rules are judged by their own measured scores.';
   const below = [...g.below, ...(g.manga?.below ?? []).map((b) => `manga ${b}`)];
   if (below.length) return below.map((b) => belowSentence(b)).join(' ');
   return `On the labeled books: genres ${pct(g.final.genres.rightPercent)} right, tags ${pct(g.final.tags.rightPercent)} right.`;
@@ -297,20 +299,6 @@ export function stage5GateRows(
         ok: m.books.tags > 0 ? !m.held.tags : null
       }
     );
-  if (g.pair)
-    for (const [name, set, bar] of [
-      ['Genres', 'genres', bars.manga?.genresRight],
-      ['Tags', 'tags', bars.manga?.tagsRight]
-    ] as const)
-      rows.push({
-        label: `${name} only the two stronger models gave a manga (${n(g.pair[set].books)})`,
-        right:
-          g.pair[set].books > 0
-            ? `${pct(g.pair[set].rightPercent)} right`
-            : 'No labels file: none are written',
-        bar: barText(bar, 0),
-        ok: !g.pair.held[set]
-      });
   return rows;
 }
 

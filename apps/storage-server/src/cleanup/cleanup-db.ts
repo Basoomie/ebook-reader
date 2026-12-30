@@ -16,7 +16,6 @@ import Database from 'better-sqlite3';
 import { existsSync, statSync } from 'fs';
 import path from 'path';
 import { hasAiData, moveAiToShared } from './ai-move';
-import { getSettings } from './settings';
 
 export const CLEANUP_DB_FILENAME = 'cleanup.db';
 
@@ -4849,6 +4848,63 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         WHERE skipped LIKE 'Kept as built%' GROUP BY book_id;
     `,
   },
+  {
+    version: 89,
+    name: 'What the code knew about one set of libraries is saved with the data, not in the code',
+    // Each row is taken from what this database already holds, whatever the libraries are called:
+    // - label_libraries: hand-checked books are named by their Calibre number, which means a book
+    //   only in the library they were checked in (stage2-gate.ts labelLibrary).
+    // - review_holds: a term waiting in Review stays there until it is decided (stage5/en/holds.ts).
+    // - move.targetLibraryId: the library manga move to, by its id (it was a folder name).
+    // - takeOffTags: the earlier tools' marks the cleanup takes off (settings), for a database
+    //   that has worked on a library already.
+    sql: `
+      CREATE TABLE label_libraries (
+        prefix     TEXT PRIMARY KEY,
+        library_id TEXT NOT NULL
+      ) WITHOUT ROWID;
+      INSERT INTO label_libraries (prefix, library_id)
+        SELECT '', library_id FROM stages WHERE library_id <> '' ORDER BY rowid LIMIT 1;
+      INSERT INTO label_libraries (prefix, library_id)
+        SELECT 'n', to_library_id FROM calibre_moves WHERE kind = 'manga' ORDER BY id DESC LIMIT 1;
+
+      CREATE TABLE review_holds (
+        library_id   TEXT NOT NULL,
+        calibre_uuid TEXT NOT NULL,
+        term         TEXT NOT NULL,
+        file_sha     TEXT,
+        state        TEXT NOT NULL CHECK (state IN ('held', 'no')),
+        at           INTEGER NOT NULL,
+        PRIMARY KEY (library_id, calibre_uuid, term)
+      ) WITHOUT ROWID;
+      CREATE INDEX review_holds_file ON review_holds (file_sha) WHERE file_sha IS NOT NULL;
+      INSERT OR IGNORE INTO review_holds (library_id, calibre_uuid, term, file_sha, state, at)
+        SELECT p.library_id, p.calibre_uuid, t.value,
+               (SELECT f.sha256 FROM calibre_arrival_files f
+                WHERE f.calibre_uuid = p.calibre_uuid AND f.outcome IN ('added', 'better')
+                  AND f.sha256 IS NOT NULL ORDER BY f.id DESC LIMIT 1),
+               CASE p.state WHEN 'kept' THEN 'no' ELSE 'held' END, p.updated_at
+        FROM proposed_changes p, json_each(p.evidence_json, '$.labeledWrong') t
+        WHERE p.stage = 5 AND p.class = 'review' AND p.state IN ('proposed', 'kept');
+
+      INSERT INTO settings (key, value_json, updated_at)
+        SELECT 'move', json_object('targetLibraryId', m.id), 0
+        FROM (SELECT COALESCE(
+                (SELECT json_extract(progress_json, '$.targetId') FROM calibre_move_state WHERE id = 1),
+                (SELECT to_library_id FROM calibre_moves WHERE kind = 'manga' ORDER BY id DESC LIMIT 1)
+              ) AS id) m
+        WHERE m.id IS NOT NULL
+        ON CONFLICT(key) DO UPDATE SET value_json = json_set(
+          json_remove(settings.value_json, '$.targetFolder'), '$.targetLibraryId',
+          json_extract(excluded.value_json, '$.targetLibraryId'));
+
+      INSERT OR IGNORE INTO settings (key, value_json, updated_at)
+        SELECT 'takeOffTags', json_array('not_uploaded', 'curated', 'ln', 'needs-metadata',
+                 'metadata-processed', 'metadata-unmatched', 'missing-metadata'), 0
+        WHERE EXISTS (SELECT 1 FROM stages WHERE library_id <> '');
+      DROP TABLE checked_picture_labels;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;
@@ -4858,8 +4914,8 @@ export const AI_MOVE_VERSION = 21;
 
 /**
  * The primary library before migration LIBRARY_SCOPE_VERSION: the reader library the cleanup's
- * settings chose (targetLibraryId), else the one in the folder japanese-library, as
- * CleanupService.targetLibrary() found it. Null when ttsu.db has neither.
+ * settings chose (targetLibraryId), else the reader's only library. Null when neither
+ * says which it is.
  */
 export function primaryLibraryOf(
   cleanup: Database.Database,
@@ -4874,10 +4930,8 @@ export function primaryLibraryOf(
       const ok = main.prepare('SELECT id FROM libraries WHERE id = ?').get(chosen);
       if (ok) return chosen;
     }
-    const lib = main.prepare("SELECT id FROM libraries WHERE folder = 'japanese-library'").get() as
-      | { id: string }
-      | undefined;
-    return lib?.id ?? null;
+    const all = main.prepare('SELECT id FROM libraries LIMIT 2').all() as { id: string }[];
+    return all.length === 1 ? all[0].id : null;
   } catch {
     return null;
   }
@@ -4886,15 +4940,17 @@ export function primaryLibraryOf(
 /**
  * The libraries the cleanup worked on before migration LIBRARIES_LIST_VERSION, as
  * CleanupService.cleanupLibraries() derived them: the primary library (primaryLibraryOf), then
- * the reader library in the move's target folder (settings move.targetFolder), each once.
+ * the library manga were moving to, each once.
  */
 export function derivedLibrariesOf(cleanup: Database.Database, main: Database.Database): string[] {
   const out: string[] = [];
   const primary = primaryLibraryOf(cleanup, main);
   if (primary) out.push(primary);
   try {
-    const folder = getSettings(cleanup).move.targetFolder;
-    const row = main.prepare('SELECT id FROM libraries WHERE folder = ?').get(folder) as
+    const target = cleanup
+      .prepare("SELECT json_extract(progress_json, '$.targetId') AS id FROM calibre_move_state")
+      .get() as { id: string | null } | undefined;
+    const row = main.prepare('SELECT id FROM libraries WHERE id = ?').get(target?.id ?? '') as
       | { id: string }
       | undefined;
     if (row && !out.includes(row.id)) out.push(row.id);

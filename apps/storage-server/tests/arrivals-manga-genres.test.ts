@@ -129,38 +129,19 @@ describe("a daily run's new manga", () => {
     expect(t.requests).toEqual([]);
   });
 
-  it("gets the stronger pair's terms too, only once the library's gate of them has passed (rules 17)", async () => {
-    const gate = (held: boolean, wrong: string[], hold: string[]) =>
-      JSON.stringify({
-        gate: {
-          pair: {
-            held: { genres: held, tags: held },
-            genres: { wrong: wrong.map((id) => ({ gid: 'n1', id })) },
-            tags: { wrong: [] },
-            hold,
-          },
-        },
-      });
-    for (const [held, wrong, hold, want, mode = 'on'] of [
-      [true, [], [], ['恋愛']],
-      // Not while the library's step is on Preview: the run writes, and Preview is to show first.
-      [false, [], [], ['恋愛'], 'analyse'],
-      [false, [], [], ['ヒューマンドラマ', '恋愛']],
-      // Never what its own labels call wrong, nor anything on a held book.
-      [false, ['drama'], [], ['恋愛']],
-      [false, [], ['n1'], ['恋愛']],
-    ] as [boolean, string[], string[], string[], string?][]) {
+  it('a term only the models agree on is not added, whatever the step is set to', async () => {
+    for (const mode of ['analyse', 'on']) {
       const t = setup();
       t.db
         .prepare(
           `INSERT INTO stages (stage, library_id, mode, state, progress_json, updated_at)
-           VALUES (5, ?, ?, 'done', ?, 0)
-           ON CONFLICT (stage, library_id) DO UPDATE SET mode = excluded.mode, progress_json = excluded.progress_json`,
+           VALUES (5, ?, ?, 'done', '{}', 0)
+           ON CONFLICT (stage, library_id) DO UPDATE SET mode = excluded.mode`,
         )
-        .run(ML, mode, gate(held, wrong, hold));
+        .run(ML, mode);
       t.answer();
       await t.finish();
-      expect(t.added().sort()).toEqual([...want].sort());
+      expect(t.added()).toEqual(['恋愛']);
     }
   });
 

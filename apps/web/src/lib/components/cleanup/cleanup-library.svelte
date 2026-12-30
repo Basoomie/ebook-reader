@@ -450,7 +450,7 @@
     if (stage.stage === 5 && mode === 'on' && isEn5Status(s5)) {
       // English books part F: an English library's stage 5 has its own counts and words.
       const c = s5.progress?.counts ?? null;
-      const review = c?.labeledWrong ?? 0;
+      const review = c?.held ?? c?.labeledWrong ?? 0;
       const ok = await confirmDestructive({
         ...turnOnGenresTagsEnCopy({
           books: c ? c.books - review : null,

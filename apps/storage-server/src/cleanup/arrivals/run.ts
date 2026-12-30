@@ -152,6 +152,7 @@ import { checkArrivalIsbns, type ArrivalIsbnState } from '../stage4/arrival-isbn
 import type { WaitReason } from '../../progress/types';
 import { clearStep, restoreStep, saveStep, showStep, waitFor } from './step-line';
 import { getMoveState, moveArrivalsAnalysisId } from '../move/state';
+import { isMangaLibrary } from '../format-gate';
 import type { EnStage4 } from '../stage4/en/analysis';
 import { emptyEn4ArrivalAi, type En4Ai, type En4ArrivalAi } from '../stage4/en/ai-step';
 import type { En4Write, En4WriteProgress } from '../stage4/en/write';
@@ -6298,7 +6299,7 @@ export class BookArrivals {
     const map = new Map<string, LibraryManga[]>();
     const have = new Map<string, { id: number; title: string; library: string }>();
     for (const file of files) {
-      const manga = /manga/i.test(path.basename(file)) || this.isMangaLibrary(file);
+      const manga = this.isMangaLibrary(file);
       const db = new Database(file, { readonly: true, fileMustExist: true });
       try {
         // Calibre always has the identifiers table; a stripped-down copy may not.
@@ -6350,11 +6351,9 @@ export class BookArrivals {
     return this.libraryMangaIndex().map;
   }
 
-  /** Whether a snapshot copy is the manga move's target library (manga-library). */
+  /** Whether a snapshot copy is of a library manga move to (format-gate.ts). */
   private isMangaLibrary(file: string): boolean {
-    const id = path.basename(file, '.db');
-    const lib = getLibrary(this.deps.main, id);
-    return !!lib && /manga/i.test(lib.folder);
+    return isMangaLibrary(this.db, path.basename(file, '.db'));
   }
 
   /**

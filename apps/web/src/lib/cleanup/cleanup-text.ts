@@ -467,7 +467,7 @@ export function restoreText(method: string | null | undefined): string | null {
 }
 
 /**
- * The removed copy's own tags (PeepoHappyBooks, TMW-collection-*, …) that the kept copy
+ * The removed copy's own tags (the list in Settings) that the kept copy
  * lacks: they are added to the kept copy (decided with the user 2026-11-13).
  */
 export function tagsMoving(p: Proposal): string[] {

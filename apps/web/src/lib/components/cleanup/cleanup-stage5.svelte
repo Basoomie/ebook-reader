@@ -358,7 +358,7 @@
         <StepEmpty
           title="Nothing yet"
           text={noLabels
-            ? 'No labeled books to check against: nothing is written.'
+            ? 'No labeled books here: the rules are judged by their own measured scores.'
             : 'The labeled books have not been checked yet.'}
         />
       {/if}
@@ -390,9 +390,7 @@
       on:pick={(e) => setMode(stage, asMode(e.detail))}
     />
     <StepHint>
-      {NEW_BOOKS_EITHER_WAY}{gate?.pair
-        ? ' One exception: what only the two stronger models gave a manga is added only while this is On.'
-        : ''}
+      {NEW_BOOKS_EITHER_WAY}
     </StepHint>
   </StepBlock>
 

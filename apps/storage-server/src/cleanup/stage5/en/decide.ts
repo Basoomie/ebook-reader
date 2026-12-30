@@ -20,7 +20,8 @@
 import { isCustomTag } from '../../settings';
 import type { Format } from '../../stage4/rules-v3';
 import type { Stage5Answer } from '../prompt';
-import { BY_ID, FORMAT_TAGS, WORKFLOW_TAGS } from '../vocab';
+import { BY_ID, FORMAT_TAGS } from '../vocab';
+import { isTakeOffTag } from '../take-off';
 import { EN_LABEL_IDS, EN_LABEL_LIST, enFormatLabel, enLabelOfJa } from './labels';
 import { subjectTagForms } from './file-subjects';
 
@@ -195,7 +196,6 @@ export interface EnTagChange {
   imported: string[];
 }
 
-const WORKFLOW = new Set(WORKFLOW_TAGS.map((t) => t.toLowerCase()));
 const OUR_LABELS = new Set([
   ...[...BY_ID.values()].map((t) => t.en.toLowerCase()),
   ...[...BY_ID.values()].map((t) => t.ja.toLowerCase()),
@@ -218,7 +218,7 @@ export function importTags(
       forms.has(k) &&
       !OUR_LABELS.has(k) &&
       !EN_LABEL_IDS.has(k) &&
-      !WORKFLOW.has(k) &&
+      !isTakeOffTag(k) &&
       !isCustomTag(t, [...customTags])
     );
   });
@@ -255,7 +255,7 @@ export function enTagChange(
       .filter((x): x is string => !!x)
       .map((x) => x.toLowerCase()),
   );
-  const keep = (t: string) => isCustomTag(t, [...customTags]) || WORKFLOW.has(t.toLowerCase());
+  const keep = (t: string) => isCustomTag(t, [...customTags]) || isTakeOffTag(t);
   const otherFormat = (t: string) =>
     formatLabel !== null &&
     formatLabels.has(t.toLowerCase()) &&

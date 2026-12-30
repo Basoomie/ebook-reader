@@ -112,10 +112,10 @@ export class MovePass {
     this.db = deps.db;
   }
 
-  /** The reader library the books move to (settings.move.targetFolder), when the reader has it. */
+  /** The reader library the books move to (settings.move.targetLibraryId), when the reader has it. */
   targetLibrary(): string | null {
-    const folder = getSettings(this.db).move.targetFolder;
-    return listLibraries(this.deps.main).find((l) => l.folder === folder)?.id ?? null;
+    const id = getSettings(this.db).move.targetLibraryId;
+    return id && listLibraries(this.deps.main).some((l) => l.id === id) ? id : null;
   }
 
   state(): MoveState {
@@ -158,7 +158,7 @@ export class MovePass {
     let p = st.progress;
     if (!lib || !target || lib === target) {
       p.write.waiting = !target
-        ? `The reader has no library in the folder "${getSettings(this.db).move.targetFolder}"`
+        ? 'Choose the library manga move to in the cleanup’s Settings'
         : 'Choose the library to clean';
       saveMoveProgress(this.db, p);
       return 'idle';
@@ -268,8 +268,7 @@ export class MovePass {
     decisions: MoveDecision[],
     now = Date.now(),
   ): { auto: number; held: Record<string, number>; withData: number; already: number } {
-    const settings = getSettings(this.db);
-    const targetFolder = settings.move.targetFolder;
+    const targetFolder = getLibrary(this.deps.main, target)?.folder ?? target;
     const sourceFolder = getLibrary(this.deps.main, lib)?.folder ?? lib;
     const rowsOf = this.db.prepare(
       `SELECT id, class, state, decided_by, batch_id, source, analysis_id, evidence_json

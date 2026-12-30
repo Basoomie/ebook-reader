@@ -64,11 +64,12 @@ import { readFileSubjects } from './file-subjects';
 import {
   enGenreLabelsFile,
   labeledEn5Books,
-  labeledWrongIds,
   scoreEn5,
   type En5GateResult,
   type EnGenreLabel,
 } from './gate';
+import { labelsUnreadable } from '../gate';
+import { reviewHolds } from './holds';
 import {
   STAGE5_EN_AI_STAGE,
   STAGE5_EN_EVIDENCE_VERSION,
@@ -96,7 +97,7 @@ export interface En5Counts {
   noTerms: number;
   formatDropped: number;
   /** Labeled books whose change went to Review: a term their label doesn't allow. */
-  labeledWrong?: number;
+  held?: number;
 }
 
 export interface En5Progress {
@@ -667,10 +668,15 @@ export class En5 {
         return r ? new Set(r.ids) : null;
       },
       bars,
+      getSettings(this.db).gate.minBooks,
+    );
+    // The usual file nobody made is no fault: the rules' own scores judge (EN5_RULES_SCORES).
+    const unreadable = labelsUnreadable(
+      this.genreLabelsFile(),
+      getSettings(this.db).gate.labeledBooksFile !== '',
     );
     for (const set of ['genres', 'tags'] as const) {
-      if (labeled.size === 0)
-        pauseField(this.db, this.deps.libraryId, EN5_STAGE, set, 'no_labels', null);
+      if (unreadable) pauseField(this.db, this.deps.libraryId, EN5_STAGE, set, 'no_labels', null);
       else if (g.held_fields[set])
         pauseField(
           this.db,
@@ -731,6 +737,8 @@ export class En5 {
       this.itemKey(uuid),
     ))
       off.add(id);
+    // A term a review turned down for this book (holds.ts).
+    for (const id of reviewHolds(this.db, this.deps.libraryId, uuid).no) off.add(id);
     const result =
       off.size && stored.ids.some((id) => off.has(id))
         ? { ...stored, ids: stored.ids.filter((id) => !off.has(id)) }
@@ -760,15 +768,9 @@ export class En5 {
   }
 
   private async proposeStep(p: En5Progress, shouldStop: () => boolean): Promise<boolean> {
-    if (p.cursor === 0) this.labels = null;
     const rows = this.books(p.cursor, SLICE * 4);
     const c = (p.counts ??= emptyCounts());
     if (!rows.length) return true;
-    const labels = (this.labels ??= labeledEn5Books(
-      this.db,
-      this.deps.libraryId,
-      this.genreLabelsFile(),
-    ));
     const lib = this.deps.libraryId;
     const busy = this.db.prepare(
       `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
@@ -830,10 +832,10 @@ export class En5 {
           const k = BY_ID.get(id)?.kind ?? 'other';
           (kinds[k] ??= []).push(id);
         }
-        // A labeled book with a term its label doesn't allow: a known-wrong value, to Review.
-        const label = labels.get(uuid);
-        const wrong = label ? labeledWrongIds(label, result.ids) : [];
-        if (wrong.length) c.labeledWrong = (c.labeledWrong ?? 0) + 1;
+        // A term of this book already waits in Review (holds.ts): the change stays there with it.
+        const waiting = reviewHolds(this.db, lib, uuid).held;
+        const held = result.ids.filter((x) => waiting.has(x));
+        if (held.length) c.held = (c.held ?? 0) + 1;
         ins.run(
           lib,
           book.calibreId,
@@ -847,11 +849,11 @@ export class En5 {
             format: result.format,
             imported: change.imported,
             rules: EN5_RULES_VERSION,
-            ...(wrong.length ? { labeledWrong: wrong } : {}),
+            ...(held.length ? { held } : {}),
           }),
-          wrong.length ? 'review' : 'auto',
-          wrong.length
-            ? `A labeled book: ${wrong.map((x) => BY_ID.get(x)?.en ?? x).join(', ')} not in its label`
+          held.length ? 'review' : 'auto',
+          held.length
+            ? `Waits for your answer: ${held.map((x) => BY_ID.get(x)?.en ?? x).join(', ')}`
             : null,
           p.analysisId,
           now,
@@ -1015,7 +1017,6 @@ export class En5 {
           )
           .run(lib, analysisId);
       }
-      const labels = (this.labels ??= labeledEn5Books(this.db, lib, this.genreLabelsFile()));
       const c = (view.counts ??= emptyCounts());
       const busy = this.db.prepare(
         `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
@@ -1079,9 +1080,9 @@ export class En5 {
             const k = BY_ID.get(id)?.kind ?? 'other';
             (kinds[k] ??= []).push(id);
           }
-          const label = labels.get(uuid);
-          const wrong = label ? labeledWrongIds(label, result.ids) : [];
-          if (wrong.length) c.labeledWrong = (c.labeledWrong ?? 0) + 1;
+          const waiting = reviewHolds(this.db, lib, uuid).held;
+          const held = result.ids.filter((x) => waiting.has(x));
+          if (held.length) c.held = (c.held ?? 0) + 1;
           ins.run(
             lib,
             book.calibreId,
@@ -1095,11 +1096,11 @@ export class En5 {
               format: result.format,
               imported: change.imported,
               rules: EN5_RULES_VERSION,
-              ...(wrong.length ? { labeledWrong: wrong } : {}),
+              ...(held.length ? { held } : {}),
             }),
-            wrong.length ? 'review' : 'auto',
-            wrong.length
-              ? `A labeled book: ${wrong.map((x) => BY_ID.get(x)?.en ?? x).join(', ')} not in its label`
+            held.length ? 'review' : 'auto',
+            held.length
+              ? `Waits for your answer: ${held.map((x) => BY_ID.get(x)?.en ?? x).join(', ')}`
               : null,
             analysisId,
             now,

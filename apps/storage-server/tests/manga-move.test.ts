@@ -30,7 +30,12 @@ import {
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import { updateStage } from '../src/cleanup/stages';
 import type { LibraryFixture } from './helpers/calibre-fixture';
-import { type CleanupEnv, healthyHeartbeat, makeCleanupEnv } from './helpers/cleanup-env';
+import {
+  moveMangaTo,
+  type CleanupEnv,
+  healthyHeartbeat,
+  makeCleanupEnv,
+} from './helpers/cleanup-env';
 import { makeZip } from './helpers/epub-fixture';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
@@ -189,6 +194,7 @@ describe('moving books to the manga library', () => {
     manga = env.root.library('manga-library');
     await env.indexer.discover();
     updateLibrary(env.db, mangaId(), { language: 'ja', enabled: true });
+    moveMangaTo(env.cleanupDb, mangaId());
     await indexManga();
     userAuth = user();
     apply = `Bearer ${env.applyToken()}`;

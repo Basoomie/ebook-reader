@@ -2,7 +2,7 @@
  * "Tags you can pick" (Settings › Library › Editing; design 2026-11-23): one list, used by the
  * book edit form and by the cleanup's tagging of new books. It starts as stage 5's vocabulary
  * (formats, the 22 genres, 14 nonfiction subjects, 43 tags, アニメ化/コミカライズ) plus the
- * user's own tags (the cleanup's `customTags`: PeepoHappyBooks, alpindale, TMW-collection-*).
+ * user's own tags (the cleanup's `customTags`).
  *
  * Kept as what differs from the vocabulary (labels taken off, labels added per group), so the
  * vocabulary itself stays the code's. Changing the list writes nothing to any book: it only

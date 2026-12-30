@@ -26,13 +26,11 @@ import {
   STAGE5_RULES_VERSION,
   byKind,
   mangaOwn,
-  pairOnly,
-  strongPairTerms,
+  retiredOnly,
   ownTerms,
   tagChange,
   type OwnTerms,
 } from '../stage5/decide';
-import { gateRefuses, pairUnmeasured, type PairGate } from '../stage5/gate';
 import { catalogTerms, type CatalogNames } from '../stage5/catalogs/rules';
 import type { CatalogResult } from '../stage5/catalogs/lookup';
 import { adaptationText, stage5Evidence, type Stage5Item } from '../stage5/evidence';
@@ -42,8 +40,6 @@ import { effectiveVocab, siteMaps, tagsFor } from '../stage5/tag-list';
 import {
   YOUR_ROLES,
   askedAnew,
-  addedOnly,
-  pairWithAnew,
   withoutAsked,
   YOUR_TAGS_EVIDENCE_VERSION,
   YOUR_TAGS_STAGE,
@@ -497,11 +493,9 @@ export class ArrivalStage5 {
               ev.evidence,
               found ?? undefined,
               ev.evidence.format ?? formats.get(uuid) ?? null,
-              // As the library's stage 5 (rules 17): the manga library's books only.
-              manga === 'all' ? pairWithAnew(strongPairTerms(pa, pb), mine) : undefined,
-              // The user's tags: written by the run itself, whatever the library's stage is set
-              // to (propose). Another library's manga are held as a whole when a term is added.
-              manga === 'all' ? addedOnly(mine) : undefined,
+              // The user's own question: written by the run itself, whatever the library's stage is
+              // set to (propose). Another library's manga are held as a whole when a term is added.
+              manga === 'all' ? mine : undefined,
               names,
             );
       } else own = withYourTags(own, mine);
@@ -584,14 +578,6 @@ export class ArrivalStage5 {
     );
     const formats = this.formats(view, uuids);
     const heldOf = this.held(view.libraryId);
-    // The stronger pair's terms on manga wait for the library's own gate of them (rules 17).
-    // And for its step to be On: a daily run writes in Preview too, and nothing of this rule may
-    // reach Calibre before the user has seen its list.
-    const stage = getStage(this.db, view.libraryId, 5);
-    const pair =
-      stage.mode === 'on'
-        ? (stage.progress as { gate?: { pair?: PairGate } }).gate?.pair
-        : undefined;
     const ownOf = this.db.prepare(
       `SELECT value_json FROM ai_values WHERE stage = 'calibre5' AND item_key = ? AND field = ?`,
     );
@@ -620,28 +606,15 @@ export class ArrivalStage5 {
           | undefined;
         const own = r ? (JSON.parse(r.value_json) as OwnTerms) : null;
         const held = heldOf(uuid);
-        const pairOff = pairUnmeasured(
-          new Set([
-            ...b.tags,
-            ...Object.keys(own?.terms ?? {}).map((id) => vocab.byId.get(id)?.ja ?? id),
-          ]),
-        );
         const ids = own
           ? Object.keys(own.terms).filter((id) => {
               const k = vocab.byId.get(id)?.kind;
-              if (!k) return false;
+              if (!k || retiredOnly(own.terms[id])) return false;
               // The user's own tag (your-tags.ts): only while it has a Japanese name on the list;
               // a pause of the stage's own genres or tags is no verdict on it.
               if (!BY_ID.has(id)) return mineNow.has(id);
               if (held.genres && (k === 'genre' || k === 'subject')) return false;
               if (held.tags && k === 'tag') return false;
-              if (pairOnly(own.terms[id]))
-                return (
-                  !!pair &&
-                  !pairOff &&
-                  !(k === 'tag' ? pair.held.tags : pair.held.genres) &&
-                  !gateRefuses(pair, b.calibreId, id)
-                );
               return true;
             })
           : null;

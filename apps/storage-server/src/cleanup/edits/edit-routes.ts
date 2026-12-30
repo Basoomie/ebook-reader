@@ -257,11 +257,8 @@ export function createEditRouter(options: CleanupOptions): Router {
       );
     if (renaming !== null && (b.reset === true || b.edit === renaming)) throw busy();
     if (b.reset === true) {
-      // Back to the vocabulary and the user's own tags as they first were (writes no book).
-      updateSettings(s.db, {
-        tagList: DEFAULT_TAG_LIST,
-        customTags: ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'],
-      });
+      // Back to the vocabulary as it first was (writes no book); the user's own tags stay theirs.
+      updateSettings(s.db, { tagList: DEFAULT_TAG_LIST });
       syncUserTerms(s.main, s.db);
       res.json(tagList(s));
       return;

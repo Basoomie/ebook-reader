@@ -144,6 +144,9 @@
     absApiKey: ''
   };
   let customTagsText = '';
+  let takeOffText = '';
+  /** The library manga move to ('' = none). */
+  let mangaTarget = '';
   /** Audiobook stage 4: folders with no store record, one per line. */
   let noRecordText = '';
   /** The titles' own bar ('' = the bar for every field). */
@@ -217,6 +220,8 @@
     settings = answer.settings;
     secrets = answer.secrets;
     customTagsText = settings.customTags.join('\n');
+    takeOffText = (settings.takeOffTags ?? []).join('\n');
+    mangaTarget = settings.move?.targetLibraryId ?? '';
     noRecordText = (settings.audiobooks?.noStoreRecordFolders ?? []).join('\n');
     titleBar = settings.gate.fieldPercent.title ?? '';
     serverLibrary = settings.calibreLibraryId;
@@ -250,6 +255,8 @@
       serverLibrary,
       libraryList,
       customTagsText,
+      takeOffText,
+      mangaTarget,
       noRecordText,
       titleBar,
       spreadKeepBoth,
@@ -450,6 +457,17 @@
           .split(/\r?\n/)
           .map((t) => t.trim())
           .filter(Boolean),
+        ...(settings.takeOffTags
+          ? {
+              takeOffTags: takeOffText
+                .split(/\r?\n/)
+                .map((t) => t.trim())
+                .filter(Boolean)
+            }
+          : {}),
+        ...(settings.move
+          ? { move: { ...settings.move, targetLibraryId: mangaTarget || null } }
+          : {}),
         ...(settings.tagLooks ? { tagLooks: settings.tagLooks } : {}),
         gate: {
           defaultPercent: Number(settings.gate.defaultPercent),
@@ -1089,6 +1107,23 @@
                   {/each}
                 </ul>
               </Row>
+              {#if settings.move}
+                <Row label="Library manga move to" help={help('mangaTarget')}>
+                  <select
+                    class="c-input"
+                    bind:value={mangaTarget}
+                    data-testid="cleanup-manga-target"
+                  >
+                    <option value="">None</option>
+                    {#each libraries.filter((l) => libraryList.includes(l.id)) as lib (lib.id)}
+                      <option value={lib.id}>{lib.name}</option>
+                    {/each}
+                    {#if mangaTarget && !libraries.some((l) => l.id === mangaTarget && libraryList.includes(l.id))}
+                      <option value={mangaTarget}>A library that is not in the list above</option>
+                    {/if}
+                  </select>
+                </Row>
+              {/if}
             </div>
             <div class="cs-part" id="cleanup-set-tags">
               <Row
@@ -1102,6 +1137,16 @@
                   data-testid="cleanup-tags"
                 ></textarea>
               </Row>
+              {#if settings.takeOffTags}
+                <Row label="Tags to take off your books (one per line)" help={help('takeOffTags')}>
+                  <textarea
+                    class="c-input cs-area"
+                    rows="4"
+                    bind:value={takeOffText}
+                    data-testid="cleanup-take-off-tags"
+                  ></textarea>
+                </Row>
+              {/if}
               {#if settings.tagLooks}
                 <Row
                   label="When I add a tag, check the books I already have"

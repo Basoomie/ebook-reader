@@ -24,6 +24,7 @@ import {
   type TagListSetting,
 } from './stage5/tag-list';
 import { useTagNames } from './stage5/tag-names';
+import { useTakeOffTags } from './stage5/take-off';
 
 export interface PacingSettings {
   /** How fast an analysis reads book files (MB/s); 0 = no limit. */
@@ -609,6 +610,8 @@ export interface CleanupSettings {
   pacing: PacingSettings;
   /** The user's own Calibre tags (a trailing * matches any ending). */
   customTags: string[];
+  /** Marks other tools left in Calibre that stage 5 takes off (exact names, any case). */
+  takeOffTags: string[];
   /** "Tags you can pick" (Settings › Library › Editing): the vocabulary's changes. */
   tagList: TagListSetting;
   /**
@@ -782,8 +785,8 @@ export interface ConvertSettings {
 
 /** Manga part A (manga-library.md, decided with the user 2026-11-23/24). */
 export interface MoveSettings {
-  /** The reader library (by its folder under the Calibre root) the books move to. */
-  targetFolder: string;
+  /** The reader library (its id) manga move to; null = not chosen, and nothing moves. */
+  targetLibraryId: string | null;
   /** A book with any of these Calibre tags moves (case-insensitive). */
   tags: string[];
   /**
@@ -971,7 +974,8 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     checkFilesAtOnce: 16,
     pauseAtLagMs: 500,
   },
-  customTags: ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'],
+  customTags: [],
+  takeOffTags: [],
   tagList: DEFAULT_TAG_LIST,
   tagLooks: 'hand',
   siteTags: { anilistMinRank: 60, mangaUpdatesMinVotes: 0, relistDays: 30, maxPages: 400 },
@@ -1148,7 +1152,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     quarantineKeepDays: 30,
   },
   move: {
-    targetFolder: 'manga-library',
+    targetLibraryId: null,
     tags: ['マンガ', '画像のみ'],
     realTextChars: 5000,
     arrivalsCountWaitMinutes: 360,
@@ -1363,6 +1367,7 @@ export function getSettings(db: Database.Database): CleanupSettings {
   const hit = validated.get(db);
   if (hit && hit.key === key) {
     useTagNames(hit.settings.tagList);
+    useTakeOffTags(hit.settings.takeOffTags);
     return structuredClone(hit.settings);
   }
   const settings = validateSettings(
@@ -1370,6 +1375,7 @@ export function getSettings(db: Database.Database): CleanupSettings {
   );
   validated.set(db, { key, settings });
   useTagNames(settings.tagList);
+  useTakeOffTags(settings.takeOffTags);
   return structuredClone(settings);
 }
 
@@ -2017,13 +2023,9 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
     }
     case 'move': {
       const v = group('Moving manga', value, current.move);
-      if (
-        typeof v.targetFolder !== 'string' ||
-        !/^[^/\\]{1,200}$/.test(v.targetFolder.trim()) ||
-        v.targetFolder.trim() === '.' ||
-        v.targetFolder.trim() === '..'
-      )
-        throw new SettingsError('Moving manga: the library folder must be one folder name');
+      const target = v.targetLibraryId ?? null;
+      if (target !== null && (typeof target !== 'string' || target === '' || target.length > 100))
+        throw new SettingsError('Moving manga: choose one of the reader’s libraries');
       if (
         !Array.isArray(v.tags) ||
         v.tags.length === 0 ||
@@ -2040,7 +2042,7 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
       )
         throw new SettingsError('Moving manga: give at most 20 manga folder names');
       return {
-        targetFolder: v.targetFolder.trim(),
+        targetLibraryId: target,
         tags: [...new Set((v.tags as string[]).map((t) => t.trim()))],
         realTextChars: num(
           'A book with at least this many characters is held (real text)',
@@ -2306,6 +2308,12 @@ function validate(key: Key, value: unknown, current: CleanupSettings): unknown {
         relistDays: num('Read a site’s list again after (days; 0 = never)', v.relistDays, 0, 3650),
         maxPages: num('Pages of a site’s list read at most', v.maxPages, 1, 10_000, true),
       };
+    }
+    case 'takeOffTags': {
+      if (!Array.isArray(value) || value.length > 100)
+        throw new SettingsError('Tags to take off must be a list of at most 100 tags');
+      const tags = value.map((t) => text('Tag to take off', t, 200)).filter((t) => t !== '');
+      return [...new Set(tags)];
     }
     case 'customTags': {
       if (!Array.isArray(value) || value.length > 100) {

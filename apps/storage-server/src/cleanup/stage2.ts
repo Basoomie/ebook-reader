@@ -34,6 +34,7 @@ import {
   loadGold,
   mapLabeledIds,
   pauseField,
+  noLabelsMade,
   pauseForMissingLabels,
   resumeField,
   type GateResult,
@@ -518,8 +519,8 @@ export class Stage2Analysis {
     const file = this.referenceFile();
     if (!file) return { gold: null, error: 'No labeled-books file is set' };
     if (this.lang.labels === 'sha256') {
-      const { labels, error } = loadEnLabels(file);
-      return { gold: labels as unknown as Record<string, GoldLabel> | null, error };
+      const { labels, error, missing } = loadEnLabels(file);
+      return { gold: labels as unknown as Record<string, GoldLabel> | null, error, missing };
     }
     return loadGold(file);
   }
@@ -646,8 +647,9 @@ export class Stage2Analysis {
     p.readTotal = withEpub.length;
     p.booksWithoutEpub = snap.books.size - withEpub.length;
     if (p.pass === 'labeled' && p.labeledIds.length === 0 && p.cursor === 0) {
-      const { gold, error } = this.gold();
-      p.labelsError = error;
+      const { gold, error, missing } = this.gold();
+      p.labelsError =
+        missing && !getSettings(this.deps.cleanup).gate.labeledBooksFile ? null : error;
       if (gold) {
         const mapped = this.labeledNow(p.libraryId, snap, Object.keys(gold));
         p.labeledIds = [...new Set([...mapped.values()])]
@@ -1018,9 +1020,17 @@ export class Stage2Analysis {
   }
 
   /** The labeled books as scored books (their current Calibre record and file evidence). */
-  labeledBooks(p: Stage2Progress): { books: ScoredBook[]; missing: number; error: string | null } {
-    const { gold, error } = this.gold();
-    if (!gold) return { books: [], missing: 0, error };
+  labeledBooks(p: Stage2Progress): {
+    books: ScoredBook[];
+    missing: number;
+    error: string | null;
+    /** Nobody made the usual labels file: nothing to check against, and no fault. */
+    none?: boolean;
+  } {
+    const { gold, error, missing: absent } = this.gold();
+    // The usual file nobody made (one Settings names must be there).
+    const none = absent === true && !getSettings(this.deps.cleanup).gate.labeledBooksFile;
+    if (!gold) return { books: [], missing: 0, error, none };
     const snap = this.loadSnapshot(p.libraryId);
     const settings = getSettings(this.deps.cleanup);
     const spelling = spellingLookup(snap.names);
@@ -1050,7 +1060,15 @@ export class Stage2Analysis {
   /** Evaluates the gate, stores it as the stage's precision and (when final) applies its pauses. */
   gateNow(p: Stage2Progress, final: boolean): GateResult | null {
     const db = this.deps.cleanup;
-    const { books, missing, error } = this.labeledBooks(p);
+    const { books, missing, error, none } = this.labeledBooks(p);
+    if (none) {
+      p.labelsError = null;
+      if (final) noLabelsMade(db, this.deps.libraryId);
+      updateStage(db, this.deps.libraryId, 2, {
+        precision: { gate: null, final, labelsError: null },
+      });
+      return null;
+    }
     if (error) {
       p.labelsError = error;
       pauseForMissingLabels(db, this.deps.libraryId, error);

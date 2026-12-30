@@ -20,7 +20,6 @@ import { stage5EnUserText, type Stage5EnEvidence } from './en/prompt';
 import { STAGE5_SPEC, stage5UserText, type Stage5Evidence } from './prompt';
 import { STAGE5_EN_SPEC } from './en/prompt';
 import { EN_LABEL_KINDS } from './en/labels';
-import { MANGA_PAIR_HELD } from './decide';
 import { BY_ID } from './vocab';
 import { askedTags, tagsFor, type TagLang, type TagListSetting, type UserTag } from './tag-list';
 
@@ -237,20 +236,6 @@ export function withoutAsked<T extends { genres: string[]; subjects: string[]; t
     subjects: keep(answer.subjects),
     tags: keep(answer.tags),
   };
-}
-
-/** The tags the user added, of the ones given. */
-export const addedOnly = (ids: ReadonlySet<string>): Set<string> =>
-  new Set([...ids].filter((id) => !BY_ID.has(id)));
-
-/**
- * A manga's terms of the stronger pair with the starting tags it gave under their changed meaning:
- * they wait behind the same gate and the same switch as every starting tag the pair gives a manga
- * (rules 17), and never one the pair got wrong on manga.
- */
-export function pairWithAnew(pair: Set<string>, given: ReadonlySet<string>): Set<string> {
-  for (const id of given) if (BY_ID.has(id) && !MANGA_PAIR_HELD.has(id)) pair.add(id);
-  return pair;
 }
 
 /**

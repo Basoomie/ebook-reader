@@ -24,7 +24,7 @@ import { findCalibreSource } from '../src/cleanup/handoff';
 import { getMoveState, saveMoveProgress } from '../src/cleanup/move/state';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
 import type { LibraryFixture } from './helpers/calibre-fixture';
-import { type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
+import { moveMangaTo, type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { addStage2Tables, setStage2Fields } from './helpers/stage2-fixture';
 import { until } from './helpers/wait';
@@ -206,6 +206,7 @@ describe('the sidecar moves books', () => {
     addMoveColumns(manga);
     await env.indexer.discover();
     updateLibrary(env.db, mangaId(), { language: 'ja', enabled: true });
+    moveMangaTo(env.cleanupDb, mangaId());
     await indexAll();
     const lib = env.libraryId();
     uuids = {};

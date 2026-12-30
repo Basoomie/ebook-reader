@@ -8,6 +8,7 @@
  * `score_genre.py` is lost), the store-category rules and the tag removals (Appendix A of the
  * plan).
  */
+import { isTakeOffTag } from './take-off';
 import type { Format } from '../stage4/rules-v3';
 import { STARTING_TAGS, type ListEntry, type StartGroup } from './starting-tags';
 
@@ -150,17 +151,6 @@ export function fromStoreCategories(categories: readonly string[]): string[] {
 
 // ---------------------------------------------------------------------------------------------
 // Tags removed (Appendix A of the WP20f plan, approved by the user 2026-11-21)
-
-/** The workflow tags (the four Google-run ones are recorded in calibre_marks before removal). */
-export const WORKFLOW_TAGS = [
-  'not_uploaded',
-  'curated',
-  'ln',
-  'needs-metadata',
-  'metadata-processed',
-  'metadata-unmatched',
-  'missing-metadata',
-] as const;
 
 /** The Google-run workflow marks whose books are recorded first (stage 2/4 rules read them). */
 export const RECORDED_MARKS = [
@@ -451,9 +441,9 @@ export const GOOGLE_CATEGORIES: readonly string[] = [
   '20th Century',
 ];
 
-const REMOVED = new Set([...WORKFLOW_TAGS, ...GOOGLE_CATEGORIES].map((t) => t.toLowerCase()));
+const REMOVED = new Set(GOOGLE_CATEGORIES.map((t) => t.toLowerCase()));
 
 /** Whether stage 5 removes this tag (case-insensitive, as Calibre compares tags). */
 export function isRemovedTag(tag: string): boolean {
-  return REMOVED.has(tag.trim().toLowerCase());
+  return REMOVED.has(tag.trim().toLowerCase()) || isTakeOffTag(tag);
 }

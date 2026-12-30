@@ -52,6 +52,19 @@ export interface CleanupEnv {
 
 let rev = 1000;
 
+/** The library the hand-checked books' Calibre numbers belong to (cleanup.db 89). */
+export function pinLabels(db: Database.Database, libraryId: string, prefix: '' | 'n' = ''): void {
+  db.prepare('INSERT OR REPLACE INTO label_libraries (prefix, library_id) VALUES (?, ?)').run(
+    prefix,
+    libraryId,
+  );
+}
+
+/** Chooses the library manga move to, as Settings does. */
+export function moveMangaTo(db: Database.Database, libraryId: string): void {
+  updateSettings(db, { move: { ...getSettings(db).move, targetLibraryId: libraryId } });
+}
+
 export async function makeCleanupEnv({
   leaseSeconds,
   service: serviceOptions = {},
@@ -214,6 +227,14 @@ export async function makeCleanupEnv({
       // cleanup.db 62 writes it on a server with the reader's libraries).
       if (getSettings(cleanupState.db).targetLibraryId === null)
         updateSettings(cleanupState.db, { targetLibraryId: libraryId() });
+      // What a user sets for their own libraries: none of it is a default of the app.
+      updateSettings(cleanupState.db, {
+        customTags: ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'],
+        takeOffTags: ['ln', 'needs-metadata', 'metadata-processed', 'metadata-unmatched'],
+      });
+      const manga = listLibraries(db).find((l) => l.folder === 'manga-library');
+      if (manga) moveMangaTo(cleanupState.db, manga.id);
+      pinLabels(cleanupState.db, libraryId());
       await env.index();
     },
   };

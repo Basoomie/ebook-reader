@@ -15,7 +15,7 @@ import type Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import type { CleanupSettings } from './settings';
-import { ALL_LIBRARIES, mapLabeledIds, type FieldPause } from './stage2-gate';
+import { ALL_LIBRARIES, labelLibrary, mapLabeledIds, type FieldPause } from './stage2-gate';
 import type { Stage4Gold } from './stage4/score';
 
 export const MANGA_LABELS_FILENAME = 'manga-labels.json';
@@ -80,10 +80,10 @@ export function mapMangaLabels(
   ids: string[],
 ): Map<string, number> {
   const out = new Map<string, number>();
-  // `n<calibre id>` (2026-12-05, the catalogs' genre labels): a book of the manga library named by
-  // its own Calibre id (it never was in the japanese-library, so no move leads to it).
+  // `n<calibre id>` (2026-12-05, the catalogs' genre labels): a book named by its own Calibre id in
+  // the manga library it was labeled in (no move leads to it).
   const own = ids.filter((id) => /^n\d+$/.test(id));
-  if (own.length && isMangaLibrary(db, libraryId))
+  if (own.length && labelLibrary(db, 'n') === libraryId)
     for (const id of own) out.set(`${MANGA_GID_PREFIX}${id}`, Number(id.slice(1)));
   for (const [id, calibreId] of mapLabeledIds(
     db,
@@ -118,16 +118,24 @@ export function mangaBooks(db: Database.Database, libraryId: string): 'all' | Se
 }
 
 /**
- * Whether manga moves brought books into this library (every book of it is then judged manga).
+ * Whether this is a library manga move to: moves brought books into it, or Settings names it
+ * (a new one, before its first move). Every book of it is then judged manga.
  * A language move (move-by-language.md) brings text books: it never makes a library a manga one.
  */
 export function isMangaLibrary(db: Database.Database, libraryId: string): boolean {
-  return !!db
-    .prepare(
-      `SELECT 1 FROM calibre_moves INDEXED BY calibre_moves_kind_to
-       WHERE to_library_id = ? AND kind = 'manga' LIMIT 1`,
-    )
-    .get(libraryId);
+  return (
+    !!db
+      .prepare(
+        `SELECT 1 FROM calibre_moves INDEXED BY calibre_moves_kind_to
+         WHERE to_library_id = ? AND kind = 'manga' LIMIT 1`,
+      )
+      .get(libraryId) ||
+    !!db
+      .prepare(
+        `SELECT 1 FROM settings WHERE key = 'move' AND json_extract(value_json, '$.targetLibraryId') = ?`,
+      )
+      .get(libraryId)
+  );
 }
 
 /** One book's group by mangaBooks' rule (its own format proposal; one indexed lookup). */

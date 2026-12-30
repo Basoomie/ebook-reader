@@ -114,6 +114,10 @@ const HELP: Record<string, string> = {
     'How long the cleanup waits for one answer from Audiobookshelf before giving up on that request. Raise it only if Audiobookshelf is slow and requests fail.',
   libraries:
     'Tick the reader libraries the cleanup should look after and order them with the arrows; the first is the one the pages open on. Unticking a library only stops work there: everything already done and found is kept.',
+  mangaTarget:
+    'Books tagged as manga move to this library. It must be ticked in the list above. With none chosen, manga stay where they are.',
+  takeOffTags:
+    'Marks another program left on your books, such as “needs-metadata”. The genre-and-tag step takes exactly these off, unless a tag is also in your own Calibre tags above.',
   customTags:
     'Tags you added yourself. When two copies of a book are compared, the copy with more of these stays and the removed copy’s tags from this list are carried over; the genre-and-tag step never removes them.',
   tagLooks: 'New books are always checked. This is only about the books already in your libraries.',

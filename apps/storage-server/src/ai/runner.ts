@@ -18,7 +18,6 @@
  */
 import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
-import fs from 'fs';
 import { gunzipSync, gzipSync } from 'zlib';
 import type { AiCore } from './core';
 import { dropHold, putHold, recordedRefs, recordSpendMany, resetHolds } from './ledger';
@@ -44,11 +43,6 @@ import type { AiStageSpec, Provider, StoredAnswer } from './types';
 import { waitIsNote, waitText, type AiWait } from './waits';
 
 export type { AiWait } from './waits';
-
-/** A picture's share of a prompt, in characters of text (a sheet of pages: about 3,400 tokens). */
-const PICTURE_CHARS = 2900;
-const promptSize = (c: CallInput): number =>
-  c.system.length + c.user.length + (c.pictures?.length ?? 0) * PICTURE_CHARS;
 
 /** How a model is asked (settings ai.modes; a model not listed: batch). */
 export function modeOf(s: AiSettings, model: string): AiMode {
@@ -716,13 +710,10 @@ export class AiRunner {
     const ev = this.evidenceOf(spec, row.item_key);
     if (!ev) return null;
     const o = spec.request;
-    const pictures = spec.pictures?.(ev.evidence) ?? [];
-    if (pictures.some((f) => !fs.existsSync(f))) return null;
     return {
       model: row.model,
       system: spec.system,
       user: spec.userText(ev.evidence),
-      ...(pictures.length ? { pictures } : {}),
       schema: s.structuredOutputs ? { name: spec.schemaName, schema: spec.schema } : null,
       maxTokens: o?.maxTokens ?? s.maxTokens,
       ...(o?.effort ? { effort: o.effort } : {}),
@@ -777,14 +768,7 @@ export class AiRunner {
     const measured = expectedPromptTokens(recent, null);
     if (cap > 0 && open > 0 && measured !== null && open * measured >= cap)
       return { ...none, wait: this.queueFull(provider, model, open * measured, cap) };
-    const rows = this.queuedRows(
-      spec,
-      runId,
-      model,
-      Math.min(s.batchSize, spec.request?.maxBatch ?? s.batchSize),
-      this.labeledOnly(),
-      'batchable',
-    );
+    const rows = this.queuedRows(spec, runId, model, s.batchSize, this.labeledOnly(), 'batchable');
     if (!rows.length) return none;
     const inputs: { row: ReqRow; call: CallInput }[] = [];
     for (const row of rows) {
@@ -796,7 +780,8 @@ export class AiRunner {
       inputs.push({ row, call });
     }
     if (!inputs.length) return { sent: 0, answered: 0, wait: null };
-    const avgChars = inputs.reduce((a, x) => a + promptSize(x.call), 0) / inputs.length;
+    const avgChars =
+      inputs.reduce((a, x) => a + x.call.system.length + x.call.user.length, 0) / inputs.length;
     const f = this.fits(model, inputs.length, avgChars, true, s, recent, spec);
     if (f.fit === 0) return { sent: 0, answered: 0, wait: this.limitWait(f.one) };
     let take = inputs.slice(0, f.fit);
@@ -958,7 +943,8 @@ export class AiRunner {
       else this.finish(row.id, 'failed', null, null, null, 'no evidence record', false, s);
     }
     if (!calls.length) return { sent: 0, answered: 0, wait: null };
-    const avgChars = calls.reduce((a, x) => a + promptSize(x.call), 0) / calls.length;
+    const avgChars =
+      calls.reduce((a, x) => a + x.call.system.length + x.call.user.length, 0) / calls.length;
     // Flex is billed at the batch price (the estimate; the cost recorded is the tier charged).
     const flex = modeOf(s, model) === 'flex';
     const f = this.fits(model, calls.length, avgChars, flex, s, undefined, spec);

@@ -76,11 +76,11 @@ export const STEP: Record<string, StepText> = {
     w: 'Two AI models read each book; a genre or tag is kept only when both give it. Your own tags stay.'
   },
   mv: {
-    n: 'Move manga to manga-library',
+    n: 'Move manga to the manga library',
     w: 'Books tagged マンガ or 画像のみ move to the manga library with every detail and your reading data.'
   },
   lm: {
-    n: 'Move English books to english-library',
+    n: 'Move English books to the English library',
     w: 'Reads each book’s text; a book in English moves to the English library with every detail and your reading data.'
   },
   wv: {

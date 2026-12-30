@@ -45,6 +45,9 @@ export interface En5Counts {
   noFormat: number;
   noTerms: number;
   /** Labeled books whose change went to Review (rules 3). */
+  /** Books with a term that waits for an answer in Review. */
+  held?: number;
+  /** Its name before (a run made earlier). */
   labeledWrong?: number;
 }
 
@@ -114,7 +117,7 @@ export function en5Bar(p: En5Status['progress']): ProgressBar | null {
 /** What the run would change, once done. */
 export function en5CountLines(c: En5Counts | null): string[] {
   if (!c) return [];
-  const review = c.labeledWrong ?? 0;
+  const review = c.held ?? c.labeledWrong ?? 0;
   const lines = [
     `${n(c.books)} books to change: ${n(c.added)} tags added, ${n(c.removed)} taken off.`
   ];
@@ -124,7 +127,7 @@ export function en5CountLines(c: En5Counts | null): string[] {
     );
   if (review > 0)
     lines.push(
-      `${n(review)} labeled ${review === 1 ? 'book has' : 'books have'} a term ${review === 1 ? 'its' : 'their'} label doesn't allow: in Review, never written.`
+      `${n(review)} ${review === 1 ? 'book has' : 'books have'} a term that waits for your answer: in Review, not written.`
     );
   if (c.noTerms > 0) lines.push(`${n(c.noTerms)} books get no genre or subject.`);
   return lines;

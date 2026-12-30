@@ -231,6 +231,8 @@ export interface Stage5GateView {
 export interface Stage5Gate {
   at: number;
   books: { genres: number; tags: number };
+  /** A labels file that can't be read: nothing is written. */
+  unreadable?: boolean;
   models: Stage5GateView;
   own: Stage5GateView;
   noRanobedb: Stage5GateView;
@@ -246,13 +248,6 @@ export interface Stage5Gate {
     books: { genres: number; tags: number };
     models: Stage5GateView;
     final: Stage5GateView;
-    below: string[];
-    held: { genres: boolean; tags: boolean };
-  };
-  /** Manga library: what only the two stronger models agreed on, on its own labels. */
-  pair?: {
-    genres: Stage5SetScore;
-    tags: Stage5SetScore;
     below: string[];
     held: { genres: boolean; tags: boolean };
   };
@@ -855,6 +850,10 @@ export interface CleanupSettings {
     pauseAtLagMs: number;
   };
   customTags: string[];
+  /** Marks of other programs stage 5 takes off; missing on an older server. */
+  takeOffTags?: string[];
+  /** The manga move (only its target is set here); missing on an older server. */
+  move?: { targetLibraryId?: string | null } & Record<string, unknown>;
   /** When a tag is added: the books already there by hand, or looked at by itself. */
   tagLooks?: 'hand' | 'auto';
   gate: GateSettings;

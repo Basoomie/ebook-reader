@@ -28,9 +28,7 @@ import { catalogTerms } from '../src/cleanup/stage5/catalogs/rules';
 import { RANOBEDB_MAP } from '../src/cleanup/stage5/vocab';
 import { STAGE5_EN_SPEC } from '../src/cleanup/stage5/en/prompt';
 import {
-  addedOnly,
   askedAnew,
-  pairWithAnew,
   removedTermIds,
   withYourNames,
   withYourTags,
@@ -404,11 +402,6 @@ describe('a starting tag whose meaning the user changed', () => {
     expect(yourTagsOf(answers([], ['harem']), spec, YOUR_ROLES, 'k').size).toBe(0);
     // Not asked anew (a book from before the change): the old answer stands, untouched.
     expect(withoutAsked(old, askedAnew(answers(['harem'], null), spec, YOUR_ROLES, 'k'))).toBe(old);
-  });
-  it('on a manga waits with the pair’s other tags; the user’s own tags don’t', () => {
-    const given = new Set(['harem', 'marriage', 'ヤンデレ']);
-    expect([...addedOnly(given)]).toEqual(['ヤンデレ']);
-    expect([...pairWithAnew(new Set(['magic']), given)]).toEqual(['magic', 'harem']);
   });
   it('its own line again is no change; a tag no model is asked about has none', () => {
     expect(edit('', changed).meanings).toBeUndefined();

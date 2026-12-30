@@ -112,7 +112,7 @@ describe('the language move card', () => {
       mangaWaits: [{ title: 'The Last Children of Tokyo', library: 'japanese-library' }]
     });
     expect(langMoveLines(one)).toContain(
-      '1 book waits for your answer in “Manga held back” (the step “Move manga to manga-library”): “The Last Children of Tokyo”. “Keep it here” there lets it move to english-library.'
+      '1 book waits for your answer in “Manga held back” (the step “Move manga to the manga library”): “The Last Children of Tokyo”. “Keep it here” there lets it move to english-library.'
     );
     const many = status({
       counts: { ...base.counts, forManga: 7 },

@@ -63,10 +63,10 @@ describe('English stage 5 card words', () => {
       imported: 77,
       noFormat: 12,
       noTerms: 6,
-      labeledWrong: 25
+      held: 25
     });
     expect(lines[0]).toBe('434 books to change: 1,335 tags added, 77 taken off.');
-    expect(lines.some((l) => l.startsWith('25 labeled books have a term'))).toBe(true);
+    expect(lines.some((l) => l.startsWith('25 books have a term that waits'))).toBe(true);
     expect(en5CountLines(null)).toEqual([]);
   });
 

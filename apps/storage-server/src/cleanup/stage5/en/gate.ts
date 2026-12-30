@@ -13,6 +13,15 @@ import fs from 'fs';
 import path from 'path';
 import type Database from 'better-sqlite3';
 import { scoreSet, type SetScore } from '../gate';
+
+/**
+ * These rules' own scores (rules 3, the held-out half of the 131 checked books, 2026-12-07): what
+ * the gate judges by where a library has too few checked books. A rules change updates it.
+ */
+export const EN5_RULES_SCORES = {
+  genres: { rightPercent: 96.1, foundPercent: 100 },
+  tags: { rightPercent: 81.8, foundPercent: 86.4 },
+} as const;
 import { GENRE_IDS, SUBJECT_IDS, TAG_IDS } from '../vocab';
 
 export const EN_GENRE_LABELS_FILENAME = 'genre-labels.json';
@@ -86,27 +95,12 @@ export interface En5Bars {
   tagsFound: number;
 }
 
-/**
- * The ids stage 5 decided for a labeled book that its label doesn't allow, as the gate counts them
- * wrong (genres and subjects against the label's genres, story tags against its tags). Such a
- * book's change goes to Review: a value known to be wrong is never written.
- */
-export function labeledWrongIds(label: EnGenreLabel, ids: readonly string[]): string[] {
-  const [gc, go] = label.genres;
-  const genres = new Set([...gc, ...go]);
-  const tags = label.tags ? new Set([...label.tags[0], ...label.tags[1]]) : null;
-  return ids.filter((x) => {
-    if (GENRE_IDS.has(x) || SUBJECT_IDS.has(x)) return !genres.has(x);
-    if (tags && TAG_IDS.has(x)) return !tags.has(x);
-    return false;
-  });
-}
-
 /** Scores the labeled books; `applied(uuid)` gives the ids stage 5 decided for a book. */
 export function scoreEn5(
   labeled: ReadonlyMap<string, EnGenreLabel>,
   applied: (uuid: string) => ReadonlySet<string> | null,
   bars: En5Bars,
+  minBooks = 0,
 ): En5GateResult {
   const half = (h: 'build' | 'held'): En5HalfScore => {
     const g: Record<string, [string[], string[]]> = {};
@@ -135,8 +129,8 @@ export function scoreEn5(
   const build = half('build');
   const held = half('held');
   const below: string[] = [];
-  const check = (name: string, s: SetScore, right: number, found: number) => {
-    if (s.books === 0) return;
+  const check = (name: 'genres' | 'tags', set: SetScore, right: number, found: number) => {
+    const s = set.books < Math.max(1, minBooks) ? EN5_RULES_SCORES[name] : set;
     if ((s.rightPercent ?? 100) < right)
       below.push(`${name}: ${s.rightPercent} % right (bar ${right} %)`);
     if ((s.foundPercent ?? 0) < found)

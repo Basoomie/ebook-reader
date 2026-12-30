@@ -36,11 +36,6 @@ import { listFieldPauses } from './stage2-gate';
 import { heldByGroup, isMangaLibrary } from './format-gate';
 import { stage5Holds } from './stage5/hold';
 import { ArrivalMangaCache } from './stage5/arrival-manga';
-import {
-  addsCheckedLabel,
-  checkedPictureLabels,
-  type CheckedLabel,
-} from './stage5/checked-pictures';
 import { FORMAT_TAGS } from './stage5/vocab';
 import { titleSort } from './title-rules';
 import { illustratorIsNames, plannerSnapshot, type Stage2Book } from './stage2-snapshot';
@@ -700,21 +695,11 @@ export class Stage2Batches {
     // New arrivals' manga outside the manga library (stage5/arrival-manga.ts): read once the rows
     // are known, for their books only.
     let arrivalManga: ReadonlySet<string> = new Set();
-    // Picture books checked page by page (stage5/checked-pictures.ts): a small table, read whole.
-    const checkedLabels: ReadonlyMap<string, CheckedLabel> =
-      this.stage === 5 && !isMangaLibrary(this.db, libraryId)
-        ? checkedPictureLabels(this.db, libraryId)
-        : new Map();
     const MANGA_TAG = FORMAT_TAGS.manga.ja;
     const holds5 =
       this.stage === 5
-        ? stage5Holds(
-            this.db,
-            libraryId,
-            pauses,
-            settings.tagList,
-            (uuid) => arrivalManga.has(uuid),
-            (uuid) => checkedLabels.get(uuid) ?? null,
+        ? stage5Holds(this.db, libraryId, pauses, settings.tagList, (uuid) =>
+            arrivalManga.has(uuid),
           )
         : null;
     const isHeld =
@@ -728,7 +713,6 @@ export class Stage2Batches {
           ? new Set<string>(STAGE5_WRITTEN_FIELDS)
           : null;
     return {
-      checkedLabels,
       readManga: async (rows: { calibre_uuid: string; new_json: string }[]): Promise<void> => {
         arrivalManga = await this.arrivalMangaCache.books(
           this.db,
@@ -781,25 +765,16 @@ export class Stage2Batches {
   /**
    * `analysisId` (WP20g): plan the proposals of a new-arrivals run (arrivals:<run>) instead of the
    * stage's current analysis; then only that run's own proposals (no decided ones of the library).
-   * `checkedLabelsOnly` (stage 5 in Preview, the labels-only write of checked-pictures.ts): only
-   * the changes of checked picture books that add their label are looked at; every other proposal
-   * of the stage is left exactly as it is (not written, not held, not lifted, not set aside).
    */
   async plan(
     libraryId: string,
-    opts: { analysisId?: string; checkedLabelsOnly?: boolean } = {},
+    opts: { analysisId?: string } = {},
   ): Promise<{ batch: BatchRow | null; reason: string | null }> {
     if (this.batches.open()) return { batch: null, reason: 'A batch is being applied' };
-    const labelsOnly = opts.checkedLabelsOnly === true;
-    if (labelsOnly && (this.stage !== 5 || opts.analysisId || isMangaLibrary(this.db, libraryId)))
-      return { batch: null, reason: null };
-    if (!labelsOnly) {
-      this.reviewSplitNames(libraryId);
-      await this.liftNameHolds(libraryId);
-    }
+    this.reviewSplitNames(libraryId);
+    await this.liftNameHolds(libraryId);
     const settings = getSettings(this.db);
     const holds = this.holds(libraryId, settings);
-    const { checkedLabels } = holds;
     let rows = this.db
       .prepare(
         `SELECT id, calibre_id, calibre_uuid, field, old_json, new_json, evidence_json, created_at,
@@ -828,14 +803,6 @@ export class Stage2Batches {
       analysis_id: string | null;
       decided_by: string | null;
     }[];
-    // The labels-only write: nothing but the checked books' own label changes goes further.
-    if (labelsOnly) {
-      rows = rows.filter(
-        (r) =>
-          r.decided_by === null && addsCheckedLabel(checkedLabels.get(r.calibre_uuid), r.new_json),
-      );
-      if (rows.length === 0) return { batch: null, reason: null };
-    }
     // Rules 28: one store record never goes to two books, also when a book was proposed again
     // after the series step's own hold (new arrivals).
     if (this.stage === 4) rows = this.holdCrossBook(rows, opts.analysisId);

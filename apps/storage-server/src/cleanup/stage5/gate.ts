@@ -11,8 +11,6 @@
  * The test: Haiku AND Luna, genres 91.3 % / 99.3 % / 70 of 80, tags 77.1 % / 99.0 % / 42 of 63.
  */
 import fs from 'fs';
-import path from 'path';
-import { GENRE_IDS, SUBJECT_IDS, TAG_IDS } from './vocab';
 
 export interface GenreLabels {
   /** Label id (Calibre id before stage 1) → [core, ok]; genres and subjects together. */
@@ -25,6 +23,20 @@ export const TEST_SCORES = {
   genres: { found: 91.3, right: 99.3, full: 70, books: 80 },
   tags: { found: 77.1, right: 99.0, full: 42, books: 63 },
 } as const;
+
+/**
+ * A labels file that is there and can't be read, or that Settings names and isn't there: nothing
+ * is written until it is mended. The usual file nobody made is no fault.
+ */
+export function labelsUnreadable(file: string | null, configured: boolean): boolean {
+  if (!file) return false;
+  try {
+    const v = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    return !v || typeof v !== 'object' || Array.isArray(v);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'ENOENT' || configured;
+  }
+}
 
 export function loadGenreLabels(file: string): GenreLabels | null {
   try {
@@ -98,11 +110,36 @@ export interface Stage5Bars {
   tagsFound: number;
 }
 
-/** Which sets fall below their bars (only with labeled books in the library). */
-export function belowBars(g: { genres: SetScore; tags: SetScore }, bars: Stage5Bars): string[] {
+/** A set's score as the bars read it. */
+type Percents = Pick<SetScore, 'rightPercent' | 'foundPercent'>;
+
+/**
+ * These rules' own scores (rules 18, measured 2026-12-30 on 80 and 352 checked books): what the
+ * gate judges by where a library has too few checked books to say otherwise. A change of the rules
+ * that moves a score updates it here.
+ */
+export const RULES_SCORES: Record<'text' | 'manga', { genres: Percents; tags: Percents }> = {
+  text: {
+    genres: { rightPercent: 95.7, foundPercent: 92.2 },
+    tags: { rightPercent: 100, foundPercent: 68.6 },
+  },
+  manga: {
+    genres: { rightPercent: 100, foundPercent: 48.1 },
+    tags: { rightPercent: 100, foundPercent: 5 },
+  },
+};
+
+/** Which sets fall below their bars: by this library's checked books, else by the rules' scores. */
+export function belowBars(
+  g: { genres: SetScore; tags: SetScore },
+  bars: Stage5Bars,
+  /** Fewer checked books than `min` don't judge the rules: their own scores do. */
+  few?: { min: number; scores: { genres: Percents; tags: Percents } },
+): string[] {
   const below: string[] = [];
-  const check = (name: 'genres' | 'tags', s: SetScore, right: number, found: number) => {
-    if (s.books === 0) return;
+  const check = (name: 'genres' | 'tags', set: SetScore, right: number, found: number) => {
+    const s: Percents = few && set.books < few.min ? few.scores[name] : set;
+    if (!few && set.books === 0) return;
     if ((s.rightPercent ?? 100) < right)
       below.push(`${name}: ${s.rightPercent} % right (bar ${right} %)`);
     if ((s.foundPercent ?? 0) < found)
@@ -111,94 +148,4 @@ export function belowBars(g: { genres: SetScore; tags: SetScore }, bars: Stage5B
   check('genres', g.genres, bars.genresRight, bars.genresFound);
   check('tags', g.tags, bars.tagsRight, bars.tagsFound);
   return below;
-}
-
-/**
- * The stronger pair's own gate on manga (rules 17, 2026-12-28). Its labels are read from each
- * volume's pages and blurb (`n<calibre id>` of the manga library), apart from manga-labels.json:
- * that key counts what the sites state as right (a genre of the whole work), this one what a volume
- * shows, and each is wrong for the other's terms (measured: the sources 91.1 % right on this key, the
- * pair's story tags 68.9 % on that one). Without the file, or below the bars, the pair adds nothing.
- */
-export const MANGA_PAIR_LABELS_FILENAME = 'manga-pair-labels.json';
-
-export const mangaPairLabelsFile = (dbDir: string | null | undefined): string | null =>
-  dbDir ? path.join(dbDir, 'cleanup', 'reference-sample', MANGA_PAIR_LABELS_FILENAME) : null;
-
-export interface PairLabels extends GenreLabels {
-  /** Books the pair never adds to (label ids): their pages could not be judged. */
-  hold: string[];
-}
-
-export function loadPairLabels(file: string | null): PairLabels | null {
-  const l = file ? loadGenreLabels(file) : null;
-  if (!l) return null;
-  const { hold } = JSON.parse(fs.readFileSync(file!, 'utf8')) as { hold?: unknown };
-  return { ...l, hold: Array.isArray(hold) ? hold.map(String) : [] };
-}
-
-/**
- * A pair's term this book never gets: one its own labels don't have (a value known to be wrong is
- * never written), or any on a held book.
- */
-export function pairRefuses(labels: PairLabels, calibreId: number, id: string): boolean {
-  const gid = `n${calibreId}`;
-  if (labels.hold.includes(gid)) return true;
-  const l = (TAG_IDS.has(id) ? labels.tags : labels.genres)[gid];
-  return !!l && !l[0].includes(id) && !l[1].includes(id);
-}
-
-/**
- * The erotic shelves, by the book's own tags and terms: their pages were left unread (2026-12-28), so
- * nothing the pair says of them was measured, and it adds nothing to them.
- */
-export function pairUnmeasured(shown: ReadonlySet<string>): boolean {
-  if (['お色気', '官能'].some((t) => shown.has(t))) return true;
-  return shown.has('学園') && ['ティーンズラブ', 'ボーイズラブ', '百合'].some((t) => shown.has(t));
-}
-
-export interface PairGate {
-  genres: SetScore;
-  tags: SetScore;
-  below: string[];
-  held: { genres: boolean; tags: boolean };
-  /** The labels' held books, for the new-arrivals pass (with the `wrong` lists: `gateRefuses`). */
-  hold: string[];
-}
-
-/** `pairRefuses` from a stored gate: the new-arrivals pass has no labels file. */
-export function gateRefuses(g: PairGate, calibreId: number, id: string): boolean {
-  const gid = `n${calibreId}`;
-  return (
-    g.hold.includes(gid) ||
-    [...g.genres.wrong, ...g.tags.wrong].some((w) => w.gid === gid && w.id === id)
-  );
-}
-
-/** `applied`: a labeled book's terms only the pair gave (null = not a book of this library). */
-export function pairGate(
-  labels: PairLabels | null,
-  applied: (gid: string) => ReadonlySet<string> | null,
-  bars: Stage5Bars,
-): PairGate {
-  const genres = scoreSet(
-    labels?.genres ?? {},
-    applied,
-    (x) => GENRE_IDS.has(x) || SUBJECT_IDS.has(x),
-  );
-  const tags = scoreSet(labels?.tags ?? {}, applied, (x) => TAG_IDS.has(x));
-  const below: string[] = [];
-  const check = (name: 'genres' | 'tags', s: SetScore, right: number): boolean => {
-    if (!labels) below.push(`${name}: no ${MANGA_PAIR_LABELS_FILENAME}`);
-    else if (s.rightPercent === null) below.push(`${name}: no labeled book has one`);
-    else if (s.rightPercent < right)
-      below.push(`${name}: ${s.rightPercent} % right (bar ${right} %)`);
-    else return false;
-    return true;
-  };
-  const held = {
-    genres: check('genres', genres, bars.genresRight),
-    tags: check('tags', tags, bars.tagsRight),
-  };
-  return { genres, tags, below, held, hold: labels?.hold ?? [] };
 }

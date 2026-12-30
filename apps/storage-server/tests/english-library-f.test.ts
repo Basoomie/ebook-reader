@@ -28,6 +28,7 @@ import {
   kindFromAnswers,
   kindsOf,
 } from '../src/cleanup/stage5/en/decide';
+import { useTakeOffTags } from '../src/cleanup/stage5/take-off';
 import {
   amazonDescription,
   goodreadsDescription,
@@ -38,7 +39,7 @@ import {
   readSourceText,
 } from '../src/cleanup/stage5/en/sources';
 import { chooseEnDescription, enCategories, keptFormat } from '../src/cleanup/stage5/en/evidence';
-import { labeledWrongIds, scoreEn5, type EnGenreLabel } from '../src/cleanup/stage5/en/gate';
+import { scoreEn5, type EnGenreLabel } from '../src/cleanup/stage5/en/gate';
 import { parseStage5EnAnswer } from '../src/cleanup/stage5/en/prompt';
 import type { Stage5Answer } from '../src/cleanup/stage5/prompt';
 import type { EnHeard } from '../src/cleanup/stage4/en/rules';
@@ -215,6 +216,7 @@ describe('English books part F: the decisions', () => {
       'Zen',
       'Other',
     ];
+    useTakeOffTags(['curated']);
     const subjects = ['Psychology, Personal Growth, Zen', 'Self-help', 'curated', 'mine-x'];
     expect(importTags(current, subjects, ['mine-*'])).toEqual(['Zen']);
   });
@@ -316,20 +318,6 @@ describe('English books part F: the decisions', () => {
 });
 
 describe('English books part F: the gate', () => {
-  it('names the terms a labeled book has that its label does not allow', () => {
-    const label: EnGenreLabel = {
-      id: 'H9',
-      half: 'held',
-      kind: 'nonfiction',
-      genres: [[SUBJECT], ['nf_history']],
-      tags: [[TAG], []],
-    };
-    expect(labeledWrongIds(label, [SUBJECT, 'nf_history', TAG])).toEqual([]);
-    expect(labeledWrongIds(label, [SUBJECT, 'nf_essay'])).toEqual(['nf_essay']);
-    // A label without tags judges no story tag.
-    expect(labeledWrongIds({ ...label, tags: undefined }, [SUBJECT, firstOf('tag')])).toEqual([]);
-  });
-
   it('scores each half on its own; the bars apply to the held-out half', () => {
     const label = (id: string, h: 'build' | 'held', core: string[]): EnGenreLabel => ({
       id,
@@ -350,6 +338,7 @@ describe('English books part F: the gate', () => {
     expect(r.build.genres.rightPercent).toBe(100);
     expect(r.held.genres.rightPercent).toBe(0);
     expect(r.held_fields.genres).toBe(true);
-    expect(r.held_fields.tags).toBe(false);
+    // No checked book has a story tag: the rules' own score (81.8 % right) judges them.
+    expect(r.held_fields.tags).toBe(true);
   });
 });

@@ -55,8 +55,7 @@ import {
   STAGE5_RULES_VERSION,
   byKind,
   mangaOwn,
-  pairOnly,
-  strongPairTerms,
+  retiredOnly,
   ownTerms,
   seriesUnion,
   tagChange,
@@ -69,8 +68,6 @@ import { mangaTerms } from './manga-terms';
 import {
   YOUR_ROLES,
   askedAnew,
-  addedOnly,
-  pairWithAnew,
   withYourTags,
   withoutAsked,
   yourTagsOf,
@@ -78,18 +75,14 @@ import {
 } from './your-tags';
 import { NovelSeries } from './novel-series';
 import {
+  RULES_SCORES,
   TEST_SCORES,
   belowBars,
+  labelsUnreadable,
   loadGenreLabels,
   scoreSet,
   type GenreLabels,
   type SetScore,
-  mangaPairLabelsFile,
-  loadPairLabels,
-  pairGate,
-  pairRefuses,
-  pairUnmeasured,
-  type PairGate,
 } from './gate';
 import {
   STAGE5_EVIDENCE_VERSION,
@@ -146,6 +139,8 @@ export interface Stage5Gate {
   at: number;
   /** Labeled books in the library now (genre labels, tag labels). */
   books: { genres: number; tags: number };
+  /** A labels file that can't be read: nothing is written. */
+  unreadable?: boolean;
   /** Both models, per book (comparable with the genre test). */
   models: GateView;
   /** Every source per book (as written: per book, decided 2026-11-21). */
@@ -170,8 +165,6 @@ export interface Stage5Gate {
     below: string[];
     held: { genres: boolean; tags: boolean };
   };
-  /** The stronger pair's terms on manga (gate.ts `pairGate`); absent outside a manga library. */
-  pair?: PairGate;
   passed: boolean;
   /** Labeled books not asked (labeledOnly left the models out, or no answer). */
   notAsked: number;
@@ -1255,26 +1248,10 @@ export class Stage5 {
             ev.evidence,
             c,
             ev.evidence.format ?? (r.arrival ? (formats?.get(r.calibre_uuid) ?? null) : null),
-            // Rules 17. Another library's manga are held as a whole when a term is added
-            // (hold.ts), which would hold their approved removals too: the manga library's only.
-            manga === 'all'
-              ? pairWithAnew(
-                  strongPairTerms(
-                    withoutAsked(
-                      this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradePrimary', key)),
-                      anew,
-                    ),
-                    withoutAsked(
-                      this.answered(runner.answerOfAnyList(STAGE5_SPEC, 'upgradeSecondary', key)),
-                      anew,
-                    ),
-                  ),
-                  yourTagsOf(runner, yourSpec, YOUR_ROLES, key),
-                )
-              : undefined,
-            // The user's tags, as its run decided them (arrivals/stage5-pass.ts); the library
-            // itself never proposes one (proposeStep).
-            manga === 'all' ? addedOnly(yourTagsOf(runner, yourSpec, YOUR_ROLES, key)) : undefined,
+            // The user's own question, as its run asked it (arrivals/stage5-pass.ts). The library itself
+            // never proposes a tag the user added (proposeStep). Another library's manga are held as
+            // a whole when a term is added (hold.ts), which would hold their approved removals too.
+            manga === 'all' ? yourTagsOf(runner, yourSpec, YOUR_ROLES, key) : undefined,
             names,
           );
         } else if (!(manga && inManga(manga, r.calibre_uuid)))
@@ -1321,22 +1298,6 @@ export class Stage5 {
       out.set(r.item_key.slice(prefix.length), JSON.parse(r.value_json) as OwnTerms);
     }
     return out;
-  }
-
-  /** The pair's gate of a manga library: its terms on the labeled books, on its own labels. */
-  private pairGateOf(p4: Stage4Progress, own: Map<string, OwnTerms>): PairGate | undefined {
-    if (this.mangaNow(p4) !== 'all') return undefined;
-    const snap = this.deps.analysis.loadSnapshot(p4.libraryId);
-    return pairGate(
-      loadPairLabels(mangaPairLabelsFile(this.deps.dbDir)),
-      (gid) => {
-        const uuid = snap.books.get(Number(gid.replace(/^n/, '')))?.uuid;
-        const o = uuid ? own.get(uuid) : undefined;
-        if (!o) return null;
-        return new Set(Object.keys(o.terms).filter((id) => pairOnly(o.terms[id])));
-      },
-      getSettings(this.db).gate.stage5Manga,
-    );
   }
 
   private unionNow(p4: Stage4Progress, p: Stage5Progress): Map<number, Record<string, UnionTerm>> {
@@ -1398,7 +1359,7 @@ export class Stage5 {
       if (!o) return null;
       return new Set(
         Object.entries(o.terms)
-          .filter(([, s]) => !pairOnly(s) && keep(s))
+          .filter(([, s]) => !retiredOnly(s) && keep(s))
           .map(([id]) => id),
       );
     };
@@ -1433,8 +1394,7 @@ export class Stage5 {
     const unionOf = (m: Map<number, Record<string, UnionTerm>>) => (gid: string) => {
       const id = gids.get(gid);
       const u = id === undefined ? undefined : m.get(id);
-      // The pair's own terms have their own gate (pairGateOf).
-      return u ? new Set(Object.keys(u).filter((id) => !pairOnly(u[id].sources))) : null;
+      return u ? new Set(Object.keys(u).filter((id) => !retiredOnly(u[id].sources))) : null;
     };
     // One gate across the libraries (gate-parts.ts): this library's sets of its labeled books
     // are saved; each view reads every library's (a labeled book is in one library).
@@ -1464,14 +1424,20 @@ export class Stage5 {
       noRanobedb: view(fromParts('noRanobedb')),
       final: view(fromParts('final')),
     };
-    const below = belowBars(g.final, settings.gate.stage5);
+    const below = belowBars(g.final, settings.gate.stage5, {
+      min: settings.gate.minBooks,
+      scores: RULES_SCORES.text,
+    });
     const held = {
       genres: below.some((b) => b.startsWith('genres')),
       tags: below.some((b) => b.startsWith('tags')),
     };
     const mangaView = viewOf('manga');
     const m = { models: mangaView(fromParts('models')), final: mangaView(fromParts('final')) };
-    const mBelow = belowBars(m.final, settings.gate.stage5Manga);
+    const mBelow = belowBars(m.final, settings.gate.stage5Manga, {
+      min: settings.gate.minBooks,
+      scores: RULES_SCORES.manga,
+    });
     const mHeld = {
       genres: mBelow.some((b) => b.startsWith('genres')),
       tags: mBelow.some((b) => b.startsWith('tags')),
@@ -1498,6 +1464,12 @@ export class Stage5 {
     }
     p.gate = {
       at: Date.now(),
+      unreadable:
+        labelsUnreadable(this.labelsFile(), settings.gate.genreLabelsFile !== '') ||
+        labelsUnreadable(
+          mangaLabelsFile(settings, this.deps.dbDir ?? undefined),
+          settings.gate.mangaLabelsFile !== '',
+        ),
       books: { genres: g.final.genres.books, tags: g.final.tags.books },
       ...g,
       test: TEST_SCORES,
@@ -1509,7 +1481,6 @@ export class Stage5 {
         below: mBelow,
         held: mHeld,
       },
-      pair: this.pairGateOf(p4, own),
       passed:
         g.final.genres.books > 0 &&
         g.final.tags.books > 0 &&
@@ -1537,13 +1508,6 @@ export class Stage5 {
 
     const textHeld = p.gate?.held ?? { genres: false, tags: false };
     const mangaHeld = p.gate?.manga?.held ?? textHeld;
-    // Held until its own gate has passed (rules 17).
-    const pairHeld = p.gate?.pair?.held ?? { genres: true, tags: true };
-    const pairLabels = p.gate?.pair ? loadPairLabels(mangaPairLabelsFile(this.deps.dbDir)) : null;
-    const pairWrites = (calibreId: number, id: string): boolean =>
-      !!pairLabels &&
-      !(BY_ID.get(id)?.kind === 'tag' ? pairHeld.tags : pairHeld.genres) &&
-      !pairRefuses(pairLabels, calibreId, id);
     const differ = textHeld.genres !== mangaHeld.genres || textHeld.tags !== mangaHeld.tags;
     const manga = differ ? this.mangaNow(p4) : null;
     const rows = this.slice(all, p.cursor, SLICE * 4).map((x) => x.book);
@@ -1614,15 +1578,10 @@ export class Stage5 {
         }
         const inside = in4.has(b.uuid);
         const held = manga && inManga(manga, b.uuid) ? mangaHeld : textHeld;
-        const shown = new Set([
-          ...b.tags,
-          ...Object.keys(union.get(b.calibreId) ?? {}).map((id) => BY_ID.get(id)?.ja ?? id),
-        ]);
-        const pairOff = pairUnmeasured(shown);
         const u = inside
           ? Object.fromEntries(
               Object.entries(union.get(b.calibreId) ?? {}).filter(
-                ([id, t]) => !pairOnly(t.sources) || (!pairOff && pairWrites(b.calibreId, id)),
+                ([, t]) => !retiredOnly(t.sources),
               ),
             )
           : null;
