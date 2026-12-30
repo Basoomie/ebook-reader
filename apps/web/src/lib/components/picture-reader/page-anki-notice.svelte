@@ -5,6 +5,7 @@
    * picture was written.
    */
   import { createEventDispatcher } from 'svelte';
+  import { dismissOnOutsideTap } from '$lib/anki/outside-tap';
   import type { ReaderEnrichOutcome } from '$lib/anki/reader-enrich';
 
   export let message = '';
@@ -20,6 +21,7 @@
   class="c-reader-notice writing-horizontal-tb fixed inset-x-4 top-4 z-20 mx-auto max-w-md p-2"
   role="status"
   data-testid="anki-notice"
+  use:dismissOnOutsideTap={() => dispatch('close')}
 >
   <div class="flex items-start gap-2">
     {#if rows.length}
