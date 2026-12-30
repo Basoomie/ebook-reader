@@ -320,6 +320,29 @@ describe('stage 3: classified again, and the review decisions', () => {
     }
   });
 
+  it('the status answers only after the written books are counted in slices', async () => {
+    const order: string[] = [];
+    const ready = env.service.writtenBooksReady.bind(env.service);
+    const status = env.service.status.bind(env.service);
+    const spies = [
+      vi.spyOn(env.service, 'writtenBooksReady').mockImplementation(async (l) => {
+        await ready(l);
+        order.push('counted');
+      }),
+      vi.spyOn(env.service, 'status').mockImplementation((...a) => {
+        order.push('answered');
+        return status(...a);
+      }),
+    ];
+    try {
+      const r = await request(env.app).get('/api/v1/cleanup/status').set(auth(user)).expect(200);
+      expect(r.body.available).toBe(true);
+      expect(order).toEqual(['counted', 'answered']);
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+  });
+
   it('a decisions file with a missing note or an unknown pair records nothing', () => {
     const c = pair('C1', 'C2');
     expect(

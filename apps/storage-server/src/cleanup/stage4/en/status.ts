@@ -50,14 +50,18 @@ export function en4Status(
   settings: CleanupSettings,
   now = Date.now(),
 ): En4Status {
+  // The books' states from their own index: a book's row is wide, and reading it once per request
+  // was 90,000 reads a look for 529 books (2026-12-29).
   const bySite = db
     .prepare(
-      `SELECT f.site, b.state AS book, f.state AS req, COUNT(*) AS n
+      `WITH b AS MATERIALIZED (
+         SELECT calibre_uuid, state FROM en4_books INDEXED BY en4_books_state WHERE library_id = ?)
+       SELECT f.site, b.state AS book, f.state AS req, COUNT(*) AS n
        FROM en4_requests r JOIN fetch_requests f ON f.id = r.request_id
-       JOIN en4_books b ON b.library_id = r.library_id AND b.calibre_uuid = r.calibre_uuid
+       JOIN b ON b.calibre_uuid = r.calibre_uuid
        WHERE r.library_id = ? GROUP BY f.site, b.state, f.state`,
     )
-    .all(libraryId) as { site: string; book: string; req: string; n: number }[];
+    .all(libraryId, libraryId) as { site: string; book: string; req: string; n: number }[];
   const books = db
     .prepare('SELECT state, COUNT(*) AS n FROM en4_books WHERE library_id = ? GROUP BY state')
     .all(libraryId) as { state: string; n: number }[];

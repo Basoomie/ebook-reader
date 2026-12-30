@@ -315,6 +315,15 @@ describe('stage 4 On: written through the field-write path', () => {
     expect(st.write).toMatchObject({ books: { done: 2 }, batches: 1 });
     expect(st.write!.changes.done).toBeGreaterThan(0);
     expect(st.write!.changes.done).toBe(st.write!.changes.total);
+    // After a server start the books are counted before the status answers, which counts none.
+    const parts = env.service.lp(env.libraryId());
+    parts.batchBooks.clear();
+    await env.service.writtenBooksReady(env.libraryId());
+    expect([...parts.batchBooks.values()]).toEqual([2]);
+    parts.status4Cache = null;
+    expect(
+      (env.service.stage4Status(env.libraryId(), Date.now() + 120_000) as typeof st).write,
+    ).toEqual(st.write);
     // Recorded so that a later check tells Calibre's own value from a user's change.
     const applied = new Map(
       (

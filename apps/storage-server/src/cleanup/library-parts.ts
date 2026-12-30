@@ -128,6 +128,8 @@ export class LibraryParts {
     counted: new Set(),
     books: 0,
   };
+  /** The status's counts of written books being read in slices (one reading for all who ask). */
+  writtenBooksReading: Promise<void> | null = null;
   /** Books read at each status (the reading's measured rate over the last minutes). */
   readMarks: { at: number; n: number; analysisId: string }[] = [];
   /**

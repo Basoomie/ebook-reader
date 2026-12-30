@@ -1398,6 +1398,10 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     });
   });
 
+  router.get(
+    '/cleanup/status',
+    afterReading(async (req) => options.service?.writtenBooksReady(libOf(options.service, req))),
+  );
   router.get('/cleanup/status', (req, res) => {
     if (!options.service) {
       res.json({ available: false, error: options.error ?? 'not set up' });
