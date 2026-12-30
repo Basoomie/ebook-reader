@@ -111,7 +111,7 @@ export function confirmSpec(lang: TagLang): AiStageSpec<ConfirmEvidence> {
         {
           title: e.title,
           ...(e.text ? { text: e.text } : {}),
-          suggested_tags: e.tags.map((t) => (t.meaning ? `${t.name}: ${t.meaning}` : t.name)),
+          suggested_tags: e.tags.map(asked),
         },
         null,
         1,
@@ -151,6 +151,13 @@ export function confirmEvidence(
   return { title: book.title, text: book.description || book.opening_text || null, tags };
 }
 
+/** How a tag stands in the question; an answer names it so, or by its name alone. */
+const asked = (t: ConfirmTag): string => (t.meaning ? `${t.name}: ${t.meaning}` : t.name);
+
+/** The words an answer gives for a tag; null when it says nothing shows it. */
+export const wordsFor = (answer: ConfirmAnswer | null, t: ConfirmTag): string | null =>
+  answer?.shown[nameForm(t.name)] ?? answer?.shown[nameForm(asked(t))] ?? null;
+
 /** At least this many letters: a single character is found in almost any text. */
 const MIN_WORDS = 2;
 
@@ -160,7 +167,7 @@ export function shownBy(answer: ConfirmAnswer | null, e: ConfirmEvidence): Set<s
   if (!answer) return out;
   const texts = [evidenceForm(e.title), evidenceForm(e.text ?? '')];
   for (const t of e.tags) {
-    const words = evidenceForm(answer.shown[nameForm(t.name)] ?? '');
+    const words = evidenceForm(wordsFor(answer, t) ?? '');
     if (words.length >= MIN_WORDS && texts.some((x) => x.includes(words))) out.add(t.id);
   }
   return out;

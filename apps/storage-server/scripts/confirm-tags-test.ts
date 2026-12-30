@@ -46,6 +46,7 @@ import {
   confirmSpec,
   confirmTags,
   shownBy,
+  wordsFor,
   type ConfirmAnswer,
   type ConfirmEvidence,
 } from '../src/cleanup/stage5/confirm';
@@ -373,12 +374,7 @@ function score() {
       for (const x of i.evidence.tags) {
         t.tags++;
         const k = `${g}:${i.id}:${x.id}`;
-        const words = a.map(
-          (s) =>
-            (s?.answer as ConfirmAnswer | null)?.shown?.[
-              x.name.normalize('NFKC').trim().toLowerCase()
-            ] ?? null,
-        );
+        const words = a.map((s) => wordsFor((s?.answer as ConfirmAnswer | null) ?? null, x));
         const good = i.right
           ? i.right.includes(x.id)
           : verdicts[k]

@@ -45,6 +45,11 @@ describe('the check of suggested tags', () => {
     expect(ok('猫')).toBe(false); // one letter shows nothing
     expect(ok('')).toBe(false);
     expect(ok('亭の夜2小さな村')).toBe(false); // the title's end joined to the text
+    // Named with its meaning, as the question lists it (the models do so more often than not).
+    expect(
+      shownBy(answer([['猫: a cat is a main character', '黒猫クロ', true]]), e).has('猫'),
+    ).toBe(true);
+    expect(shownBy(answer([['猫: another meaning', '黒猫クロ', true]]), e).size).toBe(0);
     expect(shownBy(answer([['犬', '黒猫クロ', true]]), e).size).toBe(0);
   });
 
