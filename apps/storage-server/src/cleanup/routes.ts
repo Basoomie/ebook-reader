@@ -924,25 +924,29 @@ const afterReading = (read: (req: Request) => Promise<unknown>): RequestHandler 
  */
 function addAudioRoutes(router: Router, options: CleanupOptions): void {
   const list = listRoutes(router, options);
-  router.get('/cleanup/audio/status', (req, res) => {
-    if (!options.audio) {
-      res.json({ available: false, error: options.error ?? 'not set up' });
-      return;
-    }
-    const lib = typeof req.query.library === 'string' ? req.query.library : '';
-    if (lib && lib !== 'japanese' && audioLibrary(lib) && !options.audioLibraries?.[lib]) {
-      res.json({ available: false, library: lib, error: `The ${lib} library is not set up` });
-      return;
-    }
-    const audio = audioOr503(options, req);
-    audio.warmLinks();
-    res.json({
-      available: true,
-      // WP22a: the libraries the page can show (the Japanese one always).
-      libraries: ['japanese', ...Object.keys(options.audioLibraries ?? {})],
-      ...audio.status(),
-    });
-  });
+  router.get(
+    '/cleanup/audio/status',
+    asyncHandler(async (req, res) => {
+      if (!options.audio) {
+        res.json({ available: false, error: options.error ?? 'not set up' });
+        return;
+      }
+      const lib = typeof req.query.library === 'string' ? req.query.library : '';
+      if (lib && lib !== 'japanese' && audioLibrary(lib) && !options.audioLibraries?.[lib]) {
+        res.json({ available: false, library: lib, error: `The ${lib} library is not set up` });
+        return;
+      }
+      const audio = audioOr503(options, req);
+      audio.warmLinks();
+      const status = await audio.statusSliced();
+      res.json({
+        available: true,
+        // WP22a: the libraries the page can show (the Japanese one always).
+        libraries: ['japanese', ...Object.keys(options.audioLibraries ?? {})],
+        ...status,
+      });
+    }),
+  );
 
   router.put(
     '/cleanup/audio/stages/:stage',
@@ -1400,15 +1404,15 @@ export function createCleanupRouter(options: CleanupOptions): Router {
 
   router.get(
     '/cleanup/status',
-    afterReading(async (req) => options.service?.writtenBooksReady(libOf(options.service, req))),
+    asyncHandler(async (req, res) => {
+      if (!options.service) {
+        res.json({ available: false, error: options.error ?? 'not set up' });
+        return;
+      }
+      const status = await options.service.statusSliced(libOf(options.service, req));
+      res.json({ available: true, ...status });
+    }),
   );
-  router.get('/cleanup/status', (req, res) => {
-    if (!options.service) {
-      res.json({ available: false, error: options.error ?? 'not set up' });
-      return;
-    }
-    res.json({ available: true, ...options.service.status(libOf(options.service, req)) });
-  });
 
   // The cleanup pages' covers (reading only): up to 200 Calibre books of one reader library, each
   // as the library's own signed thumbnail URL (null: no cover, missing, or not in the reader),

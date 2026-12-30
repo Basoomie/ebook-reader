@@ -19,7 +19,7 @@ import { getIndexState, getLibrary, listLibraries } from '../calibre/libraries';
 import { calibreCoverUrls, calibreReaderBookIds, type CatalogUser } from '../catalog/queries';
 import { pageThumbnail } from './stage3-picture-work';
 import { LibraryParts } from './library-parts';
-import { Slicer } from './slices';
+import { runSteps, runStepsSliced, Slicer } from './slices';
 import { COUNTER_BUNDLE, readCounterInfo } from '../counts/counter-bundle';
 import { WORDS_BUNDLE, readWordsBuild } from '../counts/words-bundle';
 import { stage2LangOf } from './stage2-lang';
@@ -1487,8 +1487,30 @@ export class CleanupService {
       this.timer.unref();
       this.trash.start();
       this.quarantine.start();
+      this.warming = this.warm();
     }
     void this.tick();
+  }
+
+  private warming: Promise<void> | null = null;
+
+  /**
+   * What the page's first look needs, read in slices once the server is up (2026-12-29): the
+   * written books' counts and stage 3's books took 16 s each in slices on the NAS, with the page
+   * waiting for them. A look that comes earlier joins the same reading.
+   */
+  private async warm(): Promise<void> {
+    for (const id of this.cleanupLibraries()) {
+      for (const read of [() => this.statusSliced(id), () => this.stage3BooksReady(id)]) {
+        if (this.stopped) return;
+        try {
+          await read();
+        } catch (e) {
+          if (!this.stopped)
+            this.log(`Cleanup: the page's first figures were not read: ${(e as Error).message}`);
+        }
+      }
+    }
   }
 
   /** The search box of the page's lists (list-search.ts): its worker, started by the first search. */
@@ -1503,6 +1525,7 @@ export class CleanupService {
     await this.listSearching?.close();
     if (this.timer) clearInterval(this.timer);
     await this.ticking;
+    await this.warming;
     await this.trash.stop();
     await this.quarantine.stop();
     for (const P of this.allParts()) {
@@ -4524,6 +4547,7 @@ export class CleanupService {
     const p4 = P.en4 ? null : P.analysis4?.progress();
     if (p4)
       for (const bt of this.finishedBatches(target, 4)) {
+        if (this.stopped) return;
         if (P.batchBooks.has(bt.id)) continue;
         this.batchBooksOf(P, bt.id, p4.analysisId);
         await sl.maybeTurn();
@@ -4550,6 +4574,7 @@ export class CleanupService {
     const books = new Set<string>();
     for (let i = 0; i < ids.length; i += 500) {
       await sl.maybeTurn();
+      if (this.stopped) return;
       for (const u of uuids.all(JSON.stringify(ids.slice(i, i + 500))) as string[]) books.add(u);
     }
     c.analysisId = p5.analysisId;
@@ -5925,21 +5950,66 @@ export class CleanupService {
   }
 
   status(libraryId: string | null = null, now = Date.now()) {
+    return runSteps(this.statusSteps(libraryId, now));
+  }
+
+  /** The status for the page's request: the written books counted first, then each part in turn. */
+  async statusSliced(libraryId: string | null = null) {
+    await this.writtenBooksReady(this.libraryOr(libraryId));
+    return runStepsSliced(this.statusSteps(libraryId, Date.now()));
+  }
+
+  private *statusSteps(libraryId: string | null, now: number) {
     // Manga part B: the stages of one library (the primary one unless the page names another),
     // and a line per library for the page's picker or columns.
     const target = this.libraryOr(libraryId);
     const lib = target ? getLibrary(this.opts.main, target) : null;
     // Counted once: the reader's index of 60,000+ books is read row by row (0.3 s on the PC).
     const present = lib ? presentBookCount(this.opts.main, lib.id) : undefined;
+    yield;
+    const cleanupLibraries: ReturnType<CleanupService['librarySummary']>[] = [];
+    for (const id of this.cleanupLibraries()) {
+      cleanupLibraries.push(this.librarySummary(id));
+      yield;
+    }
+    const checks = this.checks(now, present, target);
+    yield;
+    const stage1 = {
+      counts: this.stage1Counts(target),
+      skipReasons: this.stage1SkipReasons(target),
+      pace: this.stage1Pace(target, now),
+      openBatch: this.batches.open(),
+      awaitingIngest: target ? this.batches.awaitingIngest(1, target) : null,
+    };
+    yield;
+    const stage3 = this.stage3Status(target, now);
+    yield;
+    const stage4 = this.stage4Status(target, now);
+    yield;
+    const stage5 = this.stage5Status(target, now);
+    yield;
+    const counts2 = this.stage2Counts(target);
+    yield;
+    const skipReasons2 = this.stage2SkipReasons(target);
+    yield;
+    const stage2 = {
+      waiting: this.lp(target).waiting2,
+      counts: counts2,
+      skipReasons: skipReasons2,
+      fieldPauses: target ? listFieldPauses(this.db, target, 2) : [],
+      pace: this.stage2Pace(target, now),
+      booksLeft: this.stage2BooksLeft(target),
+    };
+    yield;
     return {
       stages: target ? listStages(this.db, target) : [],
       // English books part A: what this library's language rule set covers.
       rules: target ? this.rulesSummary(target) : null,
-      cleanupLibraries: this.cleanupLibraries().map((id) => this.librarySummary(id)),
+      cleanupLibraries,
       // The disk lock shared with the audiobook cleanup (WP21a).
       disk: this.diskLock.state(),
       waiting: this.lp(target).waiting,
-      checks: this.checks(now, present, target),
+      checks,
       sidecar: this.sidecar(now),
       target: lib
         ? {
@@ -5968,24 +6038,11 @@ export class CleanupService {
               libraries: this.calibreLibraries(),
             }
           : this.resolvedLibraryId(),
-      stage1: {
-        counts: this.stage1Counts(target),
-        skipReasons: this.stage1SkipReasons(target),
-        pace: this.stage1Pace(target, now),
-        openBatch: this.batches.open(),
-        awaitingIngest: target ? this.batches.awaitingIngest(1, target) : null,
-      },
-      stage3: this.stage3Status(target, now),
-      stage4: this.stage4Status(target, now),
-      stage5: this.stage5Status(target, now),
-      stage2: {
-        waiting: this.lp(target).waiting2,
-        counts: this.stage2Counts(target),
-        skipReasons: this.stage2SkipReasons(target),
-        fieldPauses: target ? listFieldPauses(this.db, target, 2) : [],
-        pace: this.stage2Pace(target, now),
-        booksLeft: this.stage2BooksLeft(target),
-      },
+      stage1,
+      stage3,
+      stage4,
+      stage5,
+      stage2,
     };
   }
 
