@@ -15,6 +15,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import request from 'supertest';
+import { listUsers } from '../src/db/users';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // Every new arrivals step these runs show has a count on the bar (run-stall-alert.md).
 import './helpers/step-counts';
@@ -1528,6 +1529,81 @@ describe('wp20g: a run end to end', () => {
     await beat(true);
     await steps();
     expect(env.service.arrivals.currentRun()!.p.writes.s2.batches).toHaveLength(1);
+    env.service.arrivals.stopRun();
+  });
+
+  it('“Use the new copy” of a book you have progress on: added, the old one set to go', async () => {
+    env.service.arrivals.stopRun();
+    env.cleanupDb
+      .prepare(`UPDATE batches SET state = 'failed' WHERE state IN ('planned', 'claimed')`)
+      .run();
+    await env.index();
+    const bytes = makeTextEpub({ title: 'B 改訂', chapters: chaptersOf(12) });
+    fs.writeFileSync(path.join(src, 'Discord', 'B better.epub'), bytes);
+    const preview = async () => {
+      env.service.arrivals.stopRun();
+      env.service.arrivals.setMode('analyse');
+      env.service.arrivals.requestRun();
+      await steps();
+    };
+    await preview();
+    const file = env.cleanupDb
+      .prepare(`SELECT id FROM calibre_arrival_files WHERE rel_path = 'Discord/B better.epub'`)
+      .get() as { id: number };
+    const uuid = uuidOf(L.B);
+    const source = env.db
+      .prepare(`SELECT book_id FROM book_sources WHERE calibre_uuid = ? AND missing_at IS NULL`)
+      .get(uuid) as { book_id: string };
+    // Your progress: a reader record of the book you have.
+    env.db
+      .prepare(
+        `INSERT OR REPLACE INTO audio_links (user_id, book_id, state, confirmed_at) VALUES (?, ?, 'none', 1)`,
+      )
+      .run(listUsers(env.db)[0].id, source.book_id);
+    const reviewId = Number(
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO calibre_arrival_reviews (review_key, kind, file_id, calibre_id, calibre_uuid, detail_json, run_id, created_at)
+           VALUES ('better:test', 'better_copy', ?, ?, ?, ?, NULL, 1)`,
+        )
+        .run(file.id, L.B, uuid, JSON.stringify({ pair: { cls: 'duplicate' } })).lastInsertRowid,
+    );
+    env.service.arrivals.decide(reviewId, 'add_new');
+    env.service.arrivals.stopRun();
+    env.service.arrivals.setMode('on');
+    env.service.arrivals.requestRun();
+    for (let round = 0; round < 6; round++) {
+      await steps();
+      await playAdds();
+      // The writer's part for the other batches, as the apply sidecar would leave them.
+      for (const open of env.cleanupDb
+        .prepare(`SELECT id FROM batches WHERE state IN ('planned', 'claimed')`)
+        .all() as { id: string }[]) {
+        env.cleanupDb
+          .prepare(
+            `UPDATE proposed_changes SET state = 'applied' WHERE batch_id = ? AND state = 'queued'`,
+          )
+          .run(open.id);
+        env.cleanupDb.prepare(`UPDATE batches SET state = 'applied' WHERE id = ?`).run(open.id);
+      }
+      await env.index();
+    }
+    // Added as the better copy (its row keeps that outcome).
+    expect(
+      env.cleanupDb
+        .prepare(
+          `SELECT outcome, json_extract(facts_json, '$.addedAs.calibreId') IS NOT NULL AS added
+           FROM calibre_arrival_files WHERE id = ?`,
+        )
+        .get(file.id),
+    ).toEqual({ outcome: 'better', added: 1 });
+    expect(
+      env.cleanupDb
+        .prepare(
+          `SELECT COUNT(*) AS n FROM proposed_changes WHERE stage = 3 AND calibre_id = ? AND analysis_id LIKE 'arrivals:%'`,
+        )
+        .get(L.B),
+    ).toEqual({ n: 1 });
     env.service.arrivals.stopRun();
   });
 });
