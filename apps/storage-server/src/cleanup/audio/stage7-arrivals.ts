@@ -25,6 +25,7 @@
  * Every phase is resumable (CA Appdata Backup stops ttsu-storage at 00:00 NAS time), shows its
  * progress with time left, and waits while a Calibre job uses the disk.
  */
+import { runAudioCopies } from './copy-reasons';
 import type Database from 'better-sqlite3';
 import path from 'path';
 import { gunzipSync, gzipSync } from 'zlib';
@@ -76,7 +77,7 @@ export const STAGE7 = 7;
  * A review item's choices that settle it: the library stays as it is and nothing more is done, so
  * the item leaves "To look at" ("Keep the library's copy", "Dismiss"). The other two wait for a
  * run: `add_anyway` is read by the classifier and the item is resolved once the book is added;
- * `use_new` is recorded and applied by nothing, so it stays open.
+ * `use_new` is carried out by the library changes (swaps.ts), then the item is resolved.
  */
 export const SETTLING_CHOICES = ['keep_current', 'dismiss'] as const;
 const SETTLED = `decision IN (${SETTLING_CHOICES.map((c) => `'${c}'`).join(', ')})`;
@@ -84,6 +85,9 @@ const SETTLED = `decision IN (${SETTLING_CHOICES.map((c) => `'${c}'`).join(', ')
 export const OPEN_REVIEW = `resolved_at IS NULL AND (decision IS NULL OR NOT ${SETTLED})`;
 /** An item the user's own choice settled; "clear" opens it again. */
 export const SETTLED_REVIEW = `resolved_at IS NULL AND ${SETTLED}`;
+/** "Your choices": the settled ones, and new copies put in the library (which can be put back). */
+export const CHOSEN_REVIEW = `((${SETTLED_REVIEW}) OR (kind = 'better_copy' AND (decision = 'put_back'
+  OR json_extract(detail_json, '$.swapped') IS NOT NULL)))`;
 /** Batch ids of stage 7 start here (never a build's or the switch's). */
 export const ARRIVAL_BATCH_BASE = 2_000_000_000;
 /** The sidecar version that can add new books and unpack archives. */
@@ -1595,7 +1599,8 @@ export class AudioStage7 {
     const now = this.now();
     for (const r of this.db
       .prepare(
-        `SELECT id, review_key FROM audio_arrival_reviews WHERE library = ? AND resolved_at IS NULL AND kind IN ('better_copy', 'held')`,
+        `SELECT id, review_key FROM audio_arrival_reviews WHERE library = ? AND resolved_at IS NULL AND kind IN ('better_copy', 'held')
+           AND COALESCE(decision, '') <> 'put_back'`,
       )
       .all(this.lib.key) as { id: number; review_key: string }[])
       if (!live.has(r.review_key))
@@ -2861,7 +2866,7 @@ export class AudioStage7 {
       settledReviews: (
         this.db
           .prepare(
-            `SELECT COUNT(*) AS n FROM audio_arrival_reviews WHERE library = ? AND ${SETTLED_REVIEW}`,
+            `SELECT COUNT(*) AS n FROM audio_arrival_reviews WHERE library = ? AND ${CHOSEN_REVIEW}`,
           )
           .get(this.lib.key) as { n: number }
       ).n,
@@ -3006,7 +3011,10 @@ export class AudioStage7 {
    * another run of this library (the cleanup pages' redesign, 2026-12-27: an earlier run's tiles
    * open that run's own rows). A run of another library, or none, has no rows.
    */
-  list(which: string, opts: { offset?: number; limit?: number; run?: number | null } = {}) {
+  list(
+    which: string,
+    opts: { offset?: number; limit?: number; run?: number | null; reason?: string | null } = {},
+  ) {
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
     const offset = Math.max(opts.offset ?? 0, 0);
     const asked = opts.run ?? null;
@@ -3051,7 +3059,7 @@ export class AudioStage7 {
     if (which.startsWith('review')) {
       const kind = which.split(':')[1] ?? null;
       const open =
-        which === 'reviewed' || which.startsWith('reviewed:') ? SETTLED_REVIEW : OPEN_REVIEW;
+        which === 'reviewed' || which.startsWith('reviewed:') ? CHOSEN_REVIEW : OPEN_REVIEW;
       // With a run: the items that run was the first to find.
       const ofRun = asked !== null ? ' AND first_run_id = ?' : '';
       const where =
@@ -3105,6 +3113,15 @@ export class AudioStage7 {
     }
     // An outcome of the last run (new, identical, duplicate, better, waiting, held, removed).
     const ofUnit = found.text('name', 'folder', recordingText('audio_arrivals.unit_key'));
+    if (which === 'copies')
+      return runAudioCopies(rows, {
+        runId: run,
+        analysisId: stageIds(this.db, this.lib).ids?.s3 ?? null,
+        reason: opts.reason ?? null,
+        offset,
+        limit,
+        where: ofUnit,
+      });
     const total = (
       rows
         .prepare(
@@ -3122,9 +3139,10 @@ export class AudioStage7 {
   }
 
   /**
-   * A review choice: keep_current | use_new (better copies), add_anyway (held), dismiss, clear.
+   * A review choice: keep_current | use_new | keep_both (better copies), add_anyway (held),
+   * dismiss, clear. keep_both links the new copy beside the library's in the next run.
    * keep_current and dismiss settle the item (SETTLING_CHOICES); add_anyway is read by the
-   * classifier in the next run; use_new is only recorded (nothing replaces a library copy).
+   * classifier in the next run; use_new and put_back are carried out by the library changes.
    */
   decide(reviewId: number, decision: string): void {
     const r = this.db
@@ -3132,7 +3150,7 @@ export class AudioStage7 {
       .get(reviewId, this.lib.key) as { kind: string } | undefined;
     if (!r) throw new Error('No such review item');
     const allowed: Record<string, string[]> = {
-      better_copy: ['keep_current', 'use_new', 'clear'],
+      better_copy: ['keep_current', 'use_new', 'keep_both', 'put_back', 'clear'],
       held: ['add_anyway', 'clear'],
       archive: ['dismiss', 'clear'],
       abs_missing: ['dismiss', 'clear'],
@@ -3146,6 +3164,11 @@ export class AudioStage7 {
         decision === 'clear' ? null : this.now(),
         reviewId,
       );
+    // Putting the old copy back opens a question whose swap was carried out.
+    if (decision === 'put_back')
+      this.db
+        .prepare('UPDATE audio_arrival_reviews SET resolved_at = NULL WHERE id = ?')
+        .run(reviewId);
   }
 
   /** The plan of the last run as CSV. */

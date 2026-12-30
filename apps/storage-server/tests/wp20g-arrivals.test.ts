@@ -9,11 +9,13 @@
  * played through its routes, the run's books through stages 1-2, a book added by hand that is a
  * copy, and a book you removed never added again.
  */
+import { arrivalsList } from '../src/cleanup/arrivals/views';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import request from 'supertest';
+import { listUsers } from '../src/db/users';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // Every new arrivals step these runs show has a count on the bar (run-stall-alert.md).
 import './helpers/step-counts';
@@ -34,7 +36,6 @@ import {
   inPool,
   notePace,
   type RunProgress,
-  sameTextNoWinner,
   type CompareFacts,
 } from '../src/cleanup/arrivals/run';
 import type { SourcePacer } from '../src/cleanup/arrivals/sources-fs';
@@ -1130,7 +1131,7 @@ describe('wp20g: a run end to end', () => {
     env.cleanupDb.prepare(`DELETE FROM proposed_changes WHERE analysis_id = 'arrivals:9999'`).run();
   });
 
-  it('a book with the same text as another copy and no clear winner is a duplicate, also when decided before', async () => {
+  it('books skipped before are asked about or added once, and the answer stays through later runs', async () => {
     const v = (otherKey: number, keep: 'new' | 'other' | null, cls = 'duplicate') =>
       ({
         newKey: 0,
@@ -1148,39 +1149,78 @@ describe('wp20g: a run end to end', () => {
           reason: 'Each copy is better somewhere (images, cover)',
         },
       }) as never;
-    // Against a library book; of two new copies the lower catalog id stays; other classes not.
-    expect(sameTextNoWinner([v(42, null)], 10)).toBeDefined();
-    expect(sameTextNoWinner([v(-5, null)], 10)).toBeDefined();
-    expect(sameTextNoWinner([v(-15, null)], 10)).toBeUndefined();
-    expect(sameTextNoWinner([v(42, null, 'keep_both')], 10)).toBeUndefined();
-    expect(sameTextNoWinner([v(42, 'new')], 10)).toBeUndefined();
-    // A book decided as new before the rule is decided again before anything is planned.
-    const id = Number(
-      env.cleanupDb
-        .prepare(
-          `INSERT INTO calibre_arrival_files (pair_key, rel_path, size, mtime_ms, first_seen_at, seen_at, kind, outcome, facts_json)
-           VALUES (?, 'Discord/A trade-off.epub', 1, 1, 1, 1, 'epub', 'new', ?)`,
-        )
-        .run(
-          (
-            env.cleanupDb.prepare('SELECT pair_key FROM calibre_arrival_files LIMIT 1').get() as {
-              pair_key: string;
-            }
-          ).pair_key,
-          JSON.stringify({ compared: true, verdicts: [v(L.A, null)] }),
-        ).lastInsertRowid,
-    );
-    expect(env.service.arrivals.reapplySameText(1)).toBe(1);
-    expect(
-      env.cleanupDb
-        .prepare('SELECT outcome, calibre_id, detail FROM calibre_arrival_files WHERE id = ?')
-        .get(id),
-    ).toMatchObject({
-      outcome: 'duplicate',
-      calibre_id: L.A,
-      detail: expect.stringContaining('neither copy is better'),
+    const pair = (
+      env.cleanupDb.prepare('SELECT pair_key FROM calibre_arrival_files LIMIT 1').get() as {
+        pair_key: string;
+      }
+    ).pair_key;
+    // Real files: the run's scan drops a row whose file is gone.
+    const root = path.join(sources, 'books', 'japanese', 'Discord');
+    fs.mkdirSync(root, { recursive: true });
+    const put = (name: string, outcome: string, verdict: unknown) => {
+      const file = path.join(sources, 'books', 'japanese', name);
+      fs.writeFileSync(file, 'x');
+      const st = fs.statSync(file);
+      return Number(
+        env.cleanupDb
+          .prepare(
+            `INSERT INTO calibre_arrival_files (pair_key, rel_path, size, mtime_ms, first_seen_at, seen_at, kind, outcome, facts_json)
+             VALUES (?, ?, ?, ?, 1, 1, 'epub', ?, ?)`,
+          )
+          .run(
+            pair,
+            name,
+            st.size,
+            Math.floor(st.mtimeMs),
+            outcome,
+            JSON.stringify({ compared: true, verdicts: [verdict] }),
+          ).lastInsertRowid,
+      );
+    };
+    const art = v(L.A, null) as unknown as { best: { measures: unknown[] } };
+    art.best.measures = [{ name: 'artwork', winner: 'tradeoff', detail: '' }];
+    const better = v(L.A, null) as unknown as { best: { measures: unknown[] } };
+    better.best.measures = [
+      { name: 'images', winner: 'a', detail: '' },
+      { name: 'cover', winner: 'b', detail: '' },
+    ];
+    const skipped = put('Discord/A trade-off.epub', 'duplicate', better);
+    const edition = put('Discord/Another edition.epub', 'duplicate', art);
+    const row = (id: number) =>
+      env.cleanupDb.prepare('SELECT outcome FROM calibre_arrival_files WHERE id = ?').get(id);
+    const preview = async () => {
+      env.service.arrivals.stopRun();
+      env.service.arrivals.setMode('analyse');
+      env.service.arrivals.requestRun();
+      await steps();
+    };
+    env.cleanupDb.prepare('DELETE FROM calibre_arrival_reask').run();
+    await preview();
+    expect(row(skipped)).toEqual({ outcome: 'better_review' });
+    expect(row(edition)).toEqual({ outcome: 'new' });
+    const review = env.cleanupDb
+      .prepare('SELECT id FROM calibre_arrival_reviews WHERE file_id = ?')
+      .get(skipped) as { id: number };
+    const list = (name: string, reason: string | null = null) =>
+      arrivalsList(env.service.db, name, 0, 50, env.libraryId(), null, reason);
+    const group = 'New: better pictures · Yours: a bigger cover';
+    expect(list('reviews').reasons).toContainEqual({ id: group, label: group, n: 1 });
+    expect(list('reviews', group).items).toMatchObject([{ id: review.id, reasonLabel: group }]);
+    // One answer for the whole group; it can still be changed until an On run.
+    expect(env.service.arrivals.answerGroup(env.libraryId(), group, 'keep_both')).toEqual({
+      done: 1,
+      left: 0,
     });
-    env.cleanupDb.prepare('DELETE FROM calibre_arrival_files WHERE id = ?').run(id);
+    expect(list('chosen').items).toContainEqual(expect.objectContaining({ id: review.id }));
+    await preview();
+    // Neither is turned back into a skip by the next run.
+    expect(row(skipped)).toEqual({ outcome: 'new' });
+    expect(row(edition)).toEqual({ outcome: 'new' });
+    env.service.arrivals.stopRun();
+    env.cleanupDb.prepare('DELETE FROM calibre_arrival_reviews WHERE file_id = ?').run(skipped);
+    env.cleanupDb
+      .prepare('DELETE FROM calibre_arrival_files WHERE id IN (?, ?)')
+      .run(skipped, edition);
   });
 
   it('a book you removed from Calibre is never added again', async () => {
@@ -1489,6 +1529,108 @@ describe('wp20g: a run end to end', () => {
     await beat(true);
     await steps();
     expect(env.service.arrivals.currentRun()!.p.writes.s2.batches).toHaveLength(1);
+    env.service.arrivals.stopRun();
+  });
+
+  it('“Use the new copy” of a book you have progress on: added, the old one set to go', async () => {
+    env.service.arrivals.stopRun();
+    env.cleanupDb
+      .prepare(`UPDATE batches SET state = 'failed' WHERE state IN ('planned', 'claimed')`)
+      .run();
+    await env.index();
+    const bytes = makeTextEpub({ title: 'B 改訂', chapters: chaptersOf(12) });
+    fs.writeFileSync(path.join(src, 'Discord', 'B better.epub'), bytes);
+    const preview = async () => {
+      env.service.arrivals.stopRun();
+      env.service.arrivals.setMode('analyse');
+      env.service.arrivals.requestRun();
+      await steps();
+    };
+    await preview();
+    const file = env.cleanupDb
+      .prepare(`SELECT id FROM calibre_arrival_files WHERE rel_path = 'Discord/B better.epub'`)
+      .get() as { id: number };
+    const uuid = uuidOf(L.B);
+    const source = env.db
+      .prepare(`SELECT book_id FROM book_sources WHERE calibre_uuid = ? AND missing_at IS NULL`)
+      .get(uuid) as { book_id: string };
+    // Your progress: a reader record of the book you have.
+    env.db
+      .prepare(
+        `INSERT OR REPLACE INTO audio_links (user_id, book_id, state, confirmed_at) VALUES (?, ?, 'none', 1)`,
+      )
+      .run(listUsers(env.db)[0].id, source.book_id);
+    const reviewId = Number(
+      env.cleanupDb
+        .prepare(
+          `INSERT INTO calibre_arrival_reviews (review_key, kind, file_id, calibre_id, calibre_uuid, detail_json, run_id, created_at)
+           VALUES ('better:test', 'better_copy', ?, ?, ?, ?, NULL, 1)`,
+        )
+        .run(file.id, L.B, uuid, JSON.stringify({ pair: { cls: 'duplicate' } })).lastInsertRowid,
+    );
+    env.service.arrivals.decide(reviewId, 'add_new');
+    env.service.arrivals.stopRun();
+    env.service.arrivals.setMode('on');
+    env.service.arrivals.requestRun();
+    for (let round = 0; round < 6; round++) {
+      await steps();
+      await playAdds();
+      // The writer's part for the other batches, as the apply sidecar would leave them.
+      for (const open of env.cleanupDb
+        .prepare(`SELECT id FROM batches WHERE state IN ('planned', 'claimed')`)
+        .all() as { id: string }[]) {
+        env.cleanupDb
+          .prepare(
+            `UPDATE proposed_changes SET state = 'applied' WHERE batch_id = ? AND state = 'queued'`,
+          )
+          .run(open.id);
+        env.cleanupDb.prepare(`UPDATE batches SET state = 'applied' WHERE id = ?`).run(open.id);
+      }
+      await env.index();
+    }
+    // Added as the better copy (its row keeps that outcome).
+    expect(
+      env.cleanupDb
+        .prepare(
+          `SELECT outcome, json_extract(facts_json, '$.addedAs.calibreId') IS NOT NULL AS added
+           FROM calibre_arrival_files WHERE id = ?`,
+        )
+        .get(file.id),
+    ).toEqual({ outcome: 'better', added: 1 });
+    expect(
+      env.cleanupDb
+        .prepare(
+          `SELECT COUNT(*) AS n FROM proposed_changes WHERE stage = 3 AND calibre_id = ? AND analysis_id LIKE 'arrivals:%'`,
+        )
+        .get(L.B),
+    ).toEqual({ n: 1 });
+    env.service.arrivals.stopRun();
+  });
+
+  it('story text in the author field: added under the file name’s author, never held', async () => {
+    env.service.arrivals.stopRun();
+    env.cleanupDb
+      .prepare(`UPDATE batches SET state = 'failed' WHERE state IN ('planned', 'claimed')`)
+      .run();
+    const story = 'これから話す事件というのは、数年まえに起こったものなのだが。'.repeat(6);
+    const bytes = makeTextEpub({ title: '犯人は二人', author: story, chapters: chaptersOf(31) });
+    fs.writeFileSync(path.join(src, 'Discord', '[谷川流] 犯人は二人.epub'), bytes);
+    // The add that names an author needs the adder that takes it (1.9.0).
+    await request(env.app)
+      .post('/api/v1/cleanup-apply/heartbeat')
+      .set(auth(apply))
+      .send({ ...healthyHeartbeat(), version: '1.9.4' })
+      .expect(200);
+    env.service.arrivals.setMode('on');
+    env.service.arrivals.requestRun();
+    await steps();
+    const claim = await request(env.app)
+      .post('/api/v1/cleanup-apply/arrivals/claim')
+      .set(auth(apply))
+      .send({});
+    expect(claim.body.batch.items).toMatchObject([
+      { addTitle: '犯人は二人', formats: [], meta: { authors: ['谷川流'] } },
+    ]);
     env.service.arrivals.stopRun();
   });
 });
@@ -2069,17 +2211,15 @@ describe('wp20g: better copies', () => {
       calibre_id: number | null;
     };
 
-  it('a better copy of a book with reading data goes to review; of one without, it is added and the old copy goes', async () => {
+  it('a better copy takes the older one’s place, also of a book with reading data', async () => {
     env.service.arrivals.setMode('analyse');
     env.service.arrivals.requestRun();
     await run();
-    expect(outcome('E plus.epub')).toEqual({ outcome: 'better_review', calibre_id: ids.E });
+    expect(outcome('E plus.epub')).toEqual({ outcome: 'better', calibre_id: ids.E });
     expect(outcome('F plus.epub')).toEqual({ outcome: 'better', calibre_id: ids.F });
-    const review = env.cleanupDb
-      .prepare(`SELECT kind, calibre_id FROM calibre_arrival_reviews`)
-      .all();
-    expect(review).toEqual([{ kind: 'better_copy', calibre_id: ids.E }]);
-    // On: F plus is added; stage 3 proposes the older F's removal under the run's id.
+    expect(env.cleanupDb.prepare(`SELECT kind FROM calibre_arrival_reviews`).all()).toEqual([]);
+    // On: both are added; stage 3 proposes both older copies' removal under the run's id, E's too
+    // although it has reading data: the removal's handoff moves it.
     env.service.arrivals.setMode('on');
     env.service.arrivals.requestRun();
     for (let round = 0; round < 6; round++) {
@@ -2094,7 +2234,8 @@ describe('wp20g: better copies', () => {
       } | null;
       if (batch) {
         for (const it of batch.items) {
-          const id = await env.lib.addBook({ title: it.title, authors: ['作者'], epub: Fplus });
+          const epub = it.title.startsWith('E') ? Eplus : Fplus;
+          const id = await env.lib.addBook({ title: it.title, authors: ['作者'], epub });
           await request(env.app)
             .post(`/api/v1/cleanup-apply/arrivals/items/${it.itemId}`)
             .set(auth(apply))
@@ -2117,8 +2258,8 @@ describe('wp20g: better copies', () => {
          WHERE stage = 3 AND analysis_id LIKE 'arrivals:%'`,
       )
       .all() as { calibre_id: number; kept: number }[];
-    expect(p.map((x) => x.calibre_id)).toEqual([ids.F]);
-    expect(p[0].kept).not.toBe(ids.F);
+    expect(p.map((x) => x.calibre_id).sort()).toEqual([ids.E, ids.F].sort());
+    expect(p.every((x) => x.kept !== x.calibre_id)).toBe(true);
     env.service.arrivals.stopRun();
   });
 });

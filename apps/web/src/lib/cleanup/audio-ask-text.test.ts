@@ -53,7 +53,7 @@ describe('New audiobooks to look at', () => {
     });
   });
 
-  it('offers a better copy’s two choices, the new copy first, and says the one made', () => {
+  it('offers a better copy’s three choices, the new copy first, and says the one made', () => {
     const card = arrivalCard({
       id: 7,
       kind: 'better_copy',
@@ -63,7 +63,8 @@ describe('New audiobooks to look at', () => {
     });
     expect(card.choices.map((c) => c.label)).toEqual([
       'Use the new copy',
-      'Keep the library’s copy'
+      'Keep the library’s copy',
+      'Keep both'
     ]);
     expect(card.lead).toBe('A better copy');
     expect(card.why).toContain('higher bitrate');

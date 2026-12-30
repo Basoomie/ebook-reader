@@ -99,10 +99,11 @@ describe('picture books added by hand are compared by their pages', () => {
   it('the copy the picture rules keep stays; reader data, a decided pair and no clear winner remove nothing', async () => {
     // 1: the library's copy 5 is as good: the hand-added copy goes.
     calls.verdicts.set(KEY(1), [v(1, 'other'), v(5, 'other')]);
-    // 2: better than the library's 6: 6 goes. 3: better than 7, which has reader data: review.
+    // 2: better than the library's 6: 6 goes. 3: better than 7, with reader data on both: review.
     calls.verdicts.set(KEY(2), [v(6, 'new')]);
     calls.verdicts.set(KEY(3), [v(7, 'new')]);
     calls.withData.add('u7');
+    calls.withData.add('u3');
     // 4: the same volume with no clear winner, and a look-alike: both stay.
     calls.verdicts.set(KEY(4), [v(5, null), v(6, 'other', 'review')]);
     const { ok, reviews } = await run([1, 2, 3, 4]);

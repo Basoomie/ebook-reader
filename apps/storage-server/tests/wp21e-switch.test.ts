@@ -549,6 +549,10 @@ describe('the linking sidecar’s switch abilities (writer.ts)', () => {
       'renameRoot',
       'replaceBookMetadata',
       'source',
+      // "Use the new copy" (1.10.0): a library file swapped for another download.
+      'swapIn',
+      'swapOut',
+      'swapPath',
       'torrentFolders',
       'writeArrivalMetadata',
       'writeMetadata',
@@ -585,7 +589,14 @@ describe('the linking sidecar’s switch abilities (writer.ts)', () => {
     // extractEntry and extractBookEntry both unpack through extractUnder) and
     // deleteOld's one file; the one rmdir is deleteOld's (an empty folder), after its
     // japanese-old check.
-    expect(count(/fs\.unlink\(/g)).toBe(8);
+    // swapOut's one: the library's name of a file, only while its download is that file and
+    // still has it (two names at least).
+    expect(count(/fs\.unlink\(/g)).toBe(9);
+    expect(count(/fs\.unlink\(/g, body('swapOut'))).toBe(1);
+    for (const guard of ['this.source(', 'st.ino !== source.ino', 'st.nlink < 2n']) {
+      expect(body('swapOut').indexOf(guard), guard).toBeGreaterThan(0);
+      expect(body('swapOut').indexOf(guard)).toBeLessThan(body('swapOut').indexOf('fs.unlink('));
+    }
     expect(count(/fs\.unlink\(/g, body('replaceBookMetadata'))).toBe(1);
     expect(count(/fs\.unlink\(/g, body('writeMetadata'))).toBe(2);
     expect(count(/fs\.unlink\(/g, body('writeArrivalMetadata'))).toBe(2);
@@ -614,7 +625,9 @@ describe('the linking sidecar’s switch abilities (writer.ts)', () => {
     );
     // New names: links (the build's two, _from-library's one; WP21f-1: a new book's link and its
     // metadata.json, an unpacked entry), folders, the copied files.
-    expect(count(/fs\.link\(/g)).toBe(7);
+    // swapIn's one: a download's name in an existing book's folder.
+    expect(count(/fs\.link\(/g)).toBe(8);
+    expect(count(/fs\.link\(/g, body('swapIn'))).toBe(1);
     // WP21f-2: a reader-written file's name only under the torrents' AI/ or _merged/.
     expect(count(/fs\.link\(/g, body('linkReaderFile'))).toBe(1);
     expect(body('linkReaderFile').indexOf('READER_ROOTS')).toBeLessThan(

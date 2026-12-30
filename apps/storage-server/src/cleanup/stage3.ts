@@ -3198,6 +3198,19 @@ export class Stage3Analysis {
         );
         const keep = best.keep === 'a' ? x.a_id : best.keep === 'b' ? x.b_id : null;
         x.best_json = JSON.stringify(best);
+        if (best.edition) {
+          x.class = 'keep_both';
+          const kept = [
+            x.best_json,
+            null,
+            'keep_both',
+            'other_edition',
+            best.reason,
+            x.id,
+          ] as const;
+          choices.add(() => updateBest.run(...kept));
+          return;
+        }
         const row = [x.best_json, keep, x.class, x.rule, x.reason, x.id] as const;
         choices.add(() => updateBest.run(...row));
         // The removals below carry this comparison in their evidence.

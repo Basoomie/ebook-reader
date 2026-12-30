@@ -2335,6 +2335,13 @@ export interface Proposal {
   kept_book?: BookName | null;
 }
 
+/** One filter chip of "Copies of books you have". */
+export interface CopyReason {
+  id: string;
+  label: string;
+  n: number;
+}
+
 export class CleanupApi {
   constructor(
     readonly serverUrl: string,
@@ -2905,13 +2912,15 @@ export class CleanupApi {
     list: string,
     offset = 0,
     limit = 50,
-    opts: { run?: number | null } = {}
-  ): Promise<{ total: number; items: Record<string, unknown>[] }> {
+    opts: { run?: number | null; reason?: string } = {}
+  ): Promise<{ total: number; items: Record<string, unknown>[]; reasons?: CopyReason[] }> {
     const q = new URLSearchParams({ list, offset: String(offset), limit: String(limit) });
     if (opts.run) q.set('run', String(opts.run));
+    if (opts.reason) q.set('reason', opts.reason);
     return this.request('GET', `/cleanup/audio/arrivals?${q}`) as Promise<{
       total: number;
       items: Record<string, unknown>[];
+      reasons?: CopyReason[];
     }>;
   }
 
@@ -3070,10 +3079,11 @@ export class CleanupApi {
     list: string,
     offset = 0,
     limit = 50,
-    opts: { run?: number | null } = {}
-  ): Promise<{ total: number; items: Record<string, unknown>[] }> {
+    opts: { run?: number | null; reason?: string } = {}
+  ): Promise<{ total: number; items: Record<string, unknown>[]; reasons?: CopyReason[] }> {
     const q = new URLSearchParams({ offset: String(offset), limit: String(limit) });
     if (opts.run) q.set('run', String(opts.run));
+    if (opts.reason) q.set('reason', opts.reason);
     return this.request(
       'GET',
       `/cleanup/arrivals/lists/${encodeURIComponent(list)}?${q}`
@@ -3153,6 +3163,14 @@ export class CleanupApi {
     if (response.status === 404) return null;
     if (!response.ok) throw await errorFrom(response);
     return URL.createObjectURL(await response.blob());
+  }
+
+  /** One answer for a group of "which copy?" questions, a page a call: `left` says how many remain. */
+  arrivalsAnswer(group: string, decision: string): Promise<{ done: number; left: number }> {
+    return this.request('POST', '/cleanup/arrivals/answer', {
+      group,
+      decision
+    }) as Promise<{ done: number; left: number }>;
   }
 
   arrivalsDecide(reviewId: number, decision: string): Promise<{ ok: boolean }> {

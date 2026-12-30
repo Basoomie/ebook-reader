@@ -631,6 +631,41 @@ describe('the linking sidecar’s WP21f-2 abilities (tree proofs and refusals)',
     for (const [k, v] of Object.entries(torrents)) expect(after[k], k).toBe(v);
   });
 
+  it('swapOut and swapIn: a book gets another download’s file; downloads and an only copy stay', async () => {
+    const d = disk();
+    const book = 'japanese/作者/本P';
+    const inBook = (n: string) => path.join(d.lib, '作者', '本P', n);
+    const source = (rel: string) => ({
+      rel,
+      raw: null,
+      ...stat(path.join(d.torrents, ...rel.split('/'))),
+    });
+    fs.writeFileSync(path.join(d.torrents, 'TMW', 'better.m4b'), 'better audio');
+    const old = source('Discord/本P/タイトル.mp3');
+    const next = source('TMW/better.m4b');
+    const torrents = d.tree(d.torrents);
+    // Not the named download's file: stays.
+    await expect(d.writer.swapOut(book, 'タイトル.mp3', next)).rejects.toThrow(/stays/);
+    await expect(d.writer.swapOut(book, 'metadata.json', old)).rejects.toThrow(/Not an audio/);
+    expect(await d.writer.swapOut(book, 'タイトル.mp3', old)).toEqual({ existed: false });
+    expect(fs.existsSync(inBook('タイトル.mp3'))).toBe(false);
+    expect((await d.writer.swapOut(book, 'タイトル.mp3', old)).existed).toBe(true);
+    expect(await d.writer.swapIn(book, 'better.m4b', next)).toMatchObject({ existed: false });
+    expect(d.ino(inBook('better.m4b'))).toBe(next.ino);
+    expect((await d.writer.swapIn(book, 'better.m4b', next)).existed).toBe(true);
+    // Never over another file.
+    await expect(d.writer.swapIn(book, 'プロローグ.mp3', next)).rejects.toThrow(/different file/);
+    // Undo: the same two steps the other way round.
+    await d.writer.swapIn(book, 'タイトル.mp3', old);
+    await d.writer.swapOut(book, 'better.m4b', next);
+    expect(d.ino(inBook('タイトル.mp3'))).toBe(old.ino);
+    expect(d.tree(d.torrents)).toEqual(torrents);
+    // The library's name is the only one left (the download is gone): it is never removed.
+    fs.rmSync(path.join(d.torrents, 'Discord', '本P', 'タイトル.mp3'));
+    await expect(d.writer.swapOut(book, 'タイトル.mp3', old)).rejects.toThrow(/missing/);
+    expect(fs.existsSync(inBook('タイトル.mp3'))).toBe(true);
+  });
+
   it('renameBookFile: a link inside its book folder only; the torrent’s own name stays', async () => {
     const d = disk();
     const book = 'japanese/作者/本P';
@@ -1317,7 +1352,7 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
       reader: () => reader,
       tree: () => stage7.existingTree(),
       plan: () => stage7.currentPlan(),
-      sidecarVersion: () => ({ version: '1.6.1', lastSeen: Date.now() }),
+      sidecarVersion: () => ({ version: '1.10.0', lastSeen: Date.now() }),
     });
     const worker = new LinkWorker(
       {
@@ -1388,6 +1423,105 @@ describe('library changes through the sidecar, the reader and a stand-in Audiobo
     walk(root);
     return out;
   };
+
+  it('"Use the new copy": the download takes the old file’s place, progress and links stay; put back', async () => {
+    const t = await setup();
+    await drive(t, 'on', 1);
+    // A better download of 本A, as the daily run records it, and your choice.
+    const rel = 'TMW2/本A.m4b';
+    const abs = path.join(t.roots.torrents, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, Buffer.alloc(4000, 9));
+    const st = fs.lstatSync(abs);
+    t.db
+      .prepare(
+        `INSERT INTO audio_files (library, root, rel_path, ext, kind, size, mtime_ms, dev, ino, nlink,
+           first_seen_at, seen_at) VALUES ('japanese', 'torrents', ?, 'm4b', 'audio', ?, ?, ?, ?, 1, 0, 0)`,
+      )
+      .run(rel, st.size, Math.floor(st.mtimeMs), st.dev, st.ino);
+    const id = (
+      t.db.prepare('SELECT id FROM audio_files WHERE rel_path = ?').get(rel) as { id: number }
+    ).id;
+    const analysis = stageIds(t.db).ids!.s3;
+    t.db
+      .prepare(
+        `INSERT INTO audio_dup_copies (analysis_id, copy_key, book_key, kind, file_ids, name)
+         VALUES (?, 'cNew', 'torrents:TMW2/本A.m4b', 'file', ?, '本A')`,
+      )
+      .run(analysis, JSON.stringify([id]));
+    const reviewId = Number(
+      t.db
+        .prepare(
+          `INSERT INTO audio_arrival_reviews (review_key, kind, title, detail_json, first_run_id, last_run_id, decision)
+           VALUES ('better_copy|cNew', 'better_copy', '本A', ?, 1, 1, 'use_new')`,
+        )
+        .run(JSON.stringify({ arrivals: ['cNew'], linked: ['cA'] })).lastInsertRowid,
+    );
+    const review = () =>
+      t.db
+        .prepare('SELECT decision, resolved_at FROM audio_arrival_reviews WHERE id = ?')
+        .get(reviewId) as {
+        decision: string | null;
+        resolved_at: number | null;
+      };
+    const link = () =>
+      t.env.db
+        .prepare(
+          `SELECT folder_rel_path, file_name, confirmed_at FROM audio_links WHERE book_id = 'book-a'`,
+        )
+        .get() as { folder_rel_path: string; file_name: string; confirmed_at: number };
+    const folder = link().folder_rel_path;
+    const at = (name: string) => path.join(t.roots.media, ...folder.split('/'), name);
+    const oldIno = fs.lstatSync(at('本A.m4b')).ino;
+    const torrents = tree(t.roots.torrents);
+
+    const c = await drive(t, 'on', 2);
+    expect(c.abs.problems).toEqual([]);
+    expect(fs.existsSync(at('本A.m4b'))).toBe(false);
+    expect(fs.lstatSync(at('new 本A.m4b')).ino).toBe(st.ino);
+    expect(tree(t.roots.torrents)).toEqual(torrents);
+    expect(link()).toEqual({
+      folder_rel_path: folder,
+      file_name: 'new 本A.m4b',
+      confirmed_at: 1234,
+    });
+    expect(review().resolved_at).not.toBeNull();
+    // The next run has nothing to do with it.
+    await drive(t, 'on', 3);
+    expect(
+      t.db.prepare('SELECT COUNT(*) AS n FROM audio_library_ops WHERE run_id = 3').get(),
+    ).toEqual({
+      n: 0,
+    });
+
+    t.db
+      .prepare(
+        `UPDATE audio_arrival_reviews SET decision = 'put_back', resolved_at = NULL WHERE id = ?`,
+      )
+      .run(reviewId);
+    await drive(t, 'on', 4);
+    expect(fs.lstatSync(at('本A.m4b')).ino).toBe(oldIno);
+    expect(fs.existsSync(at('new 本A.m4b'))).toBe(false);
+    expect(tree(t.roots.torrents)).toEqual(torrents);
+    expect(link().file_name).toBe('本A.m4b');
+    expect(review()).toEqual({ decision: 'keep_current', resolved_at: null });
+
+    // The download of your copy gone: the library's file is the only one and stays.
+    fs.rmSync(path.join(t.roots.torrents, 'TMW', '本A.m4b'));
+    t.db.prepare(`UPDATE audio_files SET gone_at = 1 WHERE rel_path = 'TMW/本A.m4b'`).run();
+    t.db
+      .prepare(`UPDATE audio_arrival_reviews SET decision = 'use_new' WHERE id = ?`)
+      .run(reviewId);
+    await drive(t, 'on', 5);
+    expect(fs.lstatSync(at('本A.m4b')).ino).toBe(oldIno);
+    expect(
+      t.db
+        .prepare(
+          "SELECT json_extract(detail_json, '$.waits') AS w FROM audio_arrival_reviews WHERE id = ?",
+        )
+        .get(reviewId),
+    ).toMatchObject({ w: expect.stringMatching(/download|gone/) });
+  });
 
   it('WP21g: a book whose series is named as itself moves into its own folder (aside first, the preflight passes)', async () => {
     const t = await setup({ pSeriesSelf: true });

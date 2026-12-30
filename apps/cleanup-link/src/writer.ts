@@ -1270,6 +1270,59 @@ export class LinkWriter {
   }
 
   /**
+   * 1.10.0 ("Use the new copy", the user 2026-12-30): a book's file in the library swapped for
+   * another download. Out: the library's name of the old file goes, only while its download
+   * (`src`, unchanged) is that very file, so nothing is ever lost and nothing under the torrents
+   * is moved or deleted. Undo is the same two steps the other way round.
+   */
+  async swapOut(book: string, name: string, src: PlannedSource): Promise<{ existed: boolean }> {
+    const abs = await this.swapPath(book, name);
+    const st = await fs.lstat(abs, { bigint: true }).catch(() => null);
+    const source = await this.source(src);
+    if (!st) return { existed: true };
+    if (!st.isFile() || st.dev !== source.dev || st.ino !== source.ino)
+      throw new WriteRefused(`Not the download's file, so it stays: ${book}/${name}`);
+    if (st.nlink < 2n) throw new WriteRefused(`The only copy, so it stays: ${book}/${name}`);
+    await fs.unlink(abs);
+    return { existed: false };
+  }
+
+  /** The other half: the download `src` gets its name in the book's folder, never over a name. */
+  async swapIn(
+    book: string,
+    name: string,
+    src: PlannedSource
+  ): Promise<{ existed: boolean; dev: number; ino: number }> {
+    const abs = await this.swapPath(book, name);
+    const source = await this.source(src);
+    let existed = false;
+    try {
+      await fs.link(source.file, abs);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      existed = true;
+    }
+    const made = await fs.lstat(abs, { bigint: true });
+    if (!made.isFile() || made.dev !== source.dev || made.ino !== source.ino)
+      throw new WriteRefused(`A different file is already there: ${book}/${name}`);
+    return { existed, dev: Number(made.dev), ino: Number(made.ino) };
+  }
+
+  /** A file's path in a book folder of the library (at most one part folder deep). */
+  private async swapPath(book: string, name: string): Promise<string> {
+    const parts = name.split('/');
+    if (parts.length > 2) throw new WriteRefused(`Too deep inside the book: ${name}`);
+    for (const p of parts) checkName(p);
+    const file = parts[parts.length - 1];
+    if (ABS_OWN.test(file) || file === METADATA_NAME)
+      throw new WriteRefused(`Not an audio link: ${name}`);
+    const dir = await this.libraryBook(book, [this.f.library], true);
+    if (parts.length === 2)
+      await this.realFolders([...destination(book, [this.f.library]), parts[0]]);
+    return path.join(dir, ...parts);
+  }
+
+  /**
    * One audio link inside a book folder of `japanese/` renamed in the same folder (the story
    * order's numbered names, `01 タイトル.mp3`): `from` must be the planned file (inode), `to` a
    * new name; never metadata.json or a cover, never another folder, never over a name. The

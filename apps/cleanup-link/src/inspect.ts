@@ -127,6 +127,9 @@ export async function inspectLibraryOp(
     }
     if ((op.kind === 'rename_file' || op.kind === 'replace_metadata') && op.src)
       return writable(media(op.src), op.src);
+    // A swap changes names inside the book's folder (`src`).
+    if ((op.kind === 'swap_out' || op.kind === 'swap_in') && op.src)
+      return writable(media(op.src), op.src);
     if (op.kind === 'rmdir') return writable(path.dirname(media(op.dst)), path.dirname(op.dst));
     return `not a library operation: ${op.kind}`;
   } catch (err) {

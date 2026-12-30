@@ -50,18 +50,23 @@ export const ARRIVAL_CHIPS: { id: string; label: string }[] = [
   { id: 'review:archive', label: 'An archive' },
   { id: 'review:held', label: 'Held' },
   { id: 'review:abs_missing', label: 'Not shown by Audiobookshelf' },
-  { id: 'reviewed', label: 'Your choices (not carried out yet)' }
+  { id: 'reviewed', label: 'Your choices' }
 ];
 
 const ARRIVAL_CHOICES: Record<string, AskChoice[]> = {
   better_copy: [
     { id: 'use_new', label: 'Use the new copy' },
-    { id: 'keep_current', label: 'Keep the library’s copy' }
+    { id: 'keep_current', label: 'Keep the library’s copy' },
+    { id: 'keep_both', label: 'Keep both' }
   ],
   held: [{ id: 'add_anyway', label: 'Add anyway (next run)' }],
   archive: [{ id: 'dismiss', label: 'Dismiss' }],
   abs_missing: [{ id: 'dismiss', label: 'Dismiss' }]
 };
+
+const PUT_BACK: AskChoice = { id: 'put_back', label: 'Put the old one back' };
+const chosenLabel = (id: string) =>
+  [PUT_BACK, ...Object.values(ARRIVAL_CHOICES).flat()].find((c) => c.id === id)?.label;
 
 const ARRIVAL_LEAD: Record<string, [lead: string, why: string]> = {
   better_copy: ['A better copy', 'of a book in the library. Nothing changes until you choose.'],
@@ -86,6 +91,8 @@ export interface ArrivalCard {
   lead: string;
   why: string;
   choices: AskChoice[];
+  /** What the library's recordings are called on the card. */
+  haveSide: string;
   /** The choice already made, in the button's words (null: none). */
   chosen: string | null;
   /** A better copy's recordings: the new one and the library's (empty when not known). */
@@ -106,8 +113,11 @@ export function arrivalCard(item: Row): ArrivalCard {
   const detail = (item.detail && typeof item.detail === 'object' ? item.detail : {}) as Row;
   const [lead, why] = ARRIVAL_LEAD[kind] ?? ['', ''];
   const reason = str(detail.reason) || str(detail.detail);
-  const choices = ARRIVAL_CHOICES[kind] ?? [];
-  const decision = str(item.decision);
+  const swapped = kind === 'better_copy' && !!detail.swapped;
+  const choices = swapped ? [PUT_BACK] : (ARRIVAL_CHOICES[kind] ?? []);
+  // A new copy already in the library asks only whether to put the old one back.
+  const decision = swapped && item.decision === 'use_new' ? '' : str(item.decision);
+  const waits = str(detail.waits);
   const recordings = item.recordings as Partial<ArrivalCard['recordings']> | undefined;
   return {
     id: Number(item.id) || 0,
@@ -115,16 +125,20 @@ export function arrivalCard(item: Row): ArrivalCard {
     title: str(item.title),
     path: kind === 'archive',
     folder: kind === 'abs_missing' ? str(detail.folder) || str(item.title) : null,
-    side:
-      kind === 'better_copy' || kind === 'held'
+    haveSide: swapped ? 'The one it replaced' : 'The book you have',
+    side: swapped
+      ? 'In the library now'
+      : kind === 'better_copy' || kind === 'held'
         ? 'New recording'
         : kind === 'archive'
           ? ''
           : 'In the library',
-    lead,
-    why: [why, plainWords(reason)].filter(Boolean).join(' '),
+    lead: swapped ? 'The new copy is in the library.' : lead,
+    why: swapped
+      ? 'The old one is still in your downloads.'
+      : [why, plainWords(reason), waits && `${waits}.`].filter(Boolean).join(' '),
     choices,
-    chosen: decision ? (choices.find((c) => c.id === decision)?.label ?? decision) : null,
+    chosen: decision ? (chosenLabel(decision) ?? decision) : null,
     recordings: { new: recordings?.new ?? [], have: recordings?.have ?? [] }
   };
 }

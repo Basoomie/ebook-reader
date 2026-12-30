@@ -748,20 +748,27 @@ export function reviewCard(item: Item, libraryId: string | null): ReviewCard {
   };
   const seen = { id: 'seen', label: 'Seen' };
   switch (kind) {
-    case 'better_copy':
+    case 'better_copy': {
+      const reason = text(item.reasonLabel) || text(pair.reason);
+      // The filter's words name both sides where neither copy is simply better.
+      const each = /Yours:|in each/.test(text(item.reasonLabel));
       return {
         ...base,
         sides: item.calibre_id
           ? [{ ...file, side: 'New file' }, book('The book you have', libraryId)]
           : [file],
-        lead: 'A better copy',
-        why: `of a book you have${text(pair.reason) ? `: ${sentence(text(pair.reason))}` : '.'}`,
+        lead: each ? 'Each is better at something.' : 'A better copy',
+        // The server's words for what each copy is better at, where it knows the sides.
+        why: each
+          ? sentence(reason)
+          : `of a book you have${reason ? `: ${sentence(reason)}` : '.'}`,
         choices: [
           { id: 'add_new', label: 'Use the new copy' },
           { id: 'keep_library', label: 'Keep the library’s' },
           { id: 'keep_both', label: 'Keep both' }
         ]
       };
+    }
     case 'identify':
       return {
         ...base,
