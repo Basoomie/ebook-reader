@@ -1463,6 +1463,23 @@ export class Stage4Analysis {
     }
   }
 
+  /**
+   * loadSnapshotAsync for a list that then answers at once from loadSnapshot: a snapshot the
+   * indexer replaced during the read is read again.
+   */
+  async snapshotReady(libraryId: string): Promise<void> {
+    const file = snapshotFile(this.deps.cacheDir, libraryId);
+    for (let i = 0; i < 3; i++) {
+      if (
+        this.snapshot &&
+        this.snapshotFor === file &&
+        this.snapshotMtime === fs.statSync(file).mtimeMs
+      )
+        return;
+      await this.loadSnapshotAsync(libraryId);
+    }
+  }
+
   /** One unit of work; true when finished (or failed). Never throws. */
   async step(shouldStop: () => boolean): Promise<boolean> {
     let p = this.progress();

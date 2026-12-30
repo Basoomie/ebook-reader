@@ -11,7 +11,13 @@
  * shows after the write), the EPUB's cover to write and Calibre's old cover to keep.
  */
 import type { DiskState } from '../disk/zfs-state';
-import express, { type NextFunction, type Request, type Response, Router } from 'express';
+import express, {
+  type NextFunction,
+  type Request,
+  type RequestHandler,
+  type Response,
+  Router,
+} from 'express';
 import { createReadStream } from 'fs';
 import { ApiError, asyncHandler, sendError } from '../api/errors';
 import { EditError } from './edits/fields';
@@ -898,6 +904,21 @@ const listRoutes =
     );
 
 /**
+ * Before a list that answers from a library's whole copy: the copy read in slices when the
+ * indexer made a new one, so the list itself never reads it on the main thread. A read that fails
+ * is left to the list, which says what is wrong as it always did.
+ */
+const afterReading = (read: (req: Request) => Promise<unknown>): RequestHandler =>
+  asyncHandler(async (req, _res, next) => {
+    try {
+      await read(req);
+    } catch {
+      // The list's own answer says it.
+    }
+    next();
+  });
+
+/**
  * /api/v1/cleanup/audio/*: the audiobook cleanup (WP21a). Analysis only; Audiobookshelf is
  * only read.
  */
@@ -1681,6 +1702,11 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   // Stage 3 (content duplicates): pairs by list, your decision on a pair, books, the gate.
+  const stage3Books = afterReading(async (req) => {
+    const service = serviceOr503(options);
+    await service.stage3BooksReady(libOf(service, req));
+  });
+  router.get('/cleanup/stage3/pairs', stage3Books);
   list('/cleanup/stage3/pairs', (req, res) => {
     const service = serviceOr503(options);
     const view = typeof req.query.view === 'string' ? req.query.view : 'review';
@@ -1720,6 +1746,7 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.json({ ok: true });
   });
 
+  router.get('/cleanup/stage3/books', stage3Books);
   list('/cleanup/stage3/books', (req, res) => {
     const service = serviceOr503(options);
     try {
@@ -1960,6 +1987,10 @@ export function createCleanupRouter(options: CleanupOptions): Router {
   });
 
   // The list of two editions (shared-ids/choices.ts): the user's choice of each id's book(s).
+  router.get(
+    '/cleanup/shared-ids/editions',
+    afterReading((req) => sharedIdsOr503(req).pass.choices.ready()),
+  );
   list('/cleanup/shared-ids/editions', (req, res) => {
     const { pass } = sharedIdsOr503(req);
     const q = req.query as Record<string, string | undefined>;

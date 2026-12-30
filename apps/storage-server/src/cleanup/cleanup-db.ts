@@ -4794,6 +4794,22 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX tag_look_batches_look ON tag_look_batches (look_id);
     `,
   },
+  {
+    version: 87,
+    name: "Stage 3's waiting pairs by indexes of their own",
+    // STAGE3_WAITING_SQL (stage3.ts): the page asks for these pairs once a minute per library. The
+    // copies removed, by book: read through every change of both books before, 83,000 pages a
+    // look at the live size (more than the page cache holds, so every look read them again). The
+    // pairs that can wait, with every column the test reads.
+    sql: `
+      CREATE INDEX IF NOT EXISTS proposed_changes_book_removed
+        ON proposed_changes (library_id, calibre_uuid)
+        WHERE field = 'book' AND state = 'applied' AND stage IN (1, 3);
+      CREATE INDEX IF NOT EXISTS content_pairs_waiting
+        ON content_pairs (analysis_id, a_id, b_id, library_id, a_uuid, b_uuid, class, keep_id)
+        WHERE class = 'review' OR (class IN ('duplicate', 'superset') AND keep_id IS NULL);
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

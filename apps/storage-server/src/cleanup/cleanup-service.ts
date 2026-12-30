@@ -5605,6 +5605,13 @@ export class CleanupService {
     return { removed: row.n, firstAt: row.first };
   }
 
+  /** Stage 3's books read in slices, before one of its lists answers from them (2026-12-29). */
+  async stage3BooksReady(target: string | null): Promise<void> {
+    target = target ?? this.targetLibrary();
+    const analysis = target ? this.lp(target).analysis3 : null;
+    if (target && analysis?.progress()) await analysis.booksReady(target);
+  }
+
   /**
    * Stage 3's pairs for the page, with both books' facts. view: review (waiting for a
    * decision), a class (duplicate, superset, keep_both, never, different), image_only,

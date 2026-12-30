@@ -4,8 +4,10 @@
  * removals marked as Claude's, with their reason and the file facts the batch check needs, and
  * never replace a decision you made on the page.
  */
+import fs from 'fs';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { snapshotFile } from '../src/calibre/indexer';
 import { COUNTER_BUNDLE } from '../src/counts/counter-bundle';
 import { InProcessReader, type Stage3Reader } from '../src/counts/book-text-worker';
 import type { BookTextModule } from '../src/cleanup/stage3-work';
@@ -188,7 +190,11 @@ describe('stage 3: classified again, and the review decisions', () => {
         .all('x') as { detail: string }[]
     ).map((r) => r.detail);
     expect(plan.filter((d) => /^SCAN/.test(d))).toEqual([]);
-    expect(plan.filter((d) => /pair_decisions|proposed_changes_book/.test(d))).toHaveLength(4);
+    expect(plan.filter((d) => /pair_decisions/.test(d))).toHaveLength(2);
+    // Never through every change of a book, and the pairs from their own index alone: 83,000
+    // pages a look at the live size otherwise (2026-12-29).
+    expect(plan.filter((d) => /proposed_changes_book_removed/.test(d))).toHaveLength(2);
+    expect(plan.filter((d) => /COVERING INDEX content_pairs_waiting/.test(d))).toHaveLength(1);
     const note = 'Same book; the copy with commentary has everything the other has';
     const out = recordReviewDecisions(env.cleanupDb, env.libraryId(), {
       decisions: [
@@ -265,6 +271,53 @@ describe('stage 3: classified again, and the review decisions', () => {
       .send({ duplicates: { ...settings.duplicates } })
       .expect(200);
     expect(await settle()).toBe('ready');
+  });
+
+  it("the page's lists have a new copy of the library read in slices before they answer", async () => {
+    const lib = env.libraryId();
+    const stage3 = env.service.analysis3!;
+    const stage4 = env.service.analysis4!;
+    const file = snapshotFile(env.cacheDir, lib);
+    const get = async (path: string) =>
+      (await request(env.app).get(`/api/v1/cleanup/${path}`).set(auth(user)).expect(200)).body;
+    const lists = ['stage3/pairs?view=duplicate', 'stage3/books?view=omnibus'];
+    const before = await Promise.all(lists.map(get));
+    expect(before[0].total).toBeGreaterThan(0);
+
+    // The indexer wrote the copy again: every held list of books is out of date.
+    const at = new Date(Date.now() + 5000);
+    fs.utimesSync(file, at, at);
+    const sliced = [vi.spyOn(stage3, 'loadBooksAsync'), vi.spyOn(stage4, 'loadSnapshotAsync')];
+    // What a list's own (whole, synchronous) read would find held when it asks.
+    const held: boolean[] = [];
+    const books = stage3.loadBooks.bind(stage3);
+    const snapshot = stage4.loadSnapshot.bind(stage4);
+    const mtime = fs.statSync(file).mtimeMs;
+    const inside = stage3 as unknown as { booksFor: string };
+    const inside4 = stage4 as unknown as { snapshotMtime: number };
+    const spies = [
+      vi.spyOn(stage3, 'loadBooks').mockImplementation((id) => {
+        held.push(inside.booksFor.includes(`|${mtime}|`));
+        return books(id);
+      }),
+      vi.spyOn(stage4, 'loadSnapshot').mockImplementation((id) => {
+        held.push(inside4.snapshotMtime === mtime);
+        return snapshot(id);
+      }),
+    ];
+    try {
+      // Asked together, as the page does: one read for both of stage 3's lists.
+      const [pairs, omnibus, editions] = await Promise.all(
+        [...lists, 'shared-ids/editions?limit=1'].map(get),
+      );
+      expect([pairs, omnibus]).toEqual(before);
+      expect(editions).toEqual({ total: 0, items: [] });
+      expect(sliced.map((s) => s.mock.calls.length)).toEqual([1, 1]);
+      expect(held.length).toBeGreaterThanOrEqual(3);
+      expect(held).not.toContain(false);
+    } finally {
+      for (const s of [...sliced, ...spies]) s.mockRestore();
+    }
   });
 
   it('a decisions file with a missing note or an unknown pair records nothing', () => {

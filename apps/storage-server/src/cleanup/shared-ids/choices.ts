@@ -329,6 +329,11 @@ export class SidChoices {
     return r?.state ?? null;
   }
 
+  /** The library's copy read in slices, before sets() answers from it (2026-12-29). */
+  ready(): Promise<void> {
+    return this.deps.analysis.snapshotReady(this.lib);
+  }
+
   /** The sets a page at a time, each with its books and every id to decide. */
   sets(offset: number, limit: number): { total: number; items: ChoiceSetView[] } {
     const a = this.deps.analysis;
