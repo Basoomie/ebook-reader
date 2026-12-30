@@ -683,6 +683,7 @@ describe('the routes pick the library', () => {
     const fake = (name: string) =>
       ({
         status: () => ({ library: name }),
+        statusSliced: async () => ({ library: name }),
         warmLinks: () => undefined,
         reanalyse: (n: number) => calls.push(`${name}:analyse:${n}`),
       }) as never;
