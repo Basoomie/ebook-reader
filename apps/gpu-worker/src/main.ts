@@ -1,7 +1,10 @@
 /**
  * ッツ Reader GPU worker (WP16), for the user's PC.
  *
- *   node C:\ttsu-worker\app\main.js          run (started at sign-in by a Startup shortcut (start-hidden.vbs))
+ *   node C:\ttsu-worker\app\main.js          run (started by a Windows task, see keep-running)
+ *   node C:\ttsu-worker\app\main.js keep-running  make the task that starts it whenever none
+ *                                            runs, once per Windows account (install-local
+ *                                            does it); `keep-running off` removes it
  *   node C:\ttsu-worker\app\main.js check    test the setup and print what is missing
  *   node C:\ttsu-worker\app\main.js build-tts  build the TTS program's image (WP17), once per
  *                                            Windows account and after each worker update
@@ -24,6 +27,7 @@ import path from 'path';
 import { ServerApi } from './api';
 import { ConfigError, configPath, loadSettings, type WorkerSettings } from './config';
 import { DiscordPresence } from './discord';
+import { installedStamp, keepRunning, keptRunning, takeLock } from './keep-running';
 import { fileLogger } from './log';
 import { installProgram, programCommand, programInstalled } from './speaker-program';
 import { runDocker } from './subplz';
@@ -31,32 +35,6 @@ import { Worker, WORKER_VERSION } from './worker';
 
 function lockFile(s: WorkerSettings): string {
   return path.join(path.dirname(s.workDir), 'worker.lock');
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-/** Takes the lock, or returns the pid of the worker that holds it. */
-function takeLock(file: string): number | null {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  for (let i = 0; i < 2; i++) {
-    try {
-      fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
-      return null;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      const pid = Number(fs.readFileSync(file, 'utf8').trim());
-      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && alive(pid)) return pid;
-      fs.rmSync(file, { force: true }); // left by a worker that is gone
-    }
-  }
-  return null;
 }
 
 async function check(s: WorkerSettings): Promise<boolean> {
@@ -237,6 +215,13 @@ async function check(s: WorkerSettings): Promise<boolean> {
   } catch (err) {
     line(false, 'Work folder', (err as Error).message);
   }
+  if (process.platform === 'win32') {
+    line(
+      keptRunning(),
+      'Starts again by itself',
+      keptRunning() ? '' : 'run: node main.js keep-running',
+    );
+  }
   return ok;
 }
 
@@ -362,6 +347,12 @@ async function pullSpeakers(s: WorkerSettings): Promise<number> {
 
 async function main(): Promise<void> {
   const command = process.argv[2] ?? 'run';
+  // Needs no settings: install-local makes the task before config.json is filled in.
+  if (command === 'keep-running') {
+    const made = keepRunning(path.dirname(__dirname), process.argv[3] !== 'off');
+    console.log(made.message);
+    process.exit(made.ok ? 0 : 1);
+  }
   let settings: WorkerSettings;
   try {
     settings = loadSettings(configPath());
@@ -392,18 +383,34 @@ async function main(): Promise<void> {
   }
   if (command !== 'run') {
     console.error(
-      'Usage: node main.js [run|check|build-tts|build-voices|build-ocr|ocr-models|pull-speakers]',
+      'Usage: node main.js [run|check|build-tts|build-voices|build-ocr|ocr-models|pull-speakers|keep-running]',
     );
     process.exit(2);
   }
   const log = fileLogger(settings.logDir, settings.logMaxMB);
   const lock = lockFile(settings);
-  const holder = takeLock(lock);
+  const { holder, died } = takeLock(lock);
   if (holder !== null) {
-    log.error(`Another GPU worker is already running (process ${holder}); this one exits.`);
+    // The Windows task starts one every minute: not worth a line in the log.
+    console.log(`Another GPU worker is already running (process ${holder}); this one exits.`);
     process.exit(0);
   }
-  const worker = new Worker({ settings, api: new ServerApi(settings), log });
+  if (died) {
+    log.error(
+      `The last worker (process ${died.pid}, started ${died.since.toISOString()}) ended without stopping: killed, crashed, or the PC was shut down`,
+    );
+  }
+  process.on('uncaughtException', (err) => {
+    log.error(`The worker crashed: ${err.stack ?? err.message}`);
+    process.exit(1);
+  });
+  const installed = installedStamp(__dirname);
+  const worker = new Worker({
+    settings,
+    api: new ServerApi(settings),
+    log,
+    replaced: () => installedStamp(__dirname) !== installed,
+  });
   // The Discord status: its own loop, so a job of hours doesn't hold it and it can't hold a job.
   const discord = new DiscordPresence({ api: new ServerApi(settings), log });
   const release = () => {
@@ -426,6 +433,9 @@ async function main(): Promise<void> {
   process.on('exit', release);
   void discord.run().catch((err) => log.error(`Discord status: ${(err as Error).message}`));
   await worker.run();
+  // Stopped, or a new version was installed; the Discord status would keep the process.
+  discord.stop();
+  process.exit(0);
 }
 
 void main().catch((err) => {

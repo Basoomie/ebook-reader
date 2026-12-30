@@ -5,7 +5,11 @@
  *   start-hidden.vbs      starts the worker without a window (for the sign-in task)
  *   app\tts\              the TTS program's build folder (WP17; `main.js build-tts`), replaced
  *   config.json           only created when missing (from the example); never overwritten
+ *   app\installed.txt     written last: a running worker sees it and stops between jobs
+ * For C:\ttsu-worker it also makes the Windows task that starts the worker whenever none
+ * runs (main.js keep-running), so nobody stops or starts it by hand after an install.
  */
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -64,5 +68,12 @@ if (!fs.existsSync(config)) {
 } else {
   console.log(`Kept your ${config}.`);
 }
+fs.writeFileSync(path.join(app, 'installed.txt'), `${new Date().toISOString()}\n`);
 console.log(`Installed the GPU worker in ${target}.`);
+if (process.platform === 'win32' && target.toLowerCase() === 'c:\\ttsu-worker') {
+  const r = spawnSync(process.execPath, [path.join(app, 'main.js'), 'keep-running'], {
+    stdio: 'inherit',
+  });
+  if (r.status !== 0) process.exitCode = 1;
+}
 console.log(`Test it with: node "${path.join(app, 'main.js')}" check`);

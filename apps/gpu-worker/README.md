@@ -55,11 +55,11 @@ The worker works in whichever Windows account you are signed in to. Docker Deskt
    node C:\ttsu-worker\app\main.js check
    ```
    Every line should say `OK`.
-7. **Start it at sign-in** (in each account; PowerShell, no admin needed). This puts a shortcut in that account's Startup folder:
+7. **It starts by itself** (1.13.0). `install-local` makes a Windows task for the account it runs in that starts the worker every minute while none runs, so it comes back after a crash, an app update or a restart of the PC. In each other account, once:
    ```
-   $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Startup'))\ttsu GPU worker.lnk"); $s.TargetPath = 'wscript.exe'; $s.Arguments = '"C:\ttsu-worker\start-hidden.vbs"'; $s.Save()
+   node C:\ttsu-worker\app\main.js keep-running
    ```
-   To start it now without signing out: `wscript.exe "C:\ttsu-worker\start-hidden.vbs"`. To stop starting it, delete `ttsu GPU worker` from the Startup folder (Win+R, `shell:startup`).
+   Don't start or stop it by hand, also not to update it: after `install-local` the running worker stops between jobs and the task starts the new one. To switch it off: `node C:\ttsu-worker\app\main.js keep-running off`, then stop the worker. A `ttsu GPU worker` shortcut in `shell:startup` from before is no longer needed.
 
 If the worker can't reach the NAS while NordVPN is connected, turn on NordVPN's setting that allows the local network (LAN discovery).
 

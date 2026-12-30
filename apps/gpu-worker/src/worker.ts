@@ -71,7 +71,7 @@ const TTS_KINDS: JobKind[] = [
  * 1.11.0: the speaker program runs directly on Windows below normal priority, leaves the graphics
  * card and memory other programs need, and steps aside when the PC fills up (speaker-program.ts).
  */
-export const WORKER_VERSION = '1.12.0';
+export const WORKER_VERSION = '1.13.0';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
@@ -126,6 +126,8 @@ export interface WorkerDeps {
   freeBytes?: (dir: string) => Promise<number | null>;
   /** How full the PC is, for speaker jobs (tests set it). */
   pcUse?: () => Promise<PcUse>;
+  /** 1.13.0: whether a new version was installed (then the worker stops between jobs). */
+  replaced?: () => boolean;
 }
 
 async function statfsFree(dir: string): Promise<number | null> {
@@ -142,6 +144,7 @@ export class Worker {
   private readonly api: ServerApi;
   private readonly log: Logger;
   private readonly freeBytes: (dir: string) => Promise<number | null>;
+  private readonly replaced?: () => boolean;
   private currentJobId: number | null = null;
   /** 1.5.4: the book of text pages read beside a manga, and its run. */
   private sideJobId: number | null = null;
@@ -160,6 +163,7 @@ export class Worker {
     this.s = deps.settings;
     this.api = deps.api;
     this.log = deps.log;
+    this.replaced = deps.replaced;
     this.freeBytes = deps.freeBytes ?? statfsFree;
     this.engine = new VoiceEngine(this.s, this.log);
     this.live = new LiveReader({
@@ -309,6 +313,12 @@ export class Worker {
     this.log.info(`GPU worker ${WORKER_VERSION} started; server ${this.s.serverUrl}`);
     let failures = 0;
     while (!this.stopping) {
+      // Between jobs: the Windows task starts the new version within a minute.
+      if (this.replaced?.()) {
+        this.log.info('A new version was installed: this one stops');
+        await this.engine.quit('a new version was installed');
+        break;
+      }
       let wait: number;
       try {
         wait = await this.tick();
