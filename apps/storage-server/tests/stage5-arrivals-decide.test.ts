@@ -155,8 +155,7 @@ describe("stage 5 decides the new arrivals' books again", () => {
     const p = { cursor: 0, decided: 0, asked: 0, oneModel: 0, droppedTerms: 0 };
     for (;;) if ((await priv.decideStep(p4, p, () => false)).finished) break;
     expect(own(db, 'own')).toEqual({ terms: ['action', 'adventure', 'fantasy'], design: 'E' });
-    // Its run asked the stronger pair: what both gave is kept too, as theirs (rules 17; written only
-    // past the pair's own gate).
+    // Its run asked the stronger pair: what both gave is kept too, as on a novel (rules 19).
     expect(own(db, 'arr')).toEqual({
       terms: ['action', 'adventure', 'drama', 'fantasy'],
       design: 'J',
@@ -193,17 +192,18 @@ describe("an arrival's format its run did not know (rules 15)", () => {
     for (;;) if ((await priv.decideStep(p4, p, () => false)).finished) break;
     return own(db, 'arr')?.terms;
   };
-  // The catalogs', and the stronger pair's drama (rules 17).
+  // The catalogs', and the stronger pair's drama (rules 19).
   const stated = ['action', 'adventure', 'drama', 'fantasy'];
 
   it("is stage 4's of now: a manga gets the genres its catalogs state (ホタルの嫁入り 1-4)", async () => {
     expect(await decided('manga')).toEqual(stated);
   });
-  it('a novel, an image-only book, a held guess or no format gets none', async () => {
-    expect(await decided('novel')).toEqual([]);
-    expect(await decided('image-only')).toEqual([]);
-    expect(await decided('manga', 'review')).toEqual([]);
-    expect(await decided(null)).toEqual([]);
+  it('a novel, an image-only book, a held guess or no format gets none of them', async () => {
+    // Only what both models said of the book itself, as on a novel (rules 19).
+    expect(await decided('novel')).toEqual(['drama']);
+    expect(await decided('image-only')).toEqual(['drama']);
+    expect(await decided('manga', 'review')).toEqual(['drama']);
+    expect(await decided(null)).toEqual(['drama']);
   });
   it('a format its run knew stays the one read', async () => {
     expect(await decided('novel', 'auto', 'manga')).toEqual(stated);
