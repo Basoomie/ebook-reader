@@ -25,7 +25,7 @@ import {
   type PairLook,
   type SharingUnit,
 } from '../src/cleanup/audio/online-records';
-import { RECORD_CORRECTIONS } from '../src/cleanup/audio/online-corrections';
+import { saveChoice } from '../src/cleanup/audio/saved-choices';
 import {
   abjpProduct,
   abjpSearch,
@@ -886,20 +886,21 @@ describe.skipIf(!HAS_TOOLS)('never compared by stage 3: compared here with the r
   });
 });
 
-describe('a record you chose (WP21f-2 stop B2, online-corrections.ts)', () => {
+describe('a record you chose (WP21f-2 stop B2, saved-choices.ts)', () => {
   const FIX = path.join(__dirname, 'fixtures', 'wp21f2');
   const stored = (name: string) => gunzipSync(fs.readFileSync(path.join(FIX, `${name}.gz`)));
 
   it('影踏み: the chosen audiobook.jp record decides past the length check; the proven same copy keeps it too', async () => {
     const db = freshDb();
-    const chosen = RECORD_CORRECTIONS.find((c) => c.id === '235405')!;
+    const torrent = 'TMW Part 12/影踏み/影踏み.m4b';
+    saveChoice(db, 'japanese', torrent, 'record', { source: 'audiobookjp', id: '235405' });
     // audiobook.jp's bare tag form (as the live files): the artist names the cast.
     const tags = { artist: '池田秀一, 関智一, 河西健吾, 斉藤佑圭', genre: 'Audiobook' };
     seedStage3(
       db,
       [
         // 8:43:00, 5.6 min shorter than the record: the search alone never reads it.
-        { key: 'c1', rel: chosen.torrent, name: '影踏み', seconds: 31380, tags },
+        { key: 'c1', rel: torrent, name: '影踏み', seconds: 31380, tags },
         {
           key: 'c2',
           rel: 'TMW Part 17/[横山 秀夫] 影踏み/影踏み [audiobook.jp 235139].m4b',
@@ -937,14 +938,6 @@ describe('a record you chose (WP21f-2 stop B2, online-corrections.ts)', () => {
     expect(stage4.progress()!.records).toMatchObject({ shared: 1, review: 0, lookedUpAgain: 0 });
     // The chosen unit asked only for its record; nothing was searched for it.
     expect(asked.filter((u) => u === abjpProduct('235405').url)).toHaveLength(1);
-  });
-
-  it('every entry names a torrent file, a store and an id', () => {
-    for (const c of RECORD_CORRECTIONS) {
-      expect(c.torrent).not.toMatch(/^(torrents:|\/)/);
-      expect(['audible', 'kikubon', 'audiobookjp']).toContain(c.source);
-      expect(c.id).toMatch(/^[0-9A-Z]+$/);
-    }
   });
 });
 

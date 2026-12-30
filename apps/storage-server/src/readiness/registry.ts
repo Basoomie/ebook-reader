@@ -304,6 +304,15 @@ const CLEANUP: SettingEntry[] = [
     href: cleanup('audio-pace'),
   },
   {
+    key: 'cleanup.audiobooks.noStoreRecordFolders',
+    label: 'Audiobook folders with no store record',
+    role: 'optional',
+    startsAs: 'Empty',
+    why: 'Only you know which folders hold recordings no store sells; without it they are looked up and not found.',
+    href: cleanup('audio-online'),
+    features: ['audiobook-cleanup'],
+  },
+  {
     key: 'cleanup.audiobooks.arrivalsTimeZone',
     label: 'Audiobook new arrivals’ time zone (old setting)',
     role: 'internal',

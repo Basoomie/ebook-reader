@@ -12,6 +12,7 @@
  *   decide    the rules and both answers per field (meta-decide.ts)
  *   gate      the labeled books, every field (meta-gate.ts)
  */
+import type { LabelsText } from '../audio-stage3-inputs';
 import type Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'crypto';
 import { AiRunner, modeOf, type AiCounts } from '../../ai/runner';
@@ -40,7 +41,7 @@ import {
   type SameBookUnit,
 } from './meta-decide';
 import { VOLUME_NO_SERIES } from './meta-rules';
-import { CORRECTIONS, TORRENT_CORRECTIONS, type TorrentCorrection } from './meta-corrections';
+import { savedValues } from './saved-choices';
 import { nameGroups, respellAll, type NameUnit } from './meta-names';
 import { EvidenceBuilder, META_EVIDENCE_VERSION, type MetaEvidence } from './meta-evidence';
 import { scoreMetaGate, type GateValue, type MetaGateResult, type MetaLabel } from './meta-gate';
@@ -64,7 +65,6 @@ import {
   storeFieldsEn,
 } from './en/meta';
 import { personKeyEn } from './en/names';
-import { EN_CORRECTIONS, type EnglishCorrection } from './en/corrections';
 import type { UnitInputs } from './stage4-online';
 
 const STAGE5 = 5;
@@ -93,8 +93,6 @@ export interface MetaProfile {
   nameKey?: (n: string) => string;
   /** The gate's comparison (undefined = the Japanese one). */
   agrees?: typeof labelAgreesEn;
-  /** WP22b: the library's corrections keyed by torrent path (written as `user`). */
-  corrections?: readonly (EnglishCorrection | TorrentCorrection)[];
 }
 
 export const JAPANESE_META: MetaProfile = {
@@ -105,7 +103,6 @@ export const JAPANESE_META: MetaProfile = {
   rulesVersion: META_RULES_VERSION,
   promptVersion: META_PROMPT_VERSION,
   japanesePasses: true,
-  corrections: TORRENT_CORRECTIONS,
 };
 
 export const ENGLISH_META: MetaProfile = {
@@ -134,12 +131,7 @@ export const ENGLISH_META: MetaProfile = {
   japanesePasses: false,
   nameKey: personKeyEn,
   agrees: labelAgreesEn,
-  corrections: EN_CORRECTIONS,
 };
-
-function correctionsKey(list: readonly (EnglishCorrection | TorrentCorrection)[]): string {
-  return createHash('sha1').update(JSON.stringify(list)).digest('hex').slice(0, 12);
-}
 
 export function metaProfileOf(library: AudioLibrary): MetaProfile {
   return library.language === 'en' ? ENGLISH_META : JAPANESE_META;
@@ -231,7 +223,7 @@ export interface Stage5Deps {
   db: Database.Database;
   runner: AiRunner;
   /** labels.json as text, or why it can't be read. */
-  readLabels?: () => { text: string | null; error: string | null };
+  readLabels?: () => LabelsText;
   /**
    * WP21f-1: the design each recording is decided with (stage 7: the new arrivals get the
    * arrivals' setup, default J). Missing = E for every recording.
@@ -245,14 +237,7 @@ export interface Stage5Deps {
 export function stage5RulesKey(db: Database.Database, prof: MetaProfile = JAPANESE_META): string {
   const s = getSettings(db);
   return createHash('sha1')
-    .update(
-      JSON.stringify(
-        // WP22b: the corrections are part of the key (a changed list decides again).
-        prof.corrections
-          ? [prof.rulesVersion, s.audiobooks.multiNarratorMin, correctionsKey(prof.corrections)]
-          : [prof.rulesVersion, s.audiobooks.multiNarratorMin],
-      ),
-    )
+    .update(JSON.stringify([prof.rulesVersion, s.audiobooks.multiNarratorMin]))
     .digest('hex')
     .slice(0, 16);
 }
@@ -413,9 +398,8 @@ export class AudioStage5 {
           if (this.prof.japanesePasses) {
             await this.sameBookStep(p);
             await this.positionsStep(p);
-            this.correctionsStep(p);
           }
-          if (this.prof.corrections) this.torrentCorrectionsStep(p, this.prof.corrections);
+          this.savedValuesStep(p);
           if (this.prof.japanesePasses) await this.seriesAuthorsStep(p);
           await this.namesStep(p);
           this.nextPhase(p, 'gate');
@@ -565,71 +549,32 @@ export class AudioStage5 {
   }
 
   /**
-   * The one-off corrections of store errors (`meta-corrections.ts`): written as the user's own
-   * values, only where the user has no value yet, so no later pass overwrites them.
+   * What was decided by hand about a recording (saved-choices.ts), as the user's own value where
+   * the recording has none yet: a recording whose copies were grouped anew has a new key.
    */
-  private correctionsStep(p: AudioStage5Progress): void {
-    if (!CORRECTIONS.length) return;
-    const now = Date.now();
-    const find = this.db.prepare(
-      'SELECT unit_key FROM audio_meta_units WHERE analysis_id = ? AND record = ?',
-    );
-    const touched = new Set<string>();
-    for (const c of CORRECTIONS) {
-      for (const { unit_key } of find.all(p.analysisId, c.record) as { unit_key: string }[]) {
-        const cur = valuesOf(this.db, this.prof.stage, unit_key).find((x) => x.field === c.field);
-        if (cur?.source === 'user') continue;
-        setUserValue(this.db, this.prof.stage, unit_key, c.field, c.value, now);
-        touched.add(unit_key);
-      }
-    }
-    this.refreshFlagged(p, [...touched]);
-    if (touched.size)
-      this.deps.log?.(`Audiobooks stage 5: ${touched.size} recordings with a correction`);
-  }
-
-  /**
-   * WP22b: the English corrections (`en/corrections.ts`), keyed by the recording's torrent file
-   * or folder: written as the user's own values where the book has none yet (so no later pass
-   * overwrites them). A narrators correction sets "multiple narrators" from its length too.
-   */
-  private torrentCorrectionsStep(
-    p: AudioStage5Progress,
-    list: NonNullable<MetaProfile['corrections']>,
-  ): void {
+  private savedValuesStep(p: AudioStage5Progress): void {
+    const list = savedValues(this.db, this.library.key);
     if (!list.length) return;
     const now = Date.now();
     const find = this.unitFinder(p);
-    const min = getSettings(this.db).audiobooks.multiNarratorMin;
     const touched = new Set<string>();
-    const missing: string[] = [];
+    let gone = 0;
     for (const c of list) {
       const u = find(c.torrent);
       if (!u) {
-        missing.push(c.ref);
+        gone += 1;
         continue;
       }
-      const cur = new Map(
-        valuesOf(this.db, this.prof.stage, u.unitKey).map((x) => [x.field, x] as const),
-      );
-      if (cur.get(c.field)?.source === 'user') continue;
+      const cur = valuesOf(this.db, this.prof.stage, u.unitKey).find((x) => x.field === c.field);
+      if (cur?.source === 'user') continue;
       setUserValue(this.db, this.prof.stage, u.unitKey, c.field, c.value, now);
-      if (c.field === 'narrators' && cur.get('multi_narr')?.source !== 'user')
-        setUserValue(
-          this.db,
-          this.prof.stage,
-          u.unitKey,
-          'multi_narr',
-          (c.value as string[]).length >= min,
-          now,
-        );
       touched.add(u.unitKey);
     }
     this.refreshFlagged(p, [...touched]);
-    if (touched.size || missing.length)
+    if (touched.size || gone)
       this.deps.log?.(
-        `Audiobooks stage 5: ${touched.size} recordings with a correction` +
-          (missing.length ? ` (not found: ${[...new Set(missing)].join(', ')})` : ''),
+        `Audiobooks stage 5: ${touched.size} recordings got a value saved for them` +
+          (gone ? ` (${gone} saved values name a file that is gone)` : ''),
       );
   }
 
@@ -1135,7 +1080,8 @@ export class AudioStage5 {
     let books: MetaLabel[] | null = null;
     let error = r.error;
     const key = r.text ? createHash('sha1').update(r.text).digest('hex').slice(0, 16) : null;
-    if (r.text) {
+    if (r.missing) books = [];
+    else if (r.text) {
       try {
         const j = JSON.parse(r.text) as { books?: unknown };
         if (Array.isArray(j.books)) books = j.books as MetaLabel[];

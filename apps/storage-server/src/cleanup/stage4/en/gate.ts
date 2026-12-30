@@ -74,7 +74,10 @@ export interface En4GateResult {
   sets: Record<string, Partial<Record<EnStage4Field, En4FieldScore>>>;
   /** The verdict per field (on part B's labels and the fresh set together). */
   fields: Partial<
-    Record<EnStage4Field, { ok: boolean; percent: number | null; bar: number; why: string | null }>
+    Record<
+      EnStage4Field,
+      { ok: boolean; percent: number | null; bar: number; why: string | null; few?: boolean }
+    >
   >;
   misses: En4Miss[];
   error: string | null;
@@ -255,6 +258,7 @@ export function verdictsEn4(
         percent: s?.percent ?? null,
         bar,
         why: `fewer than ${settings.gate.minBooks} labeled books have a value`,
+        few: true,
       };
       continue;
     }
@@ -344,7 +348,8 @@ export function evaluateEn4Gate(
   const paused = new Map(listFieldPauses(db, libraryId, 4).map((p) => [p.field, p.reason]));
   for (const f of EN_STAGE4_FIELDS) {
     const v = result.fields[f];
-    if (!v) continue;
+    // Too few to judge says nothing about the field: a pause it has stays, none is made.
+    if (!v || v.few) continue;
     if (!v.ok) pauseField(db, libraryId, 4, f, 'gate', v.why, now);
     else if (paused.get(f) === 'gate') resumeField(db, libraryId, 4, f);
   }

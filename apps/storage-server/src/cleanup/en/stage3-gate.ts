@@ -39,7 +39,11 @@ export function englishPairsFile(japaneseLabelsFile: string | null): string | nu
     : null;
 }
 
-export function loadEnPairs(file: string): { pairs: EnPairLabel[] | null; error: string | null } {
+export function loadEnPairs(file: string): {
+  pairs: EnPairLabel[] | null;
+  error: string | null;
+  missing?: boolean;
+} {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { pairs?: unknown };
     if (!Array.isArray(raw.pairs)) return { pairs: null, error: `${file} has no "pairs" list` };
@@ -48,6 +52,7 @@ export function loadEnPairs(file: string): { pairs: EnPairLabel[] | null; error:
     const code = (err as NodeJS.ErrnoException).code;
     return {
       pairs: null,
+      missing: code === 'ENOENT',
       error:
         code === 'ENOENT' ? `Not found: ${file}` : `Can't read ${file}: ${(err as Error).message}`,
     };

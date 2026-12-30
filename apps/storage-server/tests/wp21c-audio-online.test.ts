@@ -1062,6 +1062,13 @@ describe('stage 4 on stage-3 rows with a stand-in internet', () => {
       },
       { id: 'L3', kind: 'ai', src: null, torrent: 'AI/本D' },
     ];
+    // Named in Settings: no folder is known to the code.
+    updateSettings(db, {
+      audiobooks: {
+        ...getSettings(db).audiobooks,
+        noStoreRecordFolders: ['Discord/moved/山田じぇみ子の ざこざこお兄さん取締ラジオ'],
+      },
+    });
     const { stage4, queue } = makeStage(db, labels);
     stage4.restart();
     const asked: string[] = [];

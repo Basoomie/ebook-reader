@@ -139,6 +139,8 @@ export interface PlannedChange {
   skipped: string | null;
 }
 
+export const KEPT_AS_BUILT = 'Kept as built (your decision)';
+
 export interface LibraryPlanInput {
   books: LedgerBook[];
   /** The book's current plan (stage 6's plan code), or null (no current decision for its files). */
@@ -147,11 +149,12 @@ export interface LibraryPlanInput {
   disk: (b: LedgerBook) => Buffer | null;
   /** What ABS has for the book (null: ABS not set up or not asked). */
   abs: (b: LedgerBook) => AbsBookState | null;
-  /** Kept as built (the user's): the reason, else null. */
-  keep: (b: LedgerBook) => string | null;
   /** The library as it is now (every folder, book folders, narrators). */
   tree: ExistingTree;
-  /** Review choices recorded for the book: field -> 'mine' | 'ours'; 'rename' -> 'now'. */
+  /**
+   * Review choices recorded for the book: field -> 'mine' | 'ours'; 'rename' -> 'now'; 'book' ->
+   * 'mine': the whole book stays as it was built, whatever stage 5 decides later.
+   */
   choices: (b: LedgerBook) => Record<string, string>;
   /** The book's first audio file's tags (stage 2's), to tell ABS's own fills from your edits. */
   fileTags?: (b: LedgerBook) => Record<string, string> | null;
@@ -554,9 +557,8 @@ export function planLibraryChanges(input: LibraryPlanInput): PlannedChange[] {
       }
     }
     // ---- kept as built: nothing changes
-    const keep = input.keep(b);
-    if (keep) {
-      change.skipped = keep;
+    if (choices.book === 'mine') {
+      change.skipped = KEPT_AS_BUILT;
       change.fields = [];
       change.conflicts = [];
       change.absKept = [];

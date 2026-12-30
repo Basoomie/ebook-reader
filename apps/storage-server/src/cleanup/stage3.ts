@@ -3581,7 +3581,7 @@ export class Stage3Analysis {
   ): Promise<Stage3Gate> {
     if (this.lang.labels === 'sha256') return this.evaluateGateEn(p, facts, sl);
     const problems: string[] = [];
-    const s = getSettings(this.deps.cleanup).duplicates;
+    const { duplicates: s, gate: gates } = getSettings(this.deps.cleanup);
     const gate: Stage3Gate = {
       checkedAt: Date.now(),
       passed: false,
@@ -3598,7 +3598,8 @@ export class Stage3Analysis {
       ? loadGatePairs(file)
       : { pairs: null, error: 'No file for the measured pairs is set' };
     if (!loaded.pairs) {
-      problems.push(`The measured duplicate pairs: ${loaded.error}`);
+      if (!usualFileMissing(loaded, gates.duplicatePairsFile))
+        problems.push(`The measured duplicate pairs: ${loaded.error}`);
     } else {
       const rows = this.deps.cleanup.prepare(
         'SELECT * FROM content_pairs WHERE analysis_id = ? AND a_id = ? AND b_id = ?',
@@ -3729,15 +3730,17 @@ export class Stage3Analysis {
     const labeled = this.labeledFile();
     type Label = { kind?: string; fmt?: string };
     let gold: Record<string, Label> | null = null;
+    let noGold = false;
     try {
       gold = labeled
         ? (JSON.parse(fs.readFileSync(labeled, 'utf8')) as Record<string, Label>)
         : null;
-    } catch {
-      gold = null;
+    } catch (err) {
+      noGold = (err as NodeJS.ErrnoException).code === 'ENOENT';
     }
     if (!gold) {
-      problems.push(`The labeled books: can't read ${labeled ?? '(no file set)'}`);
+      if (!usualFileMissing({ missing: noGold }, gates.labeledBooksFile))
+        problems.push(`The labeled books: can't read ${labeled ?? '(no file set)'}`);
     } else {
       const missed: { id: number; label: string; got: string }[] = [];
       let guards = 0;
@@ -3849,7 +3852,10 @@ export class Stage3Analysis {
     if (this.lang.labels !== 'sha256') return { file: null, pairs: null, error: null, found: [] };
     const file = englishPairsFile(this.labeledFile());
     const loaded = file ? loadEnPairs(file) : { pairs: null, error: 'No file is set' };
-    if (!loaded.pairs) return { file, pairs: null, error: loaded.error, found: [] };
+    if (!loaded.pairs)
+      return usualFileMissing(loaded, getSettings(this.deps.cleanup).gate.labeledBooksFile)
+        ? { file, pairs: [], error: null, found: [] }
+        : { file, pairs: null, error: loaded.error, found: [] };
     const ids = this.booksBySha(
       libraryId,
       loaded.pairs.flatMap((l) => [l.aSha256, l.bSha256]),
@@ -3956,7 +3962,8 @@ export class Stage3Analysis {
       ? loadEnLabels(englishLabelsFile(booksFile))
       : { labels: null, error: 'No file is set' };
     if (!loaded.labels) {
-      problems.push(`The labeled books: ${loaded.error}`);
+      if (!usualFileMissing(loaded, getSettings(this.deps.cleanup).gate.labeledBooksFile))
+        problems.push(`The labeled books: ${loaded.error}`);
     } else {
       const ids = this.booksBySha(p.libraryId, Object.keys(loaded.labels));
       const missed: { id: number; label: string; got: string }[] = [];
@@ -4075,8 +4082,10 @@ export class Stage3Analysis {
     const file = this.picturePairsFile();
     const loaded = file ? loadPictureLabels(file) : { pairs: null, error: 'No file is set' };
     if (!loaded.pairs) {
-      // Without the labels no picture pair may be removed automatically; a library with none
-      // (no picture books, or none the same) needs no labels.
+      if (usualFileMissing(loaded, getSettings(this.deps.cleanup).gate.picturePairsFile))
+        return null;
+      // Labels that can't be read: no picture pair may be removed automatically; a library with
+      // none (no picture books, or none the same) needs no labels.
       const auto = (
         this.deps.cleanup
           .prepare(
@@ -4126,9 +4135,17 @@ export class Stage3Analysis {
 }
 
 /** The labeled picture pairs (manga part D1): {"pairs":[{aUuid,bUuid,truth,evidence}]}. */
+/**
+ * The labels are books someone checked by hand; where nobody made the usual file there is nothing
+ * to check. A file named in Settings that isn't there, or one that can't be read, is a problem.
+ */
+const usualFileMissing = (loaded: { missing?: boolean }, configured: string): boolean =>
+  loaded.missing === true && !configured;
+
 export function loadPictureLabels(file: string): {
   pairs: { aUuid: string; bUuid: string; truth: string }[] | null;
   error: string | null;
+  missing?: boolean;
 } {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as {
@@ -4142,6 +4159,10 @@ export function loadPictureLabels(file: string): {
     if (!pairs.length) return { pairs: null, error: `${file} has no labeled pairs` };
     return { pairs, error: null };
   } catch (err) {
-    return { pairs: null, error: `can't read ${file} (${(err as Error).message})` };
+    return {
+      pairs: null,
+      missing: (err as NodeJS.ErrnoException).code === 'ENOENT',
+      error: `can't read ${file} (${(err as Error).message})`,
+    };
   }
 }

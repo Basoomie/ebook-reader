@@ -5,6 +5,7 @@
  * (read-only mounts, the read-only file module, a GET-only ABS client). Every failure is
  * caught and logged; reading is never affected.
  */
+import type { LabelsText } from '../audio-stage3-inputs';
 import type { DiskPace } from '../disk-pace';
 import { ENGLISH_SIDECAR_VERSION, LIBRARY_BATCH_BASE, type LibraryBatch } from './library-changes';
 import type Database from 'better-sqlite3';
@@ -103,7 +104,7 @@ export interface AudioCleanupOptions {
   roots: AudioRoots | null;
   tools: ToolPaths;
   /** Stage 3's labeled pairs (labels.json) as text, or why they can't be read. */
-  readLabels?: () => { text: string | null; error: string | null };
+  readLabels?: () => LabelsText;
   /** Library paths of files the reader wrote (merges): they never compete in stage 3. */
   readerWrittenFiles?: () => string[];
   /** Stage 6 (WP21e-1): a hash of the reader's audio links and folders (before vs after). */
@@ -122,7 +123,7 @@ export interface AudioCleanupOptions {
    * snapshot copy and folder, read only), or null; and its gate's labels.
    */
   calibre?: () => CalibreTarget | null;
-  readEbookLabels?: () => { text: string | null; error: string | null };
+  readEbookLabels?: () => LabelsText;
   /**
    * WP22a: the library this service analyses (default Japanese, every stage as before). The
    * English library has stages 1-5 only.

@@ -803,7 +803,6 @@ describe('what changes for a book already in the library (library-plan.ts)', () 
     cur?: PlannedBook | null;
     disk?: Buffer | null;
     abs?: AbsBookState | null;
-    keep?: string | null;
     choices?: Record<string, string>;
   }) =>
     planLibraryChanges({
@@ -811,7 +810,6 @@ describe('what changes for a book already in the library (library-plan.ts)', () 
       current: () => (o.cur === undefined ? planned() : o.cur),
       disk: (b) => (o.disk === undefined ? b.metadata : o.disk),
       abs: () => (o.abs === undefined ? null : o.abs),
-      keep: () => o.keep ?? null,
       tree: tree(),
       choices: () => o.choices ?? {},
     });
@@ -953,7 +951,7 @@ describe('what changes for a book already in the library (library-plan.ts)', () 
   it('kept as built: nothing changes, listed as kept', () => {
     const [c] = run({
       cur: planned({ v: { publisher: '新しい出版社' } }),
-      keep: 'Kept as built (your decision)',
+      choices: { book: 'mine' },
     });
     expect(c.skipped).toBe('Kept as built (your decision)');
     expect(c.metadataNew).toBeNull();
@@ -2071,7 +2069,6 @@ describe('ABS’s own fills are not your edits (the live Preview on a copy, 芥�
       current: () => cur,
       disk: () => Buffer.from(JSON.stringify(disk)),
       abs: () => null,
-      keep: () => null,
       tree: {
         dirs: new Set(['japanese', 'japanese/芥川龍之介']),
         bookDirs: new Set(),
@@ -2179,7 +2176,6 @@ describe('Audiobookshelf leftovers and its own form vs your edits (fieldState, l
       current: () => cur,
       disk: () => disk,
       abs: () => null,
-      keep: () => null,
       tree: {
         dirs: new Set(['japanese', 'japanese/今野敏', 'japanese/今野敏/色シリーズ', book.folder]),
         bookDirs: new Set([book.folder]),

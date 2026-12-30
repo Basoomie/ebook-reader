@@ -132,28 +132,6 @@ export const seriesPairsAnalysisId = (run: number) => `series-pairs:${run}`;
 /** Work per slice before the server gets the event loop back. */
 const SLICE_MS = 25;
 
-/**
- * Pairs Claude's check at stop 2 sends to review although a rule would merge them (the user,
- * 2026-11-23, "Build stop 3": as proposed). By the two names as Calibre holds them.
- */
-export const CHECK_HOLDS: { short: string; long: string; note: string }[] = [
-  {
-    short: '欲望の守護神',
-    long: '欲望の守護神シリーズ',
-    note: 'Not verifiable: Amazon shows these books only behind its adult-content gate, and no other store has them',
-  },
-  {
-    short: 'ミルク',
-    long: 'ミルクシリーズ',
-    note: 'Not verifiable: Amazon shows these books only behind its adult-content gate, and no other store has them',
-  },
-  {
-    short: '亜由美',
-    long: '亜由美シリーズ',
-    note: 'One series by the titles (小説『亜由美』第一部/第二部/第三部), but the full name also holds 安里咲 1-2, which may be a series of its own',
-  },
-];
-
 const RULES = PROPOSED_RULE_IDS.map((id) => CANDIDATE_RULES.find((r) => r.id === id)!);
 
 /** A pair row as the page shows it. */
@@ -501,10 +479,8 @@ export class SeriesPairs {
       return { answer: 'merge', rule: `decided:${d.by}`, held: null, note: d.note };
     }
     const a = answerPair(pair, s, RULES);
-    if (a.answer === 'merge') {
+    if (a.answer === 'merge' || a.held === 'unconfirmed') {
       if (yours) return { answer: 'review', rule: a.rule, held: 'yours', note: null };
-      const hold = CHECK_HOLDS.find((h) => h.short === pair.short && h.long === pair.long);
-      if (hold) return { answer: 'review', rule: a.rule, held: 'check', note: hold.note };
     }
     return { answer: a.answer, rule: a.rule, held: a.held ?? null, note: null };
   }

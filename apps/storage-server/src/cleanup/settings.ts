@@ -1044,7 +1044,7 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     onlineSearchProducts: 2,
     onlineStorePages: 3,
     onlineOpeningSeconds: 240,
-    noStoreRecordFolders: ['Discord/moved/山田じぇみ子の ざこざこお兄さん取締ラジオ'],
+    noStoreRecordFolders: [],
     multiNarratorMin: 2,
     // Stage 6 (WP21e-1): a batch of 50 small operations is about a second of disk time.
     buildBatchOps: 50,
@@ -1238,8 +1238,8 @@ export const DEFAULT_SETTINGS: CleanupSettings = {
     offlineSeconds: 90,
   },
   backup: {
-    path: '/mnt/user/data/backups/japanese-library-2026-11-11/',
-    verifiedOn: '2026-11-12',
+    path: '',
+    verifiedOn: '',
     confirmedAt: null,
   },
 };

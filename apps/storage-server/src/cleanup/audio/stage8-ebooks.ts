@@ -21,6 +21,8 @@
  * and removed ebooks); only the recordings those touch (and the recordings stage 5 decided again,
  * the new arrivals) are paired again.
  */
+import type { LabelsText } from '../audio-stage3-inputs';
+import { torrentGone } from './gate-gone';
 import Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import { readSourceFile, resolveInside, statFile } from '../../calibre/source-fs';
@@ -352,6 +354,8 @@ export interface EbookGate {
 }
 
 export interface EbookGateRecords {
+  /** The recording's files are gone: it is left out. */
+  gone?: (torrent: string) => boolean;
   /** A labeled book replaced by a better copy, removed as a copy, folded or moved back counts its successor (ebook-successors.ts). */
   follow?: (ids: number[]) => number[];
   /** The ebook was added to Calibre after the labels were made (ebook-successors.ts). */
@@ -367,7 +371,7 @@ export function scoreEbookGate(
   ) => { cls: string; id: number | null; title: string; ebook?: string | null } | null,
   records: EbookGateRecords = {},
 ): EbookGate {
-  const { follow, addedLater } = records;
+  const { follow, addedLater, gone } = records;
   const g: EbookGate = {
     passed: false,
     labels: labels.length,
@@ -393,7 +397,7 @@ export function scoreEbookGate(
     const u = unitOf(l.torrent);
     const p = u ? pairOf(u) : null;
     if (!p) {
-      g.notFound.push(l.id);
+      if (!gone?.(l.torrent)) g.notFound.push(l.id);
       continue;
     }
     let want = l.calibre && l.calibre.length ? l.calibre : null;
@@ -427,7 +431,7 @@ export function scoreEbookGate(
       }
     } else if (!want && (p.cls === 'none' || p.cls === 'excluded')) k.noneRight++;
   }
-  g.passed = labels.length > 0 && g.wrong.length === 0 && g.notFound.length === 0;
+  g.passed = g.wrong.length === 0 && g.notFound.length === 0;
   return g;
 }
 
@@ -510,7 +514,7 @@ export interface Stage8Deps {
   db: Database.Database;
   lock: DiskLock;
   calibre: () => CalibreTarget | null;
-  readLabels?: () => { text: string | null; error: string | null };
+  readLabels?: () => LabelsText;
   now?: () => number;
   log?: (m: string) => void;
   /** English part H2: the audio library this stage is (default the Japanese one, as before). */
@@ -1498,6 +1502,7 @@ export class AudioStage8 {
       text: null,
       error: 'The labeled ebook pairs are not set up',
     };
+    if (r.missing) return { labels: [], error: null };
     if (!r.text) return { labels: null, error: r.error };
     try {
       const j = JSON.parse(r.text) as { books?: EbookLabel[] };
@@ -1549,6 +1554,7 @@ export class AudioStage8 {
        WHERE p.unit_key = ?`,
     );
     const cal = this.deps.calibre();
+    const gone = torrentGone(this.db, this.lib.key);
     return scoreEbookGate(
       l.labels,
       this.unitFinder(),
@@ -1560,10 +1566,11 @@ export class AudioStage8 {
       },
       cal
         ? {
+            gone,
             follow: ebookSuccessors(this.db, cal.libraryId),
             addedLater: ebookAddedLater(this.db, cal.libraryId),
           }
-        : {},
+        : { gone },
     );
   }
 

@@ -14,7 +14,7 @@ import { onAudioStagePaused, getAudioStage } from '../src/cleanup/audio/audio-st
 import { EvidenceBuilder } from '../src/cleanup/audio/meta-evidence';
 import { cleanStoreTitle, metaRules, recordAuthors } from '../src/cleanup/audio/meta-rules';
 import { sameBookSeries } from '../src/cleanup/audio/meta-decide';
-import { CORRECTIONS } from '../src/cleanup/audio/meta-corrections';
+import { saveChoice } from '../src/cleanup/audio/saved-choices';
 import { META_PROMPT_VERSION, META_SYSTEM, metaUserText } from '../src/cleanup/audio/meta-prompt';
 import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { getSettings, updateSettings } from '../src/cleanup/settings';
@@ -788,47 +788,47 @@ describe('stage 5 through the service', () => {
 });
 
 describe('stage 5 corrections (WP21d follow-up)', () => {
-  it('are written as the user own values once, kept by every later pass, never over a value the user set', async () => {
+  it('are written as the user own values once, kept by every later pass, never over a value the user set; a recording with a new key gets them again', async () => {
     const { env: e, db } = await makeStage();
     e.service.aiCore.updateSettings({
       modes: { 'claude-haiku-5-5': 'direct', 'gpt-6-luna': 'direct' },
       spendLimitUsd: 1,
     });
-    CORRECTIONS.push(
-      { record: 'audible:B0G299R1XS', field: 'narrators', value: ['柚木尚子'] },
-      { record: 'audible:B0G299R1XS', field: 'multi_narr', value: false },
-      { record: 'audible:B0COPCRAFT', field: 'narrators', value: ['訂正 者'] },
-      { record: 'audible:NOSUCHRECORD', field: 'authors', value: ['誰'] },
-    );
-    try {
-      e.audio!.setMode(5, 'analyse');
-      await untilDone(e);
-      expect(value(db, 'u:hoshi', 'narrators')).toMatchObject({
-        value: ['柚木尚子'],
-        source: 'user',
-        flagged: false,
-      });
-      expect(value(db, 'u:hoshi', 'multi_narr')).toMatchObject({ value: false, source: 'user' });
-      // The user's own value is not replaced by the list.
-      setUserValue(db, 'audio5', 'u:cop', 'narrators', ['私の値'], Date.now());
-      // A rules change decides again: the corrections and the user's value both stay.
-      updateSettings(db, { audiobooks: { ...getSettings(db).audiobooks, multiNarratorMin: 3 } });
-      await e.audio!.tick();
-      await untilDone(e);
-      expect(value(db, 'u:hoshi', 'narrators')).toMatchObject({
-        value: ['柚木尚子'],
-        source: 'user',
-      });
-      expect(value(db, 'u:cop', 'narrators')).toMatchObject({ value: ['私の値'], source: 'user' });
-      // Nothing was written for a record the library does not have.
-      expect(
-        db
-          .prepare(`SELECT COUNT(*) AS n FROM ai_values WHERE stage = 'audio5' AND source = 'user'`)
-          .get(),
-      ).toEqual({ n: 3 });
-    } finally {
-      CORRECTIONS.length = 0;
-    }
+    const hoshi = 'Discord/moved/27/星を編む [B0G299R1XS]/星を編む [B0G299R1XS].m4b';
+    saveChoice(db, 'japanese', hoshi, 'narrators', ['柚木尚子']);
+    saveChoice(db, 'japanese', hoshi, 'multi_narr', false);
+    saveChoice(db, 'japanese', 'no/such file.m4b', 'authors', ['誰']);
+    e.audio!.setMode(5, 'analyse');
+    await untilDone(e);
+    expect(value(db, 'u:hoshi', 'narrators')).toMatchObject({
+      value: ['柚木尚子'],
+      source: 'user',
+      flagged: false,
+    });
+    expect(value(db, 'u:hoshi', 'multi_narr')).toMatchObject({ value: false, source: 'user' });
+    // The user's own value is not replaced by the list.
+    setUserValue(db, 'audio5', 'u:cop', 'narrators', ['私の値'], Date.now());
+    // A rules change decides again: the corrections and the user's value both stay.
+    updateSettings(db, { audiobooks: { ...getSettings(db).audiobooks, multiNarratorMin: 3 } });
+    await e.audio!.tick();
+    await untilDone(e);
+    expect(value(db, 'u:hoshi', 'narrators')).toMatchObject({
+      value: ['柚木尚子'],
+      source: 'user',
+    });
+    expect(value(db, 'u:cop', 'narrators')).toMatchObject({ value: ['私の値'], source: 'user' });
+    // Its copies grouped anew: the recording's values are gone under its key, and come back.
+    db.prepare(`DELETE FROM ai_values WHERE item_key = 'u:hoshi' AND source = 'user'`).run();
+    updateSettings(db, { audiobooks: { ...getSettings(db).audiobooks, multiNarratorMin: 4 } });
+    await e.audio!.tick();
+    await untilDone(e);
+    expect(value(db, 'u:hoshi', 'narrators')).toMatchObject({ source: 'user' });
+    // Nothing was written for a file the library does not have.
+    expect(
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM ai_values WHERE stage = 'audio5' AND source = 'user'`)
+        .get(),
+    ).toEqual({ n: 3 });
   });
 });
 

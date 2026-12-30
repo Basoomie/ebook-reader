@@ -24,8 +24,6 @@ import { DiskLock } from '../src/cleanup/disk-lock';
 import { AudioStage7 } from '../src/cleanup/audio/stage7-arrivals';
 import { LibraryChanges } from '../src/cleanup/audio/library-changes';
 import { fieldState } from '../src/cleanup/audio/library-plan';
-import { CORRECTIONS } from '../src/cleanup/audio/meta-corrections';
-import { setUserValue, valuesOf } from '../src/cleanup/ai-decide/values';
 import type { SwitchReader } from '../src/cleanup/audio/stage6-switch';
 
 function arg(name: string): string {
@@ -42,26 +40,6 @@ await src.backup(file);
 src.close();
 const db = new Database(file);
 migrateCleanup(db, { beforeAiMove: () => undefined });
-
-// Stage 5's corrections step, as it runs at every pass (stage5-meta.ts correctionsStep).
-const p5 = JSON.parse(
-  (
-    db.prepare('SELECT progress_json FROM audio_stages WHERE stage = 5').get() as {
-      progress_json: string;
-    }
-  ).progress_json,
-) as { analysisId: string };
-const find = db.prepare(
-  'SELECT unit_key FROM audio_meta_units WHERE analysis_id = ? AND record = ?',
-);
-let corrected = 0;
-for (const c of CORRECTIONS)
-  for (const { unit_key } of find.all(p5.analysisId, c.record) as { unit_key: string }[]) {
-    const cur = valuesOf(db, 'audio5', unit_key).find((x) => x.field === c.field);
-    if (cur?.source === 'user') continue;
-    setUserValue(db, 'audio5', unit_key, c.field, c.value, Date.now());
-    corrected++;
-  }
 
 // Audiobookshelf from a copy of its database (GET only).
 const abs = new Database(arg('abs'), { readonly: true, fileMustExist: true });
@@ -273,7 +251,6 @@ const all = (kind: 'changes' | 'review' | 'reader' | 'links' | 'kept') =>
   changes.list(1, kind, { limit: 500 });
 const report = {
   ms: Date.now() - t0,
-  corrected,
   ledger: c.ledger,
   candidates: c.candidates,
   seen: c.seen,
@@ -293,9 +270,7 @@ const report = {
     .all(),
 };
 fs.writeFileSync(path.join(out, 'preview.json'), JSON.stringify(report, null, 1));
-console.log(
-  `corrections applied ${corrected}; ledger ${c.ledger}, differ ${c.candidates}, in ${Math.round(report.ms / 1000)} s`,
-);
+console.log(`ledger ${c.ledger}, differ ${c.candidates}, in ${Math.round(report.ms / 1000)} s`);
 console.log('seen', JSON.stringify(c.seen), 'states', JSON.stringify(seenStates));
 console.log('field states', JSON.stringify(byState));
 console.log('counts', JSON.stringify(c.counts));

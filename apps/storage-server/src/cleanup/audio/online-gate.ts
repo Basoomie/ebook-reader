@@ -66,6 +66,8 @@ export function noLookupExpected(b: LabeledBook): boolean {
 export function scoreOnlineGate(
   books: LabeledBook[],
   unitOf: (torrent: string) => UnitOutcome | null,
+  /** The book's files are gone: it is left out. */
+  gone: (torrent: string) => boolean = () => false,
 ): OnlineGateResult {
   const results: OnlineGateBook[] = [];
   const bySource: Record<string, Record<string, number>> = {};
@@ -77,6 +79,7 @@ export function scoreOnlineGate(
         ? expected.split(':')[0].replace('audiobookjp', 'audiobook.jp')
         : 'none';
     const u = unitOf(b.torrent);
+    if (!u && gone(b.torrent)) continue;
     let outcome: OnlineGateBook['outcome'];
     let ok = true;
     let got = '';
@@ -127,7 +130,7 @@ export function scoreOnlineGate(
   }
   const misses = results.filter((r) => !r.ok);
   return {
-    passed: misses.length === 0 && results.length > 0,
+    passed: misses.length === 0,
     checked: results.length,
     misses,
     bySource,

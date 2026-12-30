@@ -313,7 +313,17 @@ describe('answerPair', () => {
   it('merges a シリーズ pair by one author with no collision', () => {
     const p = pairOf('十津川警部', '十津川警部シリーズ');
     const s = pairSignals(p, [book(1, '寝台特急殺人事件', 1)], [book(2, '終着駅殺人事件', 2)]);
-    expect(answerPair(p, s)).toEqual({ answer: 'merge', rule: 'series-word' });
+    // No site says anything of either name: the names alone never merge.
+    expect(answerPair(p, s)).toEqual({
+      answer: 'review',
+      rule: 'series-word',
+      held: 'unconfirmed',
+    });
+    // One series on Amazon confirms it.
+    expect(answerPair(p, { ...s, amazon: 'same' })).toEqual({
+      answer: 'merge',
+      rule: 'store-same',
+    });
   });
 
   it('sends what no rule decides to review', () => {
@@ -467,7 +477,10 @@ describe('names filed under more than one store series', () => {
 describe('the measuring helpers', () => {
   const row = (short: string, long: string, truth: 'same' | 'different' | null) => {
     const p = pairOf(short, long);
-    const signals = pairSignals(p, [book(1, short, 1)], [book(2, long, 2)]);
+    const signals = {
+      ...pairSignals(p, [book(1, short, 1)], [book(2, long, 2)]),
+      amazon: 'same' as const,
+    };
     const r: PairRow = {
       ...p,
       common: commonName(short, long),

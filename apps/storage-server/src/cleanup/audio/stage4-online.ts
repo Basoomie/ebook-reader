@@ -33,6 +33,8 @@
  *            lookups, then here again).
  *   gate     the labeled books (labels.json "books").
  */
+import type { LabelsText } from '../audio-stage3-inputs';
+import { torrentGone } from './gate-gone';
 import type Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'crypto';
 import { gunzipSync, gzipSync } from 'zlib';
@@ -97,7 +99,7 @@ import {
   type StoreRecord,
   type StoreSource,
 } from './online-pages';
-import { recordCorrectionFor } from './online-corrections';
+import { savedRecords } from './saved-choices';
 import {
   abjpProduct,
   abjpSampleAudio,
@@ -340,7 +342,7 @@ export interface Stage4Deps {
   stage3: AudioStage3;
   calibreBusy?: () => boolean;
   /** labels.json as text, or why it can't be read. */
-  readLabels?: () => { text: string | null; error: string | null };
+  readLabels?: () => LabelsText;
   /** WP22a: the library these units belong to (default Japanese). */
   library?: AudioLibrary;
   log?: (m: string) => void;
@@ -769,6 +771,7 @@ export class AudioStage4 {
         : c.name;
     };
     const labeled = new Set(this.labeledPaths());
+    const chosenRecords = savedRecords(db, this.library.key);
     const noRecord = s.noStoreRecordFolders.map((f) => f.replace(/\/+$/, '') + '/');
     const rows: {
       key: string;
@@ -893,9 +896,12 @@ export class AudioStage4 {
         )
           ? album
           : null;
-      const chosen = recordCorrectionFor(
-        cs.flatMap((c) => c.files.filter((f) => f.root === 'torrents').map((f) => f.rel)),
-      );
+      const chosen = chosenRecords.size
+        ? cs
+            .flatMap((c) => c.files)
+            .map((f) => (f.root === 'torrents' ? chosenRecords.get(f.rel) : undefined))
+            .find(Boolean)
+        : undefined;
       rows.push({
         // Stable while the same copies form the recording (a new analysis keeps the key).
         key: `u:${createHash('sha1')
@@ -918,7 +924,13 @@ export class AudioStage4 {
           audiobookJp: ids.audiobookJp,
           ...(tagTitle ? { tagTitle } : {}),
           ...(chosen
-            ? { record: { source: chosen.source, id: chosen.id, reason: chosen.reason } }
+            ? {
+                record: {
+                  source: chosen.source,
+                  id: chosen.id,
+                  reason: chosen.reason ?? 'Your choice',
+                },
+              }
             : {}),
           paths: paths.slice(0, 20),
           opening: rep.files.map((f) => ({
@@ -2536,7 +2548,8 @@ export class AudioStage4 {
     let books: LabeledBook[] | null = null;
     let error: string | null = r.error;
     this.labelsKey = r.text ? createHash('sha1').update(r.text).digest('hex').slice(0, 16) : null;
-    if (r.text) {
+    if (r.missing) books = [];
+    else if (r.text) {
       try {
         const j = JSON.parse(r.text) as { books?: unknown };
         if (Array.isArray(j.books)) books = j.books as LabeledBook[];
@@ -2613,7 +2626,7 @@ export class AudioStage4 {
     if (!l.books) {
       return { passed: false, checked: 0, misses: [], bySource: {}, results: [], error: l.error };
     }
-    return scoreOnlineGate(l.books, this.unitFinder(p));
+    return scoreOnlineGate(l.books, this.unitFinder(p), torrentGone(this.db, this.library.key));
   }
 }
 

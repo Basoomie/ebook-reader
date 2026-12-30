@@ -1842,7 +1842,11 @@
         {/if}
 
         {#if settings.audiobooks && hasOnline}
-          <div class="cs-sub" data-testid="cleanup-audio-online-settings">
+          <div
+            class="cs-sub"
+            id="cleanup-set-audio-online"
+            data-testid="cleanup-audio-online-settings"
+          >
             <h4>Audiobooks</h4>
             <div class="cs-card">
               <Row

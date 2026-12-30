@@ -4810,6 +4810,45 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         WHERE class = 'review' OR (class IN ('duplicate', 'superset') AND keep_id IS NULL);
     `,
   },
+  {
+    version: 88,
+    name: 'Audiobooks: what was decided by hand is saved with the recording, not in the code',
+    // audio/saved-choices.ts. Until now the code held lists of single recordings. What they gave
+    // is in the database already: the values as the user's own, the chosen record as stage 4's
+    // match, the book kept as built in every run's changes. This copies it, whatever it names.
+    sql: `
+      CREATE TABLE audio_saved_choices (
+        library     TEXT NOT NULL,
+        torrent     TEXT NOT NULL,
+        field       TEXT NOT NULL,
+        value_json  TEXT NOT NULL CHECK (json_valid(value_json)),
+        saved_at    INTEGER NOT NULL,
+        PRIMARY KEY (library, torrent, field)
+      ) WITHOUT ROWID;
+      WITH file AS MATERIALIZED (
+        SELECT o.library, o.unit_key, o.detail, o.source, o.store_id, o.updated_at,
+               json_extract(o.inputs_json, '$.record.reason') AS reason,
+               (SELECT json_extract(f.value, '$.rel') FROM json_each(o.inputs_json, '$.opening') f
+                WHERE json_extract(f.value, '$.root') = 'torrents' LIMIT 1) AS torrent
+        FROM audio_online_units o
+        WHERE o.detail = 'correction' OR o.unit_key IN (
+          SELECT item_key FROM ai_values WHERE stage IN ('audio5', 'audio5en') AND source = 'user')
+      )
+      INSERT OR IGNORE INTO audio_saved_choices (library, torrent, field, value_json, saved_at)
+        SELECT f.library, f.torrent, v.field, v.value_json, COALESCE(v.user_at, v.decided_at)
+        FROM file f JOIN ai_values v ON v.item_key = f.unit_key AND v.source = 'user'
+          AND v.stage = CASE f.library WHEN 'english' THEN 'audio5en' ELSE 'audio5' END
+        WHERE f.torrent IS NOT NULL
+        UNION ALL
+        SELECT f.library, f.torrent, 'record',
+               json_object('source', f.source, 'id', f.store_id, 'reason', f.reason), f.updated_at
+        FROM file f
+        WHERE f.detail = 'correction' AND f.torrent IS NOT NULL AND f.store_id IS NOT NULL;
+      INSERT OR IGNORE INTO audio_library_choices (book_id, field, choice, decided_at)
+        SELECT book_id, 'book', 'mine', MIN(created_at) FROM audio_library_changes
+        WHERE skipped LIKE 'Kept as built%' GROUP BY book_id;
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

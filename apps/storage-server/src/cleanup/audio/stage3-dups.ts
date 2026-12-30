@@ -26,6 +26,7 @@
  * A change to stage 3's settings goes back to `candidates` (no file is read again unless a
  * window it needs isn't stored yet).
  */
+import type { LabelsText } from '../audio-stage3-inputs';
 import { librarySwitched } from './switch-state';
 import type Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'crypto';
@@ -186,7 +187,7 @@ export interface Stage3Deps {
   /** True while a Calibre job uses the disk: window reads wait. */
   calibreBusy?: () => boolean;
   /** The labeled pairs (labels.json) as text, or why they can't be read. */
-  readLabels?: () => { text: string | null; error: string | null };
+  readLabels?: () => LabelsText;
   /** Library paths (under the library root) of files the reader wrote (merges): they never compete. */
   readerWrittenFiles?: () => string[];
   /** WP22a: the library these roots belong to (default Japanese). */
@@ -1905,6 +1906,7 @@ export class AudioStage3 {
 
   private labels(): { labels: LabelsFile | null; error: string | null } {
     const r = this.deps.readLabels?.() ?? { text: null, error: 'The labeled pairs are not set up' };
+    if (r.missing) return { labels: { pairs: [] }, error: null };
     if (!r.text) return { labels: null, error: r.error ?? 'The labeled pairs can’t be read' };
     try {
       const j = JSON.parse(r.text) as { pairs?: unknown };
@@ -1950,17 +1952,20 @@ export class AudioStage3 {
       `SELECT id FROM audio_files WHERE dev = ? AND ino = ? AND size = ? AND library = '${L}'
          AND root = 'torrents' AND gone_at IS NULL`,
     );
-    const followGone = (rel: string): number[] => {
+    const heldBy = (rel: string): number[] => {
       const g = gone.get(rel) as
         | { sha256: string | null; dev: number; ino: number; size: number }
         | undefined;
       if (!g) return [];
-      const ids = [
+      return [
         ...(g.sha256 ? (bySha.all(g.sha256) as { id: number }[]) : []),
         ...(byInode.all(g.dev, g.ino, g.size) as { id: number }[]),
       ].map((x) => x.id);
-      return [...new Set(ids.flatMap((id) => byFile.get(id) ?? []))];
     };
+    const followGone = (rel: string): number[] => [
+      ...new Set(heldBy(rel).flatMap((id) => byFile.get(id) ?? [])),
+    ];
+    const isGone = (rel: string) => !lib.get(p.stage1Id, rel) && heldBy(rel).length === 0;
     const copyIdsOf = (rel: string): number[] => {
       const r = lib.get(p.stage1Id, rel) as
         | { id: number; class: string | null; original_file_ids: string | null }
@@ -1969,7 +1974,7 @@ export class AudioStage3 {
       const files = r.original_file_ids ? (JSON.parse(r.original_file_ids) as number[]) : [r.id];
       return [...new Set(files.flatMap((id) => byFile.get(id) ?? []))];
     };
-    return { copies, copyIdsOf };
+    return { copies, copyIdsOf, isGone };
   }
 
   private evaluateGate(p: AudioStage3Progress): GateResult {
@@ -1989,7 +1994,7 @@ export class AudioStage3 {
     };
     if (!labels.labels) return empty;
     const db = this.deps.db;
-    const { copies, copyIdsOf } = this.gateLookups(p);
+    const { copies, copyIdsOf, isGone } = this.gateLookups(p);
     const member = db.prepare(
       `SELECT g.group_key, g.outcome, g.kind, m.rank FROM audio_dup_members m
        JOIN audio_dup_groups g ON g.id = m.group_id
@@ -1999,6 +2004,7 @@ export class AudioStage3 {
     const idOfKey = new Map([...copies.values()].map((c) => [c.key, c.id]));
     const result = scoreGate(labels.labels, {
       copiesOf: (rel) => copyIdsOf(rel).map(keyOf),
+      gone: isGone,
       groupOf: (k) => {
         const id = idOfKey.get(k);
         if (id === undefined) return null;

@@ -45,7 +45,10 @@ export interface En4AiGateResult {
   /** Of part D's values both models read otherwise: how many the labels call right and wrong. */
   caught: Partial<Record<EnStage4Field, { right: number; wrong: number }>>;
   fields: En4GateResult['fields'] &
-    Record<string, { ok: boolean; percent: number | null; bar: number; why: string | null }>;
+    Record<
+      string,
+      { ok: boolean; percent: number | null; bar: number; why: string | null; few?: boolean }
+    >;
   misses: { id: string; set: string; field: string; got: unknown; want: unknown }[];
   error: string | null;
 }
@@ -223,6 +226,7 @@ export function evaluateEn4AiGate(
       : !ilScore || ilScore.applied < settings.gate.minBooks
         ? `fewer than ${settings.gate.minBooks} labeled books have a value`
         : `${ilScore.percent} % right, below ${ilBar} %`,
+    few: !ilScore || ilScore.applied < settings.gate.minBooks,
   };
   const result: En4AiGateResult = {
     evaluatedAt: now,
@@ -235,7 +239,7 @@ export function evaluateEn4AiGate(
   if (result.error) return result;
   const paused = new Map(listFieldPauses(db, libraryId, 4).map((p) => [p.field, p.reason]));
   for (const [f, v] of Object.entries(fields)) {
-    if (!v) continue;
+    if (!v || v.few) continue; // too few to judge: a pause it has stays, none is made
     if (!v.ok) pauseField(db, libraryId, 4, f, 'gate', v.why, now);
     else if (paused.get(f) === 'gate') resumeField(db, libraryId, 4, f);
   }

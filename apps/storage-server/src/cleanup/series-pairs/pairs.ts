@@ -470,17 +470,23 @@ export const PROPOSED_RULE_IDS = [
  * books on one number goes to review whatever the rule (decided: a merge never makes duplicate
  * volume numbers), and so does a merge where either name's books are filed under more than one
  * store series (stop 2: every automatic merge read; those four were the only doubtful ones).
+ *
+ * `unconfirmed` (2026-12-29, in place of a list of three pairs by name): the names alone say merge
+ * and no site says anything about either of them. Two names of one author can be two series
+ * (「安里咲」 under 亜由美シリーズ), so such a pair waits for you.
  */
 export function answerPair(
   p: NamePair,
   s: PairSignals,
   rules: PairRule[] = CANDIDATE_RULES,
-): { answer: PairAnswer; rule: string | null; held?: 'collision' | 'mixed' } {
+): { answer: PairAnswer; rule: string | null; held?: 'collision' | 'mixed' | 'unconfirmed' } {
   for (const r of rules) {
     const a = r.says(p, s);
     if (a === 'merge' && s.collisions > 0)
       return { answer: 'review', rule: r.id, held: 'collision' };
     if (a === 'merge' && s.mixed) return { answer: 'review', rule: r.id, held: 'mixed' };
+    if (a === 'merge' && s.ranobedb === 'none' && s.amazon === 'none' && !s.storeNamesOther)
+      return { answer: 'review', rule: r.id, held: 'unconfirmed' };
     if (a) return { answer: a, rule: r.id };
   }
   return { answer: 'review', rule: null };

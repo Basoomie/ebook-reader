@@ -165,7 +165,8 @@ const HELD_TEXT: Record<string, string> = {
   collision: 'Not merged: a book of each name has the same number',
   mixed: 'Not merged: the stores file one name’s books under more than one series',
   yours: 'Not merged: you edited a series of one of these books',
-  check: 'Not merged: the check could not confirm it'
+  check: 'Not merged: the check could not confirm it',
+  unconfirmed: 'Not merged: no site lists either name as a series'
 };
 
 /** Why the pair has its answer, in a line. */

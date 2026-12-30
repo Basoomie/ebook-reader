@@ -119,7 +119,7 @@ describe('series under two names: the pass', () => {
       // 半沢直樹: a merge, but one book's series is the user's: review.
       book(30, 'オレたちバブル入行組', '半沢直樹', 1, ['池井戸潤']),
       book(31, '銀翼のイカロス', '半沢直樹シリーズ', 4, ['池井戸潤']),
-      // ミルク: a merge Claude's check holds for review.
+      // ミルク: a merge by the names alone, no site says anything of either: review.
       book(40, 'ミルクナース', 'ミルク', 3, ['神崎美宙']),
       book(41, 'ミルク生徒会長', 'ミルクシリーズ', 5, ['神崎美宙']),
     ];
@@ -169,8 +169,7 @@ describe('series under two names: the pass', () => {
     expect(pairOf('スパイ教室')).toMatchObject({ answer: 'separate', rule: 'spinoff-not-omnibus' });
     expect(pairOf('はにとらっ！')).toMatchObject({ answer: 'review', held: 'collision' });
     expect(pairOf('半沢直樹')).toMatchObject({ answer: 'review', held: 'yours' });
-    expect(pairOf('ミルク')).toMatchObject({ answer: 'review', held: 'check' });
-    expect(pairOf('ミルク').note).toMatch(/adult-content gate/);
+    expect(pairOf('ミルク')).toMatchObject({ answer: 'review', held: 'unconfirmed' });
     // Only the full name's book moves; its number stays.
     expect(proposals()).toEqual([
       {
@@ -281,7 +280,7 @@ describe('series under two names: the pass', () => {
     ).toEqual({ decision: 'different' });
     const forgot = pass.decidePair(LIB, milk.id, 'clear');
     expect(forgot.decision).toBeNull();
-    expect(forgot).toMatchObject({ answer: 'review', held: 'check' });
+    expect(forgot).toMatchObject({ answer: 'review', held: 'unconfirmed' });
     expect(pass.list(LIB, 'decided', 0, 20).total).toBe(0);
   });
 

@@ -3,14 +3,12 @@ import type { AudienceBook, AudienceValue } from './rules';
 import { audiences, formatOf } from './rules';
 import { IMPRINTS } from './labels';
 import { readLibrary, type ReadDeps } from './read';
-import { readExtra, type Listed } from './extra';
+import { readExtra } from './extra';
 import type { Change, Inherited } from './store';
 
 export interface RunAnswer {
   changes: Change[];
   inherited: Inherited[];
-  /** Books of the checked list without a row yet. */
-  listed: Listed[];
   /** Books whose extra answer gave way to the rules', which now say something else. */
   overruled: string[];
   /** The light novels nothing speaks about: only they may have an extra answer. */
@@ -33,7 +31,7 @@ export async function runAudience(deps: ReadDeps): Promise<RunAnswer> {
   const { books, works } = await readLibrary(deps);
   const noClue = new Set<string>();
   const now = audiences(books, works, IMPRINTS, noClue);
-  const { extra, listed } = readExtra(deps.ttsu, deps.list);
+  const extra = readExtra(deps.ttsu);
   for (const id of noClue) {
     const value = extra.get(id);
     if (value !== undefined) now.set(id, value);
@@ -72,5 +70,5 @@ export async function runAudience(deps: ReadDeps): Promise<RunAnswer> {
       if (from && now.has(b.id) && (saved.get(b.id)?.mine ?? null) === null)
         inherited.push([b.id, from.mine as AudienceValue, from.mine_at ?? 0]);
     }
-  return { changes, inherited, listed, overruled, noClue: [...noClue] };
+  return { changes, inherited, overruled, noClue: [...noClue] };
 }

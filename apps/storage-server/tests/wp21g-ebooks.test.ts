@@ -594,7 +594,6 @@ describe('WP21g metadata.json and the library changes', () => {
         current: () => cur,
         disk: () => book.metadata,
         abs: () => abs,
-        keep: () => null,
         tree: {
           dirs: new Set(['japanese', 'japanese/A', 'japanese/A/T']),
           bookDirs: new Set(['japanese/A/T']),
@@ -939,9 +938,23 @@ describe('WP21g stage 8 passes', () => {
     ]);
     seedStage5(db, [{ key: 'u1', title: 'A本', authors: ['著者'] }]);
     setAudioStageMode(db, 8, 'analyse');
+    labels.text = 'cut off {';
     await runPass(s8);
     expect(s8.overlay()).toBeNull();
     expect(s8.progress()!.gate?.passed).toBe(false);
+    // A labeled recording whose files are gone is left out; one still on disk must be followed.
+    labels.text = JSON.stringify({
+      books: [{ id: 'E0', kind: 'audible', torrent: '消えた本', calibre: [7] }],
+    });
+    expect(s8.evaluateGate()).toMatchObject({ passed: true, notFound: [] });
+    const file = db.prepare(
+      `INSERT INTO audio_files (root, rel_path, ext, kind, size, mtime_ms, dev, ino, nlink, first_seen_at, seen_at)
+       VALUES ('torrents', '消えた本/1.m4b', 'm4b', 'audio', 1, 1, 1, 991, 1, 1, 1)`,
+    );
+    file.run();
+    expect(s8.evaluateGate()).toMatchObject({ passed: false, notFound: ['E0'] });
+    db.prepare('UPDATE audio_files SET gone_at = 2 WHERE ino = 991').run();
+    expect(s8.evaluateGate()).toMatchObject({ passed: true, notFound: [] });
     // A labeled recording; the unit finder reads stage 4's inputs.
     db.prepare(
       "INSERT INTO audio_online_units (analysis_id, unit_key, copy_keys, book_keys, name, kind, state, inputs_json, updated_at) VALUES ('a4', 'u1', '[]', '[]', 'A本', 'lookup', 'decided', ?, 0)",

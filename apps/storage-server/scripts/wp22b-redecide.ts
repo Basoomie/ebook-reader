@@ -6,9 +6,8 @@
  * values (which must not change).
  *
  *   npx vite-node scripts/wp22b-redecide.ts -- --db <copy of the live cleanup.db>
- *     --labels <labels-en.json> --out <dir> [--rules-only]
+ *     --labels <labels-en.json> --out <dir>
  *
- * --rules-only: without the corrections list (the rules' own effect).
  * --japanese: the Japanese library's stage 5 decided again instead (this branch's code on the
  *   live answers); every audio5 value must come out as the live server stored it, and no English
  *   value may change. Writes japanese-diff.txt.
@@ -20,10 +19,10 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import { cleanupAi, migrateWorkingCopy } from './lib/cleanup-ai';
-import { AudioStage5, ENGLISH_META } from '../src/cleanup/audio/stage5-meta';
+import { AudioStage5 } from '../src/cleanup/audio/stage5-meta';
 import { setAudioStageMode } from '../src/cleanup/audio/audio-stages';
 import { ENGLISH_AUDIO, JAPANESE_AUDIO, stageRow } from '../src/cleanup/audio/library';
-import { EN_CORRECTIONS } from '../src/cleanup/audio/en/corrections';
+import { savedValues } from '../src/cleanup/audio/saved-choices';
 
 function arg(name: string): string {
   const i = process.argv.indexOf(`--${name}`);
@@ -111,7 +110,6 @@ const enBefore = snapshot('audio5en');
 const asked = () => (db.prepare('SELECT COUNT(*) AS n FROM ai_requests').get() as { n: number }).n;
 const askedBefore = asked();
 const labelsText = fs.readFileSync(arg('labels'), 'utf8');
-if (process.argv.includes('--rules-only')) ENGLISH_META.corrections = [];
 const japanese = process.argv.includes('--japanese');
 const { runner } = cleanupAi(db, { log: () => undefined });
 const stage = new AudioStage5({
@@ -244,7 +242,7 @@ async function main() {
 
   const report = {
     englishRulesKey: p.rulesKey,
-    corrections: EN_CORRECTIONS.length,
+    savedValues: savedValues(db, 'english').length,
     aiRequests: { before: askedBefore, after: asked() },
     japaneseValues: { count: jaAfter.size, changed: jaChanged },
     gate: p.gate,

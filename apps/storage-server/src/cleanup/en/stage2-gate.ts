@@ -62,6 +62,7 @@ const labelsRead = new Map<string, { key: string; labels: Record<string, EnLabel
 export function loadEnLabels(file: string): {
   labels: Record<string, EnLabel> | null;
   error: string | null;
+  missing?: boolean;
 } {
   try {
     const st = fs.statSync(file);
@@ -78,6 +79,7 @@ export function loadEnLabels(file: string): {
     const e = err as NodeJS.ErrnoException;
     return {
       labels: null,
+      missing: e.code === 'ENOENT',
       error: e.code === 'ENOENT' ? `${file} is not there` : `${file}: ${e.message}`,
     };
   }

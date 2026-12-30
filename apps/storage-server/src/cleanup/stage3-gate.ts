@@ -34,6 +34,7 @@ export interface GatePairSpec {
 export function loadGatePairs(file: string): {
   pairs: GatePairSpec[] | null;
   error: string | null;
+  missing?: boolean;
 } {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { pairs?: unknown };
@@ -43,6 +44,7 @@ export function loadGatePairs(file: string): {
     const code = (err as NodeJS.ErrnoException).code;
     return {
       pairs: null,
+      missing: code === 'ENOENT',
       error:
         code === 'ENOENT' ? `Not found: ${file}` : `Can't read ${file}: ${(err as Error).message}`,
     };

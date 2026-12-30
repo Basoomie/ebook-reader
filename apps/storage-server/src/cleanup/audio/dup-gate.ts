@@ -37,6 +37,8 @@ export function expected(p: LabeledPair): { same: boolean; best: ExpectedBest | 
 }
 
 export interface GateLookups {
+  /** Nothing is left of a library file's content: the pair is left out. */
+  gone?(libraryRel: string): boolean;
   /** The copies a library file's content is in (empty when it can't be followed). */
   copiesOf(libraryRel: string): string[];
   /** The group a copy is in: its key, outcome and each member's rank (0 = best). */
@@ -84,6 +86,10 @@ export function scoreGate(labels: LabelsFile, look: GateLookups): GateResult {
     const ca = look.copiesOf(p.fa);
     const cb = look.copiesOf(p.fb);
     const wantText = want.same ? `same, best ${want.best}` : 'different';
+    if ((!ca.length && look.gone?.(p.fa)) || (!cb.length && look.gone?.(p.fb))) {
+      skipped++;
+      continue;
+    }
     if (ca.length === 0 || cb.length === 0) {
       results.push({
         n: p.n,
@@ -145,7 +151,7 @@ export function scoreGate(labels: LabelsFile, look: GateLookups): GateResult {
   }
   const misses = results.filter((r) => !r.ok);
   return {
-    passed: results.length > 0 && misses.length === 0,
+    passed: misses.length === 0,
     checked: results.length,
     correct: results.length - misses.length,
     sameChecked,

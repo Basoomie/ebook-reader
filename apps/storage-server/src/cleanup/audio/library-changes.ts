@@ -39,7 +39,6 @@ import { getAudioStage } from './audio-stages';
 import { JAPANESE_AUDIO, ownerOf, stageRow, type AudioLibrary } from './library';
 import { insideRoot, lstatEntry, readSmall } from './audio-source-fs';
 import type { PlannedBook } from './build-plan';
-import { keptAsBuilt } from './library-keep';
 import { AbsSetFields, SETTABLE, type Settable } from './abs-set-fields';
 import {
   absKeptSomething,
@@ -967,7 +966,6 @@ export class LibraryChanges {
     const choices = this.db.prepare(
       'SELECT field, choice FROM audio_library_choices WHERE book_id = ?',
     );
-    const rels = this.db.prepare('SELECT rel_path FROM audio_files WHERE id = ?');
     const tagsOf = this.db.prepare('SELECT tags_json FROM audio_file_health WHERE file_id = ?');
     const input: LibraryPlanInput = {
       areaDirs: this.lib.liveFolders,
@@ -985,12 +983,6 @@ export class LibraryChanges {
       current: (b) => w.plans.get(b.id) ?? null,
       disk: (b) => w.disk!.get(b.id) ?? null,
       abs: (b) => w.abs!.get(b.id) ?? null,
-      keep: (b) =>
-        keptAsBuilt(
-          b.files
-            .map((f) => (rels.get(f.fileId) as { rel_path: string } | undefined)?.rel_path)
-            .filter((x): x is string => !!x),
-        ),
       tree: w.tree,
       choices: (b) =>
         Object.fromEntries(
@@ -1124,7 +1116,6 @@ export class LibraryChanges {
     const choices = this.db.prepare(
       'SELECT field, choice FROM audio_library_choices WHERE book_id = ?',
     );
-    const rels = this.db.prepare('SELECT rel_path FROM audio_files WHERE id = ?');
     const tagsOf = this.db.prepare('SELECT tags_json FROM audio_file_health WHERE file_id = ?');
     const changes = planLibraryChanges({
       areaDirs: this.lib.liveFolders,
@@ -1142,12 +1133,6 @@ export class LibraryChanges {
       current: (b) => planOf.get(b.id) ?? null,
       disk: (b) => disk.get(b.id) ?? null,
       abs: (b) => abs.get(b.id) ?? null,
-      keep: (b) =>
-        keptAsBuilt(
-          b.files
-            .map((f) => (rels.get(f.fileId) as { rel_path: string } | undefined)?.rel_path)
-            .filter((x): x is string => !!x),
-        ),
       tree: await this.deps.tree(),
       choices: (b) =>
         Object.fromEntries(

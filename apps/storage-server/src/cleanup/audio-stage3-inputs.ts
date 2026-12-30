@@ -16,6 +16,24 @@ import { getSettings } from './settings';
 
 export const AUDIO_LABELS_FILENAME = 'labels.json';
 
+/** A labels file as read; `missing`: the usual file was never made, so there is nothing to check. */
+export interface LabelsText {
+  text: string | null;
+  error: string | null;
+  missing?: boolean;
+}
+
+/** Only the usual place may be empty: a file named in Settings that isn't there is an error. */
+function readLabels(file: string, usual: boolean, what: string): LabelsText {
+  try {
+    return { text: fs.readFileSync(file, 'utf8'), error: null };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
+      return { text: null, error: `${file}: ${(err as Error).message}` };
+    return { text: null, error: `${what} are not there: ${file}`, missing: usual };
+  }
+}
+
 export function defaultAudioLabelsFile(dbDir: string): string {
   return path.join(dbDir, 'cleanup', 'reference-sample', 'audio', AUDIO_LABELS_FILENAME);
 }
@@ -23,23 +41,12 @@ export function defaultAudioLabelsFile(dbDir: string): string {
 export function audioLabelsReader(
   cleanupDb: Database.Database,
   dbDir: string | null,
-): () => { text: string | null; error: string | null } {
+): () => LabelsText {
   return () => {
     const configured = getSettings(cleanupDb).gate.audiobookPairsFile;
     const file = configured || (dbDir ? defaultAudioLabelsFile(dbDir) : '');
     if (!file) return { text: null, error: 'No database folder: the labeled pairs can’t be found' };
-    try {
-      return { text: fs.readFileSync(file, 'utf8'), error: null };
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      return {
-        text: null,
-        error:
-          code === 'ENOENT'
-            ? `The labeled pairs are not there: ${file}`
-            : `${file}: ${(err as Error).message}`,
-      };
-    }
+    return readLabels(file, !configured, 'The labeled pairs');
   };
 }
 
@@ -55,24 +62,13 @@ export function defaultEnglishLabelsFile(dbDir: string): string {
 export function englishLabelsReader(
   cleanupDb: Database.Database,
   dbDir: string | null,
-): () => { text: string | null; error: string | null } {
+): () => LabelsText {
   return () => {
     const configured = getSettings(cleanupDb).gate.audiobookEnLabelsFile;
     const file = configured || (dbDir ? defaultEnglishLabelsFile(dbDir) : '');
     if (!file)
       return { text: null, error: 'No database folder: the English labels can’t be found' };
-    try {
-      return { text: fs.readFileSync(file, 'utf8'), error: null };
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      return {
-        text: null,
-        error:
-          code === 'ENOENT'
-            ? `The English labels are not there: ${file}`
-            : `${file}: ${(err as Error).message}`,
-      };
-    }
+    return readLabels(file, !configured, 'The English labels');
   };
 }
 
@@ -84,7 +80,7 @@ export function ebookLabelsReader(
   dbDir: string | null,
   /** English part H2: the English library's own labels (audio-en/ebook-pairs.json). */
   library: 'japanese' | 'english' = 'japanese',
-): () => { text: string | null; error: string | null } {
+): () => LabelsText {
   return () => {
     const gate = getSettings(cleanupDb).gate;
     const configured =
@@ -95,18 +91,7 @@ export function ebookLabelsReader(
       (dbDir ? path.join(dbDir, 'cleanup', 'reference-sample', folder, EBOOK_LABELS_FILENAME) : '');
     if (!file)
       return { text: null, error: 'No database folder: the labeled ebook pairs can’t be found' };
-    try {
-      return { text: fs.readFileSync(file, 'utf8'), error: null };
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      return {
-        text: null,
-        error:
-          code === 'ENOENT'
-            ? `The labeled ebook pairs are not there: ${file}`
-            : `${file}: ${(err as Error).message}`,
-      };
-    }
+    return readLabels(file, !configured, 'The labeled ebook pairs');
   };
 }
 

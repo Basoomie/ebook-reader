@@ -3,7 +3,6 @@
  * are the ones on the files, as ffprobe gave them.
  */
 import { describe, expect, it } from 'vitest';
-import { TORRENT_CORRECTIONS, type TorrentCorrection } from '../src/cleanup/audio/meta-corrections';
 import { decideUnit, seriesAuthors, type SameBookUnit } from '../src/cleanup/audio/meta-decide';
 import type { MetaEvidence, RecordBrief } from '../src/cleanup/audio/meta-evidence';
 import { metaEvidenceText } from '../src/cleanup/audio/meta-prompt';
@@ -163,10 +162,4 @@ describe("a recording no store lists takes its series' author", () => {
     ])
       expect(seriesAuthors([...v, cd(over)]).size, JSON.stringify(over)).toBe(0);
   });
-});
-
-it('the corrections are readable and give each field once per recording', () => {
-  const keys = TORRENT_CORRECTIONS.map((c: TorrentCorrection) => `${c.torrent}|${c.field}`);
-  expect(new Set(keys).size).toBe(keys.length);
-  expect(TORRENT_CORRECTIONS.some((c) => isUnreadable(JSON.stringify(c)))).toBe(false);
 });
