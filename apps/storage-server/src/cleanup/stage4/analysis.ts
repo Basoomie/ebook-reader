@@ -146,6 +146,7 @@ import {
   withdrawOwnOpen,
 } from './relook';
 import { readRefEpub, type RefFile } from './ref-epub';
+import { isNoName } from '../title-fit';
 import { nfkc } from './ref-text';
 import { clean, type RefRecord } from './rules-v3';
 import { calibreSpellings, seriesKey, spellingOf } from './series-spelling';
@@ -4192,7 +4193,7 @@ export class Stage4Analysis {
         this.writeProposals(p, book, res.proposals);
         // The authors' readings are asked once per name.
         for (const n of new Set([...res.decision.values.au, ...book.authors])) {
-          if (!n || n === 'Unknown') continue;
+          if (!n || n === 'Unknown' || isNoName(n)) continue;
           db.prepare(
             `INSERT OR IGNORE INTO author_readings (name, state, updated_at) VALUES (?, 'queued', ?)`,
           ).run(n, Date.now());
@@ -4614,6 +4615,15 @@ export class Stage4Analysis {
         }
       })();
     }
+    // Story text queued as a name (an NDL query holding it is refused, with every name in it).
+    for (const r of db.prepare(`SELECT name FROM author_readings WHERE state = 'queued'`).all() as {
+      name: string;
+    }[])
+      if (isNoName(r.name))
+        db.prepare(`UPDATE author_readings SET state = 'none', updated_at = ? WHERE name = ?`).run(
+          now,
+          r.name,
+        );
     // New NDL batches: full ones while books are still being proposed, the rest at the end.
     const booksOpen = (
       db
@@ -4638,7 +4648,7 @@ export class Stage4Analysis {
         ).map((x) => x.name);
         if (!names.length || (names.length < s.ndlNamesPerQuery && booksOpen > 0)) break;
         const query = ndlQuery(names);
-        const id = this.deps.queue.enqueue(
+        const asked = this.deps.queue.enqueue(
           {
             site: 'ndl',
             key: `q:${names.join('\u0001')}`,
@@ -4650,7 +4660,11 @@ export class Stage4Analysis {
           },
           null,
           now,
-        ).id;
+        );
+        const id = asked.id;
+        // The same names again after a refusal: the queue keeps the refused request, so it is
+        // put back in line (the site's own pace and backoff apply), never read as answered again.
+        if (asked.state === 'failed' || asked.state === 'gone') this.deps.queue.requeue(id, 1, now);
         db.transaction(() => {
           for (const n of names)
             db.prepare(

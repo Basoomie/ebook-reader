@@ -8,6 +8,7 @@
  * Read-only through source-fs.
  */
 import { openSourceFile } from '../../calibre/source-fs';
+import { isNoName } from '../title-fit';
 import { PY_SPACE, pyStrip } from '../title-rules';
 import { ZipFile } from '../../migration/zip-read';
 import { decodeIgnore, textOf, unescapeHtml } from './ref-text';
@@ -108,7 +109,8 @@ export async function readRefEpub(file: string, counted?: { bytes: number }): Pr
           new RegExp(`property="role"[^>]*refines="#${esc(cid[1])}"[^>]*>([^<]+)<`).exec(x);
         r = rm ? pyStrip(rm[1]) : null;
       }
-      creators.push({ name, role: r });
+      // Story text in the author field is no author (as stage 2 reads it).
+      if (!isNoName(name)) creators.push({ name, role: r });
     }
     const all = (re: RegExp) => [...x.matchAll(re)].map((m) => m[1]);
     const identifiers = all(/<dc:identifier[^>]*>([^<]*)/g).map((s) => pyStrip(unescapeHtml(s)));

@@ -4863,6 +4863,16 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       CREATE INDEX audio_library_ops_change ON audio_library_ops (change_id);
     `,
   },
+  {
+    version: 90,
+    name: 'Story text is never offered as an author',
+    sql: `
+      -- An "author" no Calibre folder can hold is a page of the story: it could never be written.
+      UPDATE proposed_changes SET state = 'skipped', review_reason = 'Story text, not an author'
+      WHERE state = 'proposed' AND field = 'authors' AND source = 'file'
+        AND review_reason = 'The first author alone is too long for a folder name in Calibre''s library';
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;
