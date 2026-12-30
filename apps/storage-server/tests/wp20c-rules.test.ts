@@ -359,7 +359,7 @@ describe('the best copy', () => {
     const b = q({ calibreId: 2, images: artB.map((h) => img(h, 1000, 60)) });
     const best = bestCopy(a, b, OPTS);
     expect(best).toMatchObject({ keep: null, by: 'tradeoff' });
-    expect(best.reason).toMatch(/different artwork/);
+    expect(best.reason).toMatch(/Different illustrations/);
     expect(best.measures.find((m) => m.name === 'artwork')?.detail).toBe(
       'different artwork: 0 of 4 / 4 full-size illustrations match',
     );
