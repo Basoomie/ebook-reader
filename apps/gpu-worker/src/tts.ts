@@ -33,6 +33,14 @@ export function ttsContainerName(jobId: number): string {
   return `ttsu-tts-${jobId}`;
 }
 
+/**
+ * 1.13.1: the program's own files (ttsu_tts.py, kana.py) as installed beside the worker, put
+ * over the image's copies: a change to them reaches both Windows accounts with the worker's
+ * update, without building the image again.
+ */
+export const TTS_PROGRAM_DIR = path.join(__dirname, 'tts');
+export const ttsProgramMount = (): string[] => ['-v', `${TTS_PROGRAM_DIR}:/opt/ttsu:ro`];
+
 /** The `docker` arguments of one TTS run. */
 export function ttsArgs({
   jobId,
@@ -56,6 +64,7 @@ export function ttsArgs({
     `${jobDir}:/work`,
     '-v',
     `${modelsDir}:/models`,
+    ...ttsProgramMount(),
     '-e',
     'HF_HOME=/models/.shared',
     '-e',

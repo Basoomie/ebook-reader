@@ -99,7 +99,9 @@ node C:\ttsu-worker\app\main.js pull-speakers
 
 Then `check` should also say `OK  Speaker program on the PC`, `OK  GPU visible to the speaker program` and `OK  Speaker models folder`. A speaker model is downloaded the first time a book uses it, into `C:\Data\LLM\Models\ttsu-reader-speakers\<owner>--<repo>\<version>\` (Gemma 4 26B A4B: 13.6 GB), and its sha256 is checked once. It leaves 3 GB of the graphics memory that is really free when it starts to other programs (`speakerGpuMarginMiB` in `config.json`), and takes turns with the voice: read-aloud and sentence audio go first.
 
-After a worker update that changes `tts\` (the image tag in `TTS_IMAGE` changes, e.g. `ttsu-irodori:3`), run step 8 again in each account; until then `check` and Settings say the TTS program is missing, and subtitle jobs keep working.
+The program's own files (`ttsu_tts.py`, `kana.py`) run from `C:\ttsu-worker\app\tts` since 1.13.1 (`-v C:\ttsu-worker\app\tts:/opt/ttsu:ro` in both commands above), so a change to them needs only the worker's update. When the graphics card has no room for the voice sample, it is converted on the processor (about 15 seconds for a 50-second sample, once per loading) and `logs\worker.log` says so.
+
+After a worker update that changes `tts\Dockerfile` (the image tag in `TTS_IMAGE` changes, e.g. `ttsu-irodori:3`), run step 8 again in each account; until then `check` and Settings say the TTS program is missing, and subtitle jobs keep working.
 
 Speed on the RTX 4070 (measured): Irodori v4.1 Small reads about 7 times faster than real time, so a 10-hour audiobook takes about an hour and a half; the first chapter of a job waits 1–2 minutes while the model loads. The desktop's other programs share the GPU's memory; a model call that runs out of memory is retried in smaller batches (`ttsBatchSize`).
 

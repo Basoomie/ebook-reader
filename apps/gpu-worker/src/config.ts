@@ -16,8 +16,9 @@ export const PINNED_IMAGE =
 
 /**
  * WP17: the TTS program's image, built on this PC from apps/gpu-worker/tts (main.js
- * build-tts; Irodori-TTS pinned to a commit there). Bump the tag whenever that folder
- * changes, so every Windows account builds the new one. 2: the `serve` mode (Season 2
+ * build-tts; Irodori-TTS pinned to a commit there). Bump the tag when its Dockerfile changes,
+ * so every Windows account builds the new one; ttsu_tts.py and kana.py run from the worker's
+ * own folder (tts.ts, ttsProgramMount). 2: the `serve` mode (Season 2
  * Phase 12 session 3, the voice kept loaded).
  */
 export const TTS_IMAGE = 'ttsu-irodori:3';

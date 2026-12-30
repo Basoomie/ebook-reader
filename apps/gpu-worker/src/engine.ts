@@ -24,7 +24,7 @@ import type { WorkerSettings } from './config';
 import type { Logger } from './log';
 import { runDocker, Tail } from './subplz';
 import type { VoiceClip, VoiceModel } from './api';
-import { parseTtsLine, voicesArgs } from './tts';
+import { parseTtsLine, ttsProgramMount, voicesArgs } from './tts';
 
 export const ENGINE_CONTAINER = 'ttsu-tts-live';
 
@@ -91,6 +91,7 @@ export function engineArgs({
     `${liveDir}:/work`,
     '-v',
     `${modelsDir}:/models`,
+    ...ttsProgramMount(),
     '-e',
     'HF_HOME=/models/.shared',
     '-e',
@@ -249,6 +250,12 @@ export class VoiceEngine {
       const p = parseTtsLine(l);
       if (!p) continue;
       const json = p.json as Record<string, unknown> | null;
+      if (p.kind === 'sample-on-processor' && json) {
+        this.log.info(
+          `The graphics card had no room for the voice sample (${json.freeMiB} MiB free): converted on the processor in ${json.took} s`,
+        );
+        continue;
+      }
       const pending = this.pending;
       if (p.kind === 'progress' && pending?.onProgress && json) {
         pending.onProgress(Number(json.done) || 0, Number(json.total) || 0);

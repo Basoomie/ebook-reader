@@ -70,8 +70,12 @@ const TTS_KINDS: JobKind[] = [
  * picture is its background, a bare picture between documents), asked from the server per job.
  * 1.11.0: the speaker program runs directly on Windows below normal priority, leaves the graphics
  * card and memory other programs need, and steps aside when the PC fills up (speaker-program.ts).
+ * 1.13.0: the launcher keeps the worker running (launcher.ts); Restart in Settings.
+ * 1.13.1: on a full graphics card the voice sample is converted on the processor (it used to
+ * push the card over its memory and the first sentence never came), and the TTS program runs
+ * from the files installed beside the worker (tts.ts, ttsProgramMount).
  */
-export const WORKER_VERSION = '1.13.0';
+export const WORKER_VERSION = '1.13.1';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
