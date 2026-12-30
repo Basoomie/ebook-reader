@@ -134,6 +134,8 @@ export interface CleanupLibrarySummary {
   folder: string;
   /** The library the cleanup worked on alone before (japanese-library). */
   primary: boolean;
+  /** Manga move to this library (Settings, "Library manga move to"). */
+  mangaTarget?: boolean;
   /** Books in the reader's index. */
   present: number;
   /** Stages 1-5 On, and in Preview. */

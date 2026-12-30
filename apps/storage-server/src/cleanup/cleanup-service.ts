@@ -6041,6 +6041,8 @@ export class CleanupService {
     name: string;
     folder: string;
     primary: boolean;
+    /** Manga move to this library (Settings, "Library manga move to"). */
+    mangaTarget: boolean;
     present: number;
     on: number;
     preview: number;
@@ -6055,6 +6057,7 @@ export class CleanupService {
       name: lib?.name || lib?.folder || id,
       folder: lib?.folder ?? '',
       primary: id === this.targetLibrary(),
+      mangaTarget: id === getSettings(this.db).move.targetLibraryId,
       present: lib ? presentBookCount(this.opts.main, id) : 0,
       on: stages.filter((s) => s.mode === 'on').length,
       preview: stages.filter((s) => s.mode === 'analyse').length,

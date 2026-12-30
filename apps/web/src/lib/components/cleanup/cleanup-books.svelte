@@ -158,7 +158,7 @@
   $: failing = (status?.checks ?? []).filter((c) => c.required && !c.ok);
   $: other = ['sp', 'fm', 'ef', 'ocr'].filter((id) => id === 'ocr' || rules.passes);
   // The libraries books move to, by their own names (a step's name says where its books go).
-  $: manga = libraries.find((l) => !l.primary && l.rules.passes);
+  $: manga = libraries.find((l) => l.mangaTarget);
   $: english = libraries.find((l) => /^en/i.test(l.language ?? ''));
   $: first = libraries.find((l) => l.primary);
   $: stepNames = {
