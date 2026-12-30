@@ -326,11 +326,14 @@ async function ask(providers?: AiCoreDeps['providers']) {
       pending += r.pending;
       if (r.wait) {
         waits.push(waitText(r.wait));
-        if (waitNeedsUser(r.wait)) throw new Error(`stopped: ${waitText(r.wait)}`);
+        // Money held for answers on their way is given back as they come: wait for them, same cap.
+        const held = r.wait.kind === 'limit_reached' && r.wait.reservedUsd > 0;
+        if (!held && waitNeedsUser(r.wait)) throw new Error(`stopped: ${waitText(r.wait)}`);
       }
     }
     const w = `${pending} open, $${spent().toFixed(2)}${waits.length ? `; ${[...new Set(waits)].join('; ')}` : ''}`;
     if (w !== last) log((last = w));
+    fs.writeFileSync(file('status.txt'), `${new Date().toISOString()} ${w}\n`);
     if (pending === 0) break;
     await new Promise((x) => setTimeout(x, providers ? 1 : 5000));
   }
