@@ -34,7 +34,8 @@ export function questionGroup(kind: string, detailJson: string | null) {
   const parts = [
     of('a') && `New: ${of('a')}`,
     of('b') && `Yours: ${of('b')}`,
-    measures.some((m) => m.winner === 'tradeoff' && m.name === 'images') && 'Pictures mixed',
+    measures.some((m) => m.winner === 'tradeoff' && m.name === 'images') &&
+      'Some pictures better in each',
   ].filter(Boolean);
   if (!parts.length) return OTHER_GROUP;
   const label = parts.join(' · ');

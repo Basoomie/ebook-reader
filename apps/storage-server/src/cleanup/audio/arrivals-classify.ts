@@ -199,7 +199,7 @@ export function classifyArrivals(input: ClassifyInput): ClassifyResult {
       if (better.length && linked.every((c) => dropped.get(c.key)?.kept !== undefined)) {
         put(
           'better',
-          'Proven the same recording as a book in the library, and the new copy is the better one: the library keeps its copy (never replaced automatically)',
+          'Proven the same recording as a book in the library, and the new copy is the better one: your copy stays unless you choose the new one',
         );
         continue;
       }

@@ -91,6 +91,8 @@ export interface ArrivalCard {
   lead: string;
   why: string;
   choices: AskChoice[];
+  /** What the library's recordings are called on the card. */
+  haveSide: string;
   /** The choice already made, in the button's words (null: none). */
   chosen: string | null;
   /** A better copy's recordings: the new one and the library's (empty when not known). */
@@ -123,8 +125,10 @@ export function arrivalCard(item: Row): ArrivalCard {
     title: str(item.title),
     path: kind === 'archive',
     folder: kind === 'abs_missing' ? str(detail.folder) || str(item.title) : null,
-    side:
-      kind === 'better_copy' || kind === 'held'
+    haveSide: swapped ? 'The one it replaced' : 'The book you have',
+    side: swapped
+      ? 'In the library now'
+      : kind === 'better_copy' || kind === 'held'
         ? 'New recording'
         : kind === 'archive'
           ? ''

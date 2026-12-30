@@ -177,7 +177,7 @@
       audio: card.folder ? { library, folder: card.folder } : null
     },
     ...card.recordings.have.map((c) => ({
-      side: 'The book you have',
+      side: card.haveSide,
       title: folderBook(c.absFolder ?? '').title,
       lines: [folderBook(c.absFolder ?? '').where, recordingLine(c)],
       audio: { library, folder: c.absFolder },
