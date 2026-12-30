@@ -3228,6 +3228,21 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.send('\ufeff' + notImportedCsv(service.db, library));
   });
 
+  // One answer for a whole group of "which copy?" questions.
+  router.post('/cleanup/arrivals/answer', (req, res) => {
+    const service = serviceOr503(options);
+    const body = (req.body ?? {}) as { group?: unknown; decision?: unknown };
+    if (typeof body.group !== 'string' || typeof body.decision !== 'string')
+      throw new ApiError(400, 'bad_decision', 'group and decision are required');
+    const target = libOf(service, req);
+    if (!target) throw new ApiError(400, 'bad_library', 'no library');
+    try {
+      res.json(service.arrivals.answerGroup(target, body.group, body.decision));
+    } catch (err) {
+      throw new ApiError(400, 'bad_decision', (err as Error).message);
+    }
+  });
+
   router.post('/cleanup/arrivals/reviews/:id', (req, res) => {
     const service = serviceOr503(options);
     const decision = (req.body as { decision?: unknown } | undefined)?.decision;

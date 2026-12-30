@@ -59,7 +59,8 @@ export function addCopyReview(
     o.fileId,
     o.calibreId,
     o.uuid,
-    JSON.stringify(o.detail),
+    // The verdicts asked about have the new file on side a (see question-groups.ts).
+    JSON.stringify({ ...o.detail, newIsA: true }),
     o.runId,
     Date.now(),
   );

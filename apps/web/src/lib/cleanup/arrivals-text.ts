@@ -755,7 +755,12 @@ export function reviewCard(item: Item, libraryId: string | null): ReviewCard {
           ? [{ ...file, side: 'New file' }, book('The book you have', libraryId)]
           : [file],
         lead: 'A better copy',
-        why: `of a book you have${text(pair.reason) ? `: ${sentence(text(pair.reason))}` : '.'}`,
+        // The server's words for what each copy is better at, where it knows the sides.
+        why: `of a book you have${
+          text(item.reasonLabel) || text(pair.reason)
+            ? `: ${sentence(text(item.reasonLabel) || text(pair.reason))}`
+            : '.'
+        }`,
         choices: [
           { id: 'add_new', label: 'Use the new copy' },
           { id: 'keep_library', label: 'Keep the library’s' },

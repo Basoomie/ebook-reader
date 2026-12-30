@@ -3165,6 +3165,14 @@ export class CleanupApi {
     return URL.createObjectURL(await response.blob());
   }
 
+  /** One answer for a group of "which copy?" questions, a page a call: `left` says how many remain. */
+  arrivalsAnswer(group: string, decision: string): Promise<{ done: number; left: number }> {
+    return this.request('POST', '/cleanup/arrivals/answer', {
+      group,
+      decision
+    }) as Promise<{ done: number; left: number }>;
+  }
+
   arrivalsDecide(reviewId: number, decision: string): Promise<{ ok: boolean }> {
     return this.request('POST', `/cleanup/arrivals/reviews/${reviewId}`, {
       decision

@@ -9,6 +9,7 @@
  * played through its routes, the run's books through stages 1-2, a book added by hand that is a
  * copy, and a book you removed never added again.
  */
+import { arrivalsList } from '../src/cleanup/arrivals/views';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -1177,7 +1178,12 @@ describe('wp20g: a run end to end', () => {
     };
     const art = v(L.A, null) as unknown as { best: { measures: unknown[] } };
     art.best.measures = [{ name: 'artwork', winner: 'tradeoff', detail: '' }];
-    const skipped = put('Discord/A trade-off.epub', 'duplicate', v(L.A, null));
+    const better = v(L.A, null) as unknown as { best: { measures: unknown[] } };
+    better.best.measures = [
+      { name: 'images', winner: 'a', detail: '' },
+      { name: 'cover', winner: 'b', detail: '' },
+    ];
+    const skipped = put('Discord/A trade-off.epub', 'duplicate', better);
     const edition = put('Discord/Another edition.epub', 'duplicate', art);
     const row = (id: number) =>
       env.cleanupDb.prepare('SELECT outcome FROM calibre_arrival_files WHERE id = ?').get(id);
@@ -1194,7 +1200,17 @@ describe('wp20g: a run end to end', () => {
     const review = env.cleanupDb
       .prepare('SELECT id FROM calibre_arrival_reviews WHERE file_id = ?')
       .get(skipped) as { id: number };
-    env.service.arrivals.decide(review.id, 'keep_both');
+    const list = (name: string, reason: string | null = null) =>
+      arrivalsList(env.service.db, name, 0, 50, env.libraryId(), null, reason);
+    const group = 'New: better pictures · Yours: a bigger cover';
+    expect(list('reviews').reasons).toContainEqual({ id: group, label: group, n: 1 });
+    expect(list('reviews', group).items).toMatchObject([{ id: review.id, reasonLabel: group }]);
+    // One answer for the whole group; it can still be changed until an On run.
+    expect(env.service.arrivals.answerGroup(env.libraryId(), group, 'keep_both')).toEqual({
+      done: 1,
+      left: 0,
+    });
+    expect(list('chosen').items).toContainEqual(expect.objectContaining({ id: review.id }));
     await preview();
     // Neither is turned back into a skip by the next run.
     expect(row(skipped)).toEqual({ outcome: 'new' });

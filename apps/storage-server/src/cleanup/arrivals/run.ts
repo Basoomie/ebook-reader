@@ -122,6 +122,7 @@ import {
   reopenSkippedStep,
   type BookChoice,
 } from './choices';
+import { questionGroup } from './question-groups';
 import { SourcePacer, hashSource, insideSources, lstatSource, sourcesWritable } from './sources-fs';
 import {
   ensureLibraryPictures,
@@ -928,6 +929,8 @@ export function lateRuns5(
  * left the processes idle while each batch's slowest book finished (WP20g stop 2: 120-640 % CPU).
  */
 const STREAM_MS = 5 * 60_000;
+/** How many questions one call of an answer to many takes. */
+const ANSWER_PAGE = 200;
 /** How often the bar's progress is saved while the reading or measuring goes on. */
 const PROGRESS_SAVE_MS = 15_000;
 
@@ -5798,6 +5801,46 @@ export class BookArrivals {
   }
 
   /** A review choice (applied by the next run; better copies: keep the library's / add / both). */
+  /**
+   * One answer for every open "which copy?" question of a group, a page a call so the server is
+   * never held: what was answered and how many are left (the page asks again until none).
+   */
+  answerGroup(libraryId: string, group: string, decision: string): { done: number; left: number } {
+    if (!['keep_library', 'add_new', 'keep_both'].includes(decision) || group === 'other')
+      throw new Error(`Not a choice for these questions: ${decision}`);
+    const ids = (
+      this.db
+        .prepare(
+          `SELECT id, kind, detail_json FROM calibre_arrival_reviews
+           WHERE decision IS NULL AND kind = 'better_copy'
+             AND run_id IN (SELECT id FROM calibre_arrival_runs WHERE library_id IS ?)
+           ORDER BY id`,
+        )
+        .all(libraryId) as { id: number; kind: string; detail_json: string | null }[]
+    )
+      .filter((r) => questionGroup(r.kind, r.detail_json).id === group)
+      .map((r) => r.id);
+    const now = ids.slice(0, ANSWER_PAGE);
+    let done = 0;
+    this.db.transaction(() => {
+      for (const id of now) {
+        try {
+          this.decide(id, decision);
+          done++;
+        } catch {
+          // Added to Calibre since it was asked: marked as seen so it doesn't come back.
+          this.db
+            .prepare(
+              `UPDATE calibre_arrival_reviews SET decision = 'seen', decided_at = ?, applied_at = ?
+               WHERE id = ?`,
+            )
+            .run(Date.now(), Date.now(), id);
+        }
+      }
+    })();
+    return { done, left: ids.length - now.length };
+  }
+
   decide(reviewId: number, decision: string): void {
     const r = this.db
       .prepare(

@@ -4,6 +4,7 @@
  */
 import type { listDb } from '../list-search';
 import type { BestCopy } from '../stage3-rules';
+import { MEASURE_WORDS } from './question-groups';
 
 export const COPY_REASONS = {
   identical: 'Identical file',
@@ -15,14 +16,6 @@ export const COPY_REASONS = {
 } as const;
 
 export type CopyReason = keyof typeof COPY_REASONS;
-
-const MEASURE_WORDS: Record<string, string> = {
-  text: 'more text',
-  images: 'better pictures',
-  ruby: 'furigana',
-  toc: 'a table of contents',
-  cover: 'a bigger cover',
-};
 
 interface CopyRow {
   id: number;

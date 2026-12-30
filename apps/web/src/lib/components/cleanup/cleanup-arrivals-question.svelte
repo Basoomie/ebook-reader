@@ -14,7 +14,8 @@
    */
   import { onMount } from 'svelte';
   import { CHOICE_LABELS, reviewCard, type ReviewCard } from '$lib/cleanup/arrivals-text';
-  import type { CleanupApi } from '$lib/cleanup/cleanup-api';
+  import type { CleanupApi, CopyReason } from '$lib/cleanup/cleanup-api';
+  import ReasonChips from './cleanup-reason-chips.svelte';
   import StepHint from './step/step-hint.svelte';
   import StepListView from './step/step-list-view.svelte';
   import StepQuestion from './step/step-question.svelte';
@@ -42,13 +43,45 @@
   let error = '';
   let busy = false;
   let asked = 0;
+  /** The groups of "which copy?" questions, and the one shown ('' = all). */
+  let reasons: CopyReason[] = [];
+  let reason = '';
+  /** The answer to many that waits to be confirmed. */
+  let confirming: { id: string; label: string } | null = null;
+
+  const MANY = [
+    { id: 'keep_library', label: 'Keep the library’s' },
+    { id: 'add_new', label: 'Use the new copy' },
+    { id: 'keep_both', label: 'Keep both' }
+  ];
+
+  $: group = reasons.find((r) => r.id === reason);
+
+  async function answerAll(decision: string) {
+    error = '';
+    busy = true;
+    try {
+      let left = 1;
+      while (left > 0) left = (await api.arrivalsAnswer(reason, decision)).left;
+      reason = '';
+    } catch (err) {
+      error = (err as Error).message;
+    } finally {
+      busy = false;
+      confirming = null;
+      await load(picked[0]);
+    }
+  }
 
   async function load(list: string, at = 0) {
     const mine = ++asked;
     error = '';
     try {
-      const r = await api.finding(finding).arrivalsList(list, at, PAGE);
+      const r = await api.finding(finding).arrivalsList(list, at, PAGE, {
+        reason: list === 'reviews' ? reason : ''
+      });
       if (mine !== asked) return;
+      reasons = r.reasons ?? [];
       made = new Map();
       cards = r.items.map((it) => reviewCard(it, libraryId));
       total = r.total;
@@ -81,6 +114,54 @@
   Each of these is a new file the run could not decide by itself. A choice is carried out by the
   next run and can be changed until then.
 </StepHint>
+{#if picked[0] === 'reviews'}
+  <ReasonChips
+    {reasons}
+    chosen={reason}
+    on:choose={(e) => {
+      reason = e.detail;
+      confirming = null;
+      void load(picked[0]);
+    }}
+  />
+  {#if group && group.id !== 'other' && !finding}
+    <div class="flex flex-wrap items-center gap-2" data-testid="arrivals-answer-many">
+      {#if confirming}
+        <span>
+          Answer all {group.n.toLocaleString('en-US')} with “{confirming.label}”?
+        </span>
+        <button
+          type="button"
+          class="c-btn c-btn-primary c-btn-sm"
+          disabled={busy}
+          on:click={() => confirming && answerAll(confirming.id)}
+        >
+          Answer {group.n.toLocaleString('en-US')}
+        </button>
+        <button
+          type="button"
+          class="c-btn c-btn-ghost c-btn-sm"
+          disabled={busy}
+          on:click={() => (confirming = null)}
+        >
+          Cancel
+        </button>
+      {:else}
+        <span>All {group.n.toLocaleString('en-US')} of these:</span>
+        {#each MANY as choice (choice.id)}
+          <button
+            type="button"
+            class="c-btn c-btn-secondary c-btn-sm"
+            disabled={busy}
+            on:click={() => (confirming = choice)}
+          >
+            {choice.label}
+          </button>
+        {/each}
+      {/if}
+    </div>
+  {/if}
+{/if}
 <StepListView
   chips={CHIPS}
   bind:picked
