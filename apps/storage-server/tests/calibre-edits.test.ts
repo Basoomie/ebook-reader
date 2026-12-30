@@ -1589,6 +1589,24 @@ describe('the user’s edits through the apply sidecar', () => {
       libs = [env.libraryId()];
     });
 
+    it('writes to a book whose tags changed inside Calibre, never to one edited in the app', async () => {
+      await addTag({ add: TAG, en: 'Yandere' });
+      answer = () => ({ tags: [TAG] });
+      const uuid = (id: number) => libRow('SELECT uuid FROM books WHERE id = ?', id)!.uuid;
+      const yours = env.cleanupDb.prepare(
+        `INSERT INTO user_fields (library_id, calibre_uuid, field, source, since)
+         VALUES (?, ?, 'tags', ?, 1)`,
+      );
+      yours.run(libs[0], uuid(ids.A), 'calibre');
+      yours.run(libs[0], uuid(ids.B), 'edit');
+      const before = new Map([ids.A, ids.B].map((id) => [id, tagsNow(id)]));
+      const p = await post('/price', { tags: [TAG], libraries: libs });
+      await post('', { tags: [TAG], libraries: libs, scope: 'word', price: p.word.price });
+      expect(await finish(worker())).toMatchObject({ state: 'done', written: 1, skipped: 0 });
+      expect(tagsNow(ids.A)).toEqual([...before.get(ids.A)!, TAG].sort());
+      expect(tagsNow(ids.B)).toEqual(before.get(ids.B));
+    });
+
     it('shows the price, asks only the books with the word, adds only the tag, and Undo', async () => {
       await addTag({ add: TAG, en: 'Yandere' });
       const s = await status();

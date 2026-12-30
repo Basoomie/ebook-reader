@@ -1737,7 +1737,9 @@ export class Stage2Batches {
         return push('skipped', why);
       };
       if (lookStopping(this.db, look)) return skip(LOOK_STOPPED);
-      if (isYours(this.db, batch.libraryId, r.calibre_uuid, 'tags')) return skip(YOURS_REASON);
+      // Set by hand in the app since. Tags changed in Calibre itself are no reason (TagLooks.limits).
+      if (yoursRow(this.db, batch.libraryId, r.calibre_uuid, 'tags')?.source === 'edit')
+        return skip(YOURS_REASON);
       const settings = getSettings(this.db);
       const final = applyTagChange(
         before,
