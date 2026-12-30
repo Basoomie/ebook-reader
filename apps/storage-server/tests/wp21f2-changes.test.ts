@@ -631,6 +631,41 @@ describe('the linking sidecar’s WP21f-2 abilities (tree proofs and refusals)',
     for (const [k, v] of Object.entries(torrents)) expect(after[k], k).toBe(v);
   });
 
+  it('swapOut and swapIn: a book gets another download’s file; downloads and an only copy stay', async () => {
+    const d = disk();
+    const book = 'japanese/作者/本P';
+    const inBook = (n: string) => path.join(d.lib, '作者', '本P', n);
+    const source = (rel: string) => ({
+      rel,
+      raw: null,
+      ...stat(path.join(d.torrents, ...rel.split('/'))),
+    });
+    fs.writeFileSync(path.join(d.torrents, 'TMW', 'better.m4b'), 'better audio');
+    const old = source('Discord/本P/タイトル.mp3');
+    const next = source('TMW/better.m4b');
+    const torrents = d.tree(d.torrents);
+    // Not the named download's file: stays.
+    await expect(d.writer.swapOut(book, 'タイトル.mp3', next)).rejects.toThrow(/stays/);
+    await expect(d.writer.swapOut(book, 'metadata.json', old)).rejects.toThrow(/Not an audio/);
+    expect(await d.writer.swapOut(book, 'タイトル.mp3', old)).toEqual({ existed: false });
+    expect(fs.existsSync(inBook('タイトル.mp3'))).toBe(false);
+    expect((await d.writer.swapOut(book, 'タイトル.mp3', old)).existed).toBe(true);
+    expect(await d.writer.swapIn(book, 'better.m4b', next)).toMatchObject({ existed: false });
+    expect(d.ino(inBook('better.m4b'))).toBe(next.ino);
+    expect((await d.writer.swapIn(book, 'better.m4b', next)).existed).toBe(true);
+    // Never over another file.
+    await expect(d.writer.swapIn(book, 'プロローグ.mp3', next)).rejects.toThrow(/different file/);
+    // Undo: the same two steps the other way round.
+    await d.writer.swapIn(book, 'タイトル.mp3', old);
+    await d.writer.swapOut(book, 'better.m4b', next);
+    expect(d.ino(inBook('タイトル.mp3'))).toBe(old.ino);
+    expect(d.tree(d.torrents)).toEqual(torrents);
+    // The library's name is the only one left (the download is gone): it is never removed.
+    fs.rmSync(path.join(d.torrents, 'Discord', '本P', 'タイトル.mp3'));
+    await expect(d.writer.swapOut(book, 'タイトル.mp3', old)).rejects.toThrow(/missing/);
+    expect(fs.existsSync(inBook('タイトル.mp3'))).toBe(true);
+  });
+
   it('renameBookFile: a link inside its book folder only; the torrent’s own name stays', async () => {
     const d = disk();
     const book = 'japanese/作者/本P';
