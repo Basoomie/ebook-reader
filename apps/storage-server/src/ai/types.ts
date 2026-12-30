@@ -25,6 +25,12 @@ export interface AiStageSpec<E = unknown, R extends string = string> {
   system: string;
   /** The item's evidence as the user message. */
   userText(evidence: E): string;
+  /**
+   * JPEG files the item is asked with, shown before the user message (the pages of a picture
+   * book, cleanup/stage5/book-look.ts). Read only when the question is sent; an item whose files
+   * are gone is not asked. Absent = text only, the request exactly as before.
+   */
+  pictures?(evidence: E): string[];
   /** The answer's JSON schema (structured outputs; every object closed, every key required). */
   schema: Record<string, unknown>;
   schemaName: string;
@@ -73,6 +79,8 @@ export interface AiRequestOptions {
    * session 4b: a book description is translated while the user waits). Absent = the mode.
    */
   direct?: boolean;
+  /** At most this many questions in one batch (questions with pictures: the providers' size limit). */
+  maxBatch?: number;
 }
 
 /** A model's stored answer for an item. */

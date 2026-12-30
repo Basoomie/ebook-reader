@@ -19,6 +19,7 @@
  * Anthropic a Message Batch's inputs and results for 29 days (both checked 2026-11-21).
  */
 import Anthropic from '@anthropic-ai/sdk';
+import fs from 'fs';
 import OpenAI, { toFile } from 'openai';
 import type { Provider } from './types';
 
@@ -26,6 +27,8 @@ export interface CallInput {
   model: string;
   system: string;
   user: string;
+  /** JPEG files shown before the user message; absent = text only, the request as before. */
+  pictures?: string[];
   /** Structured outputs: the answer's JSON schema; null = plain JSON asked in the prompt. */
   schema: { name: string; schema: Record<string, unknown> } | null;
   /** Claude: max_tokens (thinking included). */
@@ -294,12 +297,27 @@ function anthropicResult(m: AnthropicMessage): CallResult {
   return { kind: 'answered', text, json, usage };
 }
 
+const jpegOf = (file: string): string => fs.readFileSync(file).toString('base64');
+
 function anthropicParams(input: CallInput): Anthropic.MessageCreateParamsNonStreaming {
   return {
     model: input.model,
     max_tokens: input.maxTokens,
     system: input.system,
-    messages: [{ role: 'user', content: input.user }],
+    messages: [
+      {
+        role: 'user',
+        content: input.pictures?.length
+          ? [
+              ...input.pictures.map((f) => ({
+                type: 'image' as const,
+                source: { type: 'base64' as const, media_type: 'image/jpeg', data: jpegOf(f) },
+              })),
+              { type: 'text' as const, text: input.user },
+            ]
+          : input.user,
+      },
+    ],
     ...(input.schema || input.effort
       ? {
           output_config: {
@@ -484,7 +502,18 @@ function openaiBody(input: CallInput) {
     model: input.model,
     messages: [
       { role: 'system' as const, content: input.system },
-      { role: 'user' as const, content: input.user },
+      {
+        role: 'user' as const,
+        content: input.pictures?.length
+          ? [
+              ...input.pictures.map((f) => ({
+                type: 'image_url' as const,
+                image_url: { url: `data:image/jpeg;base64,${jpegOf(f)}`, detail: 'high' as const },
+              })),
+              { type: 'text' as const, text: input.user },
+            ]
+          : input.user,
+      },
     ],
     response_format: input.schema
       ? {
@@ -506,6 +535,7 @@ function openaiBody(input: CallInput) {
  * never silent). store: false (nothing kept at OpenAI beyond its abuse-monitoring logs).
  */
 function responsesBody(input: CallInput) {
+  if (input.pictures?.length) throw new Error('Pictures are not sent on a streamed call');
   return {
     model: input.model,
     instructions: input.system,

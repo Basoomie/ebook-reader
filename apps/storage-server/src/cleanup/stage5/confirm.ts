@@ -1,19 +1,22 @@
 /**
- * The check of the tags the models suggest (the user, 2026-12-29: "There should not be any rules
- * that call out specific books. All cleanup rules must be universally applicable"): for every tag
- * only the models gave a book, both models of the stronger pair must point at the words of the
- * title or the description that show it, by the tag's meaning in Settings. The words are looked up
- * in the text here, never taken on trust. A tag without such words is not added.
+ * The check of the tags only the models suggest (the user, 2026-12-29: "There should not be any
+ * rules that call out specific books. All cleanup rules must be universally applicable"): both
+ * models are shown the book itself (book-look.ts: its pages, or its text) and must each say that the
+ * tag is true of it and where it shows. The place is checked here, never taken on trust: a page must
+ * be one of those shown, words must stand in the text shown. Otherwise the tag is not added.
  *
- * The shelves a store puts a book on are not shown: a shelf is no statement about the story
- * (学園 on a comedy about currency trading). Nothing here knows a book, a library or a tag.
+ * The first version read the title and description alone; measured on 468 books on 2026-12-30 it
+ * let 14 of 47 wrong tags through and stopped more than half of the right ones: a blurb states what
+ * the volume does not bear out, and leaves out what it does.
  *
- * Its own stage in the AI queue, as every question that has a prompt of its own (your-tags.ts).
+ * Nothing here knows a book, a library or a tag. Its own stage in the AI queue, as every question
+ * that has a prompt of its own (your-tags.ts).
  */
 import { createHash } from 'crypto';
 import type { AiRunner } from '../../ai/runner';
 import type { AiStageSpec, StoredAnswer } from '../../ai/types';
 import { evidenceForm } from '../../ai/evidence-check';
+import type { BookLook } from './book-look';
 import { STAGE5_EN_SPEC } from './en/prompt';
 import { STAGE5_SPEC } from './prompt';
 import { startName, userTags, type TagLang, type TagListSetting } from './tag-list';
@@ -23,10 +26,15 @@ export const CONFIRM_STAGE: Record<TagLang, string> = {
   ja: 'calibre5confirm',
   en: 'calibre5enconfirm',
 };
-/** Raised whenever the question's words, the text sent or the schema change. */
-export const CONFIRM_PROMPT = 'confirm-v1';
-export const CONFIRM_EVIDENCE_VERSION = 1;
-export const CONFIRM_ROLES = ['upgradePrimary', 'upgradeSecondary'] as const;
+/** Raised whenever the question's words, what is shown or the schema change. */
+export const CONFIRM_PROMPT = 'confirm-v2';
+export const CONFIRM_EVIDENCE_VERSION = 2;
+/** The pairs of models the stage's settings name. */
+export const CONFIRM_PAIRS = {
+  cheaper: ['primary', 'secondary'],
+  stronger: ['upgradePrimary', 'upgradeSecondary'],
+} as const;
+export type ConfirmPair = keyof typeof CONFIRM_PAIRS;
 
 export interface ConfirmTag {
   id: string;
@@ -36,35 +44,43 @@ export interface ConfirmTag {
 
 export interface ConfirmEvidence {
   title: string;
-  /** The description, or the first pages when there is none. */
-  text: string | null;
+  series: string | null;
+  description: string | null;
+  look: BookLook;
   tags: ConfirmTag[];
 }
 
+export interface ConfirmShown {
+  words: string;
+  pages: number[];
+}
 export interface ConfirmAnswer {
-  /** Tag name -> the words the model pointed at, only for tags it says they show. */
-  shown: Record<string, string>;
+  /** Tag name -> where it shows, only for the tags it says are true of the book. */
+  shown: Record<string, ConfirmShown>;
   [k: string]: unknown;
 }
 
-const SYSTEM = `You check the tags suggested for ONE book of a personal library before they are written. You get its title, its
-description (or its first pages when there is no description) and the suggested tags, each with its meaning if it has one.
+const SYSTEM = `You check the genre and story tags suggested for ONE book of a personal library before they are written. You get its
+title, series and description, and the book itself: either sheets of its pages (each sheet has up to eight pages, left to
+right and then down, their page numbers are given; Japanese pages read right to left inside) or its text (the beginning,
+then passages from across the book, divided by "[…]"). You only see a part of the book.
 
-For each tag:
-1. "words": copy the one passage of the title or the text that shows the tag best, exactly as it is written there, as short
-   as it can be. "" when there is none.
-2. "shows": true only when those words, read by someone who has never heard of this work, state that the tag is true of the
-   story: its kind of story, where or when it mainly takes place, what a main character is, or a main thread of it.
+Decide each suggested tag for this volume, by the tag's meaning if one is given:
+- "fits" is true when the book is plainly this, or when nobody looking under that tag would call the book misfiled. A
+  setting, a main character or a premise that the series name or the description states counts for the volume, as long as
+  what you see of the book agrees with it.
+- "fits" is false when the tag is only touched on: a side character, one scene, one of many inhabitants of the world, a
+  passing word, a figure of speech, a disguise, a dream, a joke or an advertisement for another book; when it means
+  something near but not this; or when you only suppose it.
+- Check the description against the book. Where they disagree, the book is right.
+- Do not use what you know of the work from elsewhere.
 
-"shows" is false when
-- the words mention it in passing, in a list, or for a side character or a single scene;
-- it has to be guessed or is only likely, or you know it from elsewhere and not from these words;
-- the words name something near the tag but not what it means;
-- the words are a figure of speech, a joke, a disguise, a dream or a play, and not the thing itself.
-When in doubt, false: a missing tag is better than a wrong one.
+For each tag also say where it shows:
+- "pages": the numbers of the pages shown to you that show it best (at most 4); [] when you were given text.
+- "words": for a text, one short passage copied exactly from the text shown; for pages, a few words on what they show.
 
-Answer with ONLY this JSON object, every suggested tag once, its name exactly as given:
-{"tags": [{"tag": name, "words": passage, "shows": true or false}]}`;
+Answer with ONLY this JSON object, every suggested tag once:
+{"tags": [{"tag": the tag's name, "pages": [numbers], "words": text, "fits": true or false}]}`;
 
 const SCHEMA = {
   type: 'object',
@@ -76,11 +92,12 @@ const SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['tag', 'words', 'shows'],
+        required: ['tag', 'pages', 'words', 'fits'],
         properties: {
           tag: { type: 'string' },
+          pages: { type: 'array', items: { type: 'integer' } },
           words: { type: 'string' },
-          shows: { type: 'boolean' },
+          fits: { type: 'boolean' },
         },
       },
     },
@@ -93,11 +110,39 @@ function parse(raw: unknown): ConfirmAnswer | null {
   if (!raw || typeof raw !== 'object') return null;
   const list = (raw as { tags?: unknown }).tags;
   if (!Array.isArray(list)) return null;
-  const shown: Record<string, string> = {};
+  const shown: Record<string, ConfirmShown> = {};
   for (const x of list as Record<string, unknown>[])
-    if (x && typeof x.tag === 'string' && typeof x.words === 'string' && x.shows === true)
-      shown[nameForm(x.tag)] = x.words;
+    if (x && typeof x.tag === 'string' && typeof x.words === 'string' && x.fits === true)
+      shown[nameForm(x.tag)] = {
+        words: x.words,
+        pages: Array.isArray(x.pages)
+          ? x.pages.filter((n): n is number => Number.isInteger(n))
+          : [],
+      };
   return { shown };
+}
+
+/** How a tag stands in the question; an answer names it so, or by its name alone. */
+const asked = (t: ConfirmTag): string => (t.meaning ? `${t.name}: ${t.meaning}` : t.name);
+
+function userText(e: ConfirmEvidence): string {
+  const l = e.look;
+  return JSON.stringify(
+    {
+      title: e.title,
+      ...(e.series ? { series: e.series } : {}),
+      ...(e.description ? { description: e.description } : {}),
+      suggested_tags: e.tags.map(asked),
+      ...(l.kind === 'pages'
+        ? {
+            pages_in_the_book: l.of,
+            sheets: l.shown.map((p, n) => ({ sheet: n + 1, pages: p.join(', ') })),
+          }
+        : { text_of_the_book: l.text }),
+    },
+    null,
+    1,
+  );
 }
 
 export function confirmSpec(lang: TagLang): AiStageSpec<ConfirmEvidence> {
@@ -106,20 +151,14 @@ export function confirmSpec(lang: TagLang): AiStageSpec<ConfirmEvidence> {
     promptVersion: CONFIRM_PROMPT,
     tasks: (lang === 'ja' ? STAGE5_SPEC : STAGE5_EN_SPEC).tasks,
     system: SYSTEM,
-    userText: (e) =>
-      JSON.stringify(
-        {
-          title: e.title,
-          ...(e.text ? { text: e.text } : {}),
-          suggested_tags: e.tags.map(asked),
-        },
-        null,
-        1,
-      ),
+    userText,
+    pictures: (e) => (e.look.kind === 'pages' ? e.look.sheets : []),
     schema: SCHEMA,
     schemaName: 'confirm_tags',
     parseAnswer: parse,
-    evidenceText: (e) => `${e.title}\n${e.text ?? ''}`,
+    evidenceText: (e) => `${e.title}\n${e.look.kind === 'text' ? e.look.text : ''}`,
+    // Questions with pictures are about 1 MB each; the estimate follows this stage's own answers.
+    request: { maxBatch: 60, expectedOutputTokens: 400 },
   };
 }
 
@@ -142,33 +181,29 @@ export function confirmTags(
   });
 }
 
-/** A book's question; null when there is nothing to check or no text to point at. */
-export function confirmEvidence(
-  book: { title: string; description?: string | null; opening_text?: string | null },
-  tags: ConfirmTag[],
-): ConfirmEvidence | null {
-  if (!tags.length) return null;
-  return { title: book.title, text: book.description || book.opening_text || null, tags };
-}
-
-/** How a tag stands in the question; an answer names it so, or by its name alone. */
-const asked = (t: ConfirmTag): string => (t.meaning ? `${t.name}: ${t.meaning}` : t.name);
-
-/** The words an answer gives for a tag; null when it says nothing shows it. */
-export const wordsFor = (answer: ConfirmAnswer | null, t: ConfirmTag): string | null =>
+/** Where an answer says a tag shows; null when it does not call the tag true. */
+export const placeFor = (answer: ConfirmAnswer | null, t: ConfirmTag): ConfirmShown | null =>
   answer?.shown[nameForm(t.name)] ?? answer?.shown[nameForm(asked(t))] ?? null;
 
 /** At least this many letters: a single character is found in almost any text. */
 const MIN_WORDS = 2;
 
-/** The tags one answer really shows: its words stand in the title or the text as they are. */
+/** The tags one answer really shows: a page it was given, or words that stand in the text. */
 export function shownBy(answer: ConfirmAnswer | null, e: ConfirmEvidence): Set<string> {
   const out = new Set<string>();
-  if (!answer) return out;
-  const texts = [evidenceForm(e.title), evidenceForm(e.text ?? '')];
+  const l = e.look;
+  const pages = new Set(l.kind === 'pages' ? l.shown.flat() : []);
+  const text = l.kind === 'text' ? evidenceForm(l.text) : '';
   for (const t of e.tags) {
-    const words = evidenceForm(wordsFor(answer, t) ?? '');
-    if (words.length >= MIN_WORDS && texts.some((x) => x.includes(words))) out.add(t.id);
+    const at = placeFor(answer, t);
+    if (!at) continue;
+    const words = evidenceForm(at.words);
+    if (
+      l.kind === 'pages'
+        ? at.pages.some((n) => pages.has(n))
+        : words.length >= MIN_WORDS && text.includes(words)
+    )
+      out.add(t.id);
   }
   return out;
 }
@@ -176,7 +211,7 @@ export function shownBy(answer: ConfirmAnswer | null, e: ConfirmEvidence): Set<s
 const answerOf = (a: StoredAnswer | null): ConfirmAnswer | null =>
   a?.state === 'answered' && a.answer ? (a.answer as ConfirmAnswer) : null;
 
-/** The tags both models show for a book; null while either has not answered. */
+/** The tags both models show for a book; null while either has not answered (nothing is added). */
 export function confirmedOf(
   runner: Pick<AiRunner, 'answerOf'>,
   spec: AiStageSpec<ConfirmEvidence>,

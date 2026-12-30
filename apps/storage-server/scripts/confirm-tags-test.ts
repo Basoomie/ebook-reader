@@ -1,30 +1,34 @@
 /**
- * The check of the tags the models suggest (stage5/confirm.ts), the paid test: does it stop the
- * tags known to be wrong, and how many right ones does it keep?
+ * The check of the tags the models suggest against the book itself (stage5/confirm.ts), the paid
+ * test: does it stop the tags known to be wrong, and how many right ones does it keep?
  *
- * WHAT SHIPS (written before any answer): for a book of the manga library or an English library,
- *   every tag only the models gave it (no source states it) is put to stage5.upgradePrimary AND
- *   stage5.upgradeSecondary (English: stage5en.*) in the question `confirmSpec`; the tag is added
- *   only when both point at words that stand in the title or description (`confirmedOf`).
- * HERE: the same code, question, models, settings and stored text, asked once per book.
+ * WHAT SHIPS (written before any answer): for a book of any library, every tag only the models gave
+ *   it (no source states it) is put to the two models of --pair, with the book's title, series and
+ *   description and the book itself (`lookAtBook`: 24 pages, or 12,000 words); the tag is added only
+ *   when both say it fits and point at a page shown or at words that stand in the text
+ *   (`confirmedOf`). Books on the erotic shelves (`pairUnmeasured`) are not shown to a model.
+ * HERE: the same code, question, models and settings, on the libraries' own files, once per book.
+ * DIFFERENT HERE: title and description are the ones stage 5 stored; the series is Calibre's now.
  *
  * THE BOOKS (all named by id; labels only score, they decide nothing):
  *   manga-labels   every manga read page by page on 2026-12-28 that has such a tag
  *   manga-pages    the manga read page by page on 2026-12-29 (random 40, doubtful 24)
- *   manga-unseen   60 more at random, no labels yet: every tag that passes is read afterwards
- *   english        every labeled English book with a tag from the models
+ *   manga-unseen   more at random, no labels yet: every tag that passes is read afterwards
+ *   english        every labeled English book with a tag from the models; --en-recheck: 28 labels
+ *                  called wrong were read again in the books, blind, before any answer (2026-12-30)
  *
  * GOOD ENOUGH (written before any answer), per group:
  *   1. right: no tag that passes is wrong by the labels; for manga-unseen by the pages.
- *   2. kept: the share of the right tags that still pass is reported beside it, worst group first
- *      (no bar: a tag that is held leaves the book as it is today).
- * A group with a wrong tag passing does not ship; `score` exits 1.
+ *   2. kept: at least 80 % of the right tags still pass (a book without an answer keeps none).
+ * A group that misses either does not ship; `score` exits 1.
  *
  *   prepare --db <cleanup.db copy> --main <ttsu.db copy> --lib <manga metadata copy>
- *           --labels <manga-pair-labels.json> --pages <dir with pages.json, blind/>
- *           --en-labels <english/genre-labels.json> --work <dir>          (PC, free; prints the price)
- *   ask     --work <dir> --key-dir <dir with ai-secrets.key> --cap <usd> [--fake]   (NAS)
- *   score   --work <dir> [--verdicts <file>]                              (PC, free)
+ *           --en-lib <english metadata copy> --labels <manga-pair-labels.json>
+ *           --pages <dir with pages.json, blind/> --en-labels <english/genre-labels.json>
+ *           --en-recheck <relabel.json> --books <the libraries' folder> --work <dir>
+ *           [--pair cheaper|stronger]                                     (PC, free; prints the price)
+ *   ask     --work <dir> --key-dir <dir with ai-secrets.key> --cap <usd> [--pair …] [--fake]   (NAS)
+ *   score   --work <dir> [--pair …] [--verdicts <file>]                   (PC, free)
  */
 import Database from 'better-sqlite3';
 import fs from 'fs';
@@ -40,18 +44,21 @@ import { migrateCleanup } from '../src/cleanup/cleanup-db';
 import { getSettings } from '../src/cleanup/settings';
 import {
   CONFIRM_EVIDENCE_VERSION,
-  CONFIRM_ROLES,
+  CONFIRM_PAIRS,
   confirmedOf,
-  confirmEvidence,
   confirmSpec,
   confirmTags,
+  placeFor,
   shownBy,
-  wordsFor,
   type ConfirmAnswer,
   type ConfirmEvidence,
+  type ConfirmPair,
 } from '../src/cleanup/stage5/confirm';
+import { lookAtBook } from '../src/cleanup/stage5/book-look';
+import { pairUnmeasured } from '../src/cleanup/stage5/gate';
 import type { TagLang } from '../src/cleanup/stage5/tag-list';
 import { TAG_IDS } from '../src/cleanup/stage5/vocab';
+import { openSourceFile } from '../src/calibre/source-fs';
 import { cleanupAi, readAiSeed } from './lib/cleanup-ai';
 
 const arg = (n: string) => {
@@ -59,6 +66,8 @@ const arg = (n: string) => {
   return i > 0 ? process.argv[i + 1] : undefined;
 };
 const mode = process.argv[2];
+const pair = (arg('pair') ?? 'cheaper') as ConfirmPair;
+const CONFIRM_ROLES = CONFIRM_PAIRS[pair];
 const work = path.resolve(arg('work') ?? '.');
 const file = (n: string) => path.join(work, n);
 const json = <T>(f: string) => JSON.parse(fs.readFileSync(f, 'utf8')) as T;
@@ -79,7 +88,13 @@ interface Item {
 }
 const langOf = (i: Item): TagLang => (i.group === 'english' ? 'en' : 'ja');
 const keyOf = (i: Item) => `confirm:${i.group}:${i.id}`;
-const items = () => json<Item[]>(file('items.json'));
+/** The sheets are stored by name: the folder is another one on the NAS. */
+const items = () =>
+  json<Item[]>(file('items.json')).map((i) => {
+    const l = i.evidence.look;
+    if (l.kind === 'pages') l.sheets = l.sheets.map((f) => path.join(work, 'sheets', f));
+    return i;
+  });
 const UNSEEN = 60;
 
 /** About how many tokens a text is (as tag-looks.ts counts them). */
@@ -96,14 +111,34 @@ const shuffled = (ids: number[]) => {
   return r.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 };
 
-function prepare() {
+async function prepare() {
   const c = new Database(arg('db')!, { readonly: true, fileMustExist: true });
   const lib = new Database(arg('lib')!, { readonly: true, fileMustExist: true });
+  const enLib = new Database(arg('en-lib')!, { readonly: true, fileMustExist: true });
+  /** The book's file and series in a library's metadata copy. */
+  const inCalibre = (db: Database.Database, root: string, uuid: string) => {
+    const b = db
+      .prepare(
+        `SELECT b.id, b.path, d.name, (SELECT s.name FROM books_series_link l JOIN series s ON s.id = l.series
+           WHERE l.book = b.id) AS series
+         FROM books b JOIN data d ON d.book = b.id AND d.format = 'EPUB' WHERE b.uuid = ?`,
+      )
+      .get(uuid) as { id: number; path: string; name: string; series: string | null } | undefined;
+    if (!b) return null;
+    const tags = db
+      .prepare('SELECT t.name FROM books_tags_link l JOIN tags t ON t.id = l.tag WHERE l.book = ?')
+      .pluck()
+      .all(b.id) as string[];
+    return {
+      file: path.join(arg('books')!, root, b.path, `${b.name}.epub`),
+      series: b.series,
+      erotic: pairUnmeasured(new Set(tags)),
+    };
+  };
   const uuids = new Map(
     lib.prepare('SELECT id, uuid FROM books').raw().all() as [number, string][],
   );
   const tagList = getSettings(c).tagList;
-  const libs = getSettings(c).libraries;
   const evOf = c.prepare('SELECT evidence FROM ai_items WHERE stage = ? AND item_key = ?');
   const own = new Map<string, { terms: Record<string, string[]> }>();
   for (const r of c
@@ -114,14 +149,31 @@ function prepare() {
     if (r.value_json.includes('"pair"')) own.set(r.item_key, JSON.parse(r.value_json));
   const keys = new Map<string, string>();
   for (const k of own.keys()) keys.set(k.slice(k.indexOf(':') + 1), k);
-  const out: Item[] = [];
+  type Draft = Omit<Item, 'evidence'> & { file: string; e: Omit<ConfirmEvidence, 'look'> };
+  const drafts: Draft[] = [];
+  const skipped = { erotic: 0, noFile: 0 };
   const evidenceOf = (stage: string, key: string, lang: TagLang, ids: string[]) => {
     const r = evOf.get(stage, key) as { evidence: Buffer } | undefined;
-    if (!r) return null;
-    const e = ungz<{ title: string; description: string | null; opening_text: string | null }>(
-      r.evidence,
+    const tags = confirmTags(tagList, lang, ids);
+    if (!r || !tags.length) return null;
+    const e = ungz<{ title: string; description: string | null }>(r.evidence);
+    const at = inCalibre(
+      lang === 'ja' ? lib : enLib,
+      lang === 'ja' ? 'manga-library' : 'english-library',
+      key.slice(key.indexOf(':') + 1),
     );
-    return confirmEvidence(e, confirmTags(tagList, lang, ids));
+    if (!at) {
+      skipped.noFile++;
+      return null;
+    }
+    if (at.erotic) {
+      skipped.erotic++;
+      return null;
+    }
+    return {
+      file: at.file,
+      e: { title: e.title, series: at.series, description: e.description || null, tags },
+    };
   };
   const onlyPair = (key: string) =>
     Object.entries(own.get(key)?.terms ?? {})
@@ -137,7 +189,7 @@ function prepare() {
     const e = ids.length ? evidenceOf('calibre5', key, 'ja', ids) : null;
     if (!e) return false;
     used.add(id);
-    out.push({ group, id, evidence: e, right: label && rightOf(ids, label.genres, label.tags) });
+    drafts.push({ group, id, ...e, right: label && rightOf(ids, label.genres, label.tags) });
     return true;
   };
   const labels = json<{ genres: Record<string, Pair>; tags: Record<string, Pair> }>(arg('labels')!);
@@ -169,6 +221,7 @@ function prepare() {
   const en = json<{ books: Record<string, { id: string; genres: Pair; tags?: Pair }> }>(
     arg('en-labels')!,
   ).books;
+  const recheck = json<Record<string, string[]>>(arg('en-recheck')!);
   const find = c.prepare(
     `SELECT calibre_uuid FROM calibre_arrival_files WHERE sha256 = ? AND calibre_uuid IS NOT NULL
        AND outcome IN ('added', 'better')`,
@@ -182,14 +235,36 @@ function prepare() {
     const known = ids.filter((id) => !TAG_IDS.has(id) || l.tags);
     const e = evidenceOf('calibre5en', `${d.library_id}:${u.calibre_uuid}`, 'en', known);
     if (e)
-      out.push({
+      drafts.push({
         group: 'english',
         id: l.id,
-        evidence: e,
-        right: rightOf(known, l.genres, l.tags),
+        ...e,
+        right: [...new Set([...rightOf(known, l.genres, l.tags), ...(recheck[l.id] ?? [])])],
       });
   }
-  fs.mkdirSync(work, { recursive: true });
+  const sheets = file('sheets');
+  fs.mkdirSync(sheets, { recursive: true });
+  const out: Item[] = [];
+  const unread: string[] = [];
+  let next = 0;
+  const reader = async () => {
+    for (let n = next++; n < drafts.length; n = next++) {
+      const { file: epub, e, ...d } = drafts[n];
+      try {
+        const look = await lookAtBook(epub, openSourceFile, sheets, `${d.group}-${d.id}`);
+        if (look.kind === 'pages') look.sheets = look.sheets.map((f) => path.basename(f));
+        else if (!look.text) throw new Error('no text');
+        out.push({ ...d, evidence: { ...e, look } });
+      } catch (err) {
+        unread.push(`${d.group} ${d.id}: ${(err as Error).message}`);
+      }
+      if (n % 50 === 0) log(`${n} of ${drafts.length} books looked at`);
+    }
+  };
+  await Promise.all([reader(), reader(), reader()]);
+  out.sort((x, y) => keyOf(x).localeCompare(keyOf(y)));
+  log(`left out: ${skipped.erotic} on the erotic shelves, ${skipped.noFile} without a file`);
+  log(`not readable: ${unread.length}${unread.map((u) => `\n   ${u}`).join('')}`);
   fs.writeFileSync(file('items.json'), JSON.stringify(out));
   // The settings and the keys (still encrypted) for the paid step.
   for (const f of ['test.db', 'seed.db']) fs.rmSync(file(f), { force: true });
@@ -230,6 +305,11 @@ function prepare() {
             input:
               tokensOf(spec.system) +
               tokensOf(spec.userText(e)) +
+              // A sheet, 1896 x 1368: 28-pixel patches (Claude), 32-pixel ones x 1.2 (GPT, assumed).
+              (e.look.kind === 'pages' ? e.look.sheets.length : 0) *
+                (models[(spec.tasks as Record<string, string>)[r]].startsWith('claude')
+                  ? 68 * 49
+                  : 60 * 43 * 1.2) +
               tokensOf(JSON.stringify(spec.schema)),
             // An answer repeats each tag with a short passage.
             output: 20 + 45 * e.tags.length,
@@ -248,32 +328,9 @@ function prepare() {
     const tags = mine.reduce((a, i) => a + i.evidence.tags.length, 0);
     const right = mine.reduce((a, i) => a + (i.right?.length ?? 0), 0);
     log(
-      `${g}: ${mine.length} books, ${tags} tags${g === 'manga-unseen' ? '' : `, right ${right}, wrong ${tags - right}`}, no text ${mine.filter((i) => !i.evidence.text).length}, $${price(mine.map((i) => ({ e: i.evidence, lang: langOf(i) }))).toFixed(2)}`,
+      `${g}: ${mine.length} books, ${tags} tags${g === 'manga-unseen' ? '' : `, right ${right}, wrong ${tags - right}`}, pages ${mine.filter((i) => i.evidence.look.kind === 'pages').length}, text ${mine.filter((i) => i.evidence.look.kind === 'text').length}, $${price(mine.map((i) => ({ e: i.evidence, lang: langOf(i) }))).toFixed(2)}`,
     );
   }
-  const all: { e: ConfirmEvidence; lang: TagLang }[] = [];
-  for (const k of own.keys()) {
-    const ids = onlyPair(k);
-    const e = ids.length ? evidenceOf('calibre5', k, 'ja', ids) : null;
-    if (e) all.push({ e, lang: 'ja' });
-  }
-  const english: typeof all = [];
-  for (const r of c
-    .prepare('SELECT library_id, calibre_uuid, result_json FROM en5_books')
-    .all() as {
-    library_id: string;
-    calibre_uuid: string;
-    result_json: string | null;
-  }[]) {
-    const ids = r.result_json ? (JSON.parse(r.result_json) as { ids: string[] }).ids : [];
-    const e = ids.length
-      ? evidenceOf('calibre5en', `${r.library_id}:${r.calibre_uuid}`, 'en', ids)
-      : null;
-    if (e) english.push({ e, lang: 'en' });
-  }
-  log(`every manga with such a tag: ${all.length} books, $${price(all).toFixed(2)}`);
-  log(`every English book: ${english.length} books, $${price(english).toFixed(2)}`);
-  log(`libraries in the list: ${libs.length}`);
   log(
     `models ${CONFIRM_ROLES.map(
       (r) => models[(confirmSpec('ja').tasks as Record<string, string>)[r]],
@@ -285,7 +342,8 @@ function prepare() {
 
 async function ask(providers?: AiCoreDeps['providers']) {
   log('SCRIPT START');
-  if (fs.existsSync(file('answers.json'))) throw new Error('answers.json exists: already asked');
+  if (fs.existsSync(file(`answers-${pair}.json`)))
+    throw new Error('the answers exist: already asked');
   const db = new Database(file('test.db'), { fileMustExist: true });
   const main = new Database(file('seed.db'), { readonly: true, fileMustExist: true });
   const seed = readAiSeed(db, main, arg('key-dir') ?? null);
@@ -295,7 +353,7 @@ async function ask(providers?: AiCoreDeps['providers']) {
   if (!(cap > 0)) throw new Error('--cap is missing');
   const { core, runner } = cleanupAi(db, { seed, log, providers });
   // A restart goes on under the cap it started with.
-  const capFile = file('cap.json');
+  const capFile = file(`cap-${pair}.json`);
   const limit = fs.existsSync(capFile)
     ? json<{ limit: number }>(capFile).limit
     : core.room().spentUsd + cap;
@@ -303,7 +361,7 @@ async function ask(providers?: AiCoreDeps['providers']) {
   core.updateSettings({ spendLimitUsd: limit });
   const plans = (['ja', 'en'] as const).map((lang) => {
     const mine = items().filter((i) => langOf(i) === lang);
-    return { lang, run: `confirm-test:${lang}`, spec: confirmSpec(lang), mine };
+    return { lang, run: `confirm-test:${pair}:${lang}`, spec: confirmSpec(lang), mine };
   });
   for (const p of plans) {
     runner.putItems(
@@ -342,14 +400,14 @@ async function ask(providers?: AiCoreDeps['providers']) {
   for (const p of plans)
     for (const i of p.mine)
       out[keyOf(i)] = CONFIRM_ROLES.map((r) => runner.answerOf(p.spec, r, keyOf(i)));
-  fs.writeFileSync(file('answers.json'), JSON.stringify({ cost: spent(), out }));
+  fs.writeFileSync(file(`answers-${pair}.json`), JSON.stringify({ cost: spent(), out }));
   log(`SCRIPT END $${spent().toFixed(3)}`);
   db.close();
 }
 
 function score() {
   const { cost, out } = json<{ cost: number; out: Record<string, (StoredAnswer | null)[]> }>(
-    file('answers.json'),
+    file(`answers-${pair}.json`),
   );
   const vf = arg('verdicts') ?? file('verdicts.json');
   const verdicts = fs.existsSync(vf) ? json<Record<string, string>>(vf) : {};
@@ -374,7 +432,7 @@ function score() {
       for (const x of i.evidence.tags) {
         t.tags++;
         const k = `${g}:${i.id}:${x.id}`;
-        const words = a.map((s) => wordsFor((s?.answer as ConfirmAnswer | null) ?? null, x));
+        const at = a.map((s) => placeFor((s?.answer as ConfirmAnswer | null) ?? null, x));
         const good = i.right
           ? i.right.includes(x.id)
           : verdicts[k]
@@ -382,7 +440,7 @@ function score() {
             : null;
         if (good) t.right++;
         else if (good === false) t.wrong++;
-        const row = { key: k, title: i.evidence.title, tag: x.name, words, text: i.evidence.text };
+        const row = { key: k, title: i.evidence.title, tag: x.name, at };
         if (!ok?.has(x.id)) {
           if (
             a.some((s) =>
@@ -397,7 +455,7 @@ function score() {
         else if (good === null) {
           t.unread++;
           toRead.push(row);
-        } else passedWrong.push(`${i.id} ${x.name} «${words.join('» «')}»`);
+        } else passedWrong.push(`${i.id} ${x.name} ${JSON.stringify(at)}`);
       }
     }
     lines.push(
@@ -405,6 +463,8 @@ function score() {
       ...passedWrong.map((x) => `   WRONG ${x}`),
     );
     if (passedWrong.length) failed.push(`${g}: ${passedWrong.length} wrong tags still added`);
+    if (t.keptRight < 0.8 * t.right)
+      failed.push(`${g}: kept ${t.keptRight} of ${t.right} right tags, under 80 %`);
     if (t.unread) failed.push(`${g}: ${t.unread} added tags not read`);
   }
   lines.push(failed.length ? `MISSED: ${failed.join(' | ')}` : 'every bar met');
@@ -419,12 +479,17 @@ function score() {
 const fake: AiCoreDeps['providers'] = (provider) => {
   const batches = new Map<string, BatchItem[]>();
   const answer = (user: string): CallResult => {
-    const e = JSON.parse(user) as { title: string; suggested_tags: string[] };
+    const e = JSON.parse(user) as {
+      suggested_tags: string[];
+      sheets?: { pages: string }[];
+      text_of_the_book?: string;
+    };
     const json = {
       tags: e.suggested_tags.map((t, n) => ({
         tag: t.split(': ')[0],
-        words: n % 2 ? 'ここにない言葉' : e.title.slice(0, 4),
-        shows: true,
+        pages: e.sheets ? [n % 2 ? 99999 : Number(e.sheets[0].pages.split(', ')[0])] : [],
+        words: n % 2 ? 'ここにない言葉' : (e.text_of_the_book ?? '').slice(0, 20),
+        fits: true,
       })),
     };
     return {
@@ -458,7 +523,7 @@ const fake: AiCoreDeps['providers'] = (provider) => {
   } as unknown as ReturnType<NonNullable<AiCoreDeps['providers']>>;
 };
 
-if (mode === 'prepare') prepare();
+if (mode === 'prepare') void prepare();
 else if (mode === 'score') score();
 else if (mode === 'ask')
   ask(process.argv.includes('--fake') ? fake : undefined).catch((e) => {
