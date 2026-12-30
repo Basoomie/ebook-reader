@@ -10,6 +10,14 @@ import type { MeasuredPair } from './compare';
 
 export type BookChoice = 'keep_library' | 'add_new' | 'keep_both';
 
+/**
+ * A better copy with all the text takes the older one's place even when you read or collected the
+ * older one: your progress and collections move to it (the user, 2026-12-30).
+ */
+export function progressMoves(cls: unknown): boolean {
+  return cls === 'duplicate' || cls === 'superset';
+}
+
 /** Each copy is better somewhere: the verdict you are asked about (undefined: nothing to ask). */
 export function askVerdict(verdicts: MeasuredPair[], id: number): MeasuredPair | undefined {
   return verdicts.find(
@@ -156,12 +164,63 @@ export function reopenSkippedStep(
     .get(o.libraryId) as { cursor: number; done_at: number | null } | undefined;
   // Without the library's books or folders nothing can be judged: looked at again next run.
   if (kept?.done_at || !o.books || !o.pairKeys.length) return { done: true, asked: 0, added: 0 };
+  if (!kept) releaseHeld(db, { runId: o.runId, pairKeys: o.pairKeys, books: o.books });
   const r = reopenSkipped(db, { ...o, cursor: kept?.cursor ?? 0 });
   db.prepare(
     `INSERT INTO calibre_arrival_reask (library_id, cursor, done_at) VALUES (?, ?, ?)
      ON CONFLICT(library_id) DO UPDATE SET cursor = excluded.cursor, done_at = excluded.done_at`,
   ).run(o.libraryId, r.cursor ?? 0, r.cursor === null ? Date.now() : null);
   return { done: r.cursor === null, asked: r.asked, added: r.added };
+}
+
+/**
+ * The better copies held before because you had read or collected the older one (the user,
+ * 2026-12-30: they replace it by themselves, your progress moves): this run adds them and then
+ * removes the older copy. One whose older book is gone or changed stays as it was. Returns how many.
+ */
+export function releaseHeld(
+  db: Database.Database,
+  o: { runId: number; pairKeys: string[]; books: Map<number, { uuid: string }> },
+): number {
+  const rows = db
+    .prepare(
+      `SELECT r.id AS review, r.calibre_id, r.calibre_uuid, r.detail_json, f.id AS file, f.facts_json
+       FROM calibre_arrival_reviews r JOIN calibre_arrival_files f ON f.id = r.file_id
+       WHERE r.kind = 'better_copy' AND r.applied_at IS NULL AND r.decision IS NULL
+         AND f.outcome = 'better_review' AND f.gone_at IS NULL
+         AND f.detail LIKE 'Better than Calibre book %, which has your reading data'
+         AND f.pair_key IN (${o.pairKeys.map(() => '?').join(', ')})`,
+    )
+    .all(...o.pairKeys) as {
+    review: number;
+    calibre_id: number;
+    calibre_uuid: string;
+    detail_json: string;
+    file: number;
+    facts_json: string | null;
+  }[];
+  let released = 0;
+  db.transaction(() => {
+    for (const r of rows) {
+      const pair = (JSON.parse(r.detail_json) as { pair?: { cls?: string } }).pair;
+      if (!pair || !progressMoves(pair.cls)) continue;
+      if (o.books.get(r.calibre_id)?.uuid !== r.calibre_uuid) continue;
+      const facts = JSON.parse(r.facts_json ?? '{}') as Record<string, unknown>;
+      db.prepare(
+        `UPDATE calibre_arrival_files SET outcome = 'better', detail = ?, facts_json = ?,
+           decided_at = ?, run_id = ? WHERE id = ?`,
+      ).run(
+        `Better than Calibre book ${r.calibre_id}; added, then the older copy is removed and your progress moves to it`,
+        JSON.stringify({ ...facts, better: pair }),
+        Date.now(),
+        o.runId,
+        r.file,
+      );
+      db.prepare('DELETE FROM calibre_arrival_reviews WHERE id = ?').run(r.review);
+      released++;
+    }
+  })();
+  return released;
 }
 
 /**

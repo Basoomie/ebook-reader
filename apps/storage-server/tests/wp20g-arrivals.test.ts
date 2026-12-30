@@ -1606,6 +1606,33 @@ describe('wp20g: a run end to end', () => {
     ).toEqual({ n: 1 });
     env.service.arrivals.stopRun();
   });
+
+  it('story text in the author field: added under the file name’s author, never held', async () => {
+    env.service.arrivals.stopRun();
+    env.cleanupDb
+      .prepare(`UPDATE batches SET state = 'failed' WHERE state IN ('planned', 'claimed')`)
+      .run();
+    const story = 'これから話す事件というのは、数年まえに起こったものなのだが。'.repeat(6);
+    const bytes = makeTextEpub({ title: '犯人は二人', author: story, chapters: chaptersOf(31) });
+    fs.writeFileSync(path.join(src, 'Discord', '[谷川流] 犯人は二人.epub'), bytes);
+    // The add that names an author needs the adder that takes it (1.9.0).
+    await request(env.app)
+      .post('/api/v1/cleanup-apply/heartbeat')
+      .set(auth(apply))
+      .send({ ...healthyHeartbeat(), version: '1.9.4' })
+      .expect(200);
+    env.service.arrivals.setMode('on');
+    env.service.arrivals.requestRun();
+    await steps();
+    const claim = await request(env.app)
+      .post('/api/v1/cleanup-apply/arrivals/claim')
+      .set(auth(apply))
+      .send({});
+    expect(claim.body.batch.items).toMatchObject([
+      { addTitle: '犯人は二人', formats: [], meta: { authors: ['谷川流'] } },
+    ]);
+    env.service.arrivals.stopRun();
+  });
 });
 
 describe('wp20g: the queries at the catalog’s end size (lessons 3-4)', () => {
@@ -2184,32 +2211,15 @@ describe('wp20g: better copies', () => {
       calibre_id: number | null;
     };
 
-  it('a better copy of a book with reading data goes to review; of one without, it is added and the old copy goes', async () => {
+  it('a better copy takes the older one’s place, also of a book with reading data', async () => {
     env.service.arrivals.setMode('analyse');
     env.service.arrivals.requestRun();
     await run();
-    expect(outcome('E plus.epub')).toEqual({ outcome: 'better_review', calibre_id: ids.E });
-    expect(outcome('F plus.epub')).toEqual({ outcome: 'better', calibre_id: ids.F });
-    const review = env.cleanupDb
-      .prepare(`SELECT kind, calibre_id FROM calibre_arrival_reviews`)
-      .all();
-    expect(review).toEqual([{ kind: 'better_copy', calibre_id: ids.E }]);
-    // Your three choices on E take effect on the file at once, and can be changed until it is added.
-    const reviewId = (
-      env.cleanupDb
-        .prepare(`SELECT id FROM calibre_arrival_reviews WHERE kind = 'better_copy'`)
-        .get() as { id: number }
-    ).id;
-    env.service.arrivals.decide(reviewId, 'keep_library');
-    expect(outcome('E plus.epub')).toEqual({ outcome: 'duplicate', calibre_id: ids.E });
-    env.service.arrivals.decide(reviewId, 'keep_both');
-    expect(outcome('E plus.epub')).toEqual({ outcome: 'new', calibre_id: null });
-    env.service.arrivals.decide(reviewId, 'clear');
-    expect(outcome('E plus.epub')).toEqual({ outcome: 'better_review', calibre_id: ids.E });
-    env.service.arrivals.decide(reviewId, 'add_new');
     expect(outcome('E plus.epub')).toEqual({ outcome: 'better', calibre_id: ids.E });
+    expect(outcome('F plus.epub')).toEqual({ outcome: 'better', calibre_id: ids.F });
+    expect(env.cleanupDb.prepare(`SELECT kind FROM calibre_arrival_reviews`).all()).toEqual([]);
     // On: both are added; stage 3 proposes both older copies' removal under the run's id, E's too
-    // although it has reading data: you chose the new copy, and the removal's handoff moves it.
+    // although it has reading data: the removal's handoff moves it.
     env.service.arrivals.setMode('on');
     env.service.arrivals.requestRun();
     for (let round = 0; round < 6; round++) {

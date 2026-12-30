@@ -206,7 +206,9 @@ export class ArrivalBatches {
       const converted = this.db
         .prepare(
           `SELECT 1 FROM calibre_arrival_batch_items i JOIN calibre_arrival_files f ON f.id = i.file_id
-           WHERE i.batch_id = ? AND f.unit_id IS NOT NULL LIMIT 1`,
+           WHERE i.batch_id = ?
+             AND (f.unit_id IS NOT NULL OR json_extract(f.facts_json, '$.addAuthors') IS NOT NULL)
+           LIMIT 1`,
         )
         .get(b.id);
       if (converted) return null;

@@ -119,6 +119,7 @@ import {
   chooseForFile,
   libraryChoices,
   pairOf,
+  progressMoves,
   reopenSkippedStep,
   type BookChoice,
 } from './choices';
@@ -968,6 +969,18 @@ const NEXT_WRITE = { write2: 'write4', write4: 'write5', write5: 'check' } as co
  * from the source files' -id keys, which stay far below this).
  */
 const HAND_CROSS_KEY = 1_000_000_000;
+
+/**
+ * A file name's title and author, for a file whose own are unusable: "[author] title". A bracket
+ * holding a sentence is story text, not a name, and is dropped.
+ */
+export function namesFromFile(base: string): { title: string; author: string | null } {
+  const m = /^\[([^\]]*)\]\s*(.+)$/.exec(base);
+  if (!m) return { title: base, author: null };
+  const name = m[1].trim();
+  const isName = name !== '' && [...name].length <= 30 && !/[、。,.!?！？「」]/.test(name);
+  return { title: m[2], author: isName ? name : null };
+}
 
 export class BookArrivals {
   readonly addBatches: ArrivalBatches;
@@ -2307,6 +2320,7 @@ export class BookArrivals {
             nameBytes: number;
             addTitle?: string;
             fit?: { step: string; rules: string[] };
+            addAuthors?: string[];
           } | null = null;
           let problem: string | null = null;
           try {
@@ -2314,17 +2328,28 @@ export class BookArrivals {
             // names (folder or file) give the title, the volume and the people.
             const conv = f.unit_id !== null ? this.convertedFacts(f.id) : null;
             const meta = conv ? null : await readFileMetadata(file, { text: false, cover: false });
-            const title = conv?.title ?? meta?.title ?? path.posix.basename(f.rel_path, '.epub');
-            const authors =
+            // Story text where the author should be: the names come from the file's name.
+            const named = meta?.storyAuthor
+              ? namesFromFile(path.posix.basename(f.rel_path, '.epub'))
+              : null;
+            const title =
+              conv?.title ??
+              meta?.title ??
+              named?.title ??
+              path.posix.basename(f.rel_path, '.epub');
+            let authors =
               conv?.authors ??
               (meta?.creators ?? [])
                 .filter((x: { role?: string | null }) => !x.role || x.role === 'aut')
                 .map((x: { name: string }) => x.name);
+            const addAuthors = named && !authors.length ? [named.author ?? 'Unknown'] : undefined;
+            authors = addAuthors ?? authors;
             // The id is not known before the add: the longest one the library can reach soon (worst case).
             facts = {
               title,
               authors,
               nameBytes: calibreNameBytes(UNKNOWN_ID, title, authors[0] ?? 'Unknown'),
+              ...(addAuthors ? { addAuthors, addTitle: title } : {}),
             };
             // Names Calibre's import would make too long for the disk (it would keep a record
             // without the file): the title the add gives instead, fitted (title-fit.ts). A title
@@ -3044,7 +3069,7 @@ export class BookArrivals {
           reason: target.reason,
           best: target.best,
         };
-        if (hasReaderData(pd, b.uuid)) {
+        if (hasReaderData(pd, b.uuid) && !progressMoves(target.cls)) {
           set.run(
             'better_review',
             `Better than Calibre book ${target.otherKey}, which has your reading data`,
@@ -4368,12 +4393,10 @@ export class BookArrivals {
           const old = books.get(x.calibreId);
           if (!kept || !old || old.uuid !== x.uuid) continue;
           if (goneBy1.has(old.calibreId) || goneBy1.has(kept.calibreId)) continue;
-          // You chose the new copy (the user, 2026-12-30: move progress over): the removal's
-          // handoff carries your progress when the text is the same and the new copy has none.
+          // The removal's handoff carries your progress and collections to the new copy when it
+          // has all the text and nothing of yours yet (the user, 2026-12-30).
           const move =
-            rowFacts.chosen === 'add_new' &&
-            ['duplicate', 'superset'].includes(String((x.pair as { cls?: string }).cls)) &&
-            !hasReaderData(pd, kept.uuid);
+            progressMoves((x.pair as { cls?: string }).cls) && !hasReaderData(pd, kept.uuid);
           if (hasReaderData(pd, old.uuid) && !move) {
             this.addReview(
               run.id,
@@ -4480,7 +4503,12 @@ export class BookArrivals {
             best: v.best,
           };
           // A new copy never takes the place of a library book with reader data: review.
-          if (v.keep === 'new' && !news.has(removed.calibreId) && hasReaderData(pd, removed.uuid)) {
+          if (
+            v.keep === 'new' &&
+            !news.has(removed.calibreId) &&
+            hasReaderData(pd, removed.uuid) &&
+            !(progressMoves(v.cls) && !hasReaderData(pd, kept.uuid))
+          ) {
             this.addReview(
               run.id,
               `better:${kept.uuid}:${removed.uuid}`,
@@ -4658,7 +4686,11 @@ export class BookArrivals {
           continue;
         const removed = v.keep === 'new' ? other : b;
         const kept = v.keep === 'new' ? b : other;
-        if (v.keep === 'new' && hasReaderData(pd, removed.uuid)) {
+        if (
+          v.keep === 'new' &&
+          hasReaderData(pd, removed.uuid) &&
+          !(progressMoves(v.cls) && !hasReaderData(pd, kept.uuid))
+        ) {
           this.addReview(
             runId,
             `better:${kept.uuid}:${removed.uuid}`,
@@ -6623,12 +6655,7 @@ export class BookArrivals {
               Date.now(),
               f.id,
             );
-        } else if (
-          scan?.verdict === 'better' &&
-          libBook &&
-          inLibrary!.library === libraryId &&
-          !hasReaderData({ main: this.deps.main, libraryId } as PassDeps, libBook.uuid)
-        ) {
+        } else if (scan?.verdict === 'better' && libBook && inLibrary!.library === libraryId) {
           const pair = {
             aInB: scan.measure!.aInB,
             bInA: scan.measure!.bInA,
@@ -7150,7 +7177,15 @@ export class BookArrivals {
     } | null;
   } | null {
     const u = this.conversions.unitOfFile(fileId);
-    if (!u) return null;
+    if (!u) {
+      // A file whose author field is story text: the add names the author.
+      const row = this.db
+        .prepare(
+          `SELECT json_extract(facts_json, '$.addAuthors') AS a FROM calibre_arrival_files WHERE id = ?`,
+        )
+        .get(fileId) as { a: string | null } | undefined;
+      return row?.a ? { formats: [], meta: { authors: JSON.parse(row.a) as string[] } } : null;
+    }
     const n = this.conversions.namesOf(u);
     const ident = u.identify_json ? (JSON.parse(u.identify_json) as Partial<IdentifyState>) : {};
     const id = ident.identity;

@@ -2,7 +2,8 @@ import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { classifyArrivals, type ClassifyInput } from '../src/cleanup/audio/arrivals-classify';
 import { audioCopyReason } from '../src/cleanup/audio/copy-reasons';
-import { reopenSkippedStep } from '../src/cleanup/arrivals/choices';
+import { releaseHeld, reopenSkippedStep } from '../src/cleanup/arrivals/choices';
+import { namesFromFile } from '../src/cleanup/arrivals/run';
 import { copyReason } from '../src/cleanup/arrivals/reasons';
 import { migrateCleanup } from '../src/cleanup/cleanup-db';
 
@@ -56,6 +57,51 @@ describe('files skipped before the user’s rules of 2026-12-30', () => {
 });
 
 describe('why a copy was not added', () => {
+  it('lets a better copy held for your reading data through, once', () => {
+    const db = new Database(':memory:');
+    migrateCleanup(db);
+    const file = db.prepare(
+      `INSERT INTO calibre_arrival_files (pair_key, rel_path, size, mtime_ms, first_seen_at, seen_at, kind, outcome, detail)
+       VALUES ('p', ?, 1, 1, 1, 1, 'epub', 'better_review', ?)`,
+    );
+    const review = db.prepare(
+      `INSERT INTO calibre_arrival_reviews (review_key, kind, file_id, calibre_id, calibre_uuid, detail_json, run_id, created_at)
+       VALUES (?, 'better_copy', ?, 7, 'u7', ?, 1, 1)`,
+    );
+    for (const [rel, cls] of [
+      ['better', 'duplicate'],
+      ['unsure', 'review'],
+    ]) {
+      const id = file.run(rel, 'Better than Calibre book 7, which has your reading data');
+      review.run(rel, id.lastInsertRowid, JSON.stringify({ pair: { cls } }));
+    }
+    const o = { runId: 2, pairKeys: ['p'], books: new Map([[7, { uuid: 'u7' }]]) };
+    expect(releaseHeld(db, o)).toBe(1);
+    expect(releaseHeld(db, o)).toBe(0);
+    expect(
+      db.prepare('SELECT rel_path, outcome FROM calibre_arrival_files ORDER BY id').all(),
+    ).toEqual([
+      { rel_path: 'better', outcome: 'better' },
+      { rel_path: 'unsure', outcome: 'better_review' },
+    ]);
+    expect(db.prepare('SELECT review_key FROM calibre_arrival_reviews').all()).toEqual([
+      { review_key: 'unsure' },
+    ]);
+    db.close();
+  });
+
+  it('reads a title and author from a file name, never a sentence as a name', () => {
+    expect(namesFromFile('[谷川流] 涼宮ハルヒ劇場')).toEqual({
+      title: '涼宮ハルヒ劇場',
+      author: '谷川流',
+    });
+    expect(namesFromFile('[話すとなると、ためらうのである] 犯人は二人')).toEqual({
+      title: '犯人は二人',
+      author: null,
+    });
+    expect(namesFromFile('犯人は二人')).toEqual({ title: '犯人は二人', author: null });
+  });
+
   it('names the reason for books and audiobooks', () => {
     const row = (best: unknown) => ({
       outcome: 'duplicate',

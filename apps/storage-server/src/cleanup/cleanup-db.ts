@@ -4819,6 +4819,12 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
         cursor      INTEGER NOT NULL,
         done_at     INTEGER
       );
+      -- Files held for an author too long for a folder are read again: story text there is no
+      -- longer taken as the author.
+      DELETE FROM calibre_arrival_reviews WHERE kind = 'too_long' AND decision IS NULL;
+      UPDATE calibre_arrival_files SET outcome = 'pending', detail = NULL
+      WHERE outcome = 'too_long' AND gone_at IS NULL
+        AND detail = 'The first author is too long for a folder name in Calibre''s library';
     `,
   },
   {

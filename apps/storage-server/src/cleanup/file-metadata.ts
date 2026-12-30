@@ -16,6 +16,8 @@ import { XMLParser } from 'fast-xml-parser';
 import path from 'path';
 import sharp from 'sharp';
 import { openSourceFile, readSourceFile } from '../calibre/source-fs';
+import { calibreNameBytes, NAME_MAX_BYTES } from './calibre-names';
+import { UNKNOWN_ID } from './title-fit';
 import { ZipError, ZipFile, type ZipEntryInfo } from '../migration/zip-read';
 import {
   type CoverFacts,
@@ -254,6 +256,23 @@ function readTitle(metadata: Node, metas: Node[]): string | null {
   return first ? text(first).trim() : null;
 }
 
+/**
+ * The title and creators. Some files carry a paragraph of the story in their author field: a
+ * "name" too long for any folder is no name and is left out (the user, 2026-12-30), and with it a
+ * title that is just as impossible, so the file's name gives the title instead.
+ */
+function readNames(
+  metadata: Node,
+  metas: Node[],
+): Pick<FileFacts, 'title' | 'creators' | 'storyAuthor'> {
+  const creators = readCreators(metadata, metas);
+  const title = readTitle(metadata, metas);
+  const real = creators.filter((c) => calibreNameBytes(UNKNOWN_ID, '', c.name) <= NAME_MAX_BYTES);
+  if (real.length === creators.length) return { title, creators };
+  const tooLong = !!title && calibreNameBytes(UNKNOWN_ID, title, 'Unknown') > NAME_MAX_BYTES;
+  return { title: tooLong ? null : title, creators: real, storyAuthor: true };
+}
+
 function readIdentifiers(metadata: Node): string[] {
   const out: string[] = [];
   for (const i of asArray(metadata['dc:identifier'])) {
@@ -353,8 +372,7 @@ export async function readFileMetadata(
     const metas = [...asArray(md.meta), ...asArray(md['opf:meta'])] as Node[];
     const identifiers = readIdentifiers(md);
     const facts: FileFacts = {
-      title: readTitle(md, metas),
-      creators: readCreators(md, metas),
+      ...readNames(md, metas),
       publishers: asArray(md['dc:publisher'])
         .map((p) => text(p).trim())
         .filter((p) => p !== ''),

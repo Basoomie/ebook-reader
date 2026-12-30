@@ -63,6 +63,8 @@ export interface FileCreator {
 
 /** What stage 2 reads from an EPUB (stored as evidence for later stages too). */
 export interface FileFacts {
+  /** The author field held story text: left out (file-metadata.ts). */
+  storyAuthor?: boolean;
   title: string | null;
   creators: FileCreator[];
   publishers: string[];
