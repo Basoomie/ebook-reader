@@ -65,6 +65,8 @@ export interface FileCreator {
 export interface FileFacts {
   /** The author field held story text: left out (file-metadata.ts). */
   storyAuthor?: boolean;
+  /** The title field was never filled in: no title. */
+  placeholderTitle?: boolean;
   title: string | null;
   creators: FileCreator[];
   publishers: string[];

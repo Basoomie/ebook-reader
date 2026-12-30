@@ -62,6 +62,7 @@ import { readBack, type WrittenChange } from './read-back';
 import { COPY_GONE, type BatchService } from '../batches';
 import { calibreNameBytes, NAME_MAX_BYTES } from '../stage2-rules';
 import { fitTitle, UNKNOWN_ID } from '../title-fit';
+import { namesFromTwin, twinNames, twinNeeded, type FileNames } from './edition-names';
 import { getStage } from '../stages';
 import type { Stage4Analysis, Stage4Progress } from '../stage4/analysis';
 import { arrivalAnalysisId } from '../stage4/analysis';
@@ -2322,6 +2323,7 @@ export class BookArrivals {
             addTitle?: string;
             fit?: { step: string; rules: string[] };
             addAuthors?: string[];
+            placeholderTitle?: boolean;
           } | null = null;
           let problem: string | null = null;
           let storyOnly = false;
@@ -2353,6 +2355,7 @@ export class BookArrivals {
               authors,
               nameBytes: calibreNameBytes(UNKNOWN_ID, title, authors[0] ?? 'Unknown'),
               ...(addAuthors ? { addAuthors, addTitle: title } : {}),
+              ...(meta?.placeholderTitle ? { placeholderTitle: true } : {}),
             };
             // Names Calibre's import would make too long for the disk (it would keep a record
             // without the file): the title the add gives instead, fitted (title-fit.ts). A title
@@ -4060,6 +4063,7 @@ export class BookArrivals {
         this.next(run.id, p, 'index');
         return 'more';
       }
+      this.nameFromTwins(libraryId, ids);
       this.addBatches.planAdds(run.id, libraryId, ids);
       c.total = ids.length;
       c.done = 0;
@@ -7143,6 +7147,23 @@ export class BookArrivals {
   }
 
   /** The title and people a converted book is added with, fitted for Calibre's folder names. */
+  /** A file without a title or author of its own that you have a copy of: added under yours. */
+  private nameFromTwins(libraryId: string, ids: number[]): void {
+    const read = this.db.prepare(
+      'SELECT facts_json FROM calibre_arrival_files WHERE id = ? AND unit_id IS NULL',
+    );
+    const write = this.db.prepare('UPDATE calibre_arrival_files SET facts_json = ? WHERE id = ?');
+    for (const id of ids) {
+      const json = (read.get(id) as { facts_json: string | null } | undefined)?.facts_json;
+      if (!json) continue;
+      const facts = JSON.parse(json) as FileNames;
+      const other = twinNeeded(facts);
+      if (other === null) continue;
+      const twin = twinNames(snapshotFile(this.deps.cacheDir, libraryId), other);
+      if (twin) write.run(JSON.stringify(namesFromTwin(facts, twin)), id);
+    }
+  }
+
   private titleFacts(title: string, authors: string[]): Record<string, unknown> {
     const out: Record<string, unknown> = {
       title,

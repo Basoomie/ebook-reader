@@ -2130,7 +2130,11 @@ describe('wp20g: better copies', () => {
   const F = makeTextEpub({ title: 'F', chapters: chaptersOf(16) });
   // The same books with a short extra story (under a quarter): stage 3 keeps the copy with it.
   const Eplus = makeTextEpub({ title: 'E', chapters: [...chaptersOf(15), fakeText(77, 3000)] });
-  const Fplus = makeTextEpub({ title: 'F', chapters: [...chaptersOf(16), fakeText(78, 3000)] });
+  // Its title field never filled in: it takes F's (the user, 2026-12-30).
+  const Fplus = makeTextEpub({
+    title: '[Title here]',
+    chapters: [...chaptersOf(16), fakeText(78, 3000)],
+  });
   let ids: Record<string, number> = {};
   const uuidOf = (id: number) =>
     (env.lib.open().prepare('SELECT uuid FROM books WHERE id = ?').get(id) as { uuid: string })
@@ -2173,7 +2177,8 @@ describe('wp20g: better copies', () => {
     await request(env.app)
       .post('/api/v1/cleanup-apply/heartbeat')
       .set(auth(apply))
-      .send(healthyHeartbeat())
+      // An add that gives the title needs an adder that takes it.
+      .send({ ...healthyHeartbeat(), version: '1.9.4' })
       .expect(200);
     updateSettings(env.cleanupDb, {
       arrivals: {
@@ -2233,6 +2238,8 @@ describe('wp20g: better copies', () => {
         items: { itemId: number; title: string }[];
       } | null;
       if (batch) {
+        if (batch.items.length > 1)
+          expect(batch.items.map((i) => i.title).sort()).toEqual(['E', 'F']);
         for (const it of batch.items) {
           const epub = it.title.startsWith('E') ? Eplus : Fplus;
           const id = await env.lib.addBook({ title: it.title, authors: ['作者'], epub });

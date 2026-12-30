@@ -17,7 +17,7 @@ import path from 'path';
 import sharp from 'sharp';
 import { openSourceFile, readSourceFile } from '../calibre/source-fs';
 import { calibreNameBytes, NAME_MAX_BYTES } from './calibre-names';
-import { isNoName, UNKNOWN_ID } from './title-fit';
+import { isNoName, isPlaceholderTitle, UNKNOWN_ID } from './title-fit';
 import { ZipError, ZipFile, type ZipEntryInfo } from '../migration/zip-read';
 import {
   type CoverFacts,
@@ -264,13 +264,16 @@ function readTitle(metadata: Node, metas: Node[]): string | null {
 function readNames(
   metadata: Node,
   metas: Node[],
-): Pick<FileFacts, 'title' | 'creators' | 'storyAuthor'> {
+): Pick<FileFacts, 'title' | 'creators' | 'storyAuthor' | 'placeholderTitle'> {
   const creators = readCreators(metadata, metas);
-  const title = readTitle(metadata, metas);
+  const read = readTitle(metadata, metas);
+  const placeholderTitle = !!read && isPlaceholderTitle(read);
+  const title = placeholderTitle ? null : read;
+  const flag = placeholderTitle ? { placeholderTitle } : {};
   const real = creators.filter((c) => !isNoName(c.name));
-  if (real.length === creators.length) return { title, creators };
+  if (real.length === creators.length) return { title, creators, ...flag };
   const tooLong = !!title && calibreNameBytes(UNKNOWN_ID, title, 'Unknown') > NAME_MAX_BYTES;
-  return { title: tooLong ? null : title, creators: real, storyAuthor: true };
+  return { title: tooLong ? null : title, creators: real, storyAuthor: true, ...flag };
 }
 
 function readIdentifiers(metadata: Node): string[] {

@@ -40,6 +40,10 @@ export interface FitBook {
 export const UNKNOWN_ID = 9_999_999;
 
 /** A "name" no Calibre folder can hold: story text in a file's author field, never a person. */
+/** A title field nobody filled in ("[Title here]"; a bare "Untitled" can be a real one): no title, so never taken from a file. */
+export const isPlaceholderTitle = (title: string): boolean =>
+  /^(\[\s*(title|title here|untitled|no title|unknown)\s*\]|title here)$/iu.test(title.trim());
+
 export const isNoName = (name: string): boolean =>
   calibreNameBytes(UNKNOWN_ID, '', name) > NAME_MAX_BYTES;
 
