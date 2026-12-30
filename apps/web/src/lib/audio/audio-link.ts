@@ -7,6 +7,7 @@
 import { formatFileSize } from '$lib/library/book-details';
 import { formatDuration } from '$lib/stats/stats-format';
 import type {
+  PcAway,
   AudioFolderFile,
   AudioFolderSummary,
   AudioLibraryStatus,
@@ -192,6 +193,16 @@ export function holdWaitText(
   return `Waiting: the audiobook cleanup is moving audiobook folders (started ${timeAgo(hold.since, now)}).`;
 }
 
+/** The PC is on but its program isn't there: a sentence without its full stop, else null. */
+export function programAway(away: PcAway | null | undefined): string | null {
+  if (away === 'starting') return 'the program on the PC is starting';
+  if (away === 'stopped') return 'the program on the PC stopped (Settings > Audiobooks > Start)';
+  if (away === 'silent') {
+    return "the program on the PC doesn't answer (Settings > Audiobooks > Restart)";
+  }
+  return null;
+}
+
 /** Why a waiting job waits, from what the server last heard from the PC. */
 export function workerWaitText(
   job: SubtitleJob,
@@ -203,6 +214,8 @@ export function workerWaitText(
   if (held) return held;
   if (worker.paused)
     return 'Waiting: making subtitles on the PC is paused (Settings > Audiobooks).';
+  const away = programAway(worker.away);
+  if (away) return `Waiting: ${away}.`;
   if (!worker.online) {
     return worker.lastSeenAt
       ? `Waiting for the PC to be switched on (last seen ${timeAgo(worker.lastSeenAt, now)}).`

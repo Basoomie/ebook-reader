@@ -19,6 +19,8 @@
   import SettingRow from '$lib/components/settings/setting-row.svelte';
   import SettingField from '$lib/components/settings/setting-field.svelte';
   import PagedList from '$lib/components/settings/paged-list.svelte';
+  import InlineConfirm from '$lib/components/confirm/inline-confirm.svelte';
+  import { restartPcCopy } from '$lib/confirm/confirm-copy';
   import { subtitleJobText, timeAgo } from '$lib/audio/audio-link';
   import { audiobookJobText, isTtsJob, workerJobTitle } from '$lib/audio/tts-text';
   import type { GpuWorkerStatus } from '$lib/audio/audio-types';
@@ -125,13 +127,41 @@
     }
   }
 
-  function stateText(s: GpuWorkerStatus): string {
-    if (s.paused) return 'Paused: the PC takes no new jobs.';
-    if (!s.online) {
-      return s.lastSeenAt
-        ? `Off: the PC was last seen ${timeAgo(s.lastSeenAt, now)}.`
-        : 'Not set up yet: no PC has checked in.';
+  let asking = false;
+  let restarting = false;
+  $: working = jobs.find((j) => j.state === 'running') ?? null;
+  $: if (!working) asking = false;
+  $: starting = restarting || status?.away === 'starting';
+
+  async function restart() {
+    asking = false;
+    restarting = true;
+    try {
+      await api.restartGpuWorker();
+      await load();
+    } catch (err) {
+      error = describe(err);
+    } finally {
+      restarting = false;
     }
+  }
+
+  function stateText(s: GpuWorkerStatus): string {
+    if (s.away === 'starting') return 'On: its program is starting…';
+    if (s.away === 'stopped') return 'On, but its program stopped.';
+    if (s.away === 'silent') {
+      return s.lastSeenAt
+        ? `On, but its program doesn't answer (last answer ${timeAgo(s.lastSeenAt, now)}).`
+        : "On, but its program doesn't answer.";
+    }
+    if (!s.online) {
+      if (!s.lastSeenAt) return 'Not set up yet: no PC has checked in.';
+      const seen = timeAgo(s.lastSeenAt, now);
+      return s.launcher === 'off'
+        ? `Off or signed out: last seen ${seen}.`
+        : `Not there: last seen ${seen}. The PC is off, or its program stopped.`;
+    }
+    if (s.paused) return 'Paused: the PC takes no new jobs.';
     if (s.problem) return s.problem.replace(/\.$/, '') + '.';
     const running = (s.jobs ?? []).find((j) => j.state === 'running');
     if (running) return `Working on “${workerJobTitle(running)}”.`;
@@ -168,6 +198,41 @@
       <SettingRow title="Program" layout="info">
         <span data-testid="gpu-worker-program">{programText(status)}</span>
       </SettingRow>
+    {/if}
+    {#if status.launcher}
+      <SettingRow
+        id="pc-restart"
+        layout="inline"
+        description={status.launcher === 'on'
+          ? ''
+          : status.launcher === 'off'
+            ? 'It starts by itself when you sign in to Windows on the PC.'
+            : 'Needs a newer program on the PC (1.13.0).'}
+      >
+        <button
+          class="c-btn c-btn-secondary"
+          data-testid="gpu-worker-restart"
+          disabled={status.launcher !== 'on' || starting || asking}
+          on:click={() => (working && status?.online ? (asking = true) : void restart())}
+        >
+          {starting ? 'Starting…' : status.away === 'stopped' ? 'Start' : 'Restart'}
+        </button>
+      </SettingRow>
+      {#if status.workerError && status.away !== null}
+        <p class="c-notice mx-4 mb-3 break-words sm:mx-5" data-testid="gpu-worker-why">
+          Why it stopped: {status.workerError}
+        </p>
+      {/if}
+      {#if asking && working}
+        <div class="px-4 py-3 sm:px-5">
+          <InlineConfirm
+            {...restartPcCopy(workerJobTitle(working), working.kind === 'generate_audiobook')}
+            testid="gpu-worker-restart-ask"
+            on:confirm={() => void restart()}
+            on:cancel={() => (asking = false)}
+          />
+        </div>
+      {/if}
     {/if}
     {#if status.keepLoadedMinutes !== undefined}
       <SettingRow title="Voice" layout="info">

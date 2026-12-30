@@ -36,6 +36,7 @@ import type { TtsConfig } from '../config';
 import type { VoiceService } from '../voices/voice-service';
 import type { RubyRun } from '../pronunciation/fix-rules';
 import type { ScriptChapter } from './book-script';
+import type { PcPresence } from './pc-launcher';
 import type { ModelSpec } from './tts-models';
 import { ReadAloudWorkdir } from './read-aloud-workdir';
 import {
@@ -135,9 +136,7 @@ export interface BatchView {
 }
 
 /** The PC as read-aloud's status line needs it. */
-export interface LivePcView {
-  online: boolean;
-  lastSeenAt: number | null;
+export interface LivePcView extends PcPresence {
   paused: boolean;
   problem: string | null;
   version: string | null;
@@ -774,13 +773,10 @@ export class ReadAloudService implements ReadAloudGate {
 
   private pc(): LivePcView {
     const st = this.db
-      .prepare(
-        'SELECT paused, last_seen_at, problem, worker_version FROM worker_status WHERE id = 1',
-      )
+      .prepare('SELECT paused, problem, worker_version FROM worker_status WHERE id = 1')
       .get() as
       | {
           paused: number;
-          last_seen_at: number | null;
           problem: string | null;
           worker_version: string | null;
         }
@@ -794,11 +790,8 @@ export class ReadAloudService implements ReadAloudGate {
       )
       .get() as { kind: WorkerJobKind; title: string | null } | undefined;
     const waitMs = this.config.readAloudPcWaitSeconds * 1000;
-    const online =
-      !!st?.last_seen_at && now - st.last_seen_at <= this.jobs.config.offlineSeconds * 1000;
     return {
-      online,
-      lastSeenAt: st?.last_seen_at ?? null,
+      ...this.jobs.presence(),
       paused: st?.paused === 1,
       problem: st?.problem ?? null,
       version: st?.worker_version ?? null,

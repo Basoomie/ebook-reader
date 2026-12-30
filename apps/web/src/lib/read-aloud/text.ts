@@ -4,6 +4,7 @@
  * All rights reserved.
  */
 
+import { programAway } from '$lib/audio/audio-link';
 import type { ReadAloudPc } from '$lib/audio/tts-types';
 
 /** Season 2 Phase 12 session 3: what read-aloud's status line says (pure, tested). */
@@ -19,6 +20,8 @@ const clock = (seconds: number) => {
 /** Why read-aloud waits for audio from the PC, as one line. */
 export function waitingText(pc: ReadAloudPc | null, now: number = Date.now()): string {
   if (!pc) return 'Asking the library server…';
+  const away = programAway(pc.away);
+  if (away) return `${away[0].toUpperCase()}${away.slice(1)}. Read-aloud goes on when it is back.`;
   if (!pc.lastSeenAt) {
     return "The program on the PC hasn't checked in yet. Read-aloud works while the PC is on.";
   }

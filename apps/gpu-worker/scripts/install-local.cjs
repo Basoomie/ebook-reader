@@ -2,9 +2,11 @@
  * Copies the built worker to C:\ttsu-worker (or the folder given as the first argument):
  *   app\*.js              the worker (replaced on every install)
  *   config.example.json   the settings with their defaults (replaced)
- *   start-hidden.vbs      starts the worker without a window (for the sign-in task)
+ *   start-hidden.vbs      starts the launcher without a window (for the Startup shortcut)
  *   app\tts\              the TTS program's build folder (WP17; `main.js build-tts`), replaced
  *   config.json           only created when missing (from the example); never overwritten
+ *   app\installed.txt     written last: the launcher sees it and starts the new version once
+ *                         the running job is done. Never stop or start the worker for an update.
  */
 const fs = require('fs');
 const path = require('path');
@@ -64,5 +66,8 @@ if (!fs.existsSync(config)) {
 } else {
   console.log(`Kept your ${config}.`);
 }
+fs.writeFileSync(path.join(app, 'installed.txt'), `${new Date().toISOString()}\n`);
 console.log(`Installed the GPU worker in ${target}.`);
+console.log('If it is running, it starts the new version by itself once its job is done.');
+console.log('If not, it starts at the next sign-in. Do not start it from a Claude session.');
 console.log(`Test it with: node "${path.join(app, 'main.js')}" check`);

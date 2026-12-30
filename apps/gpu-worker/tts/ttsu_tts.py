@@ -60,6 +60,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -106,6 +107,68 @@ def download_checkpoint(source: str, revision: str | None, models_dir: str | Non
     return str(path)
 
 
+# What converting a voice sample takes on the card on top of the loaded model, measured
+# 2026-12-30 on 5-50 s samples (0.8 GB for 5 s, 3.4 GB for 50 s, about 0.5 GB of it the
+# converter itself), and what must stay free for the reading after it.
+SAMPLE_MIB_PER_SECOND = 62
+SAMPLE_MIB_SPARE = 1536
+
+
+def card_free_mib() -> int | None:
+    """What is really free on the card, other Windows programs counted (torch's own number
+    leaves them out under WSL). None when it can't be read."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=20, check=True,
+        ).stdout.splitlines()[0]
+        total, used = (int(x) for x in out.split(","))
+        return total - used
+    except Exception:  # noqa: BLE001 - unknown room counts as no room
+        return None
+
+
+def sample_fits(seconds: float, free_mib: int | None) -> bool:
+    return free_mib is not None and free_mib >= seconds * SAMPLE_MIB_PER_SECOND + SAMPLE_MIB_SPARE
+
+
+def convert_samples_where_they_fit(codec) -> None:
+    """A voice sample is converted once, before the first sentence. On a card other programs
+    fill, that pushed the card over its memory: Windows swapped it and the first sentence never
+    came (2026-12-30, a 50 s sample). So: on the card, as always, when there is room, and the
+    memory given back at once; else on the processor (about 15 s for 50 s of sample)."""
+    convert = codec.encode_waveform  # where the converter is: moved for the processor
+    home = codec.device
+
+    def encode(waveform, sample_rate, **options):
+        seconds = waveform.shape[-1] / float(sample_rate)
+        free = card_free_mib()
+        if sample_fits(seconds, free):
+            try:
+                return convert(waveform, sample_rate, **options)
+            except torch.cuda.OutOfMemoryError:
+                pass
+            finally:
+                torch.cuda.empty_cache()
+        t0 = time.perf_counter()
+        threads = torch.get_num_threads()
+        # At most half of the processor, so the PC stays usable.
+        torch.set_num_threads(max(1, min(threads, (os.cpu_count() or 2) // 2)))
+        try:
+            codec.model.to("cpu")
+            codec.device = torch.device("cpu")
+            return convert(waveform, sample_rate, **options)
+        finally:
+            codec.model.to(home)
+            codec.device = home
+            torch.set_num_threads(threads)
+            log("sample-on-processor " + json.dumps({
+                "seconds": round(seconds, 1), "freeMiB": free, "took": round(time.perf_counter() - t0, 1),
+            }))
+
+    codec.encode_waveform = encode
+
+
 def load_runtime(model: str, revision: str | None, precision: str, models_dir: str | None = None):
     from irodori_tts.inference_runtime import InferenceRuntime, RuntimeKey
 
@@ -122,6 +185,8 @@ def load_runtime(model: str, revision: str | None, precision: str, models_dir: s
             codec_precision="fp32",
         )
     )
+    if device == "cuda":
+        convert_samples_where_they_fit(runtime.codec)
     return runtime, {"downloadSeconds": round(t_download, 2), "loadSeconds": round(time.perf_counter() - t0 - t_download, 2)}
 
 

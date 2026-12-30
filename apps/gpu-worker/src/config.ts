@@ -16,8 +16,9 @@ export const PINNED_IMAGE =
 
 /**
  * WP17: the TTS program's image, built on this PC from apps/gpu-worker/tts (main.js
- * build-tts; Irodori-TTS pinned to a commit there). Bump the tag whenever that folder
- * changes, so every Windows account builds the new one. 2: the `serve` mode (Season 2
+ * build-tts; Irodori-TTS pinned to a commit there). Bump the tag when its Dockerfile changes,
+ * so every Windows account builds the new one; ttsu_tts.py and kana.py run from the worker's
+ * own folder (tts.ts, ttsProgramMount). 2: the `serve` mode (Season 2
  * Phase 12 session 3, the voice kept loaded).
  */
 export const TTS_IMAGE = 'ttsu-irodori:3';
@@ -52,6 +53,8 @@ export interface WorkerSettings {
   dockerPath: string;
   /** Tests only: arguments put before docker's own (dockerPath = node, this = a script). */
   dockerPrefixArgs: string[];
+  /** 1.13.0: the launcher gives up after this many crashes in a row. */
+  maxCrashes: number;
   /** SubPlz is stopped after this long (hours). */
   maxRunHours: number;
   /** Memory SubPlz may use for a book that is not Japanese (GB). */
@@ -148,6 +151,7 @@ export const DEFAULTS: Omit<WorkerSettings, 'serverUrl' | 'token'> = {
   image: PINNED_IMAGE,
   dockerPath: 'docker',
   dockerPrefixArgs: [],
+  maxCrashes: 5,
   maxRunHours: 8,
   recognitionMemoryGB: 6,
   minFreeGB: 5,
@@ -252,6 +256,7 @@ export function parseSettings(raw: unknown): WorkerSettings {
     image: str(r, 'image'),
     dockerPath: str(r, 'dockerPath'),
     dockerPrefixArgs: (prefix as string[] | undefined) ?? [],
+    maxCrashes: Math.round(num(r, 'maxCrashes', 1)),
     maxRunHours: num(r, 'maxRunHours', 0.001),
     recognitionMemoryGB: num(r, 'recognitionMemoryGB', 1),
     minFreeGB: num(r, 'minFreeGB', 0),

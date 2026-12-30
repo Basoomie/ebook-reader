@@ -1816,3 +1816,21 @@ export function placeholdersOnCopy(values: number): ConfirmCopy {
     irreversible: false
   };
 }
+
+// ---- The PC (Settings > Audiobooks) ---------------------------------------------------
+
+/** Restart while the PC works on a job. */
+export function restartPcCopy(title: string, keepsChapters: boolean): ConfirmCopy {
+  return {
+    title: 'Restart the program on the PC?',
+    message: [
+      `It is working on ${title}. ${
+        keepsChapters
+          ? 'The finished chapters are kept; the current one is read again.'
+          : 'That job starts again by itself.'
+      }`
+    ],
+    confirmLabel: 'Restart',
+    danger: false
+  };
+}

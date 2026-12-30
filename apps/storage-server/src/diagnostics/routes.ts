@@ -75,6 +75,7 @@ export function createDiagnosticsRouter(
       pcWorker = {
         available: true as const,
         online: s.online,
+        away: s.away,
         paused: s.paused,
         lastSeenAt: s.lastSeenAt,
         problem: s.problem,

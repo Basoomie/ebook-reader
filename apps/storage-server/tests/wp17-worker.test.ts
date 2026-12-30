@@ -60,6 +60,8 @@ describe('worker pieces', () => {
       'C:\\ttsu-worker\\work\\job-7:/work',
       '-v',
       'C:\\M\\tts:/models',
+      '-v',
+      expect.stringMatching(/tts:\/opt\/ttsu:ro$/),
       '-e',
       'HF_HOME=/models/.shared',
       '-e',
@@ -241,6 +243,10 @@ describe.skipIf(!HAS_FFMPEG)('the worker running TTS jobs', () => {
         image: TTS_IMAGE,
       }),
     ]);
+    // 1.13.1: the program's files are the ones installed beside the worker.
+    expect(t.calls().find((c) => c[0] === 'run')).toEqual(
+      expect.arrayContaining([expect.stringMatching(/tts:\/opt\/ttsu:ro$/)]),
+    );
     const served = t.served();
     expect(
       served.map((r) => r.op),

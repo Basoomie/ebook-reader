@@ -1982,6 +1982,13 @@ export const SETTINGS_CATALOG: CatalogSetting[] = [
   },
   { id: 'pc-state', section: 'audio-pc', title: 'The PC', keywords: 'status online' },
   {
+    id: 'pc-restart',
+    section: 'audio-pc',
+    title: 'Restart the program',
+    description: 'If it stopped or hangs. A job it was working on starts again by itself.',
+    keywords: 'start worker stopped'
+  },
+  {
     id: 'pc-keep-loaded',
     section: 'audio-pc',
     title: 'Keep the voice loaded',

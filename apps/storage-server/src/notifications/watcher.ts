@@ -18,6 +18,7 @@
 import { listPoolsSync, parityText, procDir, readDiskStateSync } from '../disk/zfs-state';
 import { secs } from '../cleanup/disk-pace';
 import type Database from 'better-sqlite3';
+import { pcPresence } from '../audio/pc-launcher';
 import { AI_LIMIT_EVENT } from '../ai/limit-event';
 import { AI_BATCHES_EVENT } from '../ai/batch-event';
 import { BATCH_HEALTH_KEY, type ModelBatchHealth } from '../ai/batch-health';
@@ -281,8 +282,7 @@ export class NotificationWatcher {
     const s = this.s.db
       .prepare('SELECT paused, last_seen_at, problem FROM worker_status WHERE id = 1')
       .get() as { paused: number; last_seen_at: number | null; problem: string | null } | undefined;
-    const online =
-      !!s && s.last_seen_at !== null && now - s.last_seen_at <= this.s.workerOfflineSeconds * 1000;
+    const { online, away } = pcPresence(this.s.db, now, this.s.workerOfflineSeconds * 1000);
     const paused = s?.paused === 1;
 
     // A problem only counts while the PC is on, and only after its wait: at sign-in the
@@ -312,7 +312,11 @@ export class NotificationWatcher {
       )
       .get() as { n: number; first: number | null };
     if ((!online || paused) && w.n > 0) {
-      const why = paused ? 'the PC is paused' : 'the PC is off';
+      const why = paused
+        ? 'the PC is paused'
+        : away === 'off' || away === 'never'
+          ? 'the PC is off'
+          : 'the program on the PC is not running (Settings > Audiobooks > Restart)';
       const startAt = paused ? undefined : Math.max(s?.last_seen_at ?? 0, w.first ?? now);
       const waitMs = settings.waits.pcWaitingHours * 3_600_000;
       const summary = `PC jobs waiting: ${why}`;
