@@ -55,7 +55,7 @@ import {
  * 1.8.0 (quarantine-trim.md): the cleanup's quarantine trimmed at that pace (quarantine.ts: list
  * its batch folders, delete one old batch folder).
  */
-export const VERSION = '1.8.0';
+export const VERSION = '1.10.0';
 
 /** A book archive's listing the server refused as too large (WP20g stop 2). */
 const TOO_LARGE = "The archive's list of files is too large to send";
@@ -87,6 +87,9 @@ interface BatchOp {
     | 'rmdir'
     | 'reader_link'
     | 'rename_file'
+    // 1.10.0: `book` the book folder, `dst` the file's name in it, `src` + stat its download.
+    | 'swap_out'
+    | 'swap_in'
     // 1.7.0: Calibre's trash (`trash` names the library and the folder).
     | 'trash_folders'
     | 'trash_list'
@@ -344,10 +347,9 @@ export class LinkWorker {
           {
             kind: op.kind,
             // A rename or replacement inside a book is checked on the book's folder.
-            src:
-              op.kind === 'rename_file' || op.kind === 'replace_metadata'
-                ? (op.book ?? null)
-                : (op.src?.rel ?? null),
+            src: ['rename_file', 'replace_metadata', 'swap_out', 'swap_in'].includes(op.kind)
+              ? (op.book ?? null)
+              : (op.src?.rel ?? null),
             dst: op.dst
           },
           this.info
@@ -692,6 +694,21 @@ export class LinkWorker {
             ino: op.ino ?? -1
           });
           results.push({ id: op.id, ok: true, existed: r.existed, dev: r.dev, ino: r.ino });
+        } else if (op.kind === 'swap_out' || op.kind === 'swap_in') {
+          if (!op.src) throw new WriteRefused('A swap needs its download');
+          const src = {
+            rel: op.src.rel,
+            raw: op.src.raw,
+            size: op.size ?? -1,
+            mtimeMs: op.mtimeMs ?? -1,
+            dev: op.dev ?? -1,
+            ino: op.ino ?? -1
+          };
+          const r =
+            op.kind === 'swap_out'
+              ? await this.writer.swapOut(book, op.dst, src)
+              : await this.writer.swapIn(book, op.dst, src);
+          results.push({ id: op.id, ok: true, existed: r.existed });
         } else if (op.kind === 'rename_file') {
           if (!op.src || op.ino === null) throw new WriteRefused('A rename needs a file');
           const r = await this.writer.renameBookFile(book, op.src.rel, op.dst, op.ino);

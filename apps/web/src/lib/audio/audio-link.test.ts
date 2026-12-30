@@ -321,6 +321,11 @@ describe('subtitle jobs (WP16)', () => {
     expect(
       subtitleJobText(job(), worker({ online: false, lastSeenAt: NOW - 3 * 3600_000 }), NOW)
     ).toBe('Waiting for the PC to be switched on (last seen 3 h ago).');
+    // The PC is on, its program isn't there: never "switch the PC on".
+    for (const away of ['starting', 'stopped', 'silent'] as const) {
+      const text = subtitleJobText(job(), worker({ online: false, away, lastSeenAt: NOW }), NOW);
+      expect(text).toMatch(/^Waiting: the program on the PC /);
+    }
     expect(subtitleJobText(job(), worker({ online: false, lastSeenAt: null }), NOW)).toBe(
       'Waiting for the PC. The subtitle program on the PC has not checked in yet.'
     );

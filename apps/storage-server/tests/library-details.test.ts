@@ -1,6 +1,6 @@
 /**
  * What the code once knew about one set of libraries lives with the data or in Settings
- * (cleanup.db 89): other libraries, other books and a new install work the same way.
+ * (cleanup.db 91): other libraries, other books and a new install work the same way.
  */
 import Database from 'better-sqlite3';
 import fs from 'fs';

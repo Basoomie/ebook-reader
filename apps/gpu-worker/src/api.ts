@@ -294,6 +294,22 @@ export class ServerApi {
     ).json()) as HeartbeatAnswer;
   }
 
+  /** The launcher's own check-in (launcher.ts); `restart`: one asked in the reader. */
+  async launcher(input: {
+    first: boolean;
+    state: 'running' | 'waiting' | 'stopped';
+    error: string | null;
+    workerSeconds: number | null;
+    handled: number | null;
+    wait: number;
+  }): Promise<{ restart: number | null }> {
+    return (await (
+      await this.request('POST', '/worker/launcher', input, {
+        timeoutMs: this.timeoutMs + input.wait * 1000,
+      })
+    ).json()) as { restart: number | null };
+  }
+
   /**
    * The next job of one of `kinds` (WP17: the kinds this PC can run now). `lane` 'cpu' (1.5.4):
    * a book of text pages to read beside the manga being read.

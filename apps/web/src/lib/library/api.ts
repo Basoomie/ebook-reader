@@ -1803,6 +1803,11 @@ export class LibraryApi {
     return ((await response.json()) as { paused: boolean }).paused;
   }
 
+  /** Starts the program on the PC again (its launcher does it). */
+  async restartGpuWorker(options?: RequestOptions): Promise<void> {
+    await this.post('/gpu-worker/restart', {}, options);
+  }
+
   // ---- WP17: audiobooks made on the PC, previews, voices, models
 
   /** The book's chapters as an audiobook would read them (the server reads the EPUB). */

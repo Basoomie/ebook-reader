@@ -4811,6 +4811,59 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
   },
   {
     version: 88,
+    name: 'Copies you decide: how far the files skipped earlier were looked at again',
+    sql: `
+      CREATE TABLE calibre_arrival_reask (
+        library_id  TEXT PRIMARY KEY,
+        cursor      INTEGER NOT NULL,
+        done_at     INTEGER
+      );
+      -- Files held for an author too long for a folder are read again: story text there is no
+      -- longer taken as the author.
+      DELETE FROM calibre_arrival_reviews WHERE kind = 'too_long' AND decision IS NULL;
+      UPDATE calibre_arrival_files SET outcome = 'pending', detail = NULL
+      WHERE outcome = 'too_long' AND gone_at IS NULL
+        AND detail = 'The first author is too long for a folder name in Calibre''s library';
+    `,
+  },
+  {
+    version: 89,
+    name: 'Use the new copy: the library changes swap a book’s files',
+    sql: `
+      CREATE TABLE audio_library_ops_new (
+        id           INTEGER PRIMARY KEY,
+        run_id       INTEGER NOT NULL,
+        change_id    INTEGER,
+        seq          INTEGER NOT NULL,
+        kind         TEXT NOT NULL CHECK (kind IN ('replace_metadata', 'move_book', 'rmdir', 'reader_link', 'rename_file', 'swap_out', 'swap_in')),
+        book         TEXT,
+        src_rel      TEXT,
+        dst          TEXT NOT NULL,
+        size         INTEGER,
+        mtime_ms     INTEGER,
+        dev          INTEGER,
+        ino          INTEGER,
+        bytes        BLOB,
+        sha256       TEXT,
+        state        TEXT NOT NULL DEFAULT 'planned' CHECK (state IN ('planned', 'claimed', 'done', 'failed')),
+        batch_id     INTEGER,
+        preflight    TEXT,
+        result_json  TEXT,
+        done_at      INTEGER
+      );
+      INSERT INTO audio_library_ops_new (id, run_id, change_id, seq, kind, book, src_rel, dst, size, mtime_ms, dev, ino,
+        bytes, sha256, state, batch_id, preflight, result_json, done_at)
+      SELECT id, run_id, change_id, seq, kind, book, src_rel, dst, size, mtime_ms, dev, ino,
+        bytes, sha256, state, batch_id, preflight, result_json, done_at FROM audio_library_ops;
+      DROP TABLE audio_library_ops;
+      ALTER TABLE audio_library_ops_new RENAME TO audio_library_ops;
+      CREATE INDEX audio_library_ops_run ON audio_library_ops (run_id, state, seq);
+      CREATE INDEX audio_library_ops_batch ON audio_library_ops (batch_id);
+      CREATE INDEX audio_library_ops_change ON audio_library_ops (change_id);
+    `,
+  },
+  {
+    version: 90,
     name: 'Audiobooks: what was decided by hand is saved with the recording, not in the code',
     // audio/saved-choices.ts. Until now the code held lists of single recordings. What they gave
     // is in the database already: the values as the user's own, the chosen record as stage 4's
@@ -4849,7 +4902,7 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
     `,
   },
   {
-    version: 89,
+    version: 91,
     name: 'What the code knew about one set of libraries is saved with the data, not in the code',
     // Each row is taken from what this database already holds, whatever the libraries are called:
     // - label_libraries: hand-checked books are named by their Calibre number, which means a book

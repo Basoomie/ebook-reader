@@ -112,6 +112,18 @@ import {
   type NewText,
   type Quality,
 } from './compare';
+import {
+  addCopyReview,
+  askDetail,
+  askVerdict,
+  chooseForFile,
+  libraryChoices,
+  pairOf,
+  progressMoves,
+  reopenSkippedStep,
+  type BookChoice,
+} from './choices';
+import { questionGroup } from './question-groups';
 import { SourcePacer, hashSource, insideSources, lstatSource, sourcesWritable } from './sources-fs';
 import {
   ensureLibraryPictures,
@@ -919,27 +931,10 @@ export function lateRuns5(
  * left the processes idle while each batch's slowest book finished (WP20g stop 2: 120-640 % CPU).
  */
 const STREAM_MS = 5 * 60_000;
+/** How many questions one call of an answer to many takes. */
+const ANSWER_PAGE = 200;
 /** How often the bar's progress is saved while the reading or measuring goes on. */
 const PROGRESS_SAVE_MS = 15_000;
-
-/**
- * The same text as another copy with neither copy better on every measure (stage 3's trade-off):
- * not added (user, 2026-11-24, after checking 5 of the Preview's 1,887: 99.7-100 % of the text in
- * common both ways, only the pictures' size and compression and the cover's size differed). Of
- * two new copies, the one with the lower catalog id stays (otherKey > -id: a library book's key
- * is positive, and a lower id is a larger negative key).
- */
-export function sameTextNoWinner(verdicts: MeasuredPair[], id: number): MeasuredPair | undefined {
-  return verdicts.find((v) => v.cls === 'duplicate' && v.keep === null && v.otherKey > -id);
-}
-
-/** The detail of a new book not added because of `sameTextNoWinner`. */
-export function sameTextDetail(v: MeasuredPair): string {
-  const why = v.best?.reason ? `; ${v.best.reason}` : '';
-  return v.otherKey > 0
-    ? `The same text as Calibre book ${v.otherKey}; neither copy is better on every measure${why}`
-    : `The same text as ${-v.otherKey} in this run; neither copy is better on every measure${why}`;
-}
 
 /**
  * Runs `fn` on the items with up to `limit` in flight, the next item as soon as one finishes
@@ -975,6 +970,18 @@ const NEXT_WRITE = { write2: 'write4', write4: 'write5', write5: 'check' } as co
  * from the source files' -id keys, which stay far below this).
  */
 const HAND_CROSS_KEY = 1_000_000_000;
+
+/**
+ * A file name's title and author, for a file whose own are unusable: "[author] title". A bracket
+ * holding a sentence is story text, not a name, and is dropped.
+ */
+export function namesFromFile(base: string): { title: string; author: string | null } {
+  const m = /^\[([^\]]*)\]\s*(.+)$/.exec(base);
+  if (!m) return { title: base, author: null };
+  const name = m[1].trim();
+  const isName = name !== '' && [...name].length <= 30 && !/[、。,.!?！？「」]/.test(name);
+  return { title: m[2], author: isName ? name : null };
+}
 
 export class BookArrivals {
   readonly addBatches: ArrivalBatches;
@@ -1861,6 +1868,20 @@ export class BookArrivals {
       case 'confirm':
         return this.confirmStep(run, p, libraryId, shouldStop);
       case 'plan': {
+        // The files skipped before today's rules, a page a step, once for each library.
+        if (p.libraryId) {
+          const r = reopenSkippedStep(this.db, {
+            libraryId: p.libraryId,
+            runId: run.id,
+            pairKeys: p.pairs.map((x) => x.key),
+            books: this.libraryOfRuns(p.libraryId),
+          });
+          if (r.asked || r.added)
+            this.log(
+              `New arrivals: of the files skipped before, ${r.asked} are yours to decide and ${r.added} are other editions to add`,
+            );
+          if (!r.done) return 'more';
+        }
         this.planStep(run, p);
         // Preview adds nothing; the books added by hand are taken in at the index step.
         this.next(run.id, p, run.mode === 'on' ? 'add' : 'index');
@@ -2300,24 +2321,38 @@ export class BookArrivals {
             nameBytes: number;
             addTitle?: string;
             fit?: { step: string; rules: string[] };
+            addAuthors?: string[];
           } | null = null;
           let problem: string | null = null;
+          let storyOnly = false;
           try {
             // Manga part C: a converted book's EPUB carries calibre's placeholder title; its
             // names (folder or file) give the title, the volume and the people.
             const conv = f.unit_id !== null ? this.convertedFacts(f.id) : null;
             const meta = conv ? null : await readFileMetadata(file, { text: false, cover: false });
-            const title = conv?.title ?? meta?.title ?? path.posix.basename(f.rel_path, '.epub');
-            const authors =
+            // Story text where the author should be: the names come from the file's name.
+            const named = meta?.storyAuthor
+              ? namesFromFile(path.posix.basename(f.rel_path, '.epub'))
+              : null;
+            const title =
+              conv?.title ??
+              meta?.title ??
+              named?.title ??
+              path.posix.basename(f.rel_path, '.epub');
+            storyOnly = !!named && !meta?.title && named.title.includes('。');
+            let authors =
               conv?.authors ??
               (meta?.creators ?? [])
                 .filter((x: { role?: string | null }) => !x.role || x.role === 'aut')
                 .map((x: { name: string }) => x.name);
+            const addAuthors = named && !authors.length ? [named.author ?? 'Unknown'] : undefined;
+            authors = addAuthors ?? authors;
             // The id is not known before the add: the longest one the library can reach soon (worst case).
             facts = {
               title,
               authors,
               nameBytes: calibreNameBytes(UNKNOWN_ID, title, authors[0] ?? 'Unknown'),
+              ...(addAuthors ? { addAuthors, addTitle: title } : {}),
             };
             // Names Calibre's import would make too long for the disk (it would keep a record
             // without the file): the title the add gives instead, fitted (title-fit.ts). A title
@@ -2336,6 +2371,20 @@ export class BookArrivals {
             }
           } catch (err) {
             problem = `The reader can't open it: ${(err as Error).message}`.slice(0, 300);
+          }
+          // Nor is the file's name a title when it is a sentence itself: never added under one.
+          if (facts && storyOnly) {
+            set.run(
+              'not_imported',
+              h?.sha256 ?? null,
+              h ? Date.now() : null,
+              'Its title and author are both text from the story',
+              null,
+              run.id,
+              Date.now(),
+              f.id,
+            );
+            continue;
           }
           if (problem || !facts) {
             set.run(
@@ -2980,7 +3029,7 @@ export class BookArrivals {
       fx.compared = true;
       const factsPlus = JSON.stringify(fx);
       const lostTo = vs.find((v) => v.keep === 'other');
-      const tie = lostTo ? undefined : sameTextNoWinner(vs, f.id);
+      const tie = lostTo ? undefined : askVerdict(vs, f.id);
       const beat = vs.filter((v) => v.keep === 'new' && v.otherKey > 0);
       // Manga part D1: the same pages as a library book with no copy clearly better: not added
       // until you choose (a copy found only by its pages is never added by itself).
@@ -2990,16 +3039,28 @@ export class BookArrivals {
       );
       const what = (v: MeasuredPair) => (v.basis === 'pictures' ? 'pages' : 'text');
       if (tie) {
-        const isLib = tie.otherKey > 0;
+        const b = tie.otherKey > 0 ? books.get(tie.otherKey) : undefined;
+        const calibreId = b ? tie.otherKey : null;
         set.run(
-          'duplicate',
-          sameTextDetail(tie),
-          isLib ? tie.otherKey : null,
-          isLib ? (books.get(tie.otherKey)?.uuid ?? null) : null,
+          'better_review',
+          askDetail(tie),
+          calibreId,
+          b?.uuid ?? null,
           factsPlus,
           Date.now(),
           f.id,
         );
+        addCopyReview(this.db, {
+          runId: run.id,
+          fileId: f.id,
+          calibreId,
+          uuid: b?.uuid ?? null,
+          detail: {
+            pair: pairOf(tie),
+            title: b?.title ?? null,
+            ...(b ? {} : { partnerFileId: -tie.otherKey }),
+          },
+        });
       } else if (lostTo) {
         const isLib = lostTo.otherKey > 0;
         const b = isLib ? books.get(lostTo.otherKey) : null;
@@ -3025,7 +3086,7 @@ export class BookArrivals {
           reason: target.reason,
           best: target.best,
         };
-        if (hasReaderData(pd, b.uuid)) {
+        if (hasReaderData(pd, b.uuid) && !progressMoves(target.cls)) {
           set.run(
             'better_review',
             `Better than Calibre book ${target.otherKey}, which has your reading data`,
@@ -3650,18 +3711,17 @@ export class BookArrivals {
         fx.crossChecked = [...(fx.crossChecked ?? []), lib];
         const json = JSON.stringify(fx);
         const lostTo = vs.find((v) => v.keep === 'other');
-        const tie = lostTo ? undefined : sameTextNoWinner(vs, r.id);
+        const tie = lostTo ? undefined : askVerdict(vs, r.id);
         const beat =
           vs.find((v) => v.keep === 'new' && books.get(v.otherKey)) ??
+          (tie && books.get(tie.otherKey) ? tie : undefined) ??
           // Manga part D1: the same pages with no copy clearly better: review, never added.
           vs.find((v) => v.basis === 'pictures' && v.cls === 'review' && books.get(v.otherKey));
-        const named = lostTo ?? tie;
+        const named = lostTo;
         if (named && books.get(named.otherKey)) {
           set.run(
             'duplicate',
-            lostTo
-              ? `The same ${lostTo.basis === 'pictures' ? 'pages' : 'text'} as ${name} book ${lostTo.otherKey}, which is as good or better (${lostTo.reason})`
-              : `The same text as ${name} book ${named.otherKey}; neither copy is better on every measure`,
+            `The same ${named.basis === 'pictures' ? 'pages' : 'text'} as ${name} book ${named.otherKey}, which is as good or better (${named.reason})`,
             named.otherKey,
             books.get(named.otherKey)!.uuid,
             lib,
@@ -3674,7 +3734,9 @@ export class BookArrivals {
           const b = books.get(beat.otherKey)!;
           set.run(
             'better_review',
-            `Better than ${name} book ${beat.otherKey} (${beat.reason}): a copy in the other library is never replaced by itself`,
+            beat === tie
+              ? `The same text as ${name} book ${beat.otherKey}, and you decide: ${beat.best?.reason}`
+              : `Better than ${name} book ${beat.otherKey} (${beat.reason}): a copy in the other library is never replaced by itself`,
             beat.otherKey,
             b.uuid,
             lib,
@@ -3772,11 +3834,6 @@ export class BookArrivals {
 
   private planStep(run: RunRow & { p: RunProgress }, p: RunProgress): void {
     const now = Date.now();
-    this.reapplySameText(
-      run.id,
-      p.pairs.map((x) => x.key),
-      p.libraryId,
-    );
     for (const pair of p.pairs) {
       // A folder's first run (its Preview) is done once every file in it was looked at; from
       // then on it stays done (files a later download leaves waiting don't undo it). Runs that
@@ -4347,12 +4404,17 @@ export class BookArrivals {
             .get(Number(fileId)) as {
             facts_json: string | null;
           };
-          const added = row?.facts_json ? JSON.parse(row.facts_json).addedAs : null;
+          const rowFacts = row?.facts_json ? JSON.parse(row.facts_json) : {};
+          const added = rowFacts.addedAs ?? null;
           const kept = added ? books.get(added.calibreId) : null;
           const old = books.get(x.calibreId);
           if (!kept || !old || old.uuid !== x.uuid) continue;
           if (goneBy1.has(old.calibreId) || goneBy1.has(kept.calibreId)) continue;
-          if (hasReaderData(pd, old.uuid)) {
+          // The removal's handoff carries your progress and collections to the new copy when it
+          // has all the text and nothing of yours yet (the user, 2026-12-30).
+          const move =
+            progressMoves((x.pair as { cls?: string }).cls) && !hasReaderData(pd, kept.uuid);
+          if (hasReaderData(pd, old.uuid) && !move) {
             this.addReview(
               run.id,
               `better:${fileId}:${old.uuid}`,
@@ -4367,6 +4429,35 @@ export class BookArrivals {
           const a = await withFile(old);
           const k = await withFile(kept);
           if (a && k) proposeStage3Removal(pd, a, k, x.pair);
+        }
+        // Your choices about two books already in Calibre.
+        for (const c of libraryChoices(this.db)) {
+          const old = books.get(c.oldId);
+          const added = books.get(c.newId as number);
+          if (!old || !added || old.uuid !== c.oldUuid) continue;
+          if (c.newUuid && added.uuid !== c.newUuid) continue;
+          const done = () =>
+            this.db
+              .prepare('UPDATE calibre_arrival_reviews SET applied_at = ? WHERE id = ?')
+              .run(Date.now(), c.reviewId);
+          if (c.choice === 'keep_both') {
+            this.db
+              .prepare(
+                `INSERT INTO pair_decisions (library_id, a_uuid, b_uuid, decision, decided_at)
+                 VALUES (?, ?, ?, 'keep_both', ?) ON CONFLICT DO NOTHING`,
+              )
+              .run(libraryId, old.uuid, added.uuid, Date.now());
+            done();
+            continue;
+          }
+          const [removed, kept] = c.choice === 'add_new' ? [old, added] : [added, old];
+          // Progress moves only onto a book with none: with progress on both, both books stay.
+          if (hasReaderData(pd, removed.uuid) && hasReaderData(pd, kept.uuid)) continue;
+          const a = await withFile(removed);
+          const k = await withFile(kept);
+          if (!a || !k) continue;
+          proposeStage3Removal(pd, a, k, c.pair);
+          done();
         }
         // Books added by hand: compared with the library as stage 3 compares every book.
         const hand = p.scope.hand
@@ -4429,7 +4520,12 @@ export class BookArrivals {
             best: v.best,
           };
           // A new copy never takes the place of a library book with reader data: review.
-          if (v.keep === 'new' && !news.has(removed.calibreId) && hasReaderData(pd, removed.uuid)) {
+          if (
+            v.keep === 'new' &&
+            !news.has(removed.calibreId) &&
+            hasReaderData(pd, removed.uuid) &&
+            !(progressMoves(v.cls) && !hasReaderData(pd, kept.uuid))
+          ) {
             this.addReview(
               run.id,
               `better:${kept.uuid}:${removed.uuid}`,
@@ -4607,7 +4703,11 @@ export class BookArrivals {
           continue;
         const removed = v.keep === 'new' ? other : b;
         const kept = v.keep === 'new' ? b : other;
-        if (v.keep === 'new' && hasReaderData(pd, removed.uuid)) {
+        if (
+          v.keep === 'new' &&
+          hasReaderData(pd, removed.uuid) &&
+          !(progressMoves(v.cls) && !hasReaderData(pd, kept.uuid))
+        ) {
           this.addReview(
             runId,
             `better:${kept.uuid}:${removed.uuid}`,
@@ -5750,10 +5850,52 @@ export class BookArrivals {
   }
 
   /** A review choice (applied by the next run; better copies: keep the library's / add / both). */
+  /**
+   * One answer for every open "which copy?" question of a group, a page a call so the server is
+   * never held: what was answered and how many are left (the page asks again until none).
+   */
+  answerGroup(libraryId: string, group: string, decision: string): { done: number; left: number } {
+    if (!['keep_library', 'add_new', 'keep_both'].includes(decision) || group === 'other')
+      throw new Error(`Not a choice for these questions: ${decision}`);
+    const ids = (
+      this.db
+        .prepare(
+          `SELECT id, kind, detail_json FROM calibre_arrival_reviews
+           WHERE decision IS NULL AND kind = 'better_copy'
+             AND run_id IN (SELECT id FROM calibre_arrival_runs WHERE library_id IS ?)
+           ORDER BY id`,
+        )
+        .all(libraryId) as { id: number; kind: string; detail_json: string | null }[]
+    )
+      .filter((r) => questionGroup(r.kind, r.detail_json).id === group)
+      .map((r) => r.id);
+    const now = ids.slice(0, ANSWER_PAGE);
+    let done = 0;
+    this.db.transaction(() => {
+      for (const id of now) {
+        try {
+          this.decide(id, decision);
+          done++;
+        } catch {
+          // Added to Calibre since it was asked: marked as seen so it doesn't come back.
+          this.db
+            .prepare(
+              `UPDATE calibre_arrival_reviews SET decision = 'seen', decided_at = ?, applied_at = ?
+               WHERE id = ?`,
+            )
+            .run(Date.now(), Date.now(), id);
+        }
+      }
+    })();
+    return { done, left: ids.length - now.length };
+  }
+
   decide(reviewId: number, decision: string): void {
     const r = this.db
-      .prepare('SELECT kind FROM calibre_arrival_reviews WHERE id = ?')
-      .get(reviewId) as { kind: string } | undefined;
+      .prepare(
+        'SELECT id, kind, file_id, calibre_id, calibre_uuid, detail_json FROM calibre_arrival_reviews WHERE id = ?',
+      )
+      .get(reviewId) as Parameters<typeof chooseForFile>[1] | undefined;
     if (!r) throw new Error('No such review item');
     const allowed: Record<string, string[]> = {
       better_copy: ['keep_library', 'add_new', 'keep_both', 'clear'],
@@ -5775,6 +5917,16 @@ export class BookArrivals {
         'UPDATE calibre_arrival_reviews SET decision = ?, decided_at = ?, applied_at = NULL WHERE id = ?',
       )
       .run(decision === 'clear' ? null : decision, Date.now(), reviewId);
+    // A choice about a file not yet in Calibre takes effect now; the next run adds it or not.
+    if (
+      (r.kind === 'better_copy' || r.kind === 'cross_copy') &&
+      decision !== 'seen' &&
+      chooseForFile(this.db, r, decision as BookChoice | 'clear') &&
+      decision !== 'clear'
+    )
+      this.db
+        .prepare('UPDATE calibre_arrival_reviews SET applied_at = ? WHERE id = ?')
+        .run(Date.now(), reviewId);
     if (r.kind === 'convert' || r.kind === 'identify')
       this.conversionDecided(reviewId, r.kind, decision);
     if (r.kind === 'add_failed' && decision === 'retry') {
@@ -5810,6 +5962,7 @@ export class BookArrivals {
         .prepare(
           `UPDATE calibre_arrival_reviews SET applied_at = ?
            WHERE decision IS NOT NULL AND applied_at IS NULL AND decided_at < ?
+             AND kind NOT IN ('better_copy', 'cross_copy')
              AND run_id IN (SELECT id FROM calibre_arrival_runs WHERE library_id IS ?)`,
         )
         .run(t, run.started_at, p.libraryId ?? null);
@@ -5855,62 +6008,6 @@ export class BookArrivals {
     this.log(
       `New arrivals: run ${runId} ${state}: ${report.added} added, ${report.outcomes.identical ?? 0} identical, ${report.outcomes.duplicate ?? 0} same text, ${report.outcomes.not_imported ?? 0} not imported, ${report.newReview} new to review`,
     );
-  }
-
-  /**
-   * Books decided as new before `sameTextNoWinner` (the 2026-11-24 Preview) are decided again
-   * with it, before anything is planned or added: a new book with the same text as another copy
-   * and no clear winner is a duplicate. Only books still 'new'; once per plan step.
-   */
-  reapplySameText(runId: number, pairKeys?: string[], libraryId?: string | null): number {
-    // Manga part B: the run's own folders (each library's runs decide their own files).
-    const keys = pairKeys ?? [];
-    const rows = (
-      pairKeys
-        ? keys.length
-          ? this.db
-              .prepare(
-                `SELECT id, facts_json FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-                 WHERE outcome = 'new' AND pair_key IN (${keys.map(() => '?').join(', ')})
-                   AND gone_at IS NULL AND json_extract(facts_json, '$.compared') = 1`,
-              )
-              .all(...keys)
-          : []
-        : this.db
-            .prepare(
-              `SELECT id, facts_json FROM calibre_arrival_files INDEXED BY calibre_arrival_files_outcome
-               WHERE outcome = 'new' AND gone_at IS NULL AND json_extract(facts_json, '$.compared') = 1`,
-            )
-            .all()
-    ) as { id: number; facts_json: string }[];
-    const set = this.db.prepare(
-      `UPDATE calibre_arrival_files SET outcome = 'duplicate', detail = ?, calibre_id = ?,
-         calibre_uuid = ?, decided_at = ?, run_id = ? WHERE id = ? AND outcome = 'new'`,
-    );
-    let n = 0;
-    const lib = this.libraryOfRuns(libraryId);
-    this.db.transaction(() => {
-      for (const r of rows) {
-        const tie = sameTextNoWinner(
-          (JSON.parse(r.facts_json) as CompareFacts).verdicts ?? [],
-          r.id,
-        );
-        if (!tie) continue;
-        const uuid = tie.otherKey > 0 ? (lib?.get(tie.otherKey)?.uuid ?? null) : null;
-        set.run(
-          sameTextDetail(tie),
-          tie.otherKey > 0 ? tie.otherKey : null,
-          uuid,
-          Date.now(),
-          runId,
-          r.id,
-        );
-        n++;
-      }
-    })();
-    if (n)
-      this.log(`New arrivals: ${n} books with the same text as another copy decided as duplicates`);
-    return n;
   }
 
   private libraryOfRuns(of?: string | null): Map<number, SnapshotBook> | null {
@@ -6573,12 +6670,7 @@ export class BookArrivals {
               Date.now(),
               f.id,
             );
-        } else if (
-          scan?.verdict === 'better' &&
-          libBook &&
-          inLibrary!.library === libraryId &&
-          !hasReaderData({ main: this.deps.main, libraryId } as PassDeps, libBook.uuid)
-        ) {
+        } else if (scan?.verdict === 'better' && libBook && inLibrary!.library === libraryId) {
           const pair = {
             aInB: scan.measure!.aInB,
             bInA: scan.measure!.bInA,
@@ -7100,7 +7192,15 @@ export class BookArrivals {
     } | null;
   } | null {
     const u = this.conversions.unitOfFile(fileId);
-    if (!u) return null;
+    if (!u) {
+      // A file whose author field is story text: the add names the author.
+      const row = this.db
+        .prepare(
+          `SELECT json_extract(facts_json, '$.addAuthors') AS a FROM calibre_arrival_files WHERE id = ?`,
+        )
+        .get(fileId) as { a: string | null } | undefined;
+      return row?.a ? { formats: [], meta: { authors: JSON.parse(row.a) as string[] } } : null;
+    }
     const n = this.conversions.namesOf(u);
     const ident = u.identify_json ? (JSON.parse(u.identify_json) as Partial<IdentifyState>) : {};
     const id = ident.identity;

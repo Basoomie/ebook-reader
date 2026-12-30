@@ -1164,7 +1164,8 @@ function addAudioRoutes(router: Router, options: CleanupOptions): void {
       const run = typeof raw === 'string' && raw !== '' ? Number(raw) : null;
       if (run !== null && (!Number.isSafeInteger(run) || run <= 0))
         throw new ApiError(400, 'bad_run', 'run must be a run id');
-      res.json(audio.arrivals(String(req.query.list ?? 'new'), { ...page(req), run }));
+      const reason = typeof req.query.reason === 'string' ? req.query.reason || null : null;
+      res.json(audio.arrivals(String(req.query.list ?? 'new'), { ...page(req), run, reason }));
     },
     (rows, req) => audioOr503(options, req).linkArrivals(String(req.query.list ?? 'new'), rows),
   );
@@ -3181,6 +3182,8 @@ export function createCleanupRouter(options: CleanupOptions): Router {
         Number(q.limit ?? 50) || 50,
         library,
         run,
+        // "copies": only the rows kept out for this reason.
+        q.reason || null,
       );
       // The reader's book of each row that names a Calibre book ("Open in the library").
       const rows = withReaderBookIds(listed.items as object[], library, (lib, ids) =>
@@ -3225,6 +3228,21 @@ export function createCleanupRouter(options: CleanupOptions): Router {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="not-imported.csv"');
     res.send('\ufeff' + notImportedCsv(service.db, library));
+  });
+
+  // One answer for a whole group of "which copy?" questions.
+  router.post('/cleanup/arrivals/answer', (req, res) => {
+    const service = serviceOr503(options);
+    const body = (req.body ?? {}) as { group?: unknown; decision?: unknown };
+    if (typeof body.group !== 'string' || typeof body.decision !== 'string')
+      throw new ApiError(400, 'bad_decision', 'group and decision are required');
+    const target = libOf(service, req);
+    if (!target) throw new ApiError(400, 'bad_library', 'no library');
+    try {
+      res.json(service.arrivals.answerGroup(target, body.group, body.decision));
+    } catch (err) {
+      throw new ApiError(400, 'bad_decision', (err as Error).message);
+    }
   });
 
   router.post('/cleanup/arrivals/reviews/:id', (req, res) => {

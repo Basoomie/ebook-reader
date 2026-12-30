@@ -441,7 +441,8 @@ export const LIBRARY_STATE: Record<string, string> = {
 export const REVIEW_CHOICES: Record<string, { id: string; label: string }[]> = {
   better_copy: [
     { id: 'keep_current', label: 'Keep the library’s copy' },
-    { id: 'use_new', label: 'Use the new copy (applied later)' }
+    { id: 'use_new', label: 'Use the new copy' },
+    { id: 'keep_both', label: 'Keep both' }
   ],
   held: [{ id: 'add_anyway', label: 'Add anyway (next run)' }],
   archive: [{ id: 'dismiss', label: 'Dismiss' }],

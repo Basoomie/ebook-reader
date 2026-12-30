@@ -122,6 +122,25 @@ export function createWorkerRouter(
     }),
   );
 
+  /** The launcher that keeps the worker running (worker 1.13.0+). */
+  router.post(
+    '/worker/launcher',
+    asyncHandler(async (req, res) => {
+      const jobs = jobsOr503(options);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const wait =
+        typeof body.wait === 'number' && Number.isFinite(body.wait)
+          ? Math.min(Math.max(0, body.wait), 60)
+          : 0;
+      let closed = false;
+      res.on('close', () => {
+        if (!res.writableFinished) closed = true;
+      });
+      const answer = await jobs.launcherWait(body, wait);
+      if (!closed) res.json(answer);
+    }),
+  );
+
   router.post('/worker/claim', (req, res) => {
     const jobs = jobsOr503(options);
     // WP17: the kinds the PC can run (its programs); a WP16 worker sends none (= all).
@@ -265,6 +284,17 @@ export function createSubtitleJobRouter(db: Database.Database, options: AudioOpt
     }
     jobs.setPaused(paused);
     res.json({ paused: jobs.isPaused() });
+  });
+
+  router.post('/gpu-worker/restart', (_req, res) => {
+    if (!jobsOr503(options).restartWorker()) {
+      throw new ApiError(
+        409,
+        'pc_off',
+        'The PC is off or signed out: nothing there can restart it',
+      );
+    }
+    res.status(202).json({ ok: true });
   });
 
   /** Read-aloud: how long the PC keeps its voice loaded after the last use (minutes). */

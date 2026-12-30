@@ -152,10 +152,18 @@ export interface SubtitleJob {
 }
 
 /** WP16: the GPU worker as the server last heard from it. */
+/** Why the program on the PC isn't there (the server's pc-launcher.ts). */
+export type PcAway = 'never' | 'off' | 'starting' | 'stopped' | 'silent';
+
 export interface GpuWorkerStatus {
   /** false: this server has no job queue (no audiobooks folder). */
   available: boolean;
   online?: boolean;
+  away?: PcAway | null;
+  /** Why the program last ended by itself. */
+  workerError?: string | null;
+  /** What can restart the program; 'none': the PC's program is from before that. */
+  launcher?: 'on' | 'off' | 'none';
   lastSeenAt?: number | null;
   paused?: boolean;
   version?: string | null;

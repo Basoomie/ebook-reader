@@ -2515,6 +2515,22 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 56,
+    name: 'the launcher on the PC',
+    // src/audio/pc-launcher.ts (2026-12-30). One row: what the launcher that keeps the PC's worker
+    // running last said, and a Restart from Settings it hasn't carried out yet.
+    sql: `
+      CREATE TABLE worker_launcher (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        last_seen_at      INTEGER NOT NULL,
+        state             TEXT NOT NULL CHECK (state IN ('running', 'waiting', 'stopped')),
+        error             TEXT,
+        worker_started_at INTEGER,
+        restart_asked_at  INTEGER
+      );
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

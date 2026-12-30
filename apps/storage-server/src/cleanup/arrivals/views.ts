@@ -3,6 +3,8 @@
  * folder's first run, the run's phase with its bar and time left), the folded lists (paged, every
  * count from an index), and the "Not imported" list as CSV.
  */
+import { countGroups, questionGroup } from './question-groups';
+import { runCopies } from './reasons';
 import type Database from 'better-sqlite3';
 import { arrivalPairCounts } from '../proposal-counts';
 import { getSettings } from '../settings';
@@ -281,14 +283,18 @@ function runList(
   off: number,
   lim: number,
   libraryId: string | null,
+  reason: string | null = null,
 ): { total: number; items: unknown[] } {
-  if (!RUN_LISTS.includes(list)) throw new Error(`This list is not kept per run: ${list}`);
+  if (list !== 'copies' && !RUN_LISTS.includes(list))
+    throw new Error(`This list is not kept per run: ${list}`);
   const run = db.prepare('SELECT library_id FROM calibre_arrival_runs WHERE id = ?').get(runId) as
     | { library_id: string | null }
     | undefined;
   // A run of another library has no rows here.
   if (!run || (libraryId && run.library_id && run.library_id !== libraryId))
     return { total: 0, items: [] };
+  if (list === 'copies')
+    return runCopies(listDb(db), { runId, reason, offset: off, limit: lim, where: ofFile() });
   if (list === 'reviews') {
     const total = (
       listDb(db)
@@ -348,10 +354,12 @@ export function arrivalsList(
   libraryId: string | null = null,
   /** Only the rows of this run (RUN_LISTS); null = the list as it is now, whichever run. */
   runId: number | null = null,
-): { total: number; items: unknown[] } {
+  /** "copies": only the rows kept out for this reason. */
+  reason: string | null = null,
+): { total: number; items: unknown[]; reasons?: { id: string; label: string; n: number }[] } {
   const lim = Math.min(200, Math.max(1, limit));
   const off = Math.max(0, offset);
-  if (runId !== null) return runList(db, list, runId, off, lim, libraryId);
+  if (runId !== null) return runList(db, list, runId, off, lim, libraryId, reason);
   const L = libraryId ? [libraryId] : [];
   const rows = listDb(db);
   const ofPairs = (col: string) =>
@@ -471,14 +479,29 @@ export function arrivalsList(
     return { total, items };
   }
   if (list === 'reviews') {
-    const total = (
-      rows
-        .prepare(
-          `SELECT COUNT(*) AS n FROM calibre_arrival_reviews r INDEXED BY calibre_arrival_reviews_open
+    // The questions by what each copy is better at, for the chips and the answer to many at once.
+    const open = rows
+      .prepare(
+        `SELECT r.id, r.kind, r.detail_json
+         FROM calibre_arrival_reviews r INDEXED BY calibre_arrival_reviews_open
+         ${whenSearching(REVIEW_FILES)} WHERE r.decision IS NULL${ofRuns}${ofReview()} ORDER BY r.id`,
+      )
+      .all(...L) as { id: number; kind: string; detail_json: string | null }[];
+    const grouped = open.map((r) => ({ id: r.id, group: questionGroup(r.kind, r.detail_json) }));
+    const reasons = countGroups(grouped.map((g) => g.group));
+    const chosen = reason ? grouped.filter((g) => g.group.id === reason) : null;
+    const only = chosen ? ' AND r.id IN (SELECT value FROM json_each(?))' : '';
+    const ids = chosen ? [JSON.stringify(chosen.map((g) => g.id))] : [];
+    const total = chosen
+      ? chosen.length
+      : (
+          rows
+            .prepare(
+              `SELECT COUNT(*) AS n FROM calibre_arrival_reviews r INDEXED BY calibre_arrival_reviews_open
            ${whenSearching(REVIEW_FILES)} WHERE r.decision IS NULL${ofRuns}${ofReview()}`,
-        )
-        .get(...L) as { n: number }
-    ).n;
+            )
+            .get(...L) as { n: number }
+        ).n;
     const items = rows
       .prepare(
         `SELECT r.id, r.kind, r.file_id, r.calibre_id, r.calibre_uuid, r.calibre_library_id, r.detail_json,
@@ -487,15 +510,29 @@ export function arrivalsList(
          FROM calibre_arrival_reviews r INDEXED BY calibre_arrival_reviews_open
          LEFT JOIN calibre_arrival_files f ON f.id = r.file_id
          LEFT JOIN calibre_arrival_units u ON u.id = r.unit_id
-         WHERE r.decision IS NULL${ofRuns}${ofReview()} ORDER BY r.id LIMIT ? OFFSET ?`,
+         WHERE r.decision IS NULL${ofRuns}${ofReview()}${only} ORDER BY r.id LIMIT ? OFFSET ?`,
       )
-      .all(...L, lim, off);
-    return { total, items };
+      .all(...L, ...ids, lim, off) as { kind: string; detail_json: string | null }[];
+    return {
+      total,
+      items: items.map((it) => {
+        const g = questionGroup(it.kind, it.detail_json);
+        return g.id === 'other' ? it : { ...it, reasonLabel: g.label };
+      }),
+      reasons,
+    };
   }
   if (list === 'chosen') {
     // Choices made on "To look at" that no run has applied yet: shown so a choice can be taken
     // back (they left the list above once made, with no way to change them). A small table.
-    const where = `WHERE r.decision IS NOT NULL AND r.applied_at IS NULL${ofRuns}${ofReview()}`;
+    // A choice about a file not yet in Calibre takes effect at once and can still be changed
+    // until an On run has started after it.
+    const where = `WHERE r.decision IS NOT NULL AND (r.applied_at IS NULL OR (
+        r.kind IN ('better_copy', 'cross_copy')
+        AND r.file_id IN (SELECT id FROM calibre_arrival_files
+          WHERE outcome <> 'added' AND json_extract(facts_json, '$.addedAs') IS NULL)
+        AND r.decided_at >= (SELECT COALESCE(MAX(started_at), 0) FROM calibre_arrival_runs
+          WHERE state = 'done' AND mode = 'on')))${ofRuns}${ofReview()}`;
     const total = (
       rows
         .prepare(

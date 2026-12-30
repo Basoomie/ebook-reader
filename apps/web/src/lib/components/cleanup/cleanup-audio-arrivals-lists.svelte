@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ReasonChips from './cleanup-reason-chips.svelte';
+  import type { CopyReason } from '$lib/cleanup/cleanup-api';
   /**
    * @license BSD-3-Clause
    * Copyright (c) 2026, ッツ Reader Authors
@@ -91,16 +93,34 @@
     void load(offset);
   }
 
+  /** Copies only: the reasons with their counts, and the one shown ('' = all). */
+  let reasons: CopyReason[] = [];
+  let reason = '';
+
   async function load(at: number, which = list) {
     const mine = ++asked;
     error = '';
     try {
-      const r = def
-        ? await pageAcross(def.lists, at, PAGE, (l, o, lim) =>
-            api.finding(finding).audioArrivals(l, o, lim, { run: runId })
-          )
-        : await api.finding(finding).audioArrivals(which, at, PAGE);
+      // The copies are one list, so a chip can filter and count them all.
+      const copies =
+        tile === 'copies'
+          ? await api.finding(finding).audioArrivals('copies', at, PAGE, { run: runId, reason })
+          : null;
+      const r = copies
+        ? {
+            total: copies.total,
+            items: copies.items.map((x) => ({
+              ...x,
+              list: x.reasonId === 'identical' ? 'identical' : 'duplicate'
+            }))
+          }
+        : def
+          ? await pageAcross(def.lists, at, PAGE, (l, o, lim) =>
+              api.finding(finding).audioArrivals(l, o, lim, { run: runId })
+            )
+          : await api.finding(finding).audioArrivals(which, at, PAGE);
       if (mine !== asked) return;
+      reasons = copies?.reasons ?? [];
       total = r.total;
       items = r.items;
       offset = at;
@@ -157,7 +177,7 @@
       audio: card.folder ? { library, folder: card.folder } : null
     },
     ...card.recordings.have.map((c) => ({
-      side: 'The book you have',
+      side: card.haveSide,
       title: folderBook(c.absFolder ?? '').title,
       lines: [folderBook(c.absFolder ?? '').where, recordingLine(c)],
       audio: { library, folder: c.absFolder },
@@ -221,6 +241,14 @@
 {:else if ask}
   <StepHint>{ASK_HINT[ask === 'arrivals' ? 'a_sort' : 'a_chg']} {ASK_CARRIED}</StepHint>
 {/if}
+<ReasonChips
+  {reasons}
+  chosen={reason}
+  on:choose={(e) => {
+    reason = e.detail;
+    void load(0);
+  }}
+/>
 <StepListView
   {chips}
   bind:picked

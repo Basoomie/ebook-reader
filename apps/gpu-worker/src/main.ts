@@ -1,7 +1,7 @@
 /**
  * ッツ Reader GPU worker (WP16), for the user's PC.
  *
- *   node C:\ttsu-worker\app\main.js          run (started at sign-in by a Startup shortcut (start-hidden.vbs))
+ *   node C:\ttsu-worker\app\main.js          run (started and kept running by launcher.js)
  *   node C:\ttsu-worker\app\main.js check    test the setup and print what is missing
  *   node C:\ttsu-worker\app\main.js build-tts  build the TTS program's image (WP17), once per
  *                                            Windows account and after each worker update
@@ -16,7 +16,7 @@
  *                                            phase 12 session 5, llama.cpp), once per PC
  *
  * Settings: C:\ttsu-worker\config.json (see config.example.json). Only one worker runs at
- * a time (a lock file next to the work folder).
+ * a time (single.ts).
  */
 import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
@@ -25,39 +25,10 @@ import { ServerApi } from './api';
 import { ConfigError, configPath, loadSettings, type WorkerSettings } from './config';
 import { DiscordPresence } from './discord';
 import { fileLogger } from './log';
+import { startedByClaude, takeName } from './single';
 import { installProgram, programCommand, programInstalled } from './speaker-program';
 import { runDocker } from './subplz';
 import { Worker, WORKER_VERSION } from './worker';
-
-function lockFile(s: WorkerSettings): string {
-  return path.join(path.dirname(s.workDir), 'worker.lock');
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-/** Takes the lock, or returns the pid of the worker that holds it. */
-function takeLock(file: string): number | null {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  for (let i = 0; i < 2; i++) {
-    try {
-      fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
-      return null;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      const pid = Number(fs.readFileSync(file, 'utf8').trim());
-      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && alive(pid)) return pid;
-      fs.rmSync(file, { force: true }); // left by a worker that is gone
-    }
-  }
-  return null;
-}
 
 async function check(s: WorkerSettings): Promise<boolean> {
   const api = new ServerApi(s);
@@ -397,35 +368,35 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const log = fileLogger(settings.logDir, settings.logMaxMB);
-  const lock = lockFile(settings);
-  const holder = takeLock(lock);
-  if (holder !== null) {
-    log.error(`Another GPU worker is already running (process ${holder}); this one exits.`);
-    process.exit(0);
+  if (startedByClaude()) {
+    console.error('Error: not started, it would end with the Claude app. It starts at sign-in.');
+    process.exit(4);
+  }
+  if (!(await takeName('worker', settings.workDir))) {
+    console.error('Error: another GPU worker is already running on the PC');
+    process.exit(3);
   }
   const worker = new Worker({ settings, api: new ServerApi(settings), log });
   // The Discord status: its own loop, so a job of hours doesn't hold it and it can't hold a job.
   const discord = new DiscordPresence({ api: new ServerApi(settings), log });
-  const release = () => {
-    try {
-      if (fs.readFileSync(lock, 'utf8').trim() === String(process.pid)) fs.rmSync(lock);
-    } catch {
-      // Already gone.
-    }
-  };
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const) {
     process.on(sig, () => {
       log.info(`${sig}: stopping after the current step`);
       worker.stop();
       discord.stop();
-      release();
       // A job in progress is left to its lease on the server; SubPlz is not killed here.
       setTimeout(() => process.exit(0), 2000).unref();
     });
   }
-  process.on('exit', release);
+  // The launcher: a new version was installed.
+  process.on('message', (m: { finish?: boolean }) => {
+    if (m.finish) worker.finish();
+  });
+  // The launcher is gone: the next one starts its own worker.
+  process.on('disconnect', () => worker.finish());
   void discord.run().catch((err) => log.error(`Discord status: ${(err as Error).message}`));
   await worker.run();
+  process.exit(0);
 }
 
 void main().catch((err) => {

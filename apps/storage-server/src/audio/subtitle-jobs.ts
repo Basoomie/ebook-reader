@@ -56,6 +56,13 @@ import {
 } from './book-language';
 import { languageSettled } from '../counts/book-languages';
 import type Database from 'better-sqlite3';
+import {
+  askRestart,
+  launcherCheckIn,
+  type PcPresence,
+  pcPresence,
+  pendingRestart,
+} from './pc-launcher';
 import { getLibrary } from '../calibre/libraries';
 import { getBookFileFor } from '../catalog/queries';
 import type { BookTextRead, BookWordsPut } from './subtitle-text';
@@ -267,10 +274,7 @@ export class JobRequestError extends Error {
   }
 }
 
-export interface WorkerStatus {
-  /** Seen within WORKER_OFFLINE_SECONDS. */
-  online: boolean;
-  lastSeenAt: number | null;
+export interface WorkerStatus extends PcPresence {
   paused: boolean;
   version: string | null;
   image: string | null;
@@ -783,6 +787,34 @@ export class SubtitleJobService {
     return engines.some((e) => !this.voiceWait(e ?? undefined));
   }
 
+  /** Whether the PC's worker is there, and if not, why. */
+  presence(): PcPresence {
+    return pcPresence(this.db, this.now(), this.config.offlineSeconds * 1000);
+  }
+
+  /** The launcher's check-in, held open like the worker's until a Restart or the time is up. */
+  async launcherWait(
+    input: Record<string, unknown>,
+    waitSeconds: number,
+  ): Promise<{ restart: number | null }> {
+    const until = Date.now() + waitSeconds * 1000;
+    let answer = launcherCheckIn(this.db, this.now(), input);
+    while (answer.restart === null && Date.now() < until) {
+      await this.waitForWork(until - Date.now());
+      answer = { restart: pendingRestart(this.db) };
+    }
+    return answer;
+  }
+
+  /** Settings' Restart: false when nothing on the PC can carry it out. */
+  restartWorker(): boolean {
+    if (this.presence().launcher !== 'on') return false;
+    askRestart(this.db, this.now());
+    this.log('GPU worker: restart asked from Settings');
+    this.notify();
+    return true;
+  }
+
   status(userId: string): WorkerStatus {
     this.expireLeases();
     const s = this.statusRow();
@@ -796,9 +828,7 @@ export class SubtitleJobService {
     ).map(toJob);
     const hold = getHold(this.db, 'switch');
     return {
-      online:
-        s.last_seen_at !== null && this.now() - s.last_seen_at <= this.config.offlineSeconds * 1000,
-      lastSeenAt: s.last_seen_at,
+      ...this.presence(),
       paused: s.paused === 1,
       version: s.worker_version,
       image: s.image,

@@ -4,7 +4,7 @@
  * All rights reserved.
  */
 
-import { timeAgo } from '$lib/audio/audio-link';
+import { programAway, timeAgo } from '$lib/audio/audio-link';
 import type { SentenceClip, SentencePc } from '$lib/audio/tts-types';
 import { LibraryApiError, type LibraryApi } from '$lib/library/api';
 import type { LibraryClipSource, PcClipSource, PendingClip } from './pending-clip';
@@ -33,6 +33,8 @@ export function pcClipFileName(bookId: string, clipId: string): string {
 export function pcWaitText(clip: Pick<SentenceClip, 'state'>, pc: SentencePc, now: number): string {
   if (clip.state === 'running') return 'the PC is reading it';
   if (pc.paused) return 'the PC is paused (Settings > Audiobooks)';
+  const away = programAway(pc.away);
+  if (away) return away;
   if (!pc.online) {
     return pc.lastSeenAt
       ? `the PC is off (last seen ${timeAgo(pc.lastSeenAt, now)})`

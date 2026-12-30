@@ -57,6 +57,8 @@ export async function picture(seed: number, width: number, quality: number): Pro
 
 export interface Stage3EpubSpec {
   title: string;
+  /** The OPF's author (default: none or the fixture's own). */
+  author?: string;
   /** The text of each chapter (plain characters; split into paragraphs). */
   chapters: string[];
   /** Wrap the first two characters of every paragraph in ruby. */
@@ -112,7 +114,7 @@ export function makeTextEpub(spec: Stage3EpubSpec): Buffer {
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:title>${esc(spec.title)}</dc:title>
-<dc:creator>作者</dc:creator>
+<dc:creator>${esc(spec.author ?? '作者')}</dc:creator>
 <dc:language>ja</dc:language>
 <dc:identifier id="uid">urn:uuid:${Buffer.from(spec.title).toString('hex').slice(0, 32)}</dc:identifier>
 </metadata>

@@ -1433,14 +1433,17 @@ export class AudioCleanupService {
    * Stage 7's lists, with what their rows show of the library: a proven copy's row names the
    * library's book (`absFolder`), a better copy both recordings (`recordings`).
    */
-  arrivals(list: string, opts: { offset?: number; limit?: number; run?: number | null } = {}) {
+  arrivals(
+    list: string,
+    opts: { offset?: number; limit?: number; run?: number | null; reason?: string | null } = {},
+  ) {
     const page: { total: number; items: unknown[] } = this.stage7?.list(list, opts) ?? {
       total: 0,
       items: [],
     };
     const rows = page.items as Record<string, unknown>[];
     if (!rows.length) return page;
-    if (list === 'identical' || list === 'duplicate' || list === 'better') {
+    if (['identical', 'duplicate', 'better', 'copies'].includes(list)) {
       const at = this.copiesByKey();
       return {
         ...page,

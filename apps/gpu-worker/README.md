@@ -29,7 +29,7 @@ The SubPlz image is pinned by digest: `kanjieater/subplz@sha256:58cddc13c51789d6
 
 ## Set up on the PC
 
-The worker works in whichever Windows account you are signed in to. Docker Desktop and the start at sign-in are per account, so steps 1–3 and 7 are done **in each account** that should run it. Steps 4–6 are done once: `C:\ttsu-worker` is shared by all accounts. If two accounts are signed in at the same time, only the first worker runs (a lock file in `C:\ttsu-worker`).
+The worker works in whichever Windows account you are signed in to. Docker Desktop and the start at sign-in are per account, so steps 1–3 and 7 are done **in each account** that should run it. Steps 4–6 are done once: `C:\ttsu-worker` is shared by all accounts. If two accounts are signed in at the same time, only the first one's worker runs; the other takes over within half a minute when that account signs out.
 
 1. **Docker Desktop.** Open Settings > General. Turn on **Start Docker Desktop when you sign in**, and turn on **Use the WSL 2 based engine** (the Hyper-V engine can't use the GPU and is limited to its own small memory setting). The NVIDIA driver that is already installed gives WSL2 the GPU, so nothing else is needed: no CUDA toolkit and no Python on Windows.
 2. **Pull the SubPlz image** (several GB):
@@ -49,17 +49,21 @@ The worker works in whichever Windows account you are signed in to. Docker Deskt
    ```
    npx -y pnpm@9.15.9 --filter ttsu-gpu-worker run install-local
    ```
-   This creates `C:\ttsu-worker\` (`app\`, `config.json`, `config.example.json`, `start-hidden.vbs`). Open `C:\ttsu-worker\config.json` and put in the server address (`http://192.168.1.5:3081`) and the token. Running it again later updates `app\` and keeps your `config.json`.
+   This creates `C:\ttsu-worker\` (`app\`, `config.json`, `config.example.json`, `start-hidden.vbs`). Open `C:\ttsu-worker\config.json` and put in the server address (`http://192.168.1.5:3081`) and the token. Running it again later updates `app\` and keeps your `config.json`; a running worker finishes its job and starts again as the new version by itself (1.13.0). Never stop or start it for an update.
 6. **Test it:**
    ```
    node C:\ttsu-worker\app\main.js check
    ```
    Every line should say `OK`.
 7. **Start it at sign-in** (in each account; PowerShell, no admin needed). This puts a shortcut in that account's Startup folder:
+
    ```
    $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Startup'))\ttsu GPU worker.lnk"); $s.TargetPath = 'wscript.exe'; $s.Arguments = '"C:\ttsu-worker\start-hidden.vbs"'; $s.Save()
    ```
-   To start it now without signing out: `wscript.exe "C:\ttsu-worker\start-hidden.vbs"`. To stop starting it, delete `ttsu GPU worker` from the Startup folder (Win+R, `shell:startup`).
+
+   It runs from the next sign-in on. To stop starting it, delete `ttsu GPU worker` from the Startup folder (Win+R, `shell:startup`).
+
+   The shortcut starts the **launcher** (`app\launcher.js`, 1.13.0), a small program that stays on while you are signed in and keeps the worker running: it starts it again after a crash (after 5, 30, 180 and 600 seconds; after `maxCrashes` in a row it leaves it off and the reader says why), after an update, and on **Settings > Audiobooks > Restart** in the reader, also when the worker hangs. It refuses to start inside the Claude app, because everything started there ends when that app updates (2026-12-28: Anki's sentence audio waited two days).
 
 If the worker can't reach the NAS while NordVPN is connected, turn on NordVPN's setting that allows the local network (LAN discovery).
 
@@ -95,7 +99,9 @@ node C:\ttsu-worker\app\main.js pull-speakers
 
 Then `check` should also say `OK  Speaker program on the PC`, `OK  GPU visible to the speaker program` and `OK  Speaker models folder`. A speaker model is downloaded the first time a book uses it, into `C:\Data\LLM\Models\ttsu-reader-speakers\<owner>--<repo>\<version>\` (Gemma 4 26B A4B: 13.6 GB), and its sha256 is checked once. It leaves 3 GB of the graphics memory that is really free when it starts to other programs (`speakerGpuMarginMiB` in `config.json`), and takes turns with the voice: read-aloud and sentence audio go first.
 
-After a worker update that changes `tts\` (the image tag in `TTS_IMAGE` changes, e.g. `ttsu-irodori:3`), run step 8 again in each account; until then `check` and Settings say the TTS program is missing, and subtitle jobs keep working.
+The program's own files (`ttsu_tts.py`, `kana.py`) run from `C:\ttsu-worker\app\tts` since 1.13.1 (`-v C:\ttsu-worker\app\tts:/opt/ttsu:ro` in both commands above), so a change to them needs only the worker's update. When the graphics card has no room for the voice sample, it is converted on the processor (about 15 seconds for a 50-second sample, once per loading) and `logs\worker.log` says so.
+
+After a worker update that changes `tts\Dockerfile` (the image tag in `TTS_IMAGE` changes, e.g. `ttsu-irodori:3`), run step 8 again in each account; until then `check` and Settings say the TTS program is missing, and subtitle jobs keep working.
 
 Speed on the RTX 4070 (measured): Irodori v4.1 Small reads about 7 times faster than real time, so a 10-hour audiobook takes about an hour and a half; the first chapter of a job waits 1–2 minutes while the model loads. The desktop's other programs share the GPU's memory; a model call that runs out of memory is retried in smaller batches (`ttsBatchSize`).
 
@@ -155,6 +161,7 @@ is downloaded and tested with one sentence first). Needs the image `ttsu-voices:
 | workDir                  | `C:\ttsu-worker\work`                     | Temporary job folders; plain ASCII, no spaces                    |
 | logDir                   | `C:\ttsu-worker\logs`                     | `worker.log`, rotated to `worker.log.1`                          |
 | image                    | the pinned digest above                   | The SubPlz image                                                 |
+| maxCrashes               | 5                                         | The launcher gives up after this many crashes in a row           |
 | maxRunHours              | 8                                         | SubPlz is stopped after this long                                |
 | minFreeGB                | 5                                         | Free space kept on the work folder's drive besides the job       |
 | logMaxMB                 | 5                                         | Log size before it is rotated                                    |

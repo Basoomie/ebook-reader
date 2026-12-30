@@ -78,6 +78,8 @@ export interface ClassifyInput {
   everLinked: Set<string>;
   /** Copy keys the user chose "Add anyway" for (held arrivals). */
   addAnyway: Set<string>;
+  /** Copy keys the user chose "Keep both" for (better copies): linked beside the library's. */
+  keepBoth?: Set<string>;
   /**
    * Torrent paths of the audiobooks the reader made itself, in a library that keeps them out of
    * its main folder (`readerMadeFiles`): never a new book.
@@ -185,10 +187,19 @@ export function classifyArrivals(input: ClassifyInput): ClassifyResult {
       const better = arrivals.filter(
         (c) => !dropped.has(c.key) && provenGroup(c.group) && !identicalToLibrary(c),
       );
+      const both = arrivals.filter((c) => input.keepBoth?.has(c.key));
+      if (both.length) {
+        put(
+          'new',
+          'You chose to keep both',
+          both.map((c) => c.key),
+        );
+        continue;
+      }
       if (better.length && linked.every((c) => dropped.get(c.key)?.kept !== undefined)) {
         put(
           'better',
-          'Proven the same recording as a book in the library, and the new copy is the better one: the library keeps its copy (never replaced automatically)',
+          'Proven the same recording as a book in the library, and the new copy is the better one: your copy stays unless you choose the new one',
         );
         continue;
       }
@@ -462,9 +473,17 @@ export function loadClassifyInputs(
     )
     .all() as { review_key: string }[])
     addAnyway.add(r.review_key.slice('held:'.length));
+  const keepBoth = new Set<string>();
+  for (const r of db
+    .prepare(
+      `SELECT review_key FROM audio_arrival_reviews WHERE kind = 'better_copy' AND decision = 'keep_both'`,
+    )
+    .all() as { review_key: string }[])
+    for (const k of r.review_key.slice('better:'.length).split(',')) keepBoth.add(k);
   return {
     units,
     copies,
+    keepBoth,
     files,
     decisions,
     baseline: buildBaseline(db),
