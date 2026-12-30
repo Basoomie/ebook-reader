@@ -52,6 +52,8 @@ export interface WorkerSettings {
   dockerPath: string;
   /** Tests only: arguments put before docker's own (dockerPath = node, this = a script). */
   dockerPrefixArgs: string[];
+  /** 1.13.0: the launcher gives up after this many crashes in a row. */
+  maxCrashes: number;
   /** SubPlz is stopped after this long (hours). */
   maxRunHours: number;
   /** Memory SubPlz may use for a book that is not Japanese (GB). */
@@ -148,6 +150,7 @@ export const DEFAULTS: Omit<WorkerSettings, 'serverUrl' | 'token'> = {
   image: PINNED_IMAGE,
   dockerPath: 'docker',
   dockerPrefixArgs: [],
+  maxCrashes: 5,
   maxRunHours: 8,
   recognitionMemoryGB: 6,
   minFreeGB: 5,
@@ -252,6 +255,7 @@ export function parseSettings(raw: unknown): WorkerSettings {
     image: str(r, 'image'),
     dockerPath: str(r, 'dockerPath'),
     dockerPrefixArgs: (prefix as string[] | undefined) ?? [],
+    maxCrashes: Math.round(num(r, 'maxCrashes', 1)),
     maxRunHours: num(r, 'maxRunHours', 0.001),
     recognitionMemoryGB: num(r, 'recognitionMemoryGB', 1),
     minFreeGB: num(r, 'minFreeGB', 0),

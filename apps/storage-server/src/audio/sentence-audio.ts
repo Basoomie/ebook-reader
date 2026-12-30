@@ -24,6 +24,7 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
 import path from 'path';
+import type { PcPresence } from './pc-launcher';
 import { statFile } from '../calibre/source-fs';
 import { audioLanguage } from './book-language';
 import { getLink } from './audio-links';
@@ -53,9 +54,7 @@ export interface SentenceClipView {
 }
 
 /** The PC as the device's waiting text needs it. */
-export interface PcView {
-  online: boolean;
-  lastSeenAt: number | null;
+export interface PcView extends PcPresence {
   paused: boolean;
   problem: string | null;
   /** Whether the PC's program reads sentence audio (null: it hasn't asked for work yet). */
@@ -425,9 +424,8 @@ export class SentenceAudioService implements SentenceJobHooks {
 
   private pc(jobId: number | null): PcView {
     const s = this.db.prepare('SELECT * FROM worker_status WHERE id = 1').get() as
-      | { paused: number; last_seen_at: number | null; problem: string | null }
+      | { paused: number; problem: string | null }
       | undefined;
-    const offlineMs = this.jobs.config.offlineSeconds * 1000;
     const running = this.db
       .prepare(
         `SELECT j.id, j.kind, b.title FROM worker_jobs j LEFT JOIN books b ON b.id = j.book_id
@@ -436,8 +434,7 @@ export class SentenceAudioService implements SentenceJobHooks {
       .get() as { id: number; kind: WorkerJob['kind']; title: string | null } | undefined;
     const readsClips = this.jobs.readsSentenceAudio();
     return {
-      online: !!s?.last_seen_at && this.now() - s.last_seen_at <= offlineMs,
-      lastSeenAt: s?.last_seen_at ?? null,
+      ...this.jobs.presence(),
       paused: s?.paused === 1,
       problem: s?.problem ?? null,
       readsClips,

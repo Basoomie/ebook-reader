@@ -138,6 +138,7 @@ describe('migrations', () => {
       'user_seeds',
       'users',
       'worker_jobs',
+      'worker_launcher',
       'worker_status',
     ]);
   });

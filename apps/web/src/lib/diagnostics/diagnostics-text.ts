@@ -4,7 +4,7 @@
  * All rights reserved.
  */
 
-import { timeAgo } from '$lib/audio/audio-link';
+import { programAway, timeAgo } from '$lib/audio/audio-link';
 import { workerJobTitle } from '$lib/audio/tts-text';
 import { LibraryApiError } from '$lib/library/api';
 import type { DiagnosticsPcWorker } from './diagnostics-api';
@@ -64,6 +64,8 @@ export function lastSeenText(at: number | null | undefined, now: number): string
 export function pcWorkerStateText(w: DiagnosticsPcWorker): string {
   if (!w.available) return 'Not set up on the server (no audiobooks folder).';
   if (w.paused) return 'Paused: the PC takes no new jobs.';
+  const away = programAway(w.away);
+  if (away) return `On, but ${away}.`;
   if (!w.online) return w.lastSeenAt ? 'Off.' : 'Not set up yet: no PC has checked in.';
   if (w.problem) return `On, but: ${w.problem.replace(/\.$/, '')}.`;
   return 'On.';

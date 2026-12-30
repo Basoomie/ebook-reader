@@ -4,7 +4,7 @@
  * All rights reserved.
  */
 
-import type { SubtitleJob } from '$lib/audio/audio-types';
+import type { PcAway, SubtitleJob } from '$lib/audio/audio-types';
 import type { AudiobookJob } from '$lib/audio/tts-types';
 import { errorFrom, send } from '$lib/library/api';
 
@@ -30,6 +30,7 @@ export type DiagnosticsPcWorker =
   | {
       available: true;
       online: boolean;
+      away?: PcAway | null;
       paused: boolean;
       lastSeenAt: number | null;
       problem: string | null;

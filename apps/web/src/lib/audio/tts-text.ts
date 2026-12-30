@@ -9,7 +9,7 @@
  * voices, in everyday words (no "TTS", "job" or "voice map" on screen).
  */
 
-import { holdWaitText, timeAgo } from './audio-link';
+import { holdWaitText, programAway, timeAgo } from './audio-link';
 import type { GpuWorkerStatus, SubtitleJob } from './audio-types';
 import type { ListFilter } from '$lib/settings/paged-list';
 import type {
@@ -61,6 +61,8 @@ export function ttsWaitText(
   const held = holdWaitText({ kind: job.kind ?? '' }, worker, now);
   if (held) return held;
   if (worker.paused) return 'Waiting: the PC is paused (Settings > Audiobooks).';
+  const away = programAway(worker.away);
+  if (away) return `Waiting: ${away}.`;
   if (!worker.online) {
     return worker.lastSeenAt
       ? `Waiting for the PC to be switched on (last seen ${timeAgo(worker.lastSeenAt, now)}).`

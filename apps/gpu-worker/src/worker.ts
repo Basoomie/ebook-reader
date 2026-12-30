@@ -71,7 +71,7 @@ const TTS_KINDS: JobKind[] = [
  * 1.11.0: the speaker program runs directly on Windows below normal priority, leaves the graphics
  * card and memory other programs need, and steps aside when the PC fills up (speaker-program.ts).
  */
-export const WORKER_VERSION = '1.12.0';
+export const WORKER_VERSION = '1.13.0';
 
 const AUDIO_EXTENSIONS = new Set(['.m4b', '.m4a', '.mp3']);
 
@@ -223,11 +223,31 @@ export class Worker {
   async clearLeftovers(): Promise<void> {
     await fsp.mkdir(this.s.workDir, { recursive: true });
     if (await stopLeftoverProgram(this.s)) this.log.info('Stopped a leftover speaker program');
+    await this.removeLeftoverContainers();
     for (const name of await fsp.readdir(this.s.workDir)) {
       if (/^job-\d+$/.test(name)) {
         await fsp.rm(path.join(this.s.workDir, name), { recursive: true, force: true });
         this.log.info(`Removed the leftover folder ${name}`);
       }
+    }
+  }
+
+  /**
+   * 1.13.0: the containers of a worker that was ended in the middle of a job. They would go
+   * on using the graphics card, and the same job could not start under their name.
+   */
+  private async removeLeftoverContainers(): Promise<void> {
+    const docker = (args: string[]) =>
+      runDocker(this.s.dockerPath, [...this.s.dockerPrefixArgs, ...args], 60_000);
+    try {
+      const names = (await docker(['ps', '-a', '--format', '{{.Names}}']))
+        .split(/\r?\n/)
+        .filter((n) => /^ttsu-(subplz|tts|ocr)-(\d+|live)$/.test(n));
+      if (names.length === 0) return;
+      await docker(['rm', '-f', ...names]);
+      this.log.info(`Removed what an ended worker left running: ${names.join(', ')}`);
+    } catch {
+      // Docker isn't up yet (sign-in): then nothing of it runs either.
     }
   }
 
@@ -323,12 +343,20 @@ export class Worker {
       }
       if (wait > 0 && !this.stopping) await this.sleep(wait * 1000);
     }
+    await this.side;
+    await this.engine.quit('the worker stops');
   }
 
   stop(): void {
     this.stopping = true;
     this.wake?.();
     void this.engine.quit('the worker stops');
+  }
+
+  /** 1.13.0: ends run() once the job (and the book read beside it) is done. */
+  finish(): void {
+    this.stopping = true;
+    this.wake?.();
   }
 
   private sleep(ms: number): Promise<void> {

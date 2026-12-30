@@ -6,7 +6,7 @@
 
 /** WP17: generated audiobooks, previews, voice presets and the model list (server shapes). */
 
-import type { SubtitleJobState } from './audio-types';
+import type { PcAway, SubtitleJobState } from './audio-types';
 import type { FixSummary } from './pronunciation/fix-types';
 
 export type TtsJobKind =
@@ -256,6 +256,7 @@ export interface SentenceClip {
 /** The PC, as a waiting sentence clip's status needs it. */
 export interface SentencePc {
   online: boolean;
+  away?: PcAway | null;
   lastSeenAt: number | null;
   paused: boolean;
   problem: string | null;
@@ -288,6 +289,7 @@ export interface ReadAloudBatch {
 /** The PC as read-aloud's status needs it. */
 export interface ReadAloudPc {
   online: boolean;
+  away?: PcAway | null;
   lastSeenAt: number | null;
   paused: boolean;
   problem: string | null;

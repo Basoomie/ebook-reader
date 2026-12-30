@@ -4,6 +4,7 @@
   "cacheDir": "C:\\Data\\Japanese\\Books\\SyncCache",
   "workDir": "C:\\ttsu-worker\\work",
   "logDir": "C:\\ttsu-worker\\logs",
+  "maxCrashes": 5,
   "maxRunHours": 8,
   "minFreeGB": 5,
   "logMaxMB": 5,
