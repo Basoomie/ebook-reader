@@ -26,6 +26,8 @@
  *              before
  */
 import type Database from 'better-sqlite3';
+import { stageIds } from './build-inputs';
+import { planSwaps, swapNote, type SwapNote } from './swaps';
 import { sharedByDedup } from './inode-moves';
 import path from 'path';
 import { DISK_OWNERS, type DiskLock } from '../disk-lock';
@@ -64,6 +66,8 @@ export const LIBRARY_SIDECAR_VERSION = '1.4.2';
 export const ENGLISH_SIDECAR_VERSION = '1.5.0';
 /** WP22b follow-up: a link may go up from a part folder into its book's own folder (1.6.1). */
 export const LIFT_SIDECAR_VERSION = '1.6.1';
+/** swapOut/swapIn ("Use the new copy"): an older sidecar is never given one. */
+export const SWAP_SIDECAR_VERSION = '1.10.0';
 const HOLD_MS = 2000;
 const SLICE = 200;
 /** metadata.json and covers in a book folder: ours or Audiobookshelf's, never the reader's. */
@@ -185,7 +189,14 @@ export interface ChangesDeps {
 
 export interface LibraryBatchOp {
   id: number;
-  kind: 'replace_metadata' | 'move_book' | 'rmdir' | 'reader_link' | 'rename_file';
+  kind:
+    | 'replace_metadata'
+    | 'move_book'
+    | 'rmdir'
+    | 'reader_link'
+    | 'rename_file'
+    | 'swap_out'
+    | 'swap_in';
   book: string | null;
   dst: string;
   src: { rel: string; raw: string | null } | null;
@@ -1295,6 +1306,21 @@ export class LibraryChanges {
     const counts = emptyCounts();
     // The reader-written files that get their original name (read only).
     const readerFiles = await this.readerFiles(c);
+    // Your "Use the new copy" choices, and each one's item in Audiobookshelf (GET only).
+    const analysis = stageIds(db, this.lib).ids?.s3;
+    const planned = analysis ? planSwaps(db, this.lib, analysis) : { swaps: [], refused: [] };
+    const sidecar = this.deps.sidecarVersion().version;
+    const tooOld = !versionAtLeast(sidecar, SWAP_SIDECAR_VERSION);
+    const itemOf = new Map<number, string>();
+    const client = planned.swaps.length ? this.absClient() : null;
+    const absLib = client ? await this.absLibrary(client).catch(() => null) : null;
+    if (client && absLib) {
+      const items = await this.absItems(client, absLib.id).catch(() => new Map<string, string>());
+      for (const w of planned.swaps) {
+        const item = items.get(w.folder.slice(this.L.length));
+        if (item) itemOf.set(w.bookId, item);
+      }
+    }
     db.transaction(() => {
       db.prepare('DELETE FROM audio_library_changes WHERE run_id = ?').run(runId);
       db.prepare('DELETE FROM audio_library_ops WHERE run_id = ?').run(runId);
@@ -1449,7 +1475,73 @@ export class LibraryChanges {
         counts.readerFiles++;
       }
       counts.readerWaiting = readerFiles.waiting;
-      // The reader's links these moves and renames change.
+      // Your "Use the new copy" choices: the old files' library names go, the download's come in.
+      const changed = new Set(changes.filter((ch) => !ch.skipped).map((ch) => ch.bookId));
+      // Why a choice waits is kept with its question, shown on the page.
+      const why = db.prepare(
+        `UPDATE audio_arrival_reviews SET detail_json = json_set(detail_json, '$.waits', ?) WHERE id = ?`,
+      );
+      for (const r of planned.refused) why.run(r.why, r.reviewId);
+      const swaps: typeof planned.swaps = [];
+      for (const w of planned.swaps) {
+        const wait = tooOld
+          ? `Waiting for the linking sidecar ${SWAP_SIDECAR_VERSION} or newer`
+          : changed.has(w.bookId)
+            ? 'Its details change first; the new copy follows in the next run'
+            : null;
+        why.run(wait, w.reviewId);
+        if (!wait) swaps.push(w);
+      }
+      for (const w of swaps) {
+        const note: SwapNote = { kind: 'swap', text: 'Your choice: the new copy', ...w };
+        const id = Number(
+          putChange.run(
+            runId,
+            w.bookId,
+            'planned',
+            w.folder,
+            null,
+            null,
+            '[]',
+            '[]',
+            '[]',
+            '[]',
+            0,
+            JSON.stringify([note]),
+            null,
+            null,
+            null,
+            null,
+            itemOf.get(w.bookId) ?? null,
+            now,
+            null,
+            '[]',
+            '[]',
+          ).lastInsertRowid,
+        );
+        for (const [kind, files] of [
+          ['swap_out', w.out],
+          ['swap_in', w.in],
+        ] as const)
+          for (const f of files)
+            putOp.run(
+              runId,
+              id,
+              ++seq,
+              kind,
+              w.folder,
+              f.rel,
+              f.name,
+              f.size,
+              f.mtimeMs,
+              f.dev,
+              f.ino,
+              null,
+              null,
+            );
+        counts.changes++;
+      }
+      // The reader's links these moves, renames and swaps change.
       if (reader) {
         const links = reader.db
           .prepare(
@@ -1465,6 +1557,24 @@ export class LibraryChanges {
           `INSERT INTO audio_library_links (run_id, user_id, book_id, old_folder, old_file, new_folder, new_file, status, playable_before)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'planned', ?)`,
         );
+        // A link to a swapped file follows to the one new file.
+        for (const w of swaps)
+          for (const l of links) {
+            if (l.folder_rel_path !== w.folder || !w.out.some((f) => f.name === l.file_name))
+              continue;
+            const link = getLink(reader.db, l.user_id, l.book_id);
+            putLink.run(
+              runId,
+              l.user_id,
+              l.book_id,
+              l.folder_rel_path,
+              l.file_name,
+              w.folder,
+              w.in[0].name,
+              link && resolveLink(reader.db, link).playable ? 1 : 0,
+            );
+            counts.links++;
+          }
         for (const ch of changes) {
           if (ch.skipped) continue;
           const to = ch.folderTo ?? ch.folderFrom;
@@ -1613,7 +1723,7 @@ export class LibraryChanges {
       (
         this.db
           .prepare(
-            `SELECT COUNT(*) AS n FROM audio_library_ops WHERE run_id = ? AND kind IN ('move_book', 'rename_file')`,
+            `SELECT COUNT(*) AS n FROM audio_library_ops WHERE run_id = ? AND kind IN ('move_book', 'rename_file', 'swap_out')`,
           )
           .get(runId) as { n: number }
       ).n > 0
@@ -1883,7 +1993,7 @@ export class LibraryChanges {
     for (const ch of db
       .prepare(
         `SELECT id, book_id, folder_to, base_to, renames_json, renames_held, metadata_new, decided_new,
-                metadata_read, fields_json, user_fields_json FROM audio_library_changes WHERE run_id = ? AND state = 'planned'`,
+                metadata_read, fields_json, user_fields_json, reviews_json FROM audio_library_changes WHERE run_id = ? AND state = 'planned'`,
       )
       .all(runId) as {
       id: number;
@@ -1897,6 +2007,7 @@ export class LibraryChanges {
       metadata_read: Buffer | null;
       fields_json: string;
       user_fields_json: string;
+      reviews_json: string;
     }[]) {
       const open = (
         db
@@ -1916,7 +2027,20 @@ export class LibraryChanges {
         files_json: string;
         metadata: Buffer;
       };
-      const files = JSON.parse(b.files_json) as { fileId: number; name: string }[];
+      let files = JSON.parse(b.files_json) as { fileId: number; name: string }[];
+      const swap = swapNote(ch.reviews_json);
+      if (swap) {
+        files = swap.in.map((f) => ({ fileId: f.fileId, name: f.name }));
+        // Swapped: the question is answered, and offers to put the old copy back. Put back:
+        // it is the library's copy you kept.
+        db.prepare(
+          swap.back
+            ? `UPDATE audio_arrival_reviews SET decision = 'keep_current', resolved_at = NULL,
+                 detail_json = json_remove(detail_json, '$.swapped', '$.waits') WHERE id = ?`
+            : `UPDATE audio_arrival_reviews SET resolved_at = ${Math.trunc(now)},
+                 detail_json = json_set(json_remove(detail_json, '$.waits'), '$.swapped', ${Math.trunc(now)}) WHERE id = ?`,
+        ).run(swap.reviewId);
+      }
       if (!ch.renames_held)
         for (const r of JSON.parse(ch.renames_json) as { from: string; to: string }[]) {
           const f = files.find((x) => x.name === r.from);
@@ -2379,6 +2503,16 @@ export class LibraryChanges {
             sha256(o.bytes),
           );
           out.metadata++;
+        } else if (o.kind === 'swap_out' || o.kind === 'swap_in') {
+          db.prepare(
+            `INSERT INTO audio_library_ops (run_id, change_id, seq, kind, book, src_rel, dst, size, mtime_ms, dev, ino)
+             SELECT run_id, change_id, ?, ?, book, src_rel, dst, size, mtime_ms, dev, ino FROM audio_library_ops WHERE id = ?`,
+          ).run(++seq, o.kind === 'swap_out' ? 'swap_in' : 'swap_out', o.id);
+          // Asked again, not done again by the next run.
+          db.prepare(
+            `UPDATE audio_arrival_reviews SET decision = NULL, decided_at = NULL WHERE id = (
+               SELECT json_extract(reviews_json, '$[0].reviewId') FROM audio_library_changes WHERE id = ?)`,
+          ).run(o.change_id);
         } else if (o.kind === 'rename_file' && o.book && o.src_rel) {
           put.run(
             runId,

@@ -50,7 +50,7 @@ export const ARRIVAL_CHIPS: { id: string; label: string }[] = [
   { id: 'review:archive', label: 'An archive' },
   { id: 'review:held', label: 'Held' },
   { id: 'review:abs_missing', label: 'Not shown by Audiobookshelf' },
-  { id: 'reviewed', label: 'Your choices (not carried out yet)' }
+  { id: 'reviewed', label: 'Your choices' }
 ];
 
 const ARRIVAL_CHOICES: Record<string, AskChoice[]> = {
@@ -63,6 +63,10 @@ const ARRIVAL_CHOICES: Record<string, AskChoice[]> = {
   archive: [{ id: 'dismiss', label: 'Dismiss' }],
   abs_missing: [{ id: 'dismiss', label: 'Dismiss' }]
 };
+
+const PUT_BACK: AskChoice = { id: 'put_back', label: 'Put the old one back' };
+const chosenLabel = (id: string) =>
+  [PUT_BACK, ...Object.values(ARRIVAL_CHOICES).flat()].find((c) => c.id === id)?.label;
 
 const ARRIVAL_LEAD: Record<string, [lead: string, why: string]> = {
   better_copy: ['A better copy', 'of a book in the library. Nothing changes until you choose.'],
@@ -107,8 +111,11 @@ export function arrivalCard(item: Row): ArrivalCard {
   const detail = (item.detail && typeof item.detail === 'object' ? item.detail : {}) as Row;
   const [lead, why] = ARRIVAL_LEAD[kind] ?? ['', ''];
   const reason = str(detail.reason) || str(detail.detail);
-  const choices = ARRIVAL_CHOICES[kind] ?? [];
-  const decision = str(item.decision);
+  const swapped = kind === 'better_copy' && !!detail.swapped;
+  const choices = swapped ? [PUT_BACK] : (ARRIVAL_CHOICES[kind] ?? []);
+  // A new copy already in the library asks only whether to put the old one back.
+  const decision = swapped && item.decision === 'use_new' ? '' : str(item.decision);
+  const waits = str(detail.waits);
   const recordings = item.recordings as Partial<ArrivalCard['recordings']> | undefined;
   return {
     id: Number(item.id) || 0,
@@ -122,10 +129,12 @@ export function arrivalCard(item: Row): ArrivalCard {
         : kind === 'archive'
           ? ''
           : 'In the library',
-    lead,
-    why: [why, plainWords(reason)].filter(Boolean).join(' '),
+    lead: swapped ? 'The new copy is in the library.' : lead,
+    why: swapped
+      ? 'The old one is still in your downloads.'
+      : [why, plainWords(reason), waits && `${waits}.`].filter(Boolean).join(' '),
     choices,
-    chosen: decision ? (choices.find((c) => c.id === decision)?.label ?? decision) : null,
+    chosen: decision ? (chosenLabel(decision) ?? decision) : null,
     recordings: { new: recordings?.new ?? [], have: recordings?.have ?? [] }
   };
 }
