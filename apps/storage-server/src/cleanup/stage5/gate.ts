@@ -114,7 +114,8 @@ export interface Stage5Bars {
 type Percents = Pick<SetScore, 'rightPercent' | 'foundPercent'>;
 
 /**
- * These rules' own scores (rules 18, measured 2026-12-30 on 80 and 352 checked books): what the
+ * These rules' own scores (measured 2026-12-30: text rules 18 on 80 checked books, manga rules 19
+ * on 352): what the
  * gate judges by where a library has too few checked books to say otherwise. A change of the rules
  * that moves a score updates it here.
  */
@@ -124,8 +125,8 @@ export const RULES_SCORES: Record<'text' | 'manga', { genres: Percents; tags: Pe
     tags: { rightPercent: 100, foundPercent: 68.6 },
   },
   manga: {
-    genres: { rightPercent: 100, foundPercent: 48.1 },
-    tags: { rightPercent: 100, foundPercent: 5 },
+    genres: { rightPercent: 99.8, foundPercent: 49.4 },
+    tags: { rightPercent: 97.9, foundPercent: 7.1 },
   },
 };
 

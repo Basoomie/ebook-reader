@@ -125,11 +125,11 @@ describe("a daily run's new manga", () => {
     const t = setup();
     t.answer();
     await t.finish();
-    expect(t.added()).toEqual(['恋愛']);
+    expect(t.added()).toEqual(['ヒューマンドラマ', '恋愛']);
     expect(t.requests).toEqual([]);
   });
 
-  it('a term only the models agree on is not added, whatever the step is set to', async () => {
+  it('a term both models give is added, as on a novel, whatever the step is set to', async () => {
     for (const mode of ['analyse', 'on']) {
       const t = setup();
       t.db
@@ -141,7 +141,7 @@ describe("a daily run's new manga", () => {
         .run(ML, mode);
       t.answer();
       await t.finish();
-      expect(t.added()).toEqual(['恋愛']);
+      expect(t.added()).toEqual(['ヒューマンドラマ', '恋愛']);
     }
   });
 
@@ -177,7 +177,7 @@ describe("a daily run's new manga", () => {
       t.env.mine = { upgradePrimary: gave(a), upgradeSecondary: gave(b) };
       t.answer();
       await t.finish();
-      expect(t.added().sort()).toEqual([...want].sort());
+      expect(t.added().sort()).toEqual([...want, 'ヒューマンドラマ'].sort());
     }
   });
 
@@ -195,7 +195,7 @@ describe("a daily run's new manga", () => {
     expect(t.prog.phase).toBe('catalogs');
     t.answer();
     await t.finish();
-    expect(t.added()).toEqual(['恋愛']);
+    expect(t.added()).toEqual(['ヒューマンドラマ', '恋愛']);
     expect(t.prog.wait).toBeNull();
   });
 
@@ -205,7 +205,7 @@ describe("a daily run's new manga", () => {
       arrivals: { ...getSettings(t.db).arrivals, catalogWaitMinutes: 0 },
     });
     await t.finish();
-    expect(t.added()).toEqual([]);
+    expect(t.added()).toEqual(['ヒューマンドラマ']);
     expect(t.prog.late).toEqual(['u1']);
     t.db
       .prepare(
@@ -220,7 +220,7 @@ describe("a daily run's new manga", () => {
     t.answer();
     expect(t.pass.finishLate(run.view, run.s5)).toBe(1);
     run.save();
-    expect(t.added()).toEqual(['恋愛']);
+    expect(t.added()).toEqual(['ヒューマンドラマ', '恋愛']);
     expect(lateRuns5(t.db, ML, 10)).toEqual([]);
   });
 
@@ -312,7 +312,7 @@ describe("a daily run's new manga", () => {
     t.answer();
     await go(10, { ...p, phase: 'write5', stage4: null, s5: null, writes: {} });
     expect(planned).toEqual(['arrivals:10', 'arrivals:9']);
-    expect(t.added()).toEqual(['恋愛']);
+    expect(t.added()).toEqual(['ヒューマンドラマ', '恋愛']);
     expect(lateRuns5(t.db, ML, 11)).toEqual([]);
   });
 });

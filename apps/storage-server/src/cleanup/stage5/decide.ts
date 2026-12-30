@@ -80,8 +80,12 @@ import type { Format } from '../stage4/rules-v3';
  * 18 (2026-12-30, the user's "remove all hand made / hard coded details about my current library"):
  *   rules 17 is gone. It rested on hand-made lists of single manga (a labels file, three tags named
  *   in code), and nothing it gave was ever written: a manga's terms come from the sources again.
+ * 19 (2026-12-30, the user's "Same as novels"): a manga the stronger pair was asked about (a new
+ *   arrival) keeps what both gave, as a novel does (`mangaOwn` `models`). No list and no gate of its
+ *   own. The cheaper pair's terms stay out, as since rules 7. On a picture book that is no comic
+ *   (a guide, a magazine) the models' terms stay and the work's still do not.
  */
-export const STAGE5_RULES_VERSION = 18;
+export const STAGE5_RULES_VERSION = 19;
 
 /**
  * `list`: a tag of the user's ("Tags you can pick") both models gave in its own question (your-tags.ts).
@@ -210,6 +214,8 @@ const COMIC_OF_ANIME = /アニメ[^。！!？?\n]{0,8}(コミカライズ|漫画
  * manga's (14 labeled comicalizations got コミカライズ for being one), the anime adaptation only
  * where the text doesn't call the book the comic of an anime, and a book whose title names
  * another kind (`NOT_A_STORY_TITLE`) or a manga magazine's issue gets no term at all.
+ *
+ * 2026-12-30 (rules 19): with `models`, what both models gave stays beside the sources' terms.
  */
 export function mangaOwn(
   own: OwnTerms,
@@ -225,22 +231,33 @@ export function mangaOwn(
      * user added, and a starting tag whose meaning the user changed.
      */
     list?: ReadonlySet<string>;
+    /** The answers are the stronger pair's: what both gave counts, as on a novel (rules 19). */
+    models?: boolean;
   },
 ): OwnTerms {
   if (NOT_A_STORY_TITLE.test(book.title)) return { ...own, terms: {} };
+  // What the sources state is of the work, not of these books; what both models said of the book
+  // itself stays (図解 経済の話: ビジネス).
+  const noStory = (): OwnTerms => ({
+    ...own,
+    terms: Object.fromEntries(
+      Object.entries(own.terms).flatMap(([id, src]) =>
+        book.models && id !== 'manga' && src.includes('models') ? [[id, ['models']]] : [],
+      ),
+    ) as Record<string, Source[]>,
+  });
   const cats = book.categories ?? [];
-  if (cats.some((c) => MANGA_MAGAZINE.test(c)) || MAGAZINE_ISSUE.test(book.title))
-    return { ...own, terms: {} };
+  if (cats.some((c) => MANGA_MAGAZINE.test(c)) || MAGAZINE_ISSUE.test(book.title)) return noStory();
   // A picture book that isn't a comic (photo books, magazines, self-help scans: 屋久島's
   // 「緑色の異世界」, a 恋愛心理 category) has no story: terms only for a comic.
   if (book.format !== undefined && book.format !== 'manga' && !cats.some((c) => A_COMIC.test(c)))
-    return { ...own, terms: {} };
+    return noStory();
   const comicOfAnime = COMIC_OF_ANIME.test(book.adaptationText);
   const terms: Record<string, Source[]> = {};
   for (const [id, src] of Object.entries(own.terms)) {
     if (id === 'manga') continue;
     if (id === 'anime' && comicOfAnime) continue;
-    const keep = src.filter((x) => x !== 'models' || id === 'anime');
+    const keep = src.filter((x) => x !== 'models' || id === 'anime' || book.models);
     if (keep.length) terms[id] = keep;
   }
   for (const id of stated.keys()) {

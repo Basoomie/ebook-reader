@@ -497,6 +497,8 @@ export class ArrivalStage5 {
               // set to (propose). Another library's manga are held as a whole when a term is added.
               manga === 'all' ? mine : undefined,
               names,
+              // What both models gave, as on a novel (rules 19); elsewhere held like the above.
+              manga === 'all',
             );
       } else own = withYourTags(own, mine);
       out.push({

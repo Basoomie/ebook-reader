@@ -1253,6 +1253,8 @@ export class Stage5 {
             // a whole when a term is added (hold.ts), which would hold their approved removals too.
             manga === 'all' ? yourTagsOf(runner, yourSpec, YOUR_ROLES, key) : undefined,
             names,
+            // The stronger pair's answers, as its run decided it (rules 19).
+            useUp && manga === 'all',
           );
         } else if (!(manga && inManga(manga, r.calibre_uuid)))
           own = withYourTags(own, yourTagsOf(runner, yourSpec, YOUR_ROLES, key));

@@ -17,6 +17,8 @@ export function mangaTerms(
   list?: ReadonlySet<string>,
   /** The sites' names for the tags, where the list changed them (tag-list.ts `siteMaps`). */
   names?: CatalogNames,
+  /** `own` holds the stronger pair's agreement (rules 19); the manga library's only. */
+  models = false,
 ): OwnTerms {
   return mangaOwn(
     own,
@@ -36,6 +38,7 @@ export function mangaTerms(
       categories: ev.amazon_categories,
       format,
       list,
+      models,
     },
   );
 }

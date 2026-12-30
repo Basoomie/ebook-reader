@@ -214,3 +214,39 @@ describe("the user's own tags on a manga", () => {
     ).toEqual({});
   });
 });
+
+// Rules 19 (2026-12-30, the user's "Same as novels").
+describe('mangaOwn with the stronger pair: what both models gave stays, as on a novel', () => {
+  const models = true;
+
+  it("keeps the models' genres and story tags beside the sources'", () => {
+    const o = mangaOwn(
+      own({ school: ['models'], tl: ['store'], manga: ['models'] }),
+      new Map([['comedy', 'publisher']]),
+      { ...book('ある漫画 1'), models },
+    );
+    expect(o.terms).toEqual({ school: ['models'], tl: ['store'], comedy: ['catalogs'] });
+  });
+
+  it("on a picture book that is no comic, the models' terms stay and the work's do not", () => {
+    const o = mangaOwn(
+      own({ nf_business: ['models'], romance: ['ranobedb'] }),
+      new Map([['isekai', 'wikipedia']]),
+      { ...book('図解 経済の話'), format: 'image-only', categories: ['ビジネス・経済'], models },
+    );
+    expect(o.terms).toEqual({ nf_business: ['models'] });
+  });
+
+  it('still gives a fan book no term, and the comic of an anime no anime adaptation', () => {
+    expect(
+      mangaOwn(own({ sports: ['models'] }), none, { ...book('ある漫画 公式ファンブック'), models })
+        .terms,
+    ).toEqual({});
+    expect(
+      mangaOwn(own({ anime: ['models'] }), none, {
+        ...book('ある漫画 1', '話題のアニメをコミカライズ！'),
+        models,
+      }).terms,
+    ).toEqual({});
+  });
+});
