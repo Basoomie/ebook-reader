@@ -245,7 +245,8 @@ export function en4SpotLine(w: En4Write | null | undefined): string | null {
 /** "Can it be trusted?" in one sentence: your check of the store ids, then the labeled books. */
 export function en4TrustLine(
   w: En4Write | null | undefined,
-  heldBack: string[] | null
+  heldBack: string[] | null,
+  checked = true
 ): { ok: boolean; text: string } | null {
   const parts: string[] = [];
   let ok = true;
@@ -260,11 +261,13 @@ export function en4TrustLine(
           : `Your check: all ${n(s.size)} store ids marked right.`
     );
   }
-  if (heldBack) {
+  if (heldBack && (checked || heldBack.length)) {
     if (heldBack.length) ok = false;
     parts.push(
       heldBack.length
-        ? `Held back on the labeled books: ${heldBack.join(', ')}. Every other field passes.`
+        ? checked
+          ? `Held back on the labeled books: ${heldBack.join(', ')}. Every other field passes.`
+          : `Held back: ${heldBack.join(', ')}. Too few books were ever measured to trust it, so it is listed and never written.`
         : 'On the labeled books every field is at or above its bar.'
     );
   }

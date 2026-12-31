@@ -113,7 +113,7 @@ export function stage5GateSummary(g: Stage5Gate | null | undefined): string | nu
   if (!g) return null;
   if (g.unreadable) return 'The labeled books can’t be read: nothing is written';
   if (g.books.genres === 0 && g.books.tags === 0)
-    return 'No labeled books here: the rules are judged by their own measured scores';
+    return 'The rules are judged by the scores they were measured at';
   const f = g.final;
   const base = `On the labeled books: genres ${pct(f.genres.rightPercent)} right, ${pct(f.genres.foundPercent)} found; tags ${pct(f.tags.rightPercent)} right, ${pct(f.tags.foundPercent)} found`;
   const below = [...g.below, ...(g.manga?.below ?? []).map((b) => `manga ${b}`)];
@@ -245,17 +245,17 @@ export function belowSentence(line: string, names: Record<string, string> = SET_
   const m = /^(manga )?(\w+): ([\d.]+) % (right|found) \(bar ([\d.]+) %\)$/.exec(line.trim());
   if (!m) return /[.!?]$/.test(line) ? line : `${line}.`;
   const name = `${names[m[2]] ?? m[2]}${m[1] ? ' of manga' : ''}`;
-  return `${name} are ${m[3]} % ${m[4]} on the labeled books; the bar is ${m[5]} %.`;
+  return `${name} were ${m[3]} % ${m[4]} when these rules were measured; the bar is ${m[5]} %.`;
 }
 
 /** "Can it be trusted?" in one sentence. */
 export function stage5CheckText(g: Stage5Gate | null | undefined): string | null {
   if (!g) return null;
   if (g.unreadable) return 'The labeled books can’t be read: nothing is written.';
-  if (g.books.genres === 0 && g.books.tags === 0)
-    return 'No labeled books here: the rules are judged by their own measured scores.';
   const below = [...g.below, ...(g.manga?.below ?? []).map((b) => `manga ${b}`)];
   if (below.length) return below.map((b) => belowSentence(b)).join(' ');
+  if (g.books.genres === 0 && g.books.tags === 0)
+    return 'These rules reached the bars when they were measured.';
   return `On the labeled books: genres ${pct(g.final.genres.rightPercent)} right, tags ${pct(g.final.tags.rightPercent)} right.`;
 }
 

@@ -150,7 +150,6 @@
   /** Audiobook stage 4: folders with no store record, one per line. */
   let noRecordText = '';
   /** The titles' own bar ('' = the bar for every field). */
-  let titleBar: number | '' = '';
   /** The content server library chosen by hand ('' = found automatically). */
   let serverLibrary = '';
   /**
@@ -223,7 +222,6 @@
     takeOffText = (settings.takeOffTags ?? []).join('\n');
     mangaTarget = settings.move?.targetLibraryId ?? '';
     noRecordText = (settings.audiobooks?.noStoreRecordFolders ?? []).join('\n');
-    titleBar = settings.gate.fieldPercent.title ?? '';
     serverLibrary = settings.calibreLibraryId;
     libraryList =
       settings.libraries ?? (settings.targetLibraryId ? [settings.targetLibraryId] : []);
@@ -258,7 +256,6 @@
       takeOffText,
       mangaTarget,
       noRecordText,
-      titleBar,
       spreadKeepBoth,
       spreadIgnore,
       typed
@@ -422,11 +419,6 @@
   const AI_SETUPS = ['E', 'F', 'J'].map((value) => ({ value, label: value }));
 
   /** The per-field bars: the shown title bar (empty = the shared bar), the others kept. */
-  function fieldBars(): Record<string, number> {
-    const { title: _title, ...rest } = settings?.gate.fieldPercent ?? {};
-    return titleBar === '' || titleBar === null ? rest : { ...rest, title: Number(titleBar) };
-  }
-
   /** Saves the settings and every password or key that was typed. */
   async function save() {
     if (!settings) return;
@@ -469,20 +461,6 @@
           ? { move: { ...settings.move, targetLibraryId: mangaTarget || null } }
           : {}),
         ...(settings.tagLooks ? { tagLooks: settings.tagLooks } : {}),
-        gate: {
-          defaultPercent: Number(settings.gate.defaultPercent),
-          fieldPercent: fieldBars(),
-          marginPoints: Number(settings.gate.marginPoints),
-          minBooks: Number(settings.gate.minBooks),
-          labeledBooksFile: settings.gate.labeledBooksFile,
-          duplicatePairsFile: settings.gate.duplicatePairsFile ?? '',
-          ...(settings.gate.audiobookPairsFile !== undefined
-            ? { audiobookPairsFile: settings.gate.audiobookPairsFile }
-            : {}),
-          ...(settings.gate.audiobookMetaPercent !== undefined
-            ? { audiobookMetaPercent: Number(settings.gate.audiobookMetaPercent) }
-            : {})
-        },
         reviewAlarmPercent: Number(settings.reviewAlarmPercent),
         libraryChangedPausePercent: Number(settings.libraryChangedPausePercent),
         failedPausePercent: Number(settings.failedPausePercent),
@@ -752,7 +730,6 @@
   $: hasOnline = hasDup && au?.onlineRuntimeMinutes !== undefined;
   $: hasMeta = hasDup && au?.multiNarratorMin !== undefined;
   $: hasAudioArrivals = hasDup && au?.arrivalsSettleMinutes !== undefined;
-  $: hasPairsFile = hasDup && settings?.gate.audiobookPairsFile !== undefined;
 
   /** A group with no setting on this server is left out of the list. */
   $: present = {
@@ -1941,14 +1918,6 @@
               <p class="cs-hint" data-testid="cleanup-ai-spent">{monthLine(ai)}</p>
             {/if}
             <div class="cs-card">
-              <Row label="Ask only about the labeled books" help={help('ai.labeledOnly')} several>
-                <Seg
-                  value={settings.ai.labeledOnly}
-                  label="Ask only about the labeled books"
-                  testid="cleanup-ai-labeled-only"
-                  on:change={(e) => setIn('ai', 'labeledOnly', e.detail === true)}
-                />
-              </Row>
               {#if settings.ai.booksArrivalsDesign !== undefined}
                 <Row
                   label="New books (Calibre): AI setup"
@@ -2030,19 +1999,6 @@
         <div class="cs-sub" id="cleanup-set-checks" data-testid="cleanup-checks">
           <h4>Books</h4>
           <div class="cs-card">
-            <Row
-              label="A field must be right on the labeled books at least (%)"
-              help={help('gate.defaultPercent')}
-            >
-              <input
-                class="c-input"
-                type="number"
-                min="50"
-                max="100"
-                step="0.5"
-                bind:value={settings.gate.defaultPercent}
-              />
-            </Row>
             {#if settings.duplicates}
               <div class="cs-part" id="cleanup-set-duplicates" data-testid="cleanup-duplicates">
                 <Row
@@ -2078,47 +2034,7 @@
           </div>
           <FineTuning>
             <Row
-              label="Titles: at least (%, empty = as above)"
-              help={help('gate.fieldPercent.title')}
-            >
-              <input
-                class="c-input"
-                type="number"
-                min="50"
-                max="100"
-                step="0.5"
-                bind:value={titleBar}
-                data-testid="cleanup-title-bar"
-              />
-            </Row>
-            <Row
-              label="Titles: better than Calibre’s by at least (points)"
-              help={help('gate.marginPoints')}
-            >
-              <input
-                class="c-input"
-                type="number"
-                min="0"
-                max="100"
-                step="1"
-                bind:value={settings.gate.marginPoints}
-              />
-            </Row>
-            <Row
-              label="Check a group only from this many labeled books"
-              help={help('gate.minBooks')}
-            >
-              <input
-                class="c-input"
-                type="number"
-                min="1"
-                max="800"
-                step="1"
-                bind:value={settings.gate.minBooks}
-              />
-            </Row>
-            <Row
-              label="Pause a field when its share for review is higher by (points)"
+              label="Remove no copies when text lengths differ in more than (%)"
               help={help('reviewAlarmPercent')}
             >
               <input
@@ -2156,16 +2072,6 @@
                 step="0.5"
                 data-testid="cleanup-failed-pause"
                 bind:value={settings.failedPausePercent}
-              />
-            </Row>
-            <Row
-              label="Labeled books file (empty = the one in the reader’s database folder)"
-              help={help('gate.labeledBooksFile')}
-            >
-              <input
-                class="c-input"
-                placeholder="/db/cleanup/reference-sample/gold800.json"
-                bind:value={settings.gate.labeledBooksFile}
               />
             </Row>
             <div class="cs-part" id="cleanup-set-covers" data-testid="cleanup-covers">
@@ -2335,16 +2241,6 @@
                   bind:value={settings.duplicates.commonWindowBooks}
                 />
               </Row>
-              <Row
-                label="Measured duplicate pairs file (empty = stage3-pairs.json beside the labeled books)"
-                help={help('gate.duplicatePairsFile')}
-              >
-                <input
-                  class="c-input"
-                  placeholder="/db/cleanup/reference-sample/stage3-pairs.json"
-                  bind:value={settings.gate.duplicatePairsFile}
-                />
-              </Row>
             {/if}
           </FineTuning>
         </div>
@@ -2352,24 +2248,6 @@
         {#if settings.audiobooks}
           <div class="cs-sub" data-testid={hasDup ? 'cleanup-audio-dup-settings' : undefined}>
             <h4>Audiobooks</h4>
-            {#if hasMeta && settings.gate.audiobookMetaPercent !== undefined}
-              <div class="cs-card" data-testid="cleanup-audio-meta-settings">
-                <Row
-                  label="Metadata: bar per field on the labeled books (%)"
-                  help={help('gate.audiobookMetaPercent')}
-                >
-                  <input
-                    class="c-input"
-                    type="number"
-                    min="50"
-                    max="100"
-                    step="0.5"
-                    bind:value={settings.gate.audiobookMetaPercent}
-                    data-testid="cleanup-audio-meta-percent"
-                  />
-                </Row>
-              </div>
-            {/if}
             <FineTuning>
               <Row
                 label="Seconds played at the start and the end of each file"
@@ -2450,19 +2328,6 @@
                     step="1"
                     bind:value={settings.audiobooks.multiNarratorMin}
                     data-testid="cleanup-audio-multiNarratorMin"
-                  />
-                </Row>
-              {/if}
-              {#if hasPairsFile}
-                <Row
-                  label="Labeled audiobook pairs file (empty = reference-sample/audio/labels.json)"
-                  help={help('gate.audiobookPairsFile')}
-                >
-                  <input
-                    class="c-input"
-                    placeholder="/db/cleanup/reference-sample/audio/labels.json"
-                    bind:value={settings.gate.audiobookPairsFile}
-                    data-testid="cleanup-audio-pairs-file"
                   />
                 </Row>
               {/if}

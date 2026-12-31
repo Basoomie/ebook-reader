@@ -120,7 +120,7 @@ describe('stage 5 on the page', () => {
       stage5GateSummary(gate({ below: ['tags: 93.0 % right (bar 95 %)'], passed: false }))
     ).toMatch(/held back: tags: 93.0 % right/);
     expect(stage5GateSummary(gate({ books: { genres: 0, tags: 0 } }))).toMatch(
-      /No labeled books here/
+      /judged by the scores they were measured at/
     );
     expect(stage5GateSummary(gate({ unreadable: true }))).toMatch(
       /can’t be read: nothing is written/
@@ -198,7 +198,7 @@ describe('stage 5 on the page', () => {
       'On the labeled books: genres 99.3 % right, tags 99.0 % right.'
     );
     expect(stage5CheckText(gate({ below: ['tags: 81.8 % right (bar 95 %)'] }))).toBe(
-      'Tags are 81.8 % right on the labeled books; the bar is 95 %.'
+      'Tags were 81.8 % right when these rules were measured; the bar is 95 %.'
     );
     expect(belowSentence('something else')).toBe('something else.');
     expect(stage5CheckText(null)).toBeNull();

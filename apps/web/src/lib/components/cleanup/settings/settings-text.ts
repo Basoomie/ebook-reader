@@ -52,7 +52,7 @@ export const GROUPS = [
     key: 'quality',
     name: 'Quality checks',
     intro:
-      'The bars the cleanup must pass on books whose right answers are known before it may change anything, and the lines it uses to decide whether two things are "the same".'
+      'When a run pauses, and the lines the cleanup uses to decide whether two things are "the same".'
   },
   {
     key: 'speed',
@@ -261,8 +261,6 @@ const HELP: Record<string, string> = {
     'When two editions differ only by narrator, the start of your recording is compared with the store’s sample clip; this is how many seconds of the opening are meant to be used.',
   'audiobooks.noStoreRecordFolders':
     'Folders whose recordings are never sold in a store (radio bonus clips). Nothing in them is looked up online, which saves pointless searches.',
-  'ai.labeledOnly':
-    'On: the models are asked only about the small set of test books whose right answers are known, and every other book is decided by the fixed rules alone. Use it for a cheap trial before paying for the whole library.',
   'ai.booksArrivalsDesign':
     'How thoroughly the daily run’s new books are checked. E: two cheaper models only. F: two stronger models re-check only values left unconfirmed. J: the stronger models re-check what the first two decided or guessed (most thorough, costs the most per book).',
   'ai.arrivalsDesign': 'The same choice for the daily run’s new audiobooks.',
@@ -291,22 +289,12 @@ const HELP: Record<string, string> = {
   'models.audience.primary':
     'One of the two models that judge whom a new light novel is for. The lookup was tested with claude-sonnet-5-5 and gpt-6.1-sol; how often another model is right was never measured.',
   'models.audience.secondary': 'The other of the two.',
-  'gate.defaultPercent':
-    'Before a kind of value (authors, series…) is written to your library, the cleanup’s answers for the test books with known right answers must be right at least this often; otherwise that kind of value is paused. Higher is stricter.',
-  'gate.fieldPercent.title':
-    'A separate bar for titles taken from the book files. Empty uses the bar above.',
-  'gate.marginPoints':
-    'Titles from the files are only written if, on the test books, they are right this many percentage points more often than the titles Calibre has now. It stops the cleanup replacing titles for little gain.',
-  'gate.minBooks':
-    'A group with fewer test books than this is shown but not judged, because a handful of books proves nothing either way.',
   reviewAlarmPercent:
-    'If the whole library sends noticeably more books "to review" for a field than the test books did (by more than this many points), that field is paused: the test books were probably not typical.',
+    'Before copies are removed, the cleanup’s own count of a book’s text is compared with the reader’s. If more than this share of the books differ, no copy is removed.',
   libraryChangedPausePercent:
     'If more than this share of the books about to be written were changed in Calibre since the cleanup looked at them, it pauses instead of skipping them one by one, because something else is editing the library.',
   failedPausePercent:
     'A few failed books in a batch are listed and the run goes on; above this share the run pauses. 0 pauses on any single failure.',
-  'gate.labeledBooksFile':
-    'Where the list of test books with known right answers is kept. Leave empty unless you moved the file.',
   'covers.maxMb':
     'A cover picture up to this size is given to Calibre as it is; a bigger one is saved again as a smaller JPEG first.',
   'covers.maxSide':
@@ -336,8 +324,6 @@ const HELP: Record<string, string> = {
     'How different two pictures inside books may look and still count as the same picture when copies are compared.',
   'duplicates.commonWindowBooks':
     'A passage that appears in more books than this (copyright notices, publisher adverts) is ignored, so it can’t make unrelated books look alike.',
-  'gate.duplicatePairsFile':
-    'Where the list of test pairs of book copies with known right answers is kept. Leave empty unless you moved it.',
   'audiobooks.decodeSeconds':
     'Each audio file is test-played for this many seconds at its start and its end to see that it really plays; a file that doesn’t is flagged. More seconds = a more thorough but slower check.',
   'audiobooks.copyHintMinMinutes':
@@ -375,10 +361,6 @@ const HELP: Record<string, string> = {
     'A copy counts as damaged when playing it all the way through reports more broken spots than this (a few at the very start or end can’t be heard). Damaged copies lose to clean ones.',
   'audiobooks.multiNarratorMin':
     'An audiobook gets the "several narrators" tag when its store record lists at least this many narrators.',
-  'gate.audiobookMetaPercent':
-    'The audiobook version of the first bar: each kind of value the cleanup decides by itself must be right this often on the test audiobooks, or the run stops.',
-  'gate.audiobookPairsFile':
-    'Where the list of test audiobooks with known right answers is kept. Leave empty unless you moved it.',
   'pacing.readMbPerSecond':
     'The fastest the cleanup reads book files from disk. Lower it if other programs get slow while it runs; 0 removes the limit.',
   'pacing.itemDelaySeconds':

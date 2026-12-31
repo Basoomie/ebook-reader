@@ -302,7 +302,7 @@ export function gateRows(
 }
 
 const FIELD_PAUSE_TEXT: Record<string, string> = {
-  gate: 'below its bar on the labeled books',
+  gate: 'not proven right often enough to be written',
   no_labels: 'the labeled books can’t be read',
   review_alarm: 'far more books need review than in the labeled books'
 };

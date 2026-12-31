@@ -48,9 +48,8 @@ describe('the Cleanup tab’s short lines', () => {
     expect(stage2GateSummary([row('Authors (699 books)', false)])).toBe(
       'On the labeled books 1 check fails: Authors.'
     );
-    expect(stage3GateSummary({ passed: true, problems: [] } as never)).toBe(
-      'The measured pairs and the labeled books come out right.'
-    );
+    // Nothing was compared: the page claims nothing.
+    expect(stage3GateSummary({ passed: true, problems: [] } as never)).toBeNull();
     expect(
       stage3GateSummary({
         passed: true,
@@ -62,7 +61,7 @@ describe('the Cleanup tab’s short lines', () => {
       '84 of 84 measured pairs, 10 of 10 labeled books and 5 of 5 labeled picture books come out right.'
     );
     expect(stage3GateSummary({ passed: false, problems: ['2 pairs differ'] } as never)).toBe(
-      'The measured pairs and the labeled books do not all come out right: 2 pairs differ. Nothing is removed until they do.'
+      'The step’s own check did not pass: 2 pairs differ. Nothing is removed until it does.'
     );
     const gate = (below: boolean): Stage4Gate => ({
       books: 790,

@@ -4980,6 +4980,18 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       WHERE stage < 5 AND reason IN ('gate', 'no_labels', 'review_alarm')
         AND NOT (stage = 4 AND library_id = 'lang:en' AND field IN ('publisher', 'illustrators'));
       DELETE FROM label_libraries; -- a measurement on a copy names its own
+      -- Their last results, still stored for the pages. Steps 3 and 5 keep their verdict.
+      UPDATE stages SET precision_json = json_remove(precision_json, '$.gate')
+      WHERE stage IN (2, 4) AND json_valid(precision_json);
+      UPDATE stages SET progress_json = json_remove(progress_json, '$.ai.gate', '$.en4ai.gate')
+      WHERE stage = 4 AND json_valid(progress_json);
+      UPDATE stages SET progress_json =
+        json_remove(progress_json, '$.gate.pairs', '$.gate.kinds', '$.gate.textLength')
+      WHERE stage = 3 AND json_valid(progress_json);
+      UPDATE stages SET progress_json =
+        json_replace(progress_json, '$.gate.books.genres', 0, '$.gate.books.tags', 0,
+                     '$.gate.held.genres.books', 0, '$.gate.held.tags.books', 0)
+      WHERE stage = 5 AND json_valid(progress_json);
     `,
   },
 ];

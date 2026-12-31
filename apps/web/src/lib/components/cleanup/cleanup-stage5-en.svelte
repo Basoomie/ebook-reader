@@ -48,7 +48,6 @@
   import StepBlock from './step/step-block.svelte';
   import StepChange from './step/step-change.svelte';
   import StepCheck from './step/step-check.svelte';
-  import StepEmpty from './step/step-empty.svelte';
   import StepHint from './step/step-hint.svelte';
   import StepList from './step/step-list.svelte';
   import StepListView from './step/step-list-view.svelte';
@@ -145,6 +144,7 @@
 
   $: gate = p?.gate ?? null;
   $: below = gate?.below ?? [];
+  $: noLabels = !!gate && !gate.held.genres.books && !gate.held.tags.books;
   $: held = below.length > 0 || (status?.fieldPauses ?? []).length > 0;
   $: shownStates = api
     ? STATES.filter((s) => s !== 'proposed' || stage.mode !== 'on' || (counts.proposed ?? 0) > 0)
@@ -225,21 +225,19 @@
         </StepListView>
       </StepList>
     {/each}
-    <StepList
-      name="Checked on the labeled books"
-      step={STEP_NAME}
-      testid="cleanup-stage-5-gate-list"
-    >
-      {#if gate}
+    {#if gate && !noLabels}
+      <StepList
+        name="Checked on the labeled books"
+        step={STEP_NAME}
+        testid="cleanup-stage-5-gate-list"
+      >
         <GateTable
           rows={en5GateTable(gate, gateBars)}
           heads={['What is checked', 'Right', 'Needs at least', 'Books']}
           hint="Labeled books are books whose right answers were checked by hand. Before this step may write a field, it must get that field right on them at least as often as the bar says. The figures are of the half of the labeled books the rules were not made from."
         />
-      {:else}
-        <StepEmpty title="Nothing yet" text="The labeled books have not been checked yet." />
-      {/if}
-    </StepList>
+      </StepList>
+    {/if}
   </StepBlock>
 
   {#if gate}

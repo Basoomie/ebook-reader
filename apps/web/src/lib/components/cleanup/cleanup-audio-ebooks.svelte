@@ -243,7 +243,7 @@
       </StepMore>
     </StepBlock>
 
-    {#if p.gate}
+    {#if p.gate && (p.gate.labels || p.gate.error)}
       <StepBlock title="Can it be trusted?">
         <div data-testid="audio-gate-8">
           <StepCheck

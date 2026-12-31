@@ -139,7 +139,7 @@ export interface ArrivalsStatus {
     bar: ArrivalsBar;
     scope: { import: number; hand: number };
     cost: number;
-    jGate: { passed: boolean; below: string[]; design: string } | null;
+    jGate: { passed: boolean; below: string[]; design: string; books?: number } | null;
     times: Record<string, number>;
   } | null;
   last: {

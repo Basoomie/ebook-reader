@@ -241,7 +241,7 @@
         {#if status.run?.waiting}
           <StepHint><span data-testid="arrivals-waiting">{status.run.waiting}</span></StepHint>
         {/if}
-        {#if status.run?.jGate}
+        {#if status.run?.jGate?.books}
           <StepHint>
             <span data-testid="arrivals-jgate"
               >The stronger models’ second look, checked on the labeled books: {status.run.jGate

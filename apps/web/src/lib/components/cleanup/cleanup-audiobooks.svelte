@@ -321,8 +321,13 @@
       { kind: 'arrivals', id: 'library_links', name: 'Reader links that followed a move' }
     ]
   } as Record<string, ListDef[]>;
-  $: mainLists = (key: string) => (STEP_LISTS[key] ?? []).filter((l) => !l.more);
-  $: moreLists = (key: string) => (STEP_LISTS[key] ?? []).filter((l) => l.more);
+  /** The lists of recordings with known answers, only where a step compared some. */
+  $: listsOf = (key: string) =>
+    (STEP_LISTS[key] ?? []).filter(
+      (l) => (l.id !== 'gate' && l.id !== 'labeled') || checkedIn(key) > 0
+    );
+  $: mainLists = (key: string) => listsOf(key).filter((l) => !l.more);
+  $: moreLists = (key: string) => listsOf(key).filter((l) => l.more);
 
   /** How many rows each list holds (asked once per pass; null until it answers). */
   let totals: Record<string, number | null> = {};
@@ -534,11 +539,21 @@
     }
   };
 
+  /** How many recordings with known answers a step's check compared. */
+  $: checkedIn = (key: string): number =>
+    key === 'a3'
+      ? (p3?.gate?.checked ?? 0)
+      : key === 'a4'
+        ? (p4?.gate?.checked ?? 0)
+        : key === 'a5'
+          ? Object.values(p5?.gate?.fields ?? {}).reduce((a, f) => a + f.auto, 0)
+          : 0;
+
   /** The step's check on the labeled books, in the card's own words. */
   $: checkOf = (key: string): { ok: boolean; text: string } | null => {
     const gate = key === 'a3' ? p3?.gate : key === 'a4' ? p4?.gate : key === 'a5' ? p5?.gate : null;
     const text = views[rows[key]?.stage ?? 0]?.gate;
-    if (!gate || !text) return null;
+    if (!gate || !text || !(gate.error || checkedIn(key))) return null;
     const ok = !gate.error && gate.passed;
     if (ok && key === 'a3' && p3?.gate)
       return {
@@ -1369,9 +1384,9 @@
             </StepBlock>
           {/if}
 
-          {#if (STEP_LISTS[key] ?? []).length}
+          {#if listsOf(key).length}
             <StepBlock title="Its lists">
-              {#each STEP_LISTS[key] ?? [] as l (l.kind + l.id)}
+              {#each listsOf(key) as l (l.kind + l.id)}
                 <StepList
                   name={l.name}
                   count={totals[`${l.kind}:${l.id}`] ?? null}
@@ -1410,7 +1425,7 @@
           {/if}
 
           <StepTech lines={plainNumbers(key)} />
-          {#if !numbersOf(key).length && !(STEP_LISTS[key] ?? []).length}
+          {#if !numbersOf(key).length && !listsOf(key).length}
             <StepHint>
               This step has no list and no switch of its own: it is part of the daily run.
             </StepHint>

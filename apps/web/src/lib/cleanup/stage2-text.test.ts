@@ -193,7 +193,7 @@ describe('stage 2 wording', () => {
 
   it('field pauses: the gate resumes by itself, the others by hand', () => {
     const gate = { field: 'title', reason: 'gate', detail: null, pausedAt: 0 };
-    expect(fieldPauseTitle(gate)).toBe('Title paused: below its bar on the labeled books');
+    expect(fieldPauseTitle(gate)).toBe('Title paused: not proven right often enough to be written');
     expect(fieldPauseResumable(gate)).toBe(false);
     expect(fieldPauseResumable({ ...gate, reason: 'review_alarm' })).toBe(true);
   });

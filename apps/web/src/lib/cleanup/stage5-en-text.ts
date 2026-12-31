@@ -164,7 +164,9 @@ export function en5GateRows(g: En5Gate | null): {
 export function en5PauseLine(p: FieldPause): string {
   const name = p.field === 'tags' ? 'Story tags' : p.field === 'genres' ? 'Genres' : p.field;
   const why =
-    p.reason === 'gate' ? 'paused by the check on the labeled books' : `paused (${p.reason})`;
+    p.reason === 'gate'
+      ? 'paused because these rules measured below its bar'
+      : `paused (${p.reason})`;
   return `${name}: ${why}${p.detail ? ` (${p.detail})` : ''}. A change that adds one waits.`;
 }
 
@@ -174,6 +176,8 @@ const EN_SET_NAMES: Record<string, string> = { genres: 'Genres and subjects', ta
 export function en5CheckText(g: En5Gate | null): string {
   if (!g) return '';
   if (g.below.length) return g.below.map((b) => belowSentence(b, EN_SET_NAMES)).join(' ');
+  if (!g.held.genres.books && !g.held.tags.books)
+    return 'These rules reached the bars when they were measured.';
   return `On the labeled books: genres ${pct(g.held.genres.rightPercent)} right, story tags ${pct(g.held.tags.rightPercent)} right.`;
 }
 

@@ -424,11 +424,13 @@ describe('the step panel of “Details from the stores”', () => {
       ok: true,
       text: 'On the 936 labeled books every field is at or above its bar.'
     });
-    expect(trustLine(['Format (manga)'], 936, { passed: true, below: [] })).toEqual({
+    expect(trustLine(['Format (manga)'], 936, { passed: true, below: [], books: 936 })).toEqual({
       ok: false,
       text: 'One field is below its bar on the labeled books: Format (manga), 936 checked. Only that field is held back. The AI models’ check passes on the labeled books.'
     });
-    expect(trustLine([], 10, { passed: false, below: ['series'] })?.ok).toBe(false);
+    expect(trustLine([], 10, { passed: false, below: ['series'], books: 10 })?.ok).toBe(false);
+    // No books with known answers: nothing is claimed.
+    expect(trustLine([], 0, { passed: true, below: [], books: 0 })).toBeNull();
   });
 
   it('says how an author’s name is read and where the reading came from', () => {

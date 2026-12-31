@@ -150,7 +150,9 @@
           .filter(Boolean)
           .join(' · ');
   $: heldBack = gate.filter((r) => !r.ok).map((r) => r.name);
-  $: trust = off ? null : en4TrustLine(write, gate.length ? heldBack : null);
+  /** Whether any field was compared with books whose answers are known. */
+  $: checked = gate.some((r) => r.applied !== '—');
+  $: trust = off ? null : en4TrustLine(write, gate.length ? heldBack : null, checked);
   $: gateTable = gate.map((r) => ({
     label: r.name,
     right: r.applied === '—' ? r.percent : `${r.percent} (${r.applied})`,
@@ -334,7 +336,7 @@
         </StepList>
       {/if}
 
-      {#if gate.length}
+      {#if checked}
         <StepList name="Checked on the labeled books" step={stepName} testid="cleanup-gate-4-list">
           {#if status.gate?.error}<p class="c-notice" role="alert">{status.gate.error}</p>{/if}
           <GateTable rows={gateTable} testid="cleanup-gate-4" />

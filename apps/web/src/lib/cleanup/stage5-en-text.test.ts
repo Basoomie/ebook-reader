@@ -85,7 +85,7 @@ describe('English stage 5 card words', () => {
     expect(
       en5PauseLine({ field: 'tags', reason: 'gate', detail: '81.8 % right', pausedAt: 0 })
     ).toBe(
-      'Story tags: paused by the check on the labeled books (81.8 % right). A change that adds one waits.'
+      'Story tags: paused because these rules measured below its bar (81.8 % right). A change that adds one waits.'
     );
   });
 
@@ -104,7 +104,7 @@ describe('English stage 5 card words', () => {
       held_fields: { genres: false, tags: true }
     };
     expect(en5CheckText(g)).toBe(
-      'Story tags are 81.8 % right on the labeled books; the bar is 95 %.'
+      'Story tags were 81.8 % right when these rules were measured; the bar is 95 %.'
     );
     expect(en5CheckText({ ...g, below: [] })).toBe(
       'On the labeled books: genres 96.1 % right, story tags 81.8 % right.'

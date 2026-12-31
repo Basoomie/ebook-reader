@@ -346,28 +346,21 @@
         <StepEmpty title="Nothing yet" text="The step has not counted its genres and tags yet." />
       {/if}
     </StepList>
-    <StepList
-      name="Checked on the labeled books"
-      step={STEP_NAME}
-      testid="cleanup-stage-5-gate-list"
-    >
-      {#if gate && !noLabels}
+    {#if gate && !noLabels}
+      <StepList
+        name="Checked on the labeled books"
+        step={STEP_NAME}
+        testid="cleanup-stage-5-gate-list"
+      >
         <GateTable rows={stage5GateRows(gate, gateBars)} testid="cleanup-stage-5-gate-details" />
         <StepMore label="Every number of this check" lines={stage5GateMore(gate)} />
-      {:else}
-        <StepEmpty
-          title="Nothing yet"
-          text={noLabels
-            ? 'No labeled books here: the rules are judged by their own measured scores.'
-            : 'The labeled books have not been checked yet.'}
-        />
-      {/if}
-    </StepList>
+      </StepList>
+    {/if}
   </StepBlock>
 
   {#if gateText}
     <StepBlock title="Can it be trusted?" testid="cleanup-stage-5-gate">
-      <StepCheck ok={!noLabels && below.length === 0} text={gateText} />
+      <StepCheck ok={below.length === 0} text={gateText} />
     </StepBlock>
   {/if}
 

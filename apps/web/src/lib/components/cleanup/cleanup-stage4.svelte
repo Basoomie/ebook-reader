@@ -108,7 +108,10 @@
   $: written = writtenLine(status?.write, stage.mode);
   $: unconfirmedTotal = (status?.unconfirmed ?? []).reduce((a, u) => a + u.n, 0);
 
-  $: gate = ((stage.precision as { gate?: Stage4Gate }).gate ?? null) as Stage4Gate | null;
+  // While the page changes to an English library, `stage` is already that library's: its check has
+  // another shape.
+  $: stored = (stage.precision as { gate?: Stage4Gate }).gate;
+  $: gate = stored?.kind ? stored : null;
   $: progress = stage.progress as {
     phase?: string;
     readDone?: number;
@@ -678,7 +681,7 @@
       </StepList>
     {/if}
 
-    {#if gate || status?.ai?.gate}
+    {#if gate?.books || status?.ai?.gate?.books}
       <StepList name="Checked on the labeled books" step={stepName} testid="cleanup-gate-4-list">
         {#if gate}
           <GateTable rows={labeled} testid="cleanup-gate-4" />

@@ -312,10 +312,10 @@ export function storeState(s: {
 export function trustLine(
   heldBack: string[] | null,
   books: number,
-  ai: { passed: boolean; below: string[] } | null | undefined
+  ai: { passed: boolean; below: string[]; books: number } | null | undefined
 ): { ok: boolean; text: string } | null {
   const parts: string[] = [];
-  if (heldBack) {
+  if (heldBack && books) {
     if (!heldBack.length)
       parts.push(`On the ${n(books)} labeled books every field is at or above its bar.`);
     else if (heldBack.length === 1)
@@ -327,14 +327,14 @@ export function trustLine(
         `${n(heldBack.length)} fields are below their bar on the labeled books: ${heldBack.join(', ')}, ${n(books)} checked. Only those fields are held back.`
       );
   }
-  if (ai)
+  if (ai?.books)
     parts.push(
       ai.passed
         ? 'The AI models’ check passes on the labeled books.'
         : `After the AI models’ check, held back: ${ai.below.map(aiFieldName).join(', ') || 'no labeled books'}.`
     );
   if (!parts.length) return null;
-  return { ok: !(heldBack?.length ?? 0) && (ai?.passed ?? true), text: parts.join(' ') };
+  return { ok: !(books && heldBack?.length) && (!ai?.books || ai.passed), text: parts.join(' ') };
 }
 
 /** An author's row in "Author readings": the reading, and where it came from. */

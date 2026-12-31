@@ -124,6 +124,7 @@ export function previewLines(p: AudioStage8Progress | null | undefined): string[
 export function gateLines(g: EbookGate | null | undefined): string[] {
   if (!g) return ['The labeled recordings are checked at the end of each pass.'];
   if (g.error) return [`The labeled recordings can’t be checked: ${g.error}`];
+  if (!g.labels) return [];
   const out = [
     g.passed
       ? `The check passed: no wrong automatic pair on ${n(g.labels)} labeled recordings.`

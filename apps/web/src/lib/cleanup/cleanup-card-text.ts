@@ -63,7 +63,7 @@ export function stage2GateSummary(rows: GateRow[]): string | null {
 export function stage3GateSummary(gate: Stage3Gate | null | undefined): string | null {
   if (!gate) return null;
   if (!gate.passed)
-    return `The measured pairs and the labeled books do not all come out right${gate.problems.length ? `: ${gate.problems[0]}` : ''}. Nothing is removed until they do.`;
+    return `The step’s own check did not pass${gate.problems.length ? `: ${gate.problems[0]}` : ''}. Nothing is removed until it does.`;
   const parts = [
     gate.pairs?.checked
       ? `${n(gate.pairs.asMeasured)} of ${n(gate.pairs.checked)} measured pairs`
@@ -75,7 +75,8 @@ export function stage3GateSummary(gate: Stage3Gate | null | undefined): string |
       ? `${n(gate.kinds.imageOnlyRecognized)} of ${n(gate.kinds.imageOnly)} labeled picture books`
       : ''
   ].filter(Boolean);
-  if (!parts.length) return 'The measured pairs and the labeled books come out right.';
+  // Nothing was compared with known answers: nothing to claim.
+  if (!parts.length) return null;
   const list =
     parts.length === 1
       ? parts[0]
@@ -85,7 +86,7 @@ export function stage3GateSummary(gate: Stage3Gate | null | undefined): string |
 
 /** Stage 4's check on the labeled books in one line: every field at its bar, or which aren't. */
 export function stage4GateSummary(gate: Stage4Gate | null | undefined): string | null {
-  if (!gate) return null;
+  if (!gate || (!gate.books && !gate.mangaBooks)) return null;
   const below = [
     ...stage4GateRows(gate)
       .filter((r) => r.below)
