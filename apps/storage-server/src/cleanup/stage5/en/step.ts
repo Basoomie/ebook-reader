@@ -69,7 +69,7 @@ import {
   type EnGenreLabel,
 } from './gate';
 import { labelsUnreadable } from '../gate';
-import { reviewHolds } from './holds';
+import { dropRefused, reviewHolds } from './holds';
 import {
   STAGE5_EN_AI_STAGE,
   STAGE5_EN_EVIDENCE_VERSION,
@@ -738,7 +738,8 @@ export class En5 {
     ))
       off.add(id);
     // A term a review turned down for this book (holds.ts).
-    for (const id of reviewHolds(this.db, this.deps.libraryId, uuid).no) off.add(id);
+    const refused = reviewHolds(this.db, this.deps.libraryId, uuid).no;
+    for (const id of refused) off.add(id);
     const result =
       off.size && stored.ids.some((id) => off.has(id))
         ? { ...stored, ids: stored.ids.filter((id) => !off.has(id)) }
@@ -763,6 +764,7 @@ export class En5 {
       getSettings(this.db).customTags,
       addedBefore,
       this.importable(uuid, s.book.tags, fileSubjects),
+      refused,
     );
     return { change, book: s.book, result, addedBefore };
   }
@@ -770,8 +772,12 @@ export class En5 {
   private async proposeStep(p: En5Progress, shouldStop: () => boolean): Promise<boolean> {
     const rows = this.books(p.cursor, SLICE * 4);
     const c = (p.counts ??= emptyCounts());
-    if (!rows.length) return true;
     const lib = this.deps.libraryId;
+    if (!rows.length) {
+      // The changes this step leaves to an arrivals run (openArrival below).
+      dropRefused(this.db, lib);
+      return true;
+    }
     const busy = this.db.prepare(
       `SELECT 1 FROM proposed_changes INDEXED BY proposed_changes_book
        WHERE library_id = ? AND calibre_uuid = ? AND field = 'tags' AND stage = 5 AND state = 'queued' LIMIT 1`,

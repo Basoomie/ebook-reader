@@ -233,6 +233,8 @@ export function enTagChange(
   addedBefore: readonly string[],
   /** The import's tags to take off (importTags; empty when the book's tags were changed since). */
   imported: readonly string[],
+  /** Term ids a review turned down for this book (holds.ts). */
+  refused: ReadonlySet<string> = new Set(),
 ): EnTagChange {
   const have = new Set(current.map((t) => t.toLowerCase()));
   const removedByUser = new Set(
@@ -268,11 +270,14 @@ export function enTagChange(
   // A Japanese format label of another format than the one decided only comes off (as an English
   // one of another format does).
   const respelled = new Set<string>();
+  // A label a review turned down comes off: it is never written again under its English name.
+  const refusedLabels = new Set([...refused].map((id) => EN_LABEL_LIST.label(id)));
   for (const t of current) {
     if (keep(t) || !before.has(t.toLowerCase())) continue;
     const en = enLabelOfJa(t);
     if (!en) continue;
     respelled.add(t);
+    if (refusedLabels.has(en)) continue;
     if (otherFormat(en) || have.has(en.toLowerCase()) || add.includes(en)) continue;
     if (removedByUser.has(en.toLowerCase())) continue;
     add.push(en);
@@ -304,7 +309,16 @@ export function en5BookChange(
   customTags: readonly string[],
   addedBefore: readonly string[],
   imported: readonly string[],
+  refused: ReadonlySet<string> = new Set(),
 ): EnTagChange {
   if (!result.asked) return { add: [], remove: [], imported: [] };
-  return enTagChange(result.ids, result.format, current, customTags, addedBefore, imported);
+  return enTagChange(
+    result.ids,
+    result.format,
+    current,
+    customTags,
+    addedBefore,
+    imported,
+    refused,
+  );
 }

@@ -13,7 +13,8 @@ import { mapLabeledIds } from '../src/cleanup/stage2-gate';
 import { belowBars, labelsUnreadable, RULES_SCORES, scoreSet } from '../src/cleanup/stage5/gate';
 import { isRemovedTag } from '../src/cleanup/stage5/vocab';
 import { scoreEn5 } from '../src/cleanup/stage5/en/gate';
-import { reviewHolds, settleReviewHolds } from '../src/cleanup/stage5/en/holds';
+import { enTagChange } from '../src/cleanup/stage5/en/decide';
+import { dropRefused, reviewHolds, settleReviewHolds } from '../src/cleanup/stage5/en/holds';
 import { getStage } from '../src/cleanup/stages';
 import { makeTempDir } from './helpers/spawn-server';
 
@@ -134,6 +135,46 @@ describe('a value in Review', () => {
     expect([...reviewHolds(db, 'E', 'u2').no]).toEqual(['war']);
     settleReviewHolds(db, id, 'apply');
     expect(reviewHolds(db, 'E', 'u1').no.size + reviewHolds(db, 'E', 'u2').no.size).toBe(0);
+  });
+});
+
+describe('a tag turned down in Review', () => {
+  it('leaves every change still waiting for the book, and is not renamed', () => {
+    const db = newDb();
+    const say = (uuid: string, json: object) => {
+      const id = change(db, uuid, 'proposed', {});
+      db.prepare('UPDATE proposed_changes SET new_json = ? WHERE id = ?').run(
+        JSON.stringify(json),
+        id,
+      );
+      return id;
+    };
+    const read = (id: number) => {
+      const r = db.prepare('SELECT new_json AS j FROM proposed_changes WHERE id = ?').get(id);
+      return r ? JSON.parse((r as { j: string }).j) : null;
+    };
+    const mixed = say('u1', { add: ['Family', 'Magic'], remove: ['家族', '魔法'] });
+    const alone = say('u2', { add: ['Family'], remove: [] });
+    const other = say('u3', { add: ['Family'], remove: [] });
+    const no = db.prepare(
+      `INSERT INTO review_holds (library_id, calibre_uuid, term, state, at) VALUES ('E', ?, 'family', 'no', 1)`,
+    );
+    no.run('u1');
+    no.run('u2');
+    expect(dropRefused(db, 'E')).toBe(2);
+    expect(read(mixed)).toEqual({ add: ['Magic'], remove: ['家族', '魔法'] });
+    expect(read(alone)).toBeNull();
+    expect(read(other)).toEqual({ add: ['Family'], remove: [] });
+    const renamed = enTagChange(
+      [],
+      null,
+      ['家族', '魔法'],
+      [],
+      ['家族', '魔法'],
+      [],
+      new Set(['family']),
+    );
+    expect(renamed).toMatchObject({ add: ['Magic'], remove: ['家族', '魔法'] });
   });
 });
 

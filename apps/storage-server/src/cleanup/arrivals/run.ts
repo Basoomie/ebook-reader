@@ -32,6 +32,7 @@
  * decided before a file is added, and writes go in the cleanup's stage order with the reader's
  * index between them.
  */
+import { dropRefused } from '../stage5/en/holds';
 import { canonicalTags, currentTagNames } from '../stage5/tag-names';
 import Database from 'better-sqlite3';
 import type { PagesState } from '../../ocr/ocr-jobs';
@@ -5250,6 +5251,8 @@ export class BookArrivals {
       this.reproposeHeld5(libraryId, run.id);
       this.finishLate5(libraryId, run.id);
     }
+    // A tag a review turned down since is in none of the held changes written next.
+    if (stage === 5 && ready) dropRefused(this.db, libraryId);
     // Changes an earlier run held (a field its gate paused, resumed since): written now, through
     // the same planner and its checks (a book changed in Calibre since is skipped).
     for (const older of ready ? this.heldAnalyses(stage, libraryId, run.id) : []) {
