@@ -38,6 +38,8 @@ import {
   seriesNameEn,
   storeTitleFacts,
   subtitleIsSeriesOrGenre,
+  withoutSeriesInFront,
+  withoutShelfMark,
 } from '../src/cleanup/audio/en/names';
 import {
   evaluateEn,
@@ -1360,5 +1362,39 @@ describe('WP22a stop 2: stage 5 starts over when stage 4 decides again', () => {
   it('leaves a finished analysis alone when stage 4 is as it was', () => {
     const calls = run({ ...done, stage4Rules: 'k1' }, 'k1');
     expect(calls.some((c) => c.startsWith('restart') || c.startsWith('run5'))).toBe(false);
+  });
+});
+
+describe('names and records with something in front of the title', () => {
+  it('a shelf year or a short code goes; a title that is one stays', () => {
+    expect(withoutShelfMark('1988 - The Long Road')).toBe('The Long Road');
+    expect(withoutShelfMark('AB2 - The Second Gate')).toBe('The Second Gate');
+    for (const t of [
+      '1984',
+      '1984 - 1985',
+      'The Long Road',
+      'Catch 22 - A Novel',
+      '300 - Spartans',
+    ])
+      expect(withoutShelfMark(t)).toBeNull();
+  });
+
+  it("the record's own series and number go from its title, nothing else", () => {
+    const s = [{ name: 'The Dark Gate', sequence: '3' }];
+    expect(withoutSeriesInFront('The Dark Gate III: The Dry Lands', s)).toBe('The Dry Lands');
+    expect(withoutSeriesInFront('Dark Gate, Book 3: The Dry Lands', s)).toBe('The Dry Lands');
+    expect(withoutSeriesInFront('Dark Gate 3 - The Dry Lands', s)).toBe('The Dry Lands');
+    for (const t of [
+      'The Dark Gate IV: The Dry Lands',
+      'Henry III: The Dry Lands',
+      'The Dark Gate',
+    ])
+      expect(withoutSeriesInFront(t, s)).toBe(t);
+    expect(withoutSeriesInFront('The Dark Gate III: The Dry Lands', [])).toContain('III');
+  });
+
+  it('a podcast is never the recording, even with the title and length right', () => {
+    const r = rec({ extra: { content_type: 'Podcast' } });
+    expect(evaluateEn(facts, r, M).failed).toEqual(['author']);
   });
 });

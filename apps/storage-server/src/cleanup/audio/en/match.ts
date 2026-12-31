@@ -38,6 +38,10 @@ function pairShare(a: string, b: string): number {
   return (2 * both) / (a.length - 1 + (b.length - 1));
 }
 
+/** A podcast or one of its episodes: Audible lists them among the audiobooks, but none is one. */
+export const isPodcast = (r: { extra?: unknown } | null | undefined): boolean =>
+  (r?.extra as { content_type?: unknown } | undefined)?.content_type === 'Podcast';
+
 /** A title's comparison key without a leading article. */
 export function titleKey(t: string): string {
   return restKeyEn(t.replace(/^\s*(?:the|a|an)\s+/i, ''));
@@ -204,6 +208,8 @@ export function evaluateEn(
         };
 
   const order: CheckName[] = ['title', 'author', 'volume', 'runtime', 'narrator'];
+  // A podcast's maker is never the book's author, whatever its title says it reads.
+  if (isPodcast(r)) checks.author = { ...checks.author, ok: false };
   const failed = order.filter((c) => !checks[c].ok);
   return { checks, failed, fraction, titlePartial, pass: failed.length === 0 };
 }

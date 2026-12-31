@@ -21,6 +21,7 @@ import {
   personKeyEn,
   restKeyEn,
   storeTitleFacts,
+  withoutSeriesInFront,
   subtitleIsSeriesOrGenre,
 } from './names';
 
@@ -31,7 +32,7 @@ export const META_PROMPT_VERSION_EN = 'audio5en-v1';
  * 5 (WP22b stop 1): a record stage 4 did not confirm lends none of its fields
  * (`unconfirmedLendsNothing`).
  */
-export const META_RULES_VERSION_EN = 5;
+export const META_RULES_VERSION_EN = 6;
 
 // ---------------------------------------------------------------------------------------------
 // the question
@@ -485,7 +486,7 @@ function lentSeries(lender: RecordBrief, dramatized: boolean, producer: string):
 
 /** The book's title from its record (T5, T6). Open when a subtitle was added. */
 function recordTitle(record: RecordBrief): { title: string; added: boolean } {
-  const t = storeTitleFacts(record.title).title;
+  const t = withoutSeriesInFront(storeTitleFacts(record.title).title, record.series);
   const sub = record.subtitle ? storeTitleFacts(record.subtitle).title : '';
   const seriesNames = record.series.map((s) => s.name);
   if (sub && !subtitleIsSeriesOrGenre(sub, seriesNames) && !isSalesLine(sub))

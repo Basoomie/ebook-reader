@@ -149,7 +149,14 @@ import {
   ASIN_EN_RE,
   type AudibleRegion,
 } from './online-requests';
-import { idsInNamesEn, looksLikePerson, nameFacts, narratorOf, type NameFacts } from './en/names';
+import {
+  idsInNamesEn,
+  looksLikePerson,
+  nameFacts,
+  narratorOf,
+  withoutShelfMark,
+  type NameFacts,
+} from './en/names';
 import { partMark, restKey } from './en/units';
 import {
   evaluateEn,
@@ -1065,8 +1072,9 @@ export class AudioStage4 {
     }
     const repFacts = nameFacts(repParts ?? rep.name);
     // A name that says nothing once cleaned ("[B00ABCDEFG]", "01") takes its folder's title.
-    const own =
+    const whole =
       repFacts.title || (folders.length ? nameFacts(folders[folders.length - 1]).title : '');
+    const own = withoutShelfMark(whole) ?? whole;
     const facts0 = names.map(nameFacts);
     // Rule 5 (WP22b): the first file that has tags (The Truth's first file has none).
     const tags = (() => {
@@ -1114,6 +1122,7 @@ export class AudioStage4 {
     ];
     const otherTitles = [
       ...new Set([
+        ...facts0.map((x) => withoutShelfMark(x.title) ?? x.title),
         ...facts0.map((x) => x.title),
         ...folders.map((x) => nameFacts(x).title),
         ...(tags?.album ? [nameFacts(tags.album).title] : []),

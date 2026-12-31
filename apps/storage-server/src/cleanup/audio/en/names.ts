@@ -86,6 +86,17 @@ function tidy(s: string): string {
     .trim();
 }
 
+/**
+ * T5: a shelf mark in front of a title: a year ("1975 - 'Salem's Lot") or capitals with a number
+ * ("DT2 - The Drawing of the Three"). A store search for the whole finds nothing. The title without
+ * it; null where there is none. A title may really start so ("2001 - A Space Odyssey"), so the
+ * whole name stays one of the recording's titles.
+ */
+export function withoutShelfMark(title: string): string | null {
+  const m = /^(?:(?:19|20)\d{2}|[A-Z]{2,5}\d{1,2})\s+[-–]\s+(.*\p{L}.*)$/u.exec(title);
+  return m ? m[1].trim() : null;
+}
+
 /** T1-T4 on one name (a file name without its extension, or a folder name). */
 export function nameFacts(raw: string): NameFacts {
   let s = raw.normalize('NFKC');
@@ -163,6 +174,34 @@ export function subtitleIsSeriesOrGenre(subtitle: string, seriesNames: string[] 
   if (/^an?\s+.+\s+(?:novel|story|novella|book|mystery|adventure|tale)$/i.test(t)) return true;
   const key = restKeyEn(t);
   return seriesNames.some((n) => key.includes(restKeyEn(n)) && restKeyEn(n).length >= 3);
+}
+
+const ROMAN: Record<string, number> = { I: 1, V: 5, X: 10, L: 50 };
+const romanNumber = (s: string): number =>
+  [...s.toUpperCase()].reduce(
+    (n, c, i, a) => n + (ROMAN[c] < (ROMAN[a[i + 1]] ?? 0) ? -ROMAN[c] : ROMAN[c]),
+    0,
+  );
+
+/**
+ * T7: a store title that repeats the record's own series and number in front ("The Dark Tower
+ * III: The Waste Lands", number 3 of "The Dark Tower"): the title is what follows. Only when both
+ * the name and the number are the record's own; the series field says them already.
+ */
+export function withoutSeriesInFront(
+  title: string,
+  series: { name: string; sequence: string | null }[],
+): string {
+  const m =
+    /^(.+?)[\s,:]+(?:(?:book|volume|vol\.?)\s+|#)?(\d{1,3}|[IVXL]{1,7})\s*(?::|\s[-–])\s+(.*\p{L}.*)$/iu.exec(
+      title,
+    );
+  if (!m) return title;
+  const key = (s: string) => restKeyEn(s.replace(/^\s*(?:the|a|an)\s+/i, ''));
+  const number = /^\d/.test(m[2]) ? Number(m[2]) : romanNumber(m[2]);
+  return series.some((s) => key(s.name) === key(m[1]) && Number(s.sequence ?? NaN) === number)
+    ? m[3].trim()
+    : title;
 }
 
 /** T5/T6 on a store title: markers out, the abridged and dramatized flags. */
