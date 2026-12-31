@@ -517,7 +517,7 @@ export class Stage2Analysis {
 
   private gold() {
     const file = this.referenceFile();
-    if (!file) return { gold: null, error: 'No labeled-books file is set' };
+    if (!file) return { gold: null, error: null, missing: true };
     if (this.lang.labels === 'sha256') {
       const { labels, error, missing } = loadEnLabels(file);
       return { gold: labels as unknown as Record<string, GoldLabel> | null, error, missing };

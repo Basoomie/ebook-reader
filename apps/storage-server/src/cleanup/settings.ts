@@ -25,6 +25,7 @@ import {
 } from './stage5/tag-list';
 import { useTagNames } from './stage5/tag-names';
 import { useTakeOffTags } from './stage5/take-off';
+import { measuring } from './measuring';
 
 export interface PacingSettings {
   /** How fast an analysis reads book files (MB/s); 0 = no limit. */
@@ -1362,7 +1363,7 @@ const validated = new WeakMap<Database.Database, { key: string; settings: Cleanu
 
 export function getSettings(db: Database.Database): CleanupSettings {
   const rows = readRows(db);
-  let key = '';
+  let key = measuring() ? 'measuring\u0000' : '';
   for (const r of rows) key += `${r.key}\u0000${r.value_json}\u0000`;
   const hit = validated.get(db);
   if (hit && hit.key === key) {
@@ -1378,6 +1379,18 @@ export function getSettings(db: Database.Database): CleanupSettings {
   useTakeOffTags(settings.takeOffTags);
   return structuredClone(settings);
 }
+
+const CHECKED_FILES_OFF = {
+  labeledBooksFile: '',
+  duplicatePairsFile: '',
+  picturePairsFile: '',
+  audiobookPairsFile: '',
+  audiobookEbookPairsFile: '',
+  audiobookEnLabelsFile: '',
+  audiobookEnEbookPairsFile: '',
+  genreLabelsFile: '',
+  mangaLabelsFile: '',
+} satisfies Partial<CleanupSettings['gate']>;
 
 function validateSettings(stored: Map<string, unknown>): CleanupSettings {
   const raw = fromLegacy(stored);
@@ -1399,6 +1412,11 @@ function validateSettings(stored: Map<string, unknown>): CleanupSettings {
     Object.assign(s.arrivals, raw.has('arrivals') ? joinSchedules(s.arrivals, mine) : mine);
   }
   Object.assign(s.audiobooks, toAudioNames(s.arrivals));
+  if (!measuring()) {
+    // The app never reads checked books (measuring.ts), wherever an earlier save says they are.
+    Object.assign(s.gate, CHECKED_FILES_OFF);
+    s.ai.labeledOnly = false;
+  }
   return s;
 }
 

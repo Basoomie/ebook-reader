@@ -10,7 +10,6 @@
  * A label's field is left out where the label says it is not settled (`todo` names it,
  * `isbn_unknown`).
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { getSettings, stage4EnBar, type CleanupSettings } from '../../settings';
@@ -25,6 +24,7 @@ import {
   type EnDecisions,
   type EnStage4Field,
 } from './rules';
+import { readChecked } from '../../measuring';
 
 export const EN_FRESH_LABELS_FILENAME = 'english/fresh.json';
 /**
@@ -37,7 +37,7 @@ export const EN_GOODREADS_WORKS_FILENAME = 'english/goodreads-works.json';
 /** The works file (missing or unreadable: none). */
 export function loadGoodreadsWorks(file: string): Record<string, string> {
   try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    const raw = JSON.parse(readChecked(file)) as unknown;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(raw as Record<string, unknown>))
@@ -292,17 +292,15 @@ export function evaluateEn4Gate(
     misses: [],
     error: null,
   };
-  if (!labelsFile) {
-    result.error = 'No labeled-books file is set';
-    return result;
-  }
-  const sources: { set: 'labels' | 'fresh'; file: string }[] = [
-    { set: 'labels', file: labelsFile },
-    {
-      set: 'fresh',
-      file: path.join(path.dirname(path.dirname(labelsFile)), EN_FRESH_LABELS_FILENAME),
-    },
-  ];
+  const sources: { set: 'labels' | 'fresh'; file: string }[] = !labelsFile
+    ? []
+    : [
+        { set: 'labels', file: labelsFile },
+        {
+          set: 'fresh',
+          file: path.join(path.dirname(path.dirname(labelsFile)), EN_FRESH_LABELS_FILENAME),
+        },
+      ];
   const find = db.prepare(
     `SELECT calibre_uuid FROM calibre_arrival_files INDEXED BY calibre_arrival_files_sha
      WHERE sha256 = ? AND calibre_uuid IS NOT NULL AND outcome IN ('added', 'better')`,
@@ -311,13 +309,15 @@ export function evaluateEn4Gate(
     `SELECT decision_json FROM en4_books WHERE library_id = ? AND calibre_uuid = ? AND state = 'decided'`,
   );
   const books: { id: string; set: string; label: EnLabel; decisions: EnDecisions }[] = [];
-  const works = loadGoodreadsWorks(
-    path.join(path.dirname(path.dirname(labelsFile)), EN_GOODREADS_WORKS_FILENAME),
-  );
+  const works = labelsFile
+    ? loadGoodreadsWorks(
+        path.join(path.dirname(path.dirname(labelsFile)), EN_GOODREADS_WORKS_FILENAME),
+      )
+    : {};
   for (const src of sources) {
-    const { labels, error } = loadEnLabels(src.file);
+    const { labels, error, missing } = loadEnLabels(src.file);
     if (!labels) {
-      if (src.set === 'labels') result.error = error;
+      if (src.set === 'labels' && !missing) result.error = error;
       continue;
     }
     for (const [sha, raw] of Object.entries(labels)) {

@@ -114,9 +114,8 @@ describe('cleanup.db v38: every stage, pass and import run belongs to a library'
     expect(getStage(db, 'J', 4)).toMatchObject({ mode: 'on', state: 'ready', libraryId: 'J' });
     expect(currentAnalysisId(db, 'J', 4)).toBe('a4');
     expect(getStage(db, 'J', 2)).toMatchObject({ mode: 'analyse', pauseReason: 'library_changed' });
-    // A gate's pause holds in every library; another reason only in its own.
-    expect(listFieldPauses(db, 'J', 2).map((p) => p.field)).toEqual(['title']);
-    expect(listFieldPauses(db, 'M', 2).map((p) => p.field)).toEqual(['title']);
+    // A check's pause goes with cleanup.db 93 (checked books decide nothing); another stays.
+    expect(listFieldPauses(db, 'J', 2)).toEqual([]);
     expect(listFieldPauses(db, 'J', 4).map((p) => p.field)).toEqual(['series']);
     expect(listFieldPauses(db, 'M', 4)).toEqual([]);
     // Another library starts with every stage Off.

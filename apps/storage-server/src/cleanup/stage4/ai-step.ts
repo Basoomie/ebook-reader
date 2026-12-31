@@ -1263,7 +1263,7 @@ export class Stage4Ai {
           );
         }
       }
-      ai.gate = { ...g, at: Date.now(), passed: g.books > 0 && below.length === 0, below };
+      ai.gate = { ...g, at: Date.now(), passed: below.length === 0, below };
       ai.counts = valueCounts(this.db, 'calibre4', undefined, `${this.deps.libraryId}:`);
       ai.cursor++;
       return false;

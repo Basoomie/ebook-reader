@@ -86,6 +86,7 @@ import {
 import { sketchToBlob } from './stage3-sketch';
 import type { Outcome, Stage3Reader } from '../counts/book-text-worker';
 import { getStage, updateStage } from './stages';
+import { readChecked } from './measuring';
 
 export type Stage3Phase =
   | 'text'
@@ -3610,7 +3611,7 @@ export class Stage3Analysis {
     const file = this.gateFile();
     const loaded = file
       ? loadGatePairs(file)
-      : { pairs: null, error: 'No file for the measured pairs is set' };
+      : { pairs: null, error: 'No file for the measured pairs is set', missing: true };
     if (!loaded.pairs) {
       if (!usualFileMissing(loaded, gates.duplicatePairsFile))
         problems.push(`The measured duplicate pairs: ${loaded.error}`);
@@ -3744,11 +3745,9 @@ export class Stage3Analysis {
     const labeled = this.labeledFile();
     type Label = { kind?: string; fmt?: string };
     let gold: Record<string, Label> | null = null;
-    let noGold = false;
+    let noGold = labeled === null;
     try {
-      gold = labeled
-        ? (JSON.parse(fs.readFileSync(labeled, 'utf8')) as Record<string, Label>)
-        : null;
+      gold = labeled ? (JSON.parse(readChecked(labeled)) as Record<string, Label>) : null;
     } catch (err) {
       noGold = (err as NodeJS.ErrnoException).code === 'ENOENT';
     }
@@ -3865,7 +3864,9 @@ export class Stage3Analysis {
   } {
     if (this.lang.labels !== 'sha256') return { file: null, pairs: null, error: null, found: [] };
     const file = englishPairsFile(this.labeledFile());
-    const loaded = file ? loadEnPairs(file) : { pairs: null, error: 'No file is set' };
+    const loaded = file
+      ? loadEnPairs(file)
+      : { pairs: null, error: 'No file is set', missing: true };
     if (!loaded.pairs)
       return usualFileMissing(loaded, getSettings(this.deps.cleanup).gate.labeledBooksFile)
         ? { file, pairs: [], error: null, found: [] }
@@ -3974,7 +3975,7 @@ export class Stage3Analysis {
     const booksFile = this.labeledFile();
     const loaded = booksFile
       ? loadEnLabels(englishLabelsFile(booksFile))
-      : { labels: null, error: 'No file is set' };
+      : { labels: null, error: 'No file is set', missing: true };
     if (!loaded.labels) {
       if (!usualFileMissing(loaded, getSettings(this.deps.cleanup).gate.labeledBooksFile))
         problems.push(`The labeled books: ${loaded.error}`);
@@ -4095,7 +4096,9 @@ export class Stage3Analysis {
    */
   private pictureGate(p: Stage3Progress, problems: string[]): Stage3Gate['pictures'] {
     const file = this.picturePairsFile();
-    const loaded = file ? loadPictureLabels(file) : { pairs: null, error: 'No file is set' };
+    const loaded = file
+      ? loadPictureLabels(file)
+      : { pairs: null, error: 'No file is set', missing: true };
     if (!loaded.pairs) {
       if (usualFileMissing(loaded, getSettings(this.deps.cleanup).gate.picturePairsFile))
         return null;
@@ -4163,7 +4166,7 @@ export function loadPictureLabels(file: string): {
   missing?: boolean;
 } {
   try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+    const raw = JSON.parse(readChecked(file)) as {
       pairs?: { aUuid?: unknown; bUuid?: unknown; truth?: unknown }[];
     };
     const ok = ['remove_a', 'remove_b', 'remove_either', 'review', 'stay'];

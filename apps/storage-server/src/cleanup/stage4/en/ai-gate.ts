@@ -225,7 +225,7 @@ export function evaluateEn4AiGate(
     why: ilOk
       ? null
       : !ilScore || ilScore.applied < settings.gate.minBooks
-        ? `fewer than ${settings.gate.minBooks} labeled books have a value`
+        ? 'never measured on enough books: listed, not written'
         : `${ilScore.percent} % right, below ${ilBar} %`,
   };
   const result: En4AiGateResult = {
@@ -234,9 +234,8 @@ export function evaluateEn4AiGate(
     ...s,
     misses: s.misses.slice(0, 300),
     fields,
-    error: labelsFile ? null : 'No labeled-books file is set',
+    error: null,
   };
-  if (result.error) return result;
   const paused = new Map(listFieldPauses(db, libraryId, 4).map((p) => [p.field, p.reason]));
   for (const [f, v] of Object.entries(fields)) {
     if (!v || v.few) continue; // too few to judge: a pause it has stays, none is made

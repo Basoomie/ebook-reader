@@ -37,6 +37,7 @@ import {
   setStage2Fields,
 } from './helpers/stage2-fixture';
 import { until } from './helpers/wait';
+import { measureInThisTest, offAfterEach } from './helpers/measuring';
 
 const FAKE = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb.cjs');
 const FAKE_HELPER = path.resolve(__dirname, 'fixtures', 'wp20a', 'fake-calibredb-helper.cjs');
@@ -47,6 +48,8 @@ const listen = (s: http.Server) =>
   new Promise<number>((resolve) =>
     s.listen(0, '127.0.0.1', () => resolve((s.address() as AddressInfo).port)),
   );
+
+offAfterEach();
 
 describe('stage 2: metadata and covers from the files', () => {
   let env: CleanupEnv;
@@ -354,6 +357,7 @@ describe('stage 2: metadata and covers from the files', () => {
       : [];
 
   it('Look only reads every EPUB, proposes per field and class, scores the gate, and writes nothing to Calibre', async () => {
+    measureInThisTest();
     const before = fingerprint(env.lib.dir);
     await setMode('analyse');
     const p = getStage(env.cleanupDb, env.libraryId(), 2).progress as Record<string, any>;
@@ -1262,6 +1266,7 @@ describe('stage 2: metadata and covers from the files', () => {
   });
 
   it('a field below its bar on the labeled books is paused alone; the page says why', async () => {
+    measureInThisTest();
     // Labels that disagree with the files' titles.
     fs.writeFileSync(
       goldFile,
@@ -1289,6 +1294,7 @@ describe('stage 2: metadata and covers from the files', () => {
   });
 
   it('without the labeled books, titles and authors stay paused (other fields go on)', async () => {
+    measureInThisTest();
     fs.rmSync(goldFile);
     await setMode('on');
     expect(listFieldPauses(env.cleanupDb, env.libraryId(), 2).map((p) => p.field)).toEqual([

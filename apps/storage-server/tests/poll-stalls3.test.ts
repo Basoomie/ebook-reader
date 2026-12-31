@@ -16,6 +16,7 @@ import {
 } from '../src/cleanup/proposal-counts';
 import { loadGold } from '../src/cleanup/stage2-gate';
 import { makeTempDir } from './helpers/spawn-server';
+import { measureInThisTest, offAfterEach } from './helpers/measuring';
 
 const cleanupDb = () => {
   const s = initCleanupDatabase(makeTempDir('poll-stalls3'));
@@ -50,6 +51,8 @@ function proposalsMatch(db: Database.Database) {
   expect(stored).toEqual(expect.arrayContaining(rows));
   expect(stored.length).toBe(rows.length);
 }
+
+offAfterEach();
 
 describe('proposal counts kept by triggers', () => {
   it('equal the rows through inserts, updates and deletes', () => {
@@ -242,6 +245,7 @@ describe("the batch planner's manga books", () => {
 
 describe('the labeled books', () => {
   it('are read again only when their file changes', () => {
+    measureInThisTest();
     const dir = makeTempDir('poll-stalls3-gold');
     const file = path.join(dir, 'labels.json');
     fs.writeFileSync(file, JSON.stringify({ a: { title: 'A' } }));

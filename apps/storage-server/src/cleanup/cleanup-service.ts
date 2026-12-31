@@ -49,7 +49,7 @@ import { getSettings } from './settings';
 import { proposalCount } from './proposal-counts';
 import { Stage1Analysis, type Stage1Progress } from './stage1';
 import { Stage2Analysis, type Stage2Progress } from './stage2';
-import { defaultReferenceFile, listFieldPauses, loadGold, resumeField } from './stage2-gate';
+import { defaultReferenceFile, listFieldPauses, resumeField } from './stage2-gate';
 import { englishLabelsFile } from './en/stage2-gate';
 import { en4Status } from './stage4/en/status';
 import {
@@ -192,10 +192,6 @@ export const CHECK_LABELS: Record<string, { label: string; required: boolean }> 
     required: false,
   },
   target_library: { label: 'Library to clean is chosen', required: true },
-  reference_labels: {
-    label: 'Labeled books for the stage 2 gate are found',
-    required: false,
-  },
   library_indexed: {
     label: "Reader's index of the library is ready (snapshot for each batch)",
     required: true,
@@ -1935,7 +1931,6 @@ export class CleanupService {
           : 'Choose the library below',
       },
       library_indexed: this.libraryIndexed(target, present),
-      reference_labels: this.referenceLabels(),
     };
     const sidecarRows = new Map(
       (
@@ -1975,16 +1970,6 @@ export class CleanupService {
         checkedAt: row?.checked_at ?? null,
       };
     });
-  }
-
-  private referenceLabels(): { ok: boolean; detail: string | null } {
-    const primary = this.targetLibrary();
-    const file = primary ? (this.lp(primary).analysis2?.referenceFile() ?? null) : null;
-    if (!file) return { ok: false, detail: 'No labeled-books file is set' };
-    const { gold, error } = loadGold(file);
-    return gold
-      ? { ok: true, detail: `${Object.keys(gold).length} labeled books (${file})` }
-      : { ok: false, detail: error };
   }
 
   private libraryIndexed(

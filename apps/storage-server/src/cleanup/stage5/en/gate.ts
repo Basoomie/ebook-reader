@@ -9,7 +9,6 @@
  *   genres  genres and nonfiction subjects together (the bar), subjects also on their own line
  *   tags    story tags of the fiction books labeled with tags
  */
-import fs from 'fs';
 import path from 'path';
 import type Database from 'better-sqlite3';
 import { scoreSet, type SetScore } from '../gate';
@@ -23,6 +22,7 @@ export const EN5_RULES_SCORES = {
   tags: { rightPercent: 81.8, foundPercent: 86.4 },
 } as const;
 import { GENRE_IDS, SUBJECT_IDS, TAG_IDS } from '../vocab';
+import { readChecked } from '../../measuring';
 
 export const EN_GENRE_LABELS_FILENAME = 'genre-labels.json';
 
@@ -36,7 +36,7 @@ export interface EnGenreLabel {
 
 export function loadEnGenreLabels(file: string): Record<string, EnGenreLabel> | null {
   try {
-    const v = JSON.parse(fs.readFileSync(file, 'utf8')) as { books?: Record<string, EnGenreLabel> };
+    const v = JSON.parse(readChecked(file)) as { books?: Record<string, EnGenreLabel> };
     return v && v.books && typeof v.books === 'object' ? v.books : null;
   } catch {
     return null;

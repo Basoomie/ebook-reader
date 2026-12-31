@@ -221,6 +221,9 @@ import {
   type StoreIds,
 } from './store-links';
 
+/** No checked books at all: nothing to check, no fault. */
+const NO_GOLD: ReturnType<typeof loadGold> = { gold: null, error: null, missing: true };
+
 export const STAGE = 4;
 
 /**
@@ -1685,10 +1688,8 @@ export class Stage4Analysis {
     p.booksWithoutEpub = snap.books.size - withEpub.length;
     if (p.pass === 'labeled' && p.labeledIds.length === 0 && p.cursor === 0) {
       const file = this.referenceFile();
-      const { gold, error } = file
-        ? loadGold(file)
-        : { gold: null, error: 'No labeled-books file is set' };
-      p.labelsError = error;
+      const { gold, error, missing } = file ? loadGold(file) : NO_GOLD;
+      p.labelsError = missing ? null : error;
       if (gold) {
         const { mapped } = this.allLabels(p.libraryId, gold as Record<string, Stage4Gold>);
         p.labeledIds = [...new Set([...mapped.values()])]

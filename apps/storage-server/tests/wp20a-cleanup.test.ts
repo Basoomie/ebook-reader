@@ -24,10 +24,13 @@ import { calibreDate, fingerprint } from './helpers/calibre-fixture';
 import { type CleanupEnv, healthyHeartbeat, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { until } from './helpers/wait';
+import { measureInThisTest, offAfterEach } from './helpers/measuring';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const bytes = (fill: string, n = 4096) => Buffer.alloc(n, fill);
 const iso = (y: number) => calibreDate(new Date(Date.UTC(y, 0, 1)));
+
+offAfterEach();
 
 describe('cleanup.db', () => {
   it('is created beside ttsu.db with its schema and refuses a newer file', () => {
@@ -84,6 +87,7 @@ describe('settings', () => {
   });
 
   it('carries over settings stored in the earlier per-stage shape', () => {
+    measureInThisTest();
     const state = initCleanupDatabase(makeTempDir('db'));
     if (!state.ok) throw new Error(state.error);
     const db = state.db;

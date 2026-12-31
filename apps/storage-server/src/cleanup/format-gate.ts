@@ -12,11 +12,11 @@
  * manga, decisions.md "Manga part D2"). No migration: the pause rows are stage_field_pauses'.
  */
 import type Database from 'better-sqlite3';
-import fs from 'fs';
 import path from 'path';
 import type { CleanupSettings } from './settings';
 import { ALL_LIBRARIES, labelLibrary, mapLabeledIds, type FieldPause } from './stage2-gate';
 import type { Stage4Gold } from './stage4/score';
+import { readChecked } from './measuring';
 
 export const MANGA_LABELS_FILENAME = 'manga-labels.json';
 /** The formats judged as manga (stage 5's format tags マンガ and 画像のみ). */
@@ -55,7 +55,7 @@ export function loadMangaLabels(file: string | null): {
 } {
   if (!file) return { labels: null, error: null };
   try {
-    const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<MangaLabels>;
+    const v = JSON.parse(readChecked(file)) as Partial<MangaLabels>;
     if (!v || typeof v !== 'object' || typeof v.books !== 'object' || v.books === null)
       return { labels: null, error: `${file} is not a manga labels file` };
     return { labels: { books: v.books, genres: v.genres ?? {}, tags: v.tags ?? {} }, error: null };

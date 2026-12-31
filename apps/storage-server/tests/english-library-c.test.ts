@@ -46,6 +46,7 @@ import {
   type PairMeasure,
 } from '../src/cleanup/stage3-rules';
 import { containment, sketchOf, sortedUnique, windowHashes } from '../src/cleanup/stage3-sketch';
+import { measureInThisFile } from './helpers/measuring';
 
 const en = (over: Partial<EnFileEvidence> = {}): EnFileEvidence => ({
   v: 1,
@@ -90,6 +91,8 @@ function imported(file: FileFacts, over: Partial<CalibreFacts> = {}): CalibreFac
     ...over,
   });
 }
+
+measureInThisFile();
 
 describe('nothing Japanese changes', () => {
   it('names today’s functions and constants as the Japanese switches', () => {

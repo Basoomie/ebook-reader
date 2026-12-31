@@ -10,9 +10,9 @@
  */
 import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
-import fs from 'fs';
 import path from 'path';
 import { getSettings } from './settings';
+import { readChecked } from './measuring';
 
 export const AUDIO_LABELS_FILENAME = 'labels.json';
 
@@ -26,7 +26,7 @@ export interface LabelsText {
 /** Only the usual place may be empty: a file named in Settings that isn't there is an error. */
 function readLabels(file: string, usual: boolean, what: string): LabelsText {
   try {
-    return { text: fs.readFileSync(file, 'utf8'), error: null };
+    return { text: readChecked(file), error: null };
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
       return { text: null, error: `${file}: ${(err as Error).message}` };
@@ -45,7 +45,12 @@ export function audioLabelsReader(
   return () => {
     const configured = getSettings(cleanupDb).gate.audiobookPairsFile;
     const file = configured || (dbDir ? defaultAudioLabelsFile(dbDir) : '');
-    if (!file) return { text: null, error: 'No database folder: the labeled pairs can’t be found' };
+    if (!file)
+      return {
+        text: null,
+        error: 'No database folder: the labeled pairs can’t be found',
+        missing: true,
+      };
     return readLabels(file, !configured, 'The labeled pairs');
   };
 }
@@ -67,7 +72,11 @@ export function englishLabelsReader(
     const configured = getSettings(cleanupDb).gate.audiobookEnLabelsFile;
     const file = configured || (dbDir ? defaultEnglishLabelsFile(dbDir) : '');
     if (!file)
-      return { text: null, error: 'No database folder: the English labels can’t be found' };
+      return {
+        text: null,
+        error: 'No database folder: the English labels can’t be found',
+        missing: true,
+      };
     return readLabels(file, !configured, 'The English labels');
   };
 }
@@ -90,7 +99,11 @@ export function ebookLabelsReader(
       configured ||
       (dbDir ? path.join(dbDir, 'cleanup', 'reference-sample', folder, EBOOK_LABELS_FILENAME) : '');
     if (!file)
-      return { text: null, error: 'No database folder: the labeled ebook pairs can’t be found' };
+      return {
+        text: null,
+        error: 'No database folder: the labeled ebook pairs can’t be found',
+        missing: true,
+      };
     return readLabels(file, !configured, 'The labeled ebook pairs');
   };
 }

@@ -640,7 +640,7 @@ export class ArrivalStage4Ai {
       gate: {
         at: Date.now(),
         design,
-        passed: g.books > 0 && below.length === 0,
+        passed: below.length === 0,
         below,
         books: g.books,
         fields,

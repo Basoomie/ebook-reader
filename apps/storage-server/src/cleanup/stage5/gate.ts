@@ -10,7 +10,7 @@
  *
  * The test: Haiku AND Luna, genres 91.3 % / 99.3 % / 70 of 80, tags 77.1 % / 99.0 % / 42 of 63.
  */
-import fs from 'fs';
+import { readChecked } from '../measuring';
 
 export interface GenreLabels {
   /** Label id (Calibre id before stage 1) → [core, ok]; genres and subjects together. */
@@ -31,7 +31,7 @@ export const TEST_SCORES = {
 export function labelsUnreadable(file: string | null, configured: boolean): boolean {
   if (!file) return false;
   try {
-    const v = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    const v = JSON.parse(readChecked(file)) as unknown;
     return !v || typeof v !== 'object' || Array.isArray(v);
   } catch (err) {
     return (err as NodeJS.ErrnoException).code !== 'ENOENT' || configured;
@@ -40,7 +40,7 @@ export function labelsUnreadable(file: string | null, configured: boolean): bool
 
 export function loadGenreLabels(file: string): GenreLabels | null {
   try {
-    const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<GenreLabels>;
+    const v = JSON.parse(readChecked(file)) as Partial<GenreLabels>;
     if (!v || typeof v.genres !== 'object' || typeof v.tags !== 'object') return null;
     return { genres: v.genres ?? {}, tags: v.tags ?? {} };
   } catch {

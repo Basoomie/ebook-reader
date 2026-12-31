@@ -4968,6 +4968,20 @@ export const CLEANUP_MIGRATIONS: { version: number; name: string; sql: string }[
       DROP TABLE checked_picture_labels;
     `,
   },
+  {
+    version: 93,
+    name: 'No verdict from checked books is kept',
+    // The app never reads checked books (measuring.ts). What they once decided goes: their stored
+    // scores, and every pause they set. The two English fields the rules hold for every library
+    // (stage4/en) and stage 5's pauses (judged by its rules' own scores) are set again as before.
+    sql: `
+      DELETE FROM stage_gate_parts;
+      DELETE FROM stage_field_pauses
+      WHERE stage < 5 AND reason IN ('gate', 'no_labels', 'review_alarm')
+        AND NOT (stage = 4 AND library_id = 'lang:en' AND field IN ('publisher', 'illustrators'));
+      DELETE FROM label_libraries; -- a measurement on a copy names its own
+    `,
+  },
 ];
 
 export const CLEANUP_SCHEMA_VERSION = CLEANUP_MIGRATIONS[CLEANUP_MIGRATIONS.length - 1].version;

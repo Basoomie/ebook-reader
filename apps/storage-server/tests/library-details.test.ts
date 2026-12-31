@@ -17,6 +17,7 @@ import { enTagChange } from '../src/cleanup/stage5/en/decide';
 import { dropRefused, reviewHolds, settleReviewHolds } from '../src/cleanup/stage5/en/holds';
 import { getStage } from '../src/cleanup/stages';
 import { makeTempDir } from './helpers/spawn-server';
+import { measureInThisTest, offAfterEach } from './helpers/measuring';
 
 function newDb(upTo = Infinity): Database.Database {
   const db = new Database(':memory:');
@@ -63,6 +64,8 @@ const file = (db: Database.Database, id: number, uuid: string, sha: string) => {
   ).run(...Object.values(set));
 };
 
+offAfterEach();
+
 describe('a new install names no library, tag or book', () => {
   it('starts with no tag list, no manga library and no labels', () => {
     const s = getSettings(newDb());
@@ -100,7 +103,8 @@ describe('the upgrade keeps what the data says, whatever the libraries are calle
     change(db, 'u2', 'kept', { labeledWrong: ['war'] });
     change(db, 'u3', 'proposed', {});
     file(db, 1, 'u1', 'sha1');
-    migrateCleanup(db);
+    for (const m of CLEANUP_MIGRATIONS.filter((x) => x.version === 92)) db.exec(m.sql);
+    db.pragma('user_version = 92');
     expect(getSettings(db).move).toMatchObject({
       targetLibraryId: 'comics',
       tags: ['マンガ', '画像のみ'],
@@ -199,6 +203,7 @@ describe('a library without checked books', () => {
     expect(g.held_fields).toEqual({ genres: false, tags: true });
   });
   it('a labels file that is broken, or named and missing, still stops the writes', () => {
+    measureInThisTest();
     const f = path.join(makeTempDir('labels'), 'x.json');
     expect(labelsUnreadable(f, false)).toBe(false);
     expect(labelsUnreadable(f, true)).toBe(true);

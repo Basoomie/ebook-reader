@@ -27,6 +27,7 @@ import {
   pct,
   scoreStage2,
 } from './stage2-score';
+import { readChecked } from './measuring';
 
 export const GOLD_FILENAME = 'gold800.json';
 
@@ -47,11 +48,12 @@ export function loadGold(file: string): {
   missing?: boolean;
 } {
   try {
+    const text = readChecked(file);
     const st = fs.statSync(file);
     const key = `${st.size}|${st.mtimeMs}|${st.ino}`;
     const hit = goldRead.get(file);
     if (hit && hit.key === key) return { gold: hit.gold, error: null };
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    const raw = JSON.parse(text) as unknown;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return { gold: null, error: `${file} is not a map of labeled books` };
     }

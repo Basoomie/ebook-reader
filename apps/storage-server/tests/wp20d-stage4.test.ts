@@ -35,6 +35,7 @@ import {
   nativelySitemap,
   ndlAnswer,
 } from './helpers/stage4-fixture';
+import { measureInThisFile } from './helpers/measuring';
 
 const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
 const listen = (s: http.Server) =>
@@ -54,6 +55,8 @@ class TestFetcher extends Fetcher {
     return { status: 200, ms: 1, error: null, body: Buffer.from(JSON.stringify({ readings })) };
   }
 }
+
+measureInThisFile();
 
 describe('stage 4: online sources (Preview)', () => {
   let env: CleanupEnv;

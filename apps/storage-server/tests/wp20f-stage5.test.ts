@@ -60,6 +60,7 @@ import { startAiStandin } from './helpers/ai-standin';
 import { addStage2Tables } from './helpers/stage2-fixture';
 import { pinLabels, type CleanupEnv, makeCleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
+import { measureInThisFile } from './helpers/measuring';
 
 const TAKE_OFF = ['metadata-processed', 'metadata-unmatched', 'needs-metadata', 'ln'];
 const CUSTOM = ['PeepoHappyBooks', 'alpindale', 'TMW-collection-*'];
@@ -74,6 +75,8 @@ const answer = (o: Partial<Record<string, unknown>> = {}) =>
     basis: 'description',
     ...o,
   })!;
+
+measureInThisFile();
 
 describe('the vocabulary and the answers', () => {
   it('has the 22 genres, 14 subjects, 43 tags, the approved removals', () => {

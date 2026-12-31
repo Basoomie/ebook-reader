@@ -35,6 +35,7 @@ import { initCleanupDatabase } from '../src/cleanup/cleanup-db';
 import { updateSettings } from '../src/cleanup/settings';
 import { makeTempDir } from './helpers/spawn-server';
 import { startAiStandin } from './helpers/ai-standin';
+import { measureInThisFile } from './helpers/measuring';
 
 function freshDb(): Database.Database {
   const s = initCleanupDatabase(makeTempDir('wp21d-ai'));
@@ -48,6 +49,8 @@ const T: AiField<string> = {
   same: (a, b) => a.replace(/\s/g, '') === b.replace(/\s/g, ''),
   strings: (v) => [v],
 };
+
+measureInThisFile();
 
 describe('setup E per field', () => {
   const auto = { value: 'A', auto: true };

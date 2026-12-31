@@ -4952,9 +4952,10 @@ export class BookArrivals {
           return 'wait';
         }
         p.jGate = g.gate;
-        this.log(
-          `New arrivals: the ${design} gate on the labeled books ${g.gate.passed ? 'passed' : `is below its bar on ${g.gate.below.join(', ')} (E decides those fields)`}`,
-        );
+        if (g.gate.books > 0)
+          this.log(
+            `New arrivals: the ${design} gate on the labeled books ${g.gate.passed ? 'passed' : `is below its bar on ${g.gate.below.join(', ')} (E decides those fields)`}`,
+          );
       }
     }
     p.ai ??= emptyArrivalAi(design);

@@ -13,8 +13,8 @@
  * 4. Text length: stage 3's length equals the reader's own count for the labeled books whose
  *    file the reader counted.
  */
-import fs from 'fs';
 import type { PairClass } from './stage3-rules';
+import { readChecked } from './measuring';
 
 export interface GatePairSpec {
   key: string;
@@ -37,7 +37,7 @@ export function loadGatePairs(file: string): {
   missing?: boolean;
 } {
   try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { pairs?: unknown };
+    const raw = JSON.parse(readChecked(file)) as { pairs?: unknown };
     if (!Array.isArray(raw.pairs)) return { pairs: null, error: `${file} has no "pairs" list` };
     return { pairs: raw.pairs as GatePairSpec[], error: null };
   } catch (err) {

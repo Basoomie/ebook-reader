@@ -41,6 +41,7 @@ import { healthyHeartbeat, makeCleanupEnv, type CleanupEnv } from './helpers/cle
 import { makeZip } from './helpers/epub-fixture';
 import { picture } from './helpers/stage3-fixture';
 import { until } from './helpers/wait';
+import { measureInThisFile } from './helpers/measuring';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -104,6 +105,8 @@ function measure(over: Partial<PictureMeasure> = {}): PictureMeasure {
     ...over,
   };
 }
+
+measureInThisFile();
 
 describe('manga D1: the picture pair rules', () => {
   const R = DEFAULT_PICTURE_RULES;

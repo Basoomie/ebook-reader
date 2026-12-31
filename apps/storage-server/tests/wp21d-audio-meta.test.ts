@@ -23,6 +23,7 @@ import { liveCases, liveLabels, seedStage4, type SeedUnit } from './helpers/audi
 import { makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { until } from './helpers/wait';
+import { measureInThisFile } from './helpers/measuring';
 
 function freshDb(): Database.Database {
   const s = initCleanupDatabase(makeTempDir('wp21d-meta'));
@@ -34,6 +35,8 @@ function evidence(db: Database.Database, key: string) {
   const u = EvidenceBuilder.units(db, 's4-test').find((x) => x.unit_key === key)!;
   return new EvidenceBuilder(db).build(u);
 }
+
+measureInThisFile();
 
 describe("the same book's series in Audible's name (2026-11-20)", () => {
   const audible = (

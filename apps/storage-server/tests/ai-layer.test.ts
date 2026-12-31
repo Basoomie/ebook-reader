@@ -36,6 +36,7 @@ import { startAiStandin } from './helpers/ai-standin';
 import { cleanupRunner, makeAiCore } from './helpers/ai-env';
 import { makeTempDir } from './helpers/spawn-server';
 import { makeTestApp } from './helpers/test-app';
+import { measureInThisFile } from './helpers/measuring';
 
 type Ev = { title: string };
 const SPEC: AiStageSpec<Ev> = {
@@ -165,6 +166,8 @@ function seedOld(c: Database.Database, main: Database.Database) {
      VALUES ('msgbatch_open', 'anthropic', 'claude-haiku-5-5', 'calibre4', 'submitted', 10, 0.5, 9)`,
   ).run();
 }
+
+measureInThisFile();
 
 describe('the one-time move out of cleanup.db', () => {
   it('copies both databases first, then moves the keys, settings, checks, tests and spending, checked', () => {

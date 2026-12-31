@@ -19,12 +19,15 @@ import { fingerprint } from './helpers/calibre-fixture';
 import { healthyHeartbeat, makeCleanupEnv, type CleanupEnv } from './helpers/cleanup-env';
 import { chaptersOf, fakeText, makeTextEpub, picture } from './helpers/stage3-fixture';
 import { until } from './helpers/wait';
+import { measureInThisTest, offAfterEach } from './helpers/measuring';
 
 const IMPORT = { importHTMLFixMode: 'Off', restrictImportFixToAnchor: true };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const bundle = require(COUNTER_BUNDLE) as BookTextModule;
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const iso = (y: number) => `${y}-01-01 00:00:00+00:00`;
+
+offAfterEach();
 
 describe('stage 3: content duplicates', () => {
   let env: CleanupEnv;
@@ -237,6 +240,7 @@ describe('stage 3: content duplicates', () => {
   };
 
   it('Preview: classes, better copies, sets and the gate; nothing written to Calibre', async () => {
+    measureInThisTest();
     const before = fingerprint(env.root.dir);
     const p = await analyse('analyse');
     expect(fingerprint(env.root.dir)).toEqual(before);
@@ -496,6 +500,7 @@ describe('stage 3: content duplicates', () => {
   });
 
   it('a copy whose file changed after the analysis pauses the stage; nothing is removed', async () => {
+    measureInThisTest();
     // Fresh analysis (the undone copies are not proposed again), then edit a kept file.
     await request(env.app)
       .put('/api/v1/cleanup/stages/3')

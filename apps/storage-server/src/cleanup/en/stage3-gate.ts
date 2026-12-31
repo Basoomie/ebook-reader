@@ -14,8 +14,8 @@
  * A pair is "as labeled" when stage 3's class gives that outcome; a "stay" pair that stage 3
  * would remove is a wrong removal.
  */
-import fs from 'fs';
 import path from 'path';
+import { readChecked } from '../measuring';
 
 export type EnPairRelation = 'copy' | 'edition' | 'collection';
 export type EnPairOutcome = 'remove' | 'review' | 'none';
@@ -45,7 +45,7 @@ export function loadEnPairs(file: string): {
   missing?: boolean;
 } {
   try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { pairs?: unknown };
+    const raw = JSON.parse(readChecked(file)) as { pairs?: unknown };
     if (!Array.isArray(raw.pairs)) return { pairs: null, error: `${file} has no "pairs" list` };
     return { pairs: raw.pairs as EnPairLabel[], error: null };
   } catch (err) {

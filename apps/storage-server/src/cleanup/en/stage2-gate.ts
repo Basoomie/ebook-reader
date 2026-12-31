@@ -25,6 +25,7 @@ import {
 import { pct, type GroupScore, type Stage2Score } from '../stage2-score';
 import { authorGroupEn, calibreAuthorsFromFile, titleGroupEn } from './stage2-rules';
 import { nameKeyEn, titleKeyEn } from './text';
+import { readChecked } from '../measuring';
 
 /** The English labeled books, beside the Japanese labels file. */
 export const EN_LABELS_FILENAME = 'english/books.json';
@@ -65,11 +66,12 @@ export function loadEnLabels(file: string): {
   missing?: boolean;
 } {
   try {
+    const text = readChecked(file);
     const st = fs.statSync(file);
     const key = `${st.size}|${st.mtimeMs}|${st.ino}`;
     const hit = labelsRead.get(file);
     if (hit && hit.key === key) return { labels: hit.labels, error: null };
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    const raw = JSON.parse(text) as unknown;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return { labels: null, error: `${file} is not a map of labeled books` };
     }
